@@ -237,8 +237,20 @@ struct MetaHumanStrandShaders {
 	}
 };
 
-// Everything on the RenderingDevice; made, used and freed on the render thread.
-struct MetaHumanStrandGPU {
+namespace {
+
+void _free_rid(RID &r_rid) {
+	if (r_rid.is_valid()) {
+		RD::get_singleton()->free_rid(r_rid);
+		r_rid = RID();
+	}
+}
+
+} // namespace
+
+// What every viewport draws from: the shaders, pipelines, samplers and the grooms' buffers. Made, used and freed
+// on the render thread.
+struct MetaHumanStrandShared {
 	MetaHumanStrandShaders shaders;
 	RID raster_shaders[RASTER_MODE_MAX];
 	RID raster_pipelines[RASTER_MODE_MAX];
@@ -249,26 +261,18 @@ struct MetaHumanStrandGPU {
 	RID solid_pipeline;
 	RID upsample_shader_rid;
 	RID upsample_pipeline;
-	// Compiled when a light first needs it. The cascades have their own instances and guide texture, as
-	// they hold every head, on screen or not.
+	// Compiled when a light first needs it.
 	RID shadow_shader_rid;
 	RID shadow_pipeline;
-	RID shadow_instances;
-	RID shadow_guide_texture;
-	Size2i shadow_guide_size;
-	RID shadow_depths;
-	uint32_t shadow_depth_texels = 0;
-	// The hair brought to the screen's size, when it is drawn smaller.
-	Size2i upsample_size;
-	RID upsampled_color;
-	RID upsampled_surface;
 	RID nearest_sampler;
 	RID linear_sampler;
 	RID mipmap_sampler; // For the area light and reflection atlases.
 
-	// The grooms in use, one after another in the point and attribute buffers and the density atlas.
+	// The grooms on the card. Each has its points at first_point of the geometry buffer's points, attribute words
+	// and guide words, and its own layers of the density atlas.
 	struct Groom {
 		Ref<MetaHumanStrandData> data;
+		uint64_t revision = 0;
 		int point_count = 0;
 		uint32_t first_point = 0;
 		Vector3 atlas_offset;
@@ -277,26 +281,13 @@ struct MetaHumanStrandGPU {
 		Vector3 grid_extent;
 	};
 	LocalVector<Groom> grooms;
-	RID geometry; // See metahuman_strand_inc.glsl.
-	uint32_t attribute_store = 0;
+	MetaHumanStrandRanges ranges; // Of the geometry buffer, in points.
+	// See metahuman_strand_inc.glsl: a point each for ranges' capacity, then their attribute words, then their
+	// guide words. So the capacity is where the attribute words start and how far the guide words are after them.
+	RID geometry;
 	RID density_atlas;
 
-	RID instances;
-	RID frame; // ResolveFrame.
-	// A view of the roughest level of the sky's radiance, and what it is a view of.
-	RID sky_source;
-	RID sky_view;
-	RID guide_texture;
-	Size2i guide_size;
-	uint32_t guide_word_offset = 0;
-	Size2i screen_size;
-	RID front;
-	RID layers;
-	RID solid; // A bit a pixel: the near slices hide what is behind.
-	RID color; // What the renderer composites (RendererRD::StrandHairSource::Output).
-	RID surface;
-
-	MetaHumanStrandGPU() {
+	MetaHumanStrandShared() {
 		RenderingDevice *rd = RD::get_singleton();
 		for (int i = 0; i < RASTER_MODE_MAX; i++) {
 			raster_shaders[i] = shaders.raster_shader.version_get_shader(shaders.raster_version, i);
@@ -322,8 +313,6 @@ struct MetaHumanStrandGPU {
 		linear_sampler = rd->sampler_create(state);
 		state.mip_filter = RD::SAMPLER_FILTER_LINEAR;
 		mipmap_sampler = rd->sampler_create(state);
-		instances = rd->uniform_buffer_create(sizeof(GPUInstance) * MetaHumanStrandEffect::MAX_INSTANCES);
-		frame = rd->uniform_buffer_create(sizeof(ResolveFrame));
 	}
 
 	RID resolve_pipeline(int p_mode) {
@@ -340,32 +329,12 @@ struct MetaHumanStrandGPU {
 		return raster_pipelines[RASTER_FRONT].is_valid() && raster_pipelines[RASTER_NEAR].is_valid() && raster_pipelines[RASTER_FAR].is_valid() && solid_pipeline.is_valid() && upsample_pipeline.is_valid();
 	}
 
-	void _free(RID &r_rid) {
-		if (r_rid.is_valid()) {
-			RD::get_singleton()->free_rid(r_rid);
-			r_rid = RID();
-		}
-	}
-
-	~MetaHumanStrandGPU() {
-		_free(geometry);
-		_free(density_atlas);
-		_free(instances);
-		_free(frame);
-		_free(guide_texture);
-		_free(front);
-		_free(layers);
-		_free(solid);
-		_free(color);
-		_free(surface);
-		_free(upsampled_color);
-		_free(upsampled_surface);
-		_free(shadow_instances);
-		_free(shadow_guide_texture);
-		_free(shadow_depths);
-		_free(nearest_sampler);
-		_free(linear_sampler);
-		_free(mipmap_sampler);
+	~MetaHumanStrandShared() {
+		_free_rid(geometry);
+		_free_rid(density_atlas);
+		_free_rid(nearest_sampler);
+		_free_rid(linear_sampler);
+		_free_rid(mipmap_sampler);
 		// The pipelines go with their shaders, which `shaders` frees.
 	}
 
@@ -378,7 +347,199 @@ struct MetaHumanStrandGPU {
 		return nullptr;
 	}
 
-	// Rebuilds the groom buffers when a groom that is not in them appears, or one has changed.
+	// Room for p_count more points. The grooms already there are copied across on the card.
+	void _grow(uint32_t p_count) {
+		RenderingDevice *rd = RD::get_singleton();
+		const uint32_t old_capacity = ranges.get_capacity();
+		const uint64_t needed = uint64_t(old_capacity) - ranges.get_free_at_end() + p_count;
+		// A quarter spare, so that the next groom need not move these; on the web not past what a binding holds.
+		uint64_t capacity = needed + needed / 4;
+		if (OS::get_singleton()->has_feature("web")) {
+			capacity = MAX(needed, MIN(capacity, WEB_MAX_BUFFER_BYTES / 24));
+		}
+		capacity = (capacity + 3) & ~uint64_t(3);
+		const RID grown = rd->storage_buffer_create(uint32_t(capacity * 24));
+		if (geometry.is_valid()) {
+			rd->buffer_copy(geometry, grown, 0, 0, old_capacity * 16);
+			rd->buffer_copy(geometry, grown, old_capacity * 16, capacity * 16, old_capacity * 4);
+			rd->buffer_copy(geometry, grown, old_capacity * 20, capacity * 20, old_capacity * 4);
+			rd->free_rid(geometry);
+		}
+		geometry = grown;
+		ranges.grow(capacity);
+	}
+
+	// Writes the grooms of p_instances that are not on the card yet, and drops those nothing else holds any
+	// more. A groom stays while its resource is loaded, so that another copy of a character costs nothing.
+	void upload(const LocalVector<MetaHumanStrandEffect::Instance> &p_instances) {
+		bool changed = false;
+		for (uint32_t i = 0; i < grooms.size();) {
+			const Groom &groom = grooms[i];
+			if (groom.data->get_reference_count() == 1 || groom.revision != groom.data->get_revision()) {
+				ranges.release(groom.first_point, groom.point_count);
+				grooms.remove_at(i);
+				changed = true;
+			} else {
+				i++;
+			}
+		}
+		LocalVector<Ref<MetaHumanStrandData>> wanted;
+		for (const MetaHumanStrandEffect::Instance &instance : p_instances) {
+			if (instance.data.is_valid() && instance.data->is_valid() && find(instance.data) == nullptr && !wanted.has(instance.data)) {
+				wanted.push_back(instance.data);
+			}
+		}
+		for (const Ref<MetaHumanStrandData> &data : wanted) {
+			Groom groom;
+			groom.data = data;
+			groom.revision = data->get_revision();
+			groom.point_count = data->get_point_count();
+			groom.first_point = ranges.allocate(groom.point_count);
+			if (groom.first_point == UINT32_MAX) {
+				// Once for all of them that are still to come.
+				uint32_t rest = 0;
+				for (uint32_t i = wanted.find(data); i < wanted.size(); i++) {
+					rest += wanted[i]->get_point_count();
+				}
+				_grow(rest);
+				groom.first_point = ranges.allocate(groom.point_count);
+				ERR_FAIL_COND(groom.first_point == UINT32_MAX);
+			}
+			RenderingDevice *rd = RD::get_singleton();
+			const uint32_t capacity = ranges.get_capacity();
+			const PackedFloat32Array points = data->get_points();
+			const PackedInt32Array attributes = data->get_attributes();
+			const PackedInt32Array guides = data->get_guide_words();
+			rd->buffer_update(geometry, groom.first_point * 16, groom.point_count * 16, points.ptr());
+			rd->buffer_update(geometry, capacity * 16 + groom.first_point * 4, groom.point_count * 4, attributes.ptr());
+			rd->buffer_update(geometry, capacity * 20 + groom.first_point * 4, groom.point_count * 4, guides.ptr());
+			grooms.push_back(groom);
+			changed = true;
+		}
+		if (!changed) {
+			return;
+		}
+		if (grooms.is_empty()) {
+			_free_rid(geometry);
+			_free_rid(density_atlas);
+			ranges.clear();
+			return;
+		}
+		_build_density_atlas();
+	}
+
+	// One texture of all the grooms' density grids, a layer apart: it is small beside the points (a byte or two
+	// a point), so it is made again when the grooms change.
+	void _build_density_atlas() {
+		Vector3i atlas(1, 1, 0);
+		for (Groom &groom : grooms) {
+			const Ref<MetaHumanHairDensity> density = groom.data->get_density();
+			groom.atlas_offset = Vector3();
+			groom.atlas_scale = Vector3();
+			groom.grid_origin = Vector3();
+			groom.grid_extent = Vector3();
+			if (density.is_valid() && density->is_valid()) {
+				const Vector3i size = density->get_size();
+				atlas.x = MAX(atlas.x, size.x);
+				atlas.y = MAX(atlas.y, size.y);
+				groom.atlas_offset.z = atlas.z;
+				groom.atlas_scale = Vector3(size) / density->get_extent();
+				groom.grid_origin = density->get_origin();
+				groom.grid_extent = density->get_extent();
+				atlas.z += size.z + 1;
+			}
+		}
+		atlas.z = MAX(atlas.z, 2);
+		atlas.x = MAX(atlas.x, 2);
+		atlas.y = MAX(atlas.y, 2);
+
+		PackedByteArray voxels;
+		voxels.resize_initialized(int64_t(atlas.x) * atlas.y * atlas.z * 2);
+		for (Groom &groom : grooms) {
+			const Ref<MetaHumanHairDensity> density = groom.data->get_density();
+			if (density.is_valid() && density->is_valid()) {
+				const Vector3i size = density->get_size();
+				const PackedByteArray data = density->get_data();
+				const int z0 = int(groom.atlas_offset.z);
+				for (int z = 0; z < size.z; z++) {
+					for (int y = 0; y < size.y; y++) {
+						memcpy(voxels.ptrw() + ((size_t(z0 + z) * atlas.y + y) * atlas.x) * 2, data.ptr() + (size_t(z) * size.y + y) * size.x * 2, size.x * 2);
+					}
+				}
+			}
+			groom.atlas_offset /= Vector3(atlas);
+			groom.atlas_scale /= Vector3(atlas);
+		}
+
+		_free_rid(density_atlas);
+		RD::TextureFormat format;
+		format.texture_type = RD::TEXTURE_TYPE_3D;
+		format.format = RD::DATA_FORMAT_R16_SFLOAT;
+		format.width = atlas.x;
+		format.height = atlas.y;
+		format.depth = atlas.z;
+		format.usage_bits = RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_CAN_UPDATE_BIT;
+		density_atlas = RD::get_singleton()->texture_create(format, RD::TextureView(), Vector<Vector<uint8_t>>({ voxels }));
+	}
+};
+
+// One viewport's buffers and textures; made, used and freed on the render thread.
+struct MetaHumanStrandGPU {
+	MetaHumanStrandShared &shared;
+	// The cascades have their own instances, as they hold every head, on screen or not.
+	RID shadow_instances;
+	RID shadow_depths;
+	uint32_t shadow_depth_texels = 0;
+	// The hair brought to the screen's size, when it is drawn smaller.
+	Size2i upsample_size;
+	RID upsampled_color;
+	RID upsampled_surface;
+
+	RID instances;
+	RID frame; // ResolveFrame.
+	// A view of the roughest level of the sky's radiance, and what it is a view of.
+	RID sky_source;
+	RID sky_view;
+	// Every head's guides, made once a frame for the cascades and the view; where each instance's rows are, and
+	// the frame's number they are of.
+	RID guide_texture;
+	Size2i guide_size;
+	LocalVector<Vector3i> guide_rows;
+	uint64_t guide_serial = 0;
+	PackedByteArray guide_texels; // Kept, so that it is not made and cleared again every frame.
+	Size2i screen_size;
+	RID front;
+	RID layers;
+	RID solid; // A bit a pixel: the near slices hide what is behind.
+	RID color; // What the renderer composites (RendererRD::StrandHairSource::Output).
+	RID surface;
+
+	explicit MetaHumanStrandGPU(MetaHumanStrandShared &p_shared) :
+			shared(p_shared) {
+		RenderingDevice *rd = RD::get_singleton();
+		instances = rd->uniform_buffer_create(sizeof(GPUInstance) * MetaHumanStrandEffect::MAX_INSTANCES);
+		frame = rd->uniform_buffer_create(sizeof(ResolveFrame));
+	}
+
+	void _free(RID &r_rid) {
+		_free_rid(r_rid);
+	}
+
+	~MetaHumanStrandGPU() {
+		_free(instances);
+		_free(frame);
+		_free(guide_texture);
+		_free(front);
+		_free(layers);
+		_free(solid);
+		_free(color);
+		_free(surface);
+		_free(upsampled_color);
+		_free(upsampled_surface);
+		_free(shadow_instances);
+		_free(shadow_depths);
+	}
+
 	// The radiance level used for ambient light as a plain 2D texture, whichever way the sky holds its
 	// roughness. RenderingDevice frees the view with its texture.
 	RID sky_texture(const RendererRD::StrandHairSource::Input &p_input) {
@@ -398,26 +559,18 @@ struct MetaHumanStrandGPU {
 		return sky_view;
 	}
 
-	// A guide word for each point, its strand's; zeros for a groom without guides.
-	static PackedInt32Array _guide_words(const Ref<MetaHumanStrandData> &p_data) {
-		const PackedInt32Array attribute_words = p_data->get_attributes();
-		const PackedInt32Array strands = p_data->get_guide_bindings();
-		PackedInt32Array words;
-		words.resize(p_data->get_point_count());
-		int32_t *write = words.ptrw();
-		int strand = 0;
-		for (int i = 0; i < words.size(); i++) {
-			write[i] = strand < strands.size() ? strands[strand] : 0;
-			if (i < attribute_words.size() && (uint32_t(attribute_words[i]) & 0x80000000u)) {
-				strand++;
-			}
+	// The frame's instances' guide offsets in guide_texture, this frame's rows and then last frame's, and where
+	// each instance's are in guide_rows. Rows are padded to 256 bytes, as WebGPU copies want them. Once a frame:
+	// the shadow cascades and the view read the same.
+	void upload_guides(const MetaHumanStrandEffect::Frame &p_frame) {
+		if (guide_serial == p_frame.serial && guide_texture.is_valid()) {
+			return;
 		}
-		return words;
-	}
-
-	// The instances' guide offsets in one texture, this frame's rows and then last frame's, and where each
-	// instance's are. Rows are padded to 256 bytes, as WebGPU copies want them.
-	void upload_guides(const LocalVector<MetaHumanStrandEffect::Instance> &p_instances, LocalVector<Vector3i> &r_rows, RID &r_texture, Size2i &r_size) {
+		guide_serial = p_frame.serial;
+		const LocalVector<MetaHumanStrandEffect::Instance> &p_instances = p_frame.instances;
+		LocalVector<Vector3i> &r_rows = guide_rows;
+		RID &r_texture = guide_texture;
+		Size2i &r_size = guide_size;
 		// As wide as the simulated grooms' longest guide, in steps of 32. Skinned grooms fill whatever that is
 		// with four texels a cluster, so they add no padding to the rest: the texture is sent every frame.
 		int width = 32;
@@ -430,7 +583,7 @@ struct MetaHumanStrandGPU {
 		r_rows.clear();
 		for (const MetaHumanStrandEffect::Instance &instance : p_instances) {
 			const int per_guide = instance.guide_points;
-			const Groom *groom = find(instance.data);
+			const MetaHumanStrandShared::Groom *groom = shared.find(instance.data);
 			const bool bound = groom && instance.data->get_guide_bindings().size() == instance.data->get_strand_count() && instance.previous_guide_offsets.size() == instance.guide_offsets.size();
 			// One point a guide: a skinned groom, four vectors a cluster.
 			const bool skinned = per_guide == 1 && instance.data->is_skinned() && instance.guide_offsets.size() == instance.data->get_skin_cluster_count() * 4;
@@ -455,8 +608,12 @@ struct MetaHumanStrandGPU {
 		rows = CLAMP(rows, 1, max_rows);
 		const int blocks = Math::division_round_up(rows, GUIDE_TEXTURE_SIZE);
 		const Size2i size(width * blocks, MIN(rows, GUIDE_TEXTURE_SIZE));
-		PackedByteArray texels;
-		texels.resize_initialized(int64_t(size.x) * size.y * 8);
+		// Texels no row covers are never read, so what an earlier frame left in them does not matter.
+		PackedByteArray &texels = guide_texels;
+		if (texels.size() != int64_t(size.x) * size.y * 8) {
+			texels.clear();
+			texels.resize_initialized(int64_t(size.x) * size.y * 8);
+		}
 		uint16_t *write = reinterpret_cast<uint16_t *>(texels.ptrw());
 		for (uint32_t n = 0; n < p_instances.size(); n++) {
 			const MetaHumanStrandEffect::Instance &instance = p_instances[n];
@@ -468,16 +625,21 @@ struct MetaHumanStrandGPU {
 				const PackedVector3Array &offsets = past == 0 ? instance.guide_offsets : instance.previous_guide_offsets;
 				const int first_row = past == 0 ? r_rows[n].x : r_rows[n].y;
 				const int a_row = per_guide == 1 ? width : per_guide;
-				for (int i = 0; i < offsets.size() / per_guide * per_guide; i++) {
+				// A row's texels lie together, so where they are is found once a row.
+				const Vector3 *from = offsets.ptr();
+				const int total = offsets.size() / per_guide * per_guide;
+				for (int i = 0; i < total; i += a_row) {
 					const int row = first_row + i / a_row;
-					const int column = (row / GUIDE_TEXTURE_SIZE) * width + i % a_row;
-					uint16_t *texel = write + (size_t(row % GUIDE_TEXTURE_SIZE) * size.x + column) * 4;
-					texel[0] = Math::make_half_float(offsets[i].x);
-					texel[1] = Math::make_half_float(offsets[i].y);
-					texel[2] = Math::make_half_float(offsets[i].z);
-					// A skinned cluster's root, x, y and z in the alphas of its three columns.
-					if (per_guide == 1 && i % 4 != 0) {
-						texel[3] = Math::make_half_float(instance.data->get_skin_root(i / 4)[i % 4 - 1]);
+					uint16_t *texel = write + (size_t(row % GUIDE_TEXTURE_SIZE) * size.x + (row / GUIDE_TEXTURE_SIZE) * width) * 4;
+					const int end = MIN(i + a_row, total);
+					for (int j = i; j < end; j++, texel += 4) {
+						texel[0] = Math::make_half_float(from[j].x);
+						texel[1] = Math::make_half_float(from[j].y);
+						texel[2] = Math::make_half_float(from[j].z);
+						// A skinned cluster's root, x, y and z in the alphas of its three columns.
+						if (per_guide == 1 && j % 4 != 0) {
+							texel[3] = Math::make_half_float(instance.data->get_skin_root(j / 4)[j % 4 - 1]);
+						}
 					}
 				}
 			}
@@ -501,89 +663,6 @@ struct MetaHumanStrandGPU {
 				row.z |= width << 16;
 			}
 		}
-	}
-
-	void upload(const LocalVector<MetaHumanStrandEffect::Instance> &p_instances) {
-		bool missing = false;
-		for (const MetaHumanStrandEffect::Instance &instance : p_instances) {
-			const Groom *groom = find(instance.data);
-			missing = missing || groom == nullptr || groom->point_count != instance.data->get_point_count();
-		}
-		if (!missing) {
-			return;
-		}
-		LocalVector<Ref<MetaHumanStrandData>> wanted;
-		for (const MetaHumanStrandEffect::Instance &instance : p_instances) {
-			if (!wanted.has(instance.data)) {
-				wanted.push_back(instance.data);
-			}
-		}
-		grooms.clear();
-		PackedByteArray all_points;
-		PackedByteArray all_attributes;
-		// One word a point after all the attributes: the simulation guides its strand follows.
-		PackedByteArray all_guides;
-		Vector3i atlas(1, 1, 0);
-		for (const Ref<MetaHumanStrandData> &data : wanted) {
-			Groom groom;
-			groom.data = data;
-			groom.point_count = data->get_point_count();
-			groom.first_point = all_attributes.size() / 4;
-			all_points.append_array(data->get_points().to_byte_array());
-			all_attributes.append_array(data->get_attributes().to_byte_array());
-			all_guides.append_array(_guide_words(data).to_byte_array());
-			const Ref<MetaHumanHairDensity> density = data->get_density();
-			if (density.is_valid() && density->is_valid()) {
-				const Vector3i size = density->get_size();
-				atlas.x = MAX(atlas.x, size.x);
-				atlas.y = MAX(atlas.y, size.y);
-				groom.atlas_offset.z = atlas.z;
-				groom.atlas_scale = Vector3(size) / density->get_extent();
-				groom.grid_origin = density->get_origin();
-				groom.grid_extent = density->get_extent();
-				atlas.z += size.z + 1;
-			}
-			grooms.push_back(groom);
-		}
-		atlas.z = MAX(atlas.z, 2);
-		atlas.x = MAX(atlas.x, 2);
-		atlas.y = MAX(atlas.y, 2);
-
-		PackedByteArray voxels;
-		voxels.resize_initialized(int64_t(atlas.x) * atlas.y * atlas.z * 2);
-		for (Groom &groom : grooms) {
-			const Ref<MetaHumanHairDensity> density = groom.data->get_density();
-			if (density.is_valid() && density->is_valid()) {
-				const Vector3i size = density->get_size();
-				const PackedByteArray data = density->get_data();
-				const int z0 = int(groom.atlas_offset.z);
-				for (int z = 0; z < size.z; z++) {
-					for (int y = 0; y < size.y; y++) {
-						memcpy(voxels.ptrw() + ((size_t(z0 + z) * atlas.y + y) * atlas.x) * 2, data.ptr() + (size_t(z) * size.y + y) * size.x * 2, size.x * 2);
-					}
-				}
-			}
-			groom.atlas_offset /= Vector3(atlas);
-			groom.atlas_scale /= Vector3(atlas);
-		}
-
-		RenderingDevice *rd = RD::get_singleton();
-		_free(geometry);
-		_free(density_atlas);
-		guide_word_offset = all_attributes.size() / 4;
-		all_attributes.append_array(all_guides);
-		attribute_store = all_points.size() / 16;
-		all_points.append_array(all_attributes);
-		all_points.resize_initialized(Math::division_round_up(all_points.size(), int64_t(16)) * 16);
-		geometry = rd->storage_buffer_create(all_points.size(), all_points);
-		RD::TextureFormat format;
-		format.texture_type = RD::TEXTURE_TYPE_3D;
-		format.format = RD::DATA_FORMAT_R16_SFLOAT;
-		format.width = atlas.x;
-		format.height = atlas.y;
-		format.depth = atlas.z;
-		format.usage_bits = RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_CAN_UPDATE_BIT;
-		density_atlas = rd->texture_create(format, RD::TextureView(), Vector<Vector<uint8_t>>({ voxels }));
 	}
 
 	void resize_screen(const Size2i &p_size) {
@@ -636,7 +715,18 @@ void _free_gpu(uint64_t p_gpu) {
 	memdelete(reinterpret_cast<MetaHumanStrandGPU *>(p_gpu));
 }
 
+void _free_shared(uint64_t p_shared) {
+	memdelete(reinterpret_cast<MetaHumanStrandShared *>(p_shared));
+}
+
 } // namespace
+
+MetaHumanStrandShared &MetaHumanStrandCache::get_shared() {
+	if (!shared) {
+		shared = memnew(MetaHumanStrandShared);
+	}
+	return *shared;
+}
 #endif // RD_ENABLED
 
 float MetaHumanStrandEffect::decimation_share(float p_pixel_size, float p_full_detail_pixel_size, float p_minimum) {
@@ -657,7 +747,9 @@ int MetaHumanStrandEffect::pixel_scale(const Size2i &p_size, int p_quality, uint
 
 void MetaHumanStrandEffect::set_frame(const Frame &p_frame) {
 	MutexLock lock(mutex);
+	const uint64_t serial = frame.serial + 1;
 	frame = p_frame;
+	frame.serial = serial;
 	if (frame.instances.is_empty()) {
 		statistics.clear();
 	}
@@ -687,8 +779,9 @@ RID MetaHumanStrandEffect::draw_shadow(const Projection &p_clip_from_world, cons
 	}
 	// Texels to a meter across the cascade.
 	const float texels_per_meter = 0.5f * p_size.x * Vector3(clip.columns[0][0], clip.columns[1][0], clip.columns[2][0]).length();
-	LocalVector<Instance> casters;
-	for (const Instance &instance : current.instances) {
+	LocalVector<uint32_t> casters; // Indices into the frame's instances.
+	for (uint32_t n = 0; n < current.instances.size(); n++) {
+		const Instance &instance = current.instances[n];
 		if (!instance.casts_shadow || instance.data.is_null() || !instance.data->is_valid()) {
 			continue;
 		}
@@ -703,7 +796,7 @@ RID MetaHumanStrandEffect::draw_shadow(const Projection &p_clip_from_world, cons
 		if (Math::abs(at.x) > 1.0f + margin_x || Math::abs(at.y) > 1.0f + margin_y || radius * texels_per_meter < 2.0f) {
 			continue;
 		}
-		casters.push_back(instance);
+		casters.push_back(n);
 		if (casters.size() == MAX_INSTANCES) {
 			break;
 		}
@@ -712,21 +805,23 @@ RID MetaHumanStrandEffect::draw_shadow(const Projection &p_clip_from_world, cons
 		return RID();
 	}
 	if (!gpu) {
-		gpu = memnew(MetaHumanStrandGPU);
+		MetaHumanStrandShared &shared = cache->get_shared();
+		gpu = memnew(MetaHumanStrandGPU(shared));
 	}
-	if (!gpu->is_valid()) {
+	MetaHumanStrandShared &shared = gpu->shared;
+	if (!shared.is_valid()) {
 		return RID();
 	}
-	if (gpu->shadow_shader_rid.is_null()) {
-		gpu->shadow_shader_rid = gpu->shaders.shadow_shader.version_get_shader(gpu->shaders.shadow_version, 0);
-		ERR_FAIL_COND_V(gpu->shadow_shader_rid.is_null(), RID());
-		gpu->shadow_pipeline = rd->compute_pipeline_create(gpu->shadow_shader_rid);
+	if (shared.shadow_shader_rid.is_null()) {
+		shared.shadow_shader_rid = shared.shaders.shadow_shader.version_get_shader(shared.shaders.shadow_version, 0);
+		ERR_FAIL_COND_V(shared.shadow_shader_rid.is_null(), RID());
+		shared.shadow_pipeline = rd->compute_pipeline_create(shared.shadow_shader_rid);
+	}
+	if (gpu->shadow_instances.is_null()) {
 		gpu->shadow_instances = rd->uniform_buffer_create(sizeof(GPUInstance) * MAX_INSTANCES);
 	}
-	// All of the frame's grooms, so that the view's draw, which holds a part of them, rebuilds nothing.
-	gpu->upload(current.instances);
-	LocalVector<Vector3i> guide_rows;
-	gpu->upload_guides(casters, guide_rows, gpu->shadow_guide_texture, gpu->shadow_guide_size);
+	shared.upload(current.instances);
+	gpu->upload_guides(current);
 	const uint32_t texels = uint32_t(p_size.x) * p_size.y;
 	if (texels > gpu->shadow_depth_texels) {
 		gpu->_free(gpu->shadow_depths);
@@ -738,9 +833,10 @@ RID MetaHumanStrandEffect::draw_shadow(const Projection &p_clip_from_world, cons
 	LocalVector<uint32_t> counts;
 	uint32_t next_id = 0;
 	for (uint32_t i = 0; i < casters.size(); i++) {
-		const Instance &instance = casters[i];
+		const Instance &instance = current.instances[casters[i]];
+		const Vector3i &rows = gpu->guide_rows[casters[i]];
 		const Ref<MetaHumanStrandData> &data = instance.data;
-		const MetaHumanStrandGPU::Groom *groom = gpu->find(data);
+		const MetaHumanStrandShared::Groom *groom = shared.find(data);
 		ERR_FAIL_NULL_V(groom, RID());
 		float share = 1.0f;
 		const int count = data->get_point_count_for_share(decimation_share(1.0f / texels_per_meter, decimation_pixel_size, decimation_minimum), &share);
@@ -752,11 +848,11 @@ RID MetaHumanStrandEffect::draw_shadow(const Projection &p_clip_from_world, cons
 		out.ids[3] = groom->point_count;
 		// Fading hair casts a thinner shadow.
 		_store4(out.shape, data->get_width_scale() * instance.fade / share, 1.0f, data->get_root_scale(), data->get_tip_scale());
-		out.guides[0] = guide_rows[i].x;
-		out.guides[1] = guide_rows[i].y;
-		out.guides[2] = guide_rows[i].z;
-		out.guides[3] = gpu->guide_word_offset;
-		out.store[0] = gpu->attribute_store;
+		out.guides[0] = rows.x;
+		out.guides[1] = rows.y;
+		out.guides[2] = rows.z;
+		out.guides[3] = shared.ranges.get_capacity();
+		out.store[0] = shared.ranges.get_capacity();
 		instances.push_back(out);
 		counts.push_back(count);
 		next_id += count;
@@ -765,10 +861,10 @@ RID MetaHumanStrandEffect::draw_shadow(const Projection &p_clip_from_world, cons
 	rd->buffer_clear(gpu->shadow_depths, 0, texels * 4);
 
 	const LocalVector<RD::Uniform> uniforms = {
-		RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 0, gpu->geometry),
+		RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 0, shared.geometry),
 		RD::Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 2, gpu->shadow_instances),
 		RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 3, gpu->shadow_depths),
-		RD::Uniform(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 7, Vector<RID>({ gpu->nearest_sampler, gpu->shadow_guide_texture })),
+		RD::Uniform(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 7, Vector<RID>({ shared.nearest_sampler, gpu->guide_texture })),
 	};
 	ShadowPush push = {};
 	_store(clip, push.clip_from_world);
@@ -778,8 +874,8 @@ RID MetaHumanStrandEffect::draw_shadow(const Projection &p_clip_from_world, cons
 	push.size[1] = p_size.y;
 	rd->capture_timestamp("MetaHuman strands: shadow");
 	const RD::ComputeListID list = rd->compute_list_begin();
-	rd->compute_list_bind_compute_pipeline(list, gpu->shadow_pipeline);
-	rd->compute_list_bind_uniform_set(list, UniformSetCacheRD::get_singleton()->get_cache_vec(gpu->shadow_shader_rid, 0, uniforms), 0);
+	rd->compute_list_bind_compute_pipeline(list, shared.shadow_pipeline);
+	rd->compute_list_bind_uniform_set(list, UniformSetCacheRD::get_singleton()->get_cache_vec(shared.shadow_shader_rid, 0, uniforms), 0);
 	for (uint32_t i = 0; i < instances.size(); i++) {
 		push.instance = i;
 		push.count = counts[i];
@@ -858,20 +954,22 @@ bool MetaHumanStrandEffect::draw(const RendererRD::StrandHairSource::Input &p_in
 	}
 
 	if (!gpu) {
-		gpu = memnew(MetaHumanStrandGPU);
+		MetaHumanStrandShared &shared = cache->get_shared();
+		gpu = memnew(MetaHumanStrandGPU(shared));
 	}
-	if (!gpu->is_valid()) {
+	MetaHumanStrandShared &shared = gpu->shared;
+	if (!shared.is_valid()) {
 		return false;
 	}
+	// Every head's, on screen or not: they are all there before the first turns into view.
+	shared.upload(current.instances);
 	LocalVector<Instance> drawn_instances;
 	for (const Visible &v : visible) {
 		drawn_instances.push_back(current.instances[v.index]);
 	}
-	gpu->upload(drawn_instances);
 	gpu->resize_screen(size);
 
-	LocalVector<Vector3i> guide_rows;
-	gpu->upload_guides(drawn_instances, guide_rows, gpu->guide_texture, gpu->guide_size);
+	gpu->upload_guides(current);
 
 	LocalVector<GPUInstance> instances;
 	LocalVector<uint32_t> counts;
@@ -879,8 +977,9 @@ bool MetaHumanStrandEffect::draw(const RendererRD::StrandHairSource::Input &p_in
 	uint64_t segments = 0;
 	for (uint32_t i = 0; i < visible.size(); i++) {
 		const Instance &instance = drawn_instances[i];
+		const Vector3i &rows = gpu->guide_rows[visible[i].index];
 		const Ref<MetaHumanStrandData> &data = instance.data;
-		const MetaHumanStrandGPU::Groom *groom = gpu->find(data);
+		const MetaHumanStrandShared::Groom *groom = shared.find(data);
 		ERR_FAIL_NULL_V(groom, false);
 		const float pixel = MAX(visible[i].distance - visible[i].radius, 0.05f) / pixels_per_meter;
 		float share = 1.0f;
@@ -910,11 +1009,11 @@ bool MetaHumanStrandEffect::draw(const RendererRD::StrandHairSource::Input &p_in
 		_store_color(out.variation_b, data->get_variation_b());
 		_store_color(out.hair_color, data->get_hair_color());
 		_store_color(out.white_color, data->get_white_color());
-		out.guides[0] = guide_rows[i].x;
-		out.guides[1] = guide_rows[i].y;
-		out.guides[2] = guide_rows[i].z;
-		out.guides[3] = gpu->guide_word_offset;
-		out.store[0] = gpu->attribute_store;
+		out.guides[0] = rows.x;
+		out.guides[1] = rows.y;
+		out.guides[2] = rows.z;
+		out.guides[3] = shared.ranges.get_capacity();
+		out.store[0] = shared.ranges.get_capacity();
 		memcpy(&out.store[1], &instance.fade, sizeof(float));
 		out.store[2] = instance.face_hair ? 1 : 0;
 		instances.push_back(out);
@@ -933,12 +1032,12 @@ bool MetaHumanStrandEffect::draw(const RendererRD::StrandHairSource::Input &p_in
 	const RID depth = p_input.depth;
 
 	LocalVector<RD::Uniform> raster_uniforms;
-	raster_uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 0, gpu->geometry));
+	raster_uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 0, shared.geometry));
 	raster_uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 2, gpu->instances));
 	raster_uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 3, gpu->front));
 	raster_uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 4, gpu->layers));
-	raster_uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 5, Vector<RID>({ gpu->nearest_sampler, depth })));
-	raster_uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 7, Vector<RID>({ gpu->nearest_sampler, gpu->guide_texture })));
+	raster_uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 5, Vector<RID>({ shared.nearest_sampler, depth })));
+	raster_uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 7, Vector<RID>({ shared.nearest_sampler, gpu->guide_texture })));
 
 	RasterPush push = {};
 	push.row = RASTER_ROW_GROUPS * 64;
@@ -969,8 +1068,8 @@ bool MetaHumanStrandEffect::draw(const RendererRD::StrandHairSource::Input &p_in
 			const SolidPush solid_push = { uint32_t(size.x * size.y), RASTER_ROW_GROUPS * 64, {} };
 			const uint32_t groups = Math::division_round_up(Math::division_round_up(solid_push.pixels, 32u), 64u);
 			const RD::ComputeListID solid_list = rd->compute_list_begin();
-			rd->compute_list_bind_compute_pipeline(solid_list, gpu->solid_pipeline);
-			rd->compute_list_bind_uniform_set(solid_list, UniformSetCacheRD::get_singleton()->get_cache_vec(gpu->solid_shader_rid, 0, solid_uniforms), 0);
+			rd->compute_list_bind_compute_pipeline(solid_list, shared.solid_pipeline);
+			rd->compute_list_bind_uniform_set(solid_list, UniformSetCacheRD::get_singleton()->get_cache_vec(shared.solid_shader_rid, 0, solid_uniforms), 0);
 			rd->compute_list_set_push_constant(solid_list, &solid_push, sizeof(SolidPush));
 			rd->compute_list_dispatch(solid_list, MIN(groups, uint32_t(RASTER_ROW_GROUPS)), Math::division_round_up(groups, uint32_t(RASTER_ROW_GROUPS)), 1);
 			rd->compute_list_end();
@@ -983,8 +1082,8 @@ bool MetaHumanStrandEffect::draw(const RendererRD::StrandHairSource::Input &p_in
 			uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 6, gpu->solid));
 		}
 		const RD::ComputeListID list = rd->compute_list_begin();
-		rd->compute_list_bind_compute_pipeline(list, gpu->raster_pipelines[mode]);
-		rd->compute_list_bind_uniform_set(list, UniformSetCacheRD::get_singleton()->get_cache_vec(gpu->raster_shaders[mode], 0, uniforms), 0);
+		rd->compute_list_bind_compute_pipeline(list, shared.raster_pipelines[mode]);
+		rd->compute_list_bind_uniform_set(list, UniformSetCacheRD::get_singleton()->get_cache_vec(shared.raster_shaders[mode], 0, uniforms), 0);
 		for (uint32_t i = 0; i < instances.size(); i++) {
 			push.instance = i;
 			// The far slices' run draws half the strands (see COVERAGE_WEIGHT in the shader).
@@ -1041,35 +1140,35 @@ bool MetaHumanStrandEffect::draw(const RendererRD::StrandHairSource::Input &p_in
 	resolve_uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 8, p_input.directional_lights));
 	resolve_uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 9, gpu->frame));
 	resolve_uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 10, gpu->color));
-	resolve_uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 12, Vector<RID>({ gpu->linear_sampler, gpu->density_atlas })));
+	resolve_uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 12, Vector<RID>({ shared.linear_sampler, shared.density_atlas })));
 	resolve_uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 13, shadow_atlas));
 	resolve_uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 14, directional_shadow));
-	resolve_uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_SAMPLER, 15, gpu->nearest_sampler));
-	resolve_uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 16, Vector<RID>({ gpu->linear_sampler, volumetric_fog })));
-	resolve_uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 17, Vector<RID>({ gpu->nearest_sampler, gpu->guide_texture })));
-	resolve_uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 18, Vector<RID>({ gpu->linear_sampler, gpu->sky_texture(p_input) })));
+	resolve_uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_SAMPLER, 15, shared.nearest_sampler));
+	resolve_uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 16, Vector<RID>({ shared.linear_sampler, volumetric_fog })));
+	resolve_uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 17, Vector<RID>({ shared.nearest_sampler, gpu->guide_texture })));
+	resolve_uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 18, Vector<RID>({ shared.linear_sampler, gpu->sky_texture(p_input) })));
 	resolve_uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 11, gpu->surface));
 
 	const int resolve_mode = (p_input.area_light_count > 0 ? int(RESOLVE_AREA_LIGHTS) : 0) | (p_input.reflection_probe_count > 0 && p_input.reflection_atlas.is_valid() ? int(RESOLVE_PROBES) : 0);
-	const RID resolve_pipeline = gpu->resolve_pipeline(resolve_mode);
+	const RID resolve_pipeline = shared.resolve_pipeline(resolve_mode);
 	if (resolve_pipeline.is_null()) {
 		return false;
 	}
 	if (resolve_mode & RESOLVE_AREA_LIGHTS) {
 		resolve_uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 19, p_input.area_lights));
 		resolve_uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 20, p_input.area_light_atlas));
-		resolve_uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_SAMPLER, 21, gpu->mipmap_sampler));
+		resolve_uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_SAMPLER, 21, shared.mipmap_sampler));
 	}
 	if (resolve_mode & RESOLVE_PROBES) {
 		resolve_uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 22, p_input.reflections));
 		resolve_uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 23, p_input.reflection_atlas));
-		resolve_uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_SAMPLER, 24, gpu->mipmap_sampler));
+		resolve_uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_SAMPLER, 24, shared.mipmap_sampler));
 	}
 
 	rd->capture_timestamp("MetaHuman strands: resolve");
 	const RD::ComputeListID list = rd->compute_list_begin();
 	rd->compute_list_bind_compute_pipeline(list, resolve_pipeline);
-	rd->compute_list_bind_uniform_set(list, UniformSetCacheRD::get_singleton()->get_cache_vec(gpu->resolve_shaders[resolve_mode], 0, resolve_uniforms), 0);
+	rd->compute_list_bind_uniform_set(list, UniformSetCacheRD::get_singleton()->get_cache_vec(shared.resolve_shaders[resolve_mode], 0, resolve_uniforms), 0);
 	rd->compute_list_dispatch_threads(list, size.x, size.y, 1);
 	rd->compute_list_end();
 
@@ -1079,16 +1178,16 @@ bool MetaHumanStrandEffect::draw(const RendererRD::StrandHairSource::Input &p_in
 	if (scale > 1) {
 		rd->capture_timestamp("MetaHuman strands: upsample");
 		const LocalVector<RD::Uniform> upsample_uniforms = {
-			RD::Uniform(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 0, Vector<RID>({ gpu->nearest_sampler, gpu->color })),
-			RD::Uniform(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 1, Vector<RID>({ gpu->nearest_sampler, gpu->surface })),
-			RD::Uniform(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 2, Vector<RID>({ gpu->nearest_sampler, depth })),
+			RD::Uniform(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 0, Vector<RID>({ shared.nearest_sampler, gpu->color })),
+			RD::Uniform(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 1, Vector<RID>({ shared.nearest_sampler, gpu->surface })),
+			RD::Uniform(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 2, Vector<RID>({ shared.nearest_sampler, depth })),
 			RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 3, gpu->upsampled_color),
 			RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 4, gpu->upsampled_surface),
 		};
 		const UpsamplePush upsample_push = { { screen.x, screen.y }, { size.x, size.y }, uint32_t(scale), {} };
 		const RD::ComputeListID upsample_list = rd->compute_list_begin();
-		rd->compute_list_bind_compute_pipeline(upsample_list, gpu->upsample_pipeline);
-		rd->compute_list_bind_uniform_set(upsample_list, UniformSetCacheRD::get_singleton()->get_cache_vec(gpu->upsample_shader_rid, 0, upsample_uniforms), 0);
+		rd->compute_list_bind_compute_pipeline(upsample_list, shared.upsample_pipeline);
+		rd->compute_list_bind_uniform_set(upsample_list, UniformSetCacheRD::get_singleton()->get_cache_vec(shared.upsample_shader_rid, 0, upsample_uniforms), 0);
 		rd->compute_list_set_push_constant(upsample_list, &upsample_push, sizeof(UpsamplePush));
 		rd->compute_list_dispatch_threads(upsample_list, screen.x, screen.y, 1);
 		rd->compute_list_end();
@@ -1198,13 +1297,30 @@ void MetaHumanStrandEffect::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "decimation_minimum", PROPERTY_HINT_RANGE, "0.01,1,0.01"), "set_decimation_minimum", "get_decimation_minimum");
 }
 
-MetaHumanStrandEffect::MetaHumanStrandEffect() {
+MetaHumanStrandEffect::MetaHumanStrandEffect(const Ref<MetaHumanStrandCache> &p_cache) :
+		cache(p_cache) {
+	if (cache.is_null()) {
+		cache.instantiate();
+	}
+}
+
+MetaHumanStrandEffect::MetaHumanStrandEffect() :
+		MetaHumanStrandEffect(Ref<MetaHumanStrandCache>()) {
 }
 
 MetaHumanStrandEffect::~MetaHumanStrandEffect() {
 #ifdef RD_ENABLED
+	// Before the cache it draws from, which this effect's own reference keeps until after this body.
 	if (gpu) {
 		RenderingServer::get_singleton()->call_on_render_thread(callable_mp_static(&_free_gpu).bind(uint64_t(reinterpret_cast<uintptr_t>(gpu))));
+	}
+#endif
+}
+
+MetaHumanStrandCache::~MetaHumanStrandCache() {
+#ifdef RD_ENABLED
+	if (shared) {
+		RenderingServer::get_singleton()->call_on_render_thread(callable_mp_static(&_free_shared).bind(uint64_t(reinterpret_cast<uintptr_t>(shared))));
 	}
 #endif
 }

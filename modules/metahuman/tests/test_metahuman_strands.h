@@ -209,6 +209,54 @@ TEST_CASE("[MetaHuman] A strand's guide word") {
 	CHECK(MetaHumanStrandData::pack_guides(-1, 5000, 2.0f) == ((0xfffu << 12u) | (255u << 24u)));
 }
 
+TEST_CASE("[MetaHuman] Guide words and strand ends are made as the points arrive") {
+	PackedFloat32Array points;
+	PackedInt32Array attributes;
+	make_block(points, attributes);
+	Ref<MetaHumanStrandData> data;
+	data.instantiate();
+	data->set_points(points);
+	const uint64_t before = data->get_revision();
+	data->set_attributes(attributes);
+	CHECK(data->get_revision() > before);
+	// Without guides the words are zeros, one a point: what the card is given.
+	CHECK(data->get_guide_words().size() == data->get_point_count());
+	CHECK(data->get_guide_words()[2] == 0);
+	PackedInt32Array bindings;
+	for (int i = 0; i < ACROSS * ACROSS; i++) {
+		bindings.push_back(i + 7);
+	}
+	data->set_guide_bindings(bindings);
+	const PackedInt32Array words = data->get_guide_words();
+	REQUIRE(words.size() == ACROSS * ACROSS * 2);
+	// Both points of the second strand, and the last point of the last.
+	CHECK(words[2] == 8);
+	CHECK(words[3] == 8);
+	CHECK(words[words.size() - 1] == ACROSS * ACROSS + 6);
+}
+
+TEST_CASE("[MetaHuman] The geometry buffer's room is reused") {
+	MetaHumanStrandRanges ranges;
+	CHECK(ranges.allocate(1) == UINT32_MAX);
+	ranges.grow(100);
+	CHECK(ranges.allocate(40) == 0);
+	CHECK(ranges.allocate(30) == 40);
+	CHECK(ranges.allocate(30) == 70);
+	CHECK(ranges.allocate(1) == UINT32_MAX);
+	// Two neighbours freed, in either order, are one run.
+	ranges.release(70, 30);
+	ranges.release(40, 30);
+	CHECK(ranges.get_free_at_end() == 60);
+	CHECK(ranges.allocate(60) == 40);
+	ranges.release(0, 40);
+	CHECK(ranges.get_free_at_end() == 0);
+	// Growing lengthens the free run at the end.
+	ranges.release(40, 60);
+	ranges.grow(120);
+	CHECK(ranges.get_free_at_end() == 120);
+	CHECK(ranges.allocate(120) == 0);
+}
+
 TEST_CASE("[MetaHuman] A skinned cluster's offsets move a point as linear blend skinning does") {
 	Ref<MetaHumanStrandData> data;
 	data.instantiate();
