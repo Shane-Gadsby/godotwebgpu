@@ -278,6 +278,12 @@ public:
 	// Note: Do not use this unless you know what you are doing, and it is absolutely necessary. Main thread pool (`get_singleton()`) should be preferred instead.
 	static WorkerThreadPool *get_named_pool(const StringName &p_name);
 
+	// For a low priority task about to wait, or work at length, where the pool cannot see it: another low priority
+	// task may take its place meanwhile. Unlike waiting for a task, nothing runs on top of it. Returns whether it
+	// gave up a place, and only then must step_back() be called.
+	bool step_aside();
+	void step_back();
+
 	static WorkerThreadPool *get_singleton() { return singleton; }
 	int get_thread_index() const;
 	TaskID get_caller_task_id() const;
