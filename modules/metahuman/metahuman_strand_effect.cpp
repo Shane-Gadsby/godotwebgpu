@@ -486,10 +486,8 @@ struct MetaHumanStrandShared {
 // One viewport's buffers and textures; made, used and freed on the render thread.
 struct MetaHumanStrandGPU {
 	MetaHumanStrandShared &shared;
-	// The cascades have their own instances and guide texture, as they hold every head, on screen or not.
+	// The cascades have their own instances, as they hold every head, on screen or not.
 	RID shadow_instances;
-	RID shadow_guide_texture;
-	Size2i shadow_guide_size;
 	RID shadow_depths;
 	uint32_t shadow_depth_texels = 0;
 	// The hair brought to the screen's size, when it is drawn smaller.
@@ -502,8 +500,13 @@ struct MetaHumanStrandGPU {
 	// A view of the roughest level of the sky's radiance, and what it is a view of.
 	RID sky_source;
 	RID sky_view;
+	// Every head's guides, made once a frame for the cascades and the view; where each instance's rows are, and
+	// the frame's number they are of.
 	RID guide_texture;
 	Size2i guide_size;
+	LocalVector<Vector3i> guide_rows;
+	uint64_t guide_serial = 0;
+	PackedByteArray guide_texels; // Kept, so that it is not made and cleared again every frame.
 	Size2i screen_size;
 	RID front;
 	RID layers;
@@ -534,7 +537,6 @@ struct MetaHumanStrandGPU {
 		_free(upsampled_color);
 		_free(upsampled_surface);
 		_free(shadow_instances);
-		_free(shadow_guide_texture);
 		_free(shadow_depths);
 	}
 
@@ -557,9 +559,18 @@ struct MetaHumanStrandGPU {
 		return sky_view;
 	}
 
-	// The instances' guide offsets in one texture, this frame's rows and then last frame's, and where each
-	// instance's are. Rows are padded to 256 bytes, as WebGPU copies want them.
-	void upload_guides(const LocalVector<MetaHumanStrandEffect::Instance> &p_instances, LocalVector<Vector3i> &r_rows, RID &r_texture, Size2i &r_size) {
+	// The frame's instances' guide offsets in guide_texture, this frame's rows and then last frame's, and where
+	// each instance's are in guide_rows. Rows are padded to 256 bytes, as WebGPU copies want them. Once a frame:
+	// the shadow cascades and the view read the same.
+	void upload_guides(const MetaHumanStrandEffect::Frame &p_frame) {
+		if (guide_serial == p_frame.serial && guide_texture.is_valid()) {
+			return;
+		}
+		guide_serial = p_frame.serial;
+		const LocalVector<MetaHumanStrandEffect::Instance> &p_instances = p_frame.instances;
+		LocalVector<Vector3i> &r_rows = guide_rows;
+		RID &r_texture = guide_texture;
+		Size2i &r_size = guide_size;
 		// As wide as the simulated grooms' longest guide, in steps of 32. Skinned grooms fill whatever that is
 		// with four texels a cluster, so they add no padding to the rest: the texture is sent every frame.
 		int width = 32;
@@ -597,8 +608,12 @@ struct MetaHumanStrandGPU {
 		rows = CLAMP(rows, 1, max_rows);
 		const int blocks = Math::division_round_up(rows, GUIDE_TEXTURE_SIZE);
 		const Size2i size(width * blocks, MIN(rows, GUIDE_TEXTURE_SIZE));
-		PackedByteArray texels;
-		texels.resize_initialized(int64_t(size.x) * size.y * 8);
+		// Texels no row covers are never read, so what an earlier frame left in them does not matter.
+		PackedByteArray &texels = guide_texels;
+		if (texels.size() != int64_t(size.x) * size.y * 8) {
+			texels.clear();
+			texels.resize_initialized(int64_t(size.x) * size.y * 8);
+		}
 		uint16_t *write = reinterpret_cast<uint16_t *>(texels.ptrw());
 		for (uint32_t n = 0; n < p_instances.size(); n++) {
 			const MetaHumanStrandEffect::Instance &instance = p_instances[n];
@@ -727,7 +742,9 @@ int MetaHumanStrandEffect::pixel_scale(const Size2i &p_size, int p_quality, uint
 
 void MetaHumanStrandEffect::set_frame(const Frame &p_frame) {
 	MutexLock lock(mutex);
+	const uint64_t serial = frame.serial + 1;
 	frame = p_frame;
+	frame.serial = serial;
 	if (frame.instances.is_empty()) {
 		statistics.clear();
 	}
@@ -757,8 +774,9 @@ RID MetaHumanStrandEffect::draw_shadow(const Projection &p_clip_from_world, cons
 	}
 	// Texels to a meter across the cascade.
 	const float texels_per_meter = 0.5f * p_size.x * Vector3(clip.columns[0][0], clip.columns[1][0], clip.columns[2][0]).length();
-	LocalVector<Instance> casters;
-	for (const Instance &instance : current.instances) {
+	LocalVector<uint32_t> casters; // Indices into the frame's instances.
+	for (uint32_t n = 0; n < current.instances.size(); n++) {
+		const Instance &instance = current.instances[n];
 		if (!instance.casts_shadow || instance.data.is_null() || !instance.data->is_valid()) {
 			continue;
 		}
@@ -773,7 +791,7 @@ RID MetaHumanStrandEffect::draw_shadow(const Projection &p_clip_from_world, cons
 		if (Math::abs(at.x) > 1.0f + margin_x || Math::abs(at.y) > 1.0f + margin_y || radius * texels_per_meter < 2.0f) {
 			continue;
 		}
-		casters.push_back(instance);
+		casters.push_back(n);
 		if (casters.size() == MAX_INSTANCES) {
 			break;
 		}
@@ -798,8 +816,7 @@ RID MetaHumanStrandEffect::draw_shadow(const Projection &p_clip_from_world, cons
 		gpu->shadow_instances = rd->uniform_buffer_create(sizeof(GPUInstance) * MAX_INSTANCES);
 	}
 	shared.upload(current.instances);
-	LocalVector<Vector3i> guide_rows;
-	gpu->upload_guides(casters, guide_rows, gpu->shadow_guide_texture, gpu->shadow_guide_size);
+	gpu->upload_guides(current);
 	const uint32_t texels = uint32_t(p_size.x) * p_size.y;
 	if (texels > gpu->shadow_depth_texels) {
 		gpu->_free(gpu->shadow_depths);
@@ -811,7 +828,8 @@ RID MetaHumanStrandEffect::draw_shadow(const Projection &p_clip_from_world, cons
 	LocalVector<uint32_t> counts;
 	uint32_t next_id = 0;
 	for (uint32_t i = 0; i < casters.size(); i++) {
-		const Instance &instance = casters[i];
+		const Instance &instance = current.instances[casters[i]];
+		const Vector3i &rows = gpu->guide_rows[casters[i]];
 		const Ref<MetaHumanStrandData> &data = instance.data;
 		const MetaHumanStrandShared::Groom *groom = shared.find(data);
 		ERR_FAIL_NULL_V(groom, RID());
@@ -825,9 +843,9 @@ RID MetaHumanStrandEffect::draw_shadow(const Projection &p_clip_from_world, cons
 		out.ids[3] = groom->point_count;
 		// Fading hair casts a thinner shadow.
 		_store4(out.shape, data->get_width_scale() * instance.fade / share, 1.0f, data->get_root_scale(), data->get_tip_scale());
-		out.guides[0] = guide_rows[i].x;
-		out.guides[1] = guide_rows[i].y;
-		out.guides[2] = guide_rows[i].z;
+		out.guides[0] = rows.x;
+		out.guides[1] = rows.y;
+		out.guides[2] = rows.z;
 		out.guides[3] = shared.ranges.get_capacity();
 		out.store[0] = shared.ranges.get_capacity();
 		instances.push_back(out);
@@ -841,7 +859,7 @@ RID MetaHumanStrandEffect::draw_shadow(const Projection &p_clip_from_world, cons
 		RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 0, shared.geometry),
 		RD::Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 2, gpu->shadow_instances),
 		RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 3, gpu->shadow_depths),
-		RD::Uniform(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 7, Vector<RID>({ shared.nearest_sampler, gpu->shadow_guide_texture })),
+		RD::Uniform(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 7, Vector<RID>({ shared.nearest_sampler, gpu->guide_texture })),
 	};
 	ShadowPush push = {};
 	_store(clip, push.clip_from_world);
@@ -946,8 +964,7 @@ bool MetaHumanStrandEffect::draw(const RendererRD::StrandHairSource::Input &p_in
 	}
 	gpu->resize_screen(size);
 
-	LocalVector<Vector3i> guide_rows;
-	gpu->upload_guides(drawn_instances, guide_rows, gpu->guide_texture, gpu->guide_size);
+	gpu->upload_guides(current);
 
 	LocalVector<GPUInstance> instances;
 	LocalVector<uint32_t> counts;
@@ -955,6 +972,7 @@ bool MetaHumanStrandEffect::draw(const RendererRD::StrandHairSource::Input &p_in
 	uint64_t segments = 0;
 	for (uint32_t i = 0; i < visible.size(); i++) {
 		const Instance &instance = drawn_instances[i];
+		const Vector3i &rows = gpu->guide_rows[visible[i].index];
 		const Ref<MetaHumanStrandData> &data = instance.data;
 		const MetaHumanStrandShared::Groom *groom = shared.find(data);
 		ERR_FAIL_NULL_V(groom, false);
@@ -986,9 +1004,9 @@ bool MetaHumanStrandEffect::draw(const RendererRD::StrandHairSource::Input &p_in
 		_store_color(out.variation_b, data->get_variation_b());
 		_store_color(out.hair_color, data->get_hair_color());
 		_store_color(out.white_color, data->get_white_color());
-		out.guides[0] = guide_rows[i].x;
-		out.guides[1] = guide_rows[i].y;
-		out.guides[2] = guide_rows[i].z;
+		out.guides[0] = rows.x;
+		out.guides[1] = rows.y;
+		out.guides[2] = rows.z;
 		out.guides[3] = shared.ranges.get_capacity();
 		out.store[0] = shared.ranges.get_capacity();
 		memcpy(&out.store[1], &instance.fade, sizeof(float));

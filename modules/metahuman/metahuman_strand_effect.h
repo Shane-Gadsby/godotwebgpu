@@ -96,6 +96,7 @@ public:
 	struct Frame {
 		LocalVector<Instance> instances;
 		int quality = QUALITY_FULL;
+		uint64_t serial = 0; // Set by set_frame(): the instances are those of this number.
 	};
 
 private:
