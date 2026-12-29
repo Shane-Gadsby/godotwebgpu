@@ -159,6 +159,10 @@ webgpu_tests/fsr3_keys/run.sh
 # volume went black in the alpha pass, and lit under FSR 2 and 3). Native Vulkan Forward+, under 1 minute, hold the GPU lock:
 webgpu_tests/voxel_gi_alpha_pass/run.sh
 
+# SSAO and SSIL darken an alpha to coverage cut-out in the alpha pass (MSAA, TAA, none) as they darken an opaque surface,
+# and leave blended and fading surfaces alone (board task 1203). Native Vulkan Forward+, under 1 minute, hold the GPU lock:
+webgpu_tests/screen_effects_alpha_pass/run.sh
+
 # Alpha to coverage cut-outs under FSR 2 and FSR 3 (board task 1166): a bush of them looks and flickers as the same bush
 # without alpha to coverage, still and moving, and keeps its feathered edges without an upscaler. run.sh is native Vulkan
 # Forward+; web.sh is the same scene in a WebGPU export (dlink nothreads template). ~2 min each, hold the GPU lock:
