@@ -2899,16 +2899,15 @@ void fragment_shader(in SceneData scene_data) {
 			voxel_gi_compute(index2, cam_pos, cam_normal, ref_vec, normal_mat, roughness * roughness, ambient_light, indirect_specular_light, spec_accum, amb_accum);
 		}
 
+		// Outside every probe's volume nothing accumulates: the flat ambient and the sky reflection stay, as with
+		// the GI buffers the opaque pass reads, rather than turning black.
 		if (amb_accum.a > 0.0) {
-			amb_accum.rgb /= amb_accum.a;
+			ambient_light = amb_accum.rgb / amb_accum.a;
 		}
 
 		if (spec_accum.a > 0.0) {
-			spec_accum.rgb /= spec_accum.a;
+			indirect_specular_light = spec_accum.rgb / spec_accum.a;
 		}
-
-		indirect_specular_light = spec_accum.rgb;
-		ambient_light = amb_accum.rgb;
 	}
 
 	if (!sc_use_forward_gi() && bool(instances.data[instance_index].flags & INSTANCE_FLAGS_USE_GI_BUFFERS)) { //use GI buffers
