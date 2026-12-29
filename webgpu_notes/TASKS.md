@@ -8972,7 +8972,7 @@ The working notes these entries (4.577 to 4.664) were condensed from, with every
 - HTML UI (1170, 1145): a follow on a recycled `bind:virtual` row stays with the row. The GDExtension has no idle view sleeping, and blurs band on stock's Compatibility (4.672).
 - Ray tracing (1095): find which pair of commands needs the full barrier.
 - Shadows (1126, 1130, 1132): the preset still turns the clipmap off; the clipmap spoiled a sun patch at High before 1130's bias (re-measure `lighting_truth` before turning it on).
-- Transmittance (1181): an area light, and an omni light in Dual Paraboloid mode, reads up to about 1.5 mm thin (4.678). Branch `w1181` (98118ee9d92) fixes it but stripes floors; not merged.
+- Transmittance: Forward Mobile's sun passes no light through a thin part at the default transmittance boost (found in 1181, 4.691; `METHOD=mobile` in the slab test prints it as KNOWN).
 - World radiance cache (1127): fixed in 1182 (4.690) and off by default by the user's choice (H1142). Its cost has no numbers yet (jobs 4464, 4584).
 - Ray traced GI and reflections (1125): only one bounce is followed off screen with the cache off; the denoiser takes much of the bounce light (room A shade reads about 1.5 times truth unfiltered, 0.75 filtered).
 - Depth of field (1180): cheaper round bokeh is card 1184, grey bright points 1185 (4.682).
@@ -19192,7 +19192,7 @@ Tests: `[Dialogue][Import]`, corpus in `modules/dialogue/examples/import/`. arti
 - Cascades, omni and area lights compared the depth of the point the bias had moved, so thickness read short by the bias (about 5 cm): 2 and 5 mm slabs let nothing through and a wrist glowed. Official Godot does the same. Spot lights let no light through at any bias, because the reversed shadow depth was read as if it were not reversed.
 - `shadow_transmittance_point()` moves only the lookup inward and compares the receiver plane's depth; spot depth is `near * far / (near + s * (far - near))`. No setting (user, H1128: take it). A material tuned in official Godot may want a larger transmittance depth.
 - An area light let nothing through unless the material's transmittance boost was above 0 (upstream fault): it passed `ltc_diffuse`, never negative, as NdotL. 1181 takes the cosine to the rectangle's vector irradiance instead (user, H1137: keep it).
-- Left (1181): the paraboloid shadow map interpolates distance between vertices, so surfaces are stored too far away and an area light reads about 1.5 mm thin (1.75 mm allowance in the test). Writing the true distance per pixel measures right, but stripes floors under low soft area lights and draws a dotted curve on walls.
+- The paraboloid shadow map interpolates distance between vertices, so an area light reads about 1.5 mm thin: a project setting since 1181 (4.691).
 - Test: `webgpu_tests/shadow_clipmap/run.sh <godot> slab` (every light at its default bias). Not run: a web export of a transmittance material, Forward+ parity, the MetaHuman tier.
 
 ### 4.679 1125, 1127: Ray traced GI and reflections off screen: sky visibility, a second bounce, a world radiance cache (December 2026) *(board tasks 1125, 1127)*
@@ -19285,6 +19285,13 @@ Tests: `[Dialogue][Import]`, corpus in `modules/dialogue/examples/import/`. arti
 - Multiples of the path traced picture, High, cache on: windowless room 2.10 to 0.92, sunlit shade 1.07 / 1.10 to 0.95 / 0.94. Cache off (the default): windowless 1.51 to 0.33, sunlit shade 0.85 / 0.70 to 0.72 / 0.52: the leak had been covering for the missing bounces. User, H1142, knowing that: merge, and keep the cache off by default.
 - The cache: `atomicMax` picks each frame's point under a mask, results go to a buffer and a second dispatch applies them, so two runs give the same bytes (unless a probe run or the 131,072 long list fills). Cells over the 32,768 an update works out take turns; before, those past the limit could starve. R2 ray directions: mirror mottling 2.31 to 1.80% (1.07% for the wall seen directly). About 37 MiB a viewport.
 - Test: `webgpu_tests/lighting_truth/` (ranges rewritten; the old editor fails 12 of the new rows).
+
+### 4.691 1181: Exact paraboloid shadow distances as a setting, and no more stripes under low lamps (December 2026) *(board task 1181)*
+
+- An area light's shadow map, and an omni light's in Dual Paraboloid mode, interpolates the distance between vertices, so light through thin parts reads about 1.5 mm thin. `rendering/lights_and_shadows/positional_shadow/exact_paraboloid_distances` (user, H1140: an option, off by default) makes each fragment write the distance along its own ray to the triangle's plane: 0.02 to 0.11 mm thin. A define (`DUAL_PARABOLOID_EXACT_DISTANCES`), not a branch: a shader that can write depth loses early depth rejection even when it does not.
+- **Always on:** the soft shadow loops of omni and area lights compare each sample with the receiver plane's distance in that direction (Isidoro, GDC 2006), only ever towards the light, and the blocker search has the light's bias. Before, a soft omni light in the default Cube mode darkened 97% of a bare floor under a low light, by up to 37%. A limit on how far the distance moves brought the stripes back.
+- GTX 1080, whole frame: stripe fix alone +1.0% with 400 moving boxes (bq 4559); with the exact distances +4.7%, and +75.6% for twenty stacked sheets (bq 4544, clock not steady). Not timed again after it became a setting.
+- Tests: `webgpu_tests/shadow_clipmap/run.sh <godot> floor` and `slab`, both with the setting off and on; `METHOD=mobile` runs them under Forward Mobile. A web export with the setting on bakes its own shader groups; it was not loaded in a browser.
 
 ## 5. References: retired docs
 
