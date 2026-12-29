@@ -314,7 +314,8 @@ void RaytracingEffects::set_hit_shading(const HitShading &p_hit_shading) {
 	}
 	ubo.cache[0] = frame_params.frame;
 	ubo.cache[1] = hit_shading.cache != nullptr ? RaytracingWorldCache::CELLS - 1 : 0;
-	ubo.cache[2] = hit_shading.cache != nullptr ? RaytracingWorldCache::UPDATES : 0;
+	ubo.cache[2] = hit_shading.cache != nullptr ? RaytracingWorldCache::LIST : 0;
+	ubo.cache[3] = hit_shading.cache != nullptr ? RaytracingWorldCache::UPDATES : 0;
 	for (uint32_t i = 0; i < ubo.counts[0]; i++) {
 		const HitShading::Light &light = hit_shading.lights[i];
 		ubo.lights[i][0] = light.direction.x;
@@ -592,12 +593,14 @@ bool RaytracingWorldCache::allocate() {
 		return true;
 	}
 	RD *rd = RD::get_singleton();
-	const uint32_t list_size = HEADER_SIZE + UPDATES * sizeof(uint32_t);
+	const uint32_t list_size = HEADER_SIZE + LIST * sizeof(uint32_t);
 	cells = rd->storage_buffer_create(CELLS * CELL_SIZE);
 	list = rd->storage_buffer_create(list_size);
 	work = rd->storage_buffer_create(list_size);
 	args = rd->storage_buffer_create(HEADER_SIZE, Vector<uint8_t>(), RD::STORAGE_BUFFER_USAGE_DISPATCH_INDIRECT);
-	if (cells.is_null() || list.is_null() || work.is_null() || args.is_null()) {
+	// 32 bytes a listed cell.
+	results = rd->storage_buffer_create(LIST * 32);
+	if (cells.is_null() || list.is_null() || work.is_null() || args.is_null() || results.is_null()) {
 		free_data();
 		return false;
 	}
@@ -609,7 +612,7 @@ bool RaytracingWorldCache::allocate() {
 }
 
 void RaytracingWorldCache::free_data() {
-	for (RID *buffer : { &cells, &list, &work, &args }) {
+	for (RID *buffer : { &cells, &list, &work, &args, &results }) {
 		if (buffer->is_valid()) {
 			RD::get_singleton()->free_rid(*buffer);
 			*buffer = RID();
@@ -626,7 +629,7 @@ void RaytracingEffects::update_world_cache(float p_max_distance, uint32_t p_max_
 	const RaytracingWorldCache &cache = *hit_shading.cache;
 
 	// The list is taken aside and started again, since this update's own rays ask for cells too.
-	rd->buffer_copy(cache.list, cache.work, 0, 0, RaytracingWorldCache::HEADER_SIZE + RaytracingWorldCache::UPDATES * sizeof(uint32_t));
+	rd->buffer_copy(cache.list, cache.work, 0, 0, RaytracingWorldCache::HEADER_SIZE + RaytracingWorldCache::LIST * sizeof(uint32_t));
 	rd->buffer_copy(cache.list, cache.args, 0, 0, RaytracingWorldCache::HEADER_SIZE);
 	const uint32_t header[4] = { 0, 1, 1, 0 };
 	rd->buffer_update(cache.list, 0, sizeof(header), header);
@@ -644,6 +647,7 @@ void RaytracingEffects::update_world_cache(float p_max_distance, uint32_t p_max_
 	RD::Uniform u_scene(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 0, scene_ubo);
 	RD::Uniform u_tlas(RD::UNIFORM_TYPE_ACCELERATION_STRUCTURE, 1, frame_params.tlas);
 	RD::Uniform u_work(RD::UNIFORM_TYPE_STORAGE_BUFFER, 2, cache.work);
+	RD::Uniform u_results(RD::UNIFORM_TYPE_STORAGE_BUFFER, 3, cache.results);
 
 	// The list binds the acceleration structure, so the frame graph puts its barriers around tracing work round it.
 	RD::ComputeListID compute_list = rd->compute_list_begin();
@@ -652,7 +656,12 @@ void RaytracingEffects::update_world_cache(float p_max_distance, uint32_t p_max_
 	if (frame_params.alpha != nullptr) {
 		rd->compute_list_bind_uniform_set(compute_list, frame_params.alpha->get_uniform_set(shader, 2), 2);
 	}
-	rd->compute_list_bind_uniform_set(compute_list, UniformSetCacheRD::get_singleton()->get_cache(shader, 0, u_scene, u_tlas, u_work), 0);
+	rd->compute_list_bind_uniform_set(compute_list, UniformSetCacheRD::get_singleton()->get_cache(shader, 0, u_scene, u_tlas, u_work, u_results), 0);
+	rd->compute_list_set_push_constant(compute_list, &push_constant, sizeof(push_constant));
+	rd->compute_list_dispatch_indirect(compute_list, cache.args, 0);
+	// Every cell is worked out from what the last update left, then the results go in (rt_world_cache_update.glsl).
+	rd->compute_list_add_barrier(compute_list);
+	push_constant.apply = 1;
 	rd->compute_list_set_push_constant(compute_list, &push_constant, sizeof(push_constant));
 	rd->compute_list_dispatch_indirect(compute_list, cache.args, 0);
 	rd->compute_list_end();

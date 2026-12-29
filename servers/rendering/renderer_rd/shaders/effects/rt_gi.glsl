@@ -59,11 +59,12 @@ void main() {
 	vec3 world_pos = (rt_scene.view_to_world * vec4(view_pos, 1.0)).xyz;
 	vec3 world_normal = normalize(mat3(rt_scene.view_to_world) * normalize(texelFetch(normal_roughness_buffer, pixel, 0).xyz * 2.0 - 1.0));
 
-	// The cache's debug view (GODOT_RT_WORLD_CACHE=debug): the light it holds for the surface the camera sees.
+	// The cache's debug view (GODOT_RT_WORLD_CACHE=debug): the light it holds for the surface the camera sees. The view
+	// asks for those cells itself, as no ray of this pass does while it shows, so what nothing else asked for fills in too.
 	if ((rt_hit_lighting.counts.y & RT_HIT_CACHE_DEBUG) != 0u) {
 		vec3 direct;
 		vec3 indirect;
-		bool cached = rt_cache_request(world_pos, world_normal, vec3(0.5), vec3(0.0), direct, indirect);
+		bool cached = rt_cache_request(world_pos, world_normal, direct, indirect);
 		imageStore(output_noisy, pixel, vec4(cached ? direct + indirect : vec3(0.0), 1.0));
 		return;
 	}
