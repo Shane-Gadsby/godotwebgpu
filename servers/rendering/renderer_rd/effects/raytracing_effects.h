@@ -54,13 +54,15 @@ class RaytracingWorldCache : public RenderBufferCustomDataRD {
 
 public:
 	static constexpr uint32_t CELLS = 1 << 19; // 64 bytes each: 32 MiB. A power of two: the shader masks with it.
-	static constexpr uint32_t UPDATES = 32768; // Cells an update takes at most.
+	static constexpr uint32_t UPDATES = 32768; // Cells an update works out, about: with more asked for, each takes a turn.
+	static constexpr uint32_t LIST = 1 << 17; // Cells a frame's list holds.
 	static constexpr uint32_t CELL_SIZE = 64;
 	static constexpr uint32_t HEADER_SIZE = 16; // The dispatch's three group counts and the list's length.
 
 	RID cells;
 	RID list; // What the trace passes ask for.
 	RID work; // The list being updated.
+	RID results; // The update's results, before they go into the cells.
 	RID args; // The update's indirect dispatch.
 	uint32_t light_hash = 0;
 	uint32_t fast_frames = 0; // Frames left of short averages, after the lighting changed.
@@ -305,7 +307,8 @@ private:
 		uint32_t rays;
 		uint32_t max_count;
 		uint32_t alpha_test;
-		uint32_t pad[3];
+		uint32_t apply;
+		uint32_t pad[2];
 	};
 
 	struct GIPushConstant {
