@@ -309,6 +309,7 @@ void MetaHumanStrandData::sort_strands(const LocalVector<Vector3> &p_roots, Loca
 
 void MetaHumanStrandData::set_points(const PackedFloat32Array &p_points) {
 	points = p_points;
+	revision++;
 	aabb = AABB();
 	const float *p = points.ptr();
 	for (int i = 0; i + 3 < points.size(); i += 4) {
@@ -324,14 +325,29 @@ void MetaHumanStrandData::set_points(const PackedFloat32Array &p_points) {
 
 void MetaHumanStrandData::set_attributes(const PackedInt32Array &p_attributes) {
 	attributes = p_attributes;
-	strand_ends.clear();
+	_update_strands();
+	_update_guide_words();
 	emit_changed();
 }
 
-void MetaHumanStrandData::_update_strands() const {
-	if (!strand_ends.is_empty()) {
-		return;
+void MetaHumanStrandData::_update_guide_words() {
+	guide_words.resize(attributes.size());
+	int32_t *write = guide_words.ptrw();
+	const int32_t *a = attributes.ptr();
+	const int32_t *bindings = guide_bindings.ptr();
+	const int strands = guide_bindings.size();
+	int strand = 0;
+	for (int i = 0; i < attributes.size(); i++) {
+		write[i] = strand < strands ? bindings[strand] : 0;
+		if (uint32_t(a[i]) & ATTRIBUTE_END) {
+			strand++;
+		}
 	}
+	revision++;
+}
+
+void MetaHumanStrandData::_update_strands() {
+	strand_ends.clear();
 	const int32_t *a = attributes.ptr();
 	for (int i = 0; i < attributes.size(); i++) {
 		if (uint32_t(a[i]) & ATTRIBUTE_END) {
@@ -341,7 +357,6 @@ void MetaHumanStrandData::_update_strands() const {
 }
 
 int MetaHumanStrandData::get_strand_count() const {
-	_update_strands();
 	return strand_ends.size();
 }
 
@@ -386,7 +401,6 @@ PackedVector3Array MetaHumanStrandData::get_skin_offsets(const LocalVector<Trans
 }
 
 int MetaHumanStrandData::get_point_count_for_share(float p_share, float *r_share) const {
-	_update_strands();
 	const int64_t strands = strand_ends.size();
 	if (strands == 0) {
 		if (r_share) {

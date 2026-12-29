@@ -111,6 +111,9 @@ class StrandHairManager : public Object {
 
 	HashSet<MetaHumanStrandHair *> hairs;
 	HashMap<ObjectID, ViewportState> viewports;
+	// The grooms on the card, shared by the viewports and kept while a strand hair is in the tree, so that a
+	// head that was hidden, or drawn as ribbons, comes back without its strands being copied again.
+	Ref<MetaHumanStrandCache> cache;
 
 	void _update() {
 		RenderingServer *rs = RenderingServer::get_singleton();
@@ -155,6 +158,12 @@ class StrandHairManager : public Object {
 			}
 		}
 
+		if (!enabled) {
+			cache.unref(); // Turned off: nothing is kept.
+		} else if (cache.is_null()) {
+			cache.instantiate();
+		}
+
 		// Viewports with nothing left to draw.
 		LocalVector<ObjectID> gone;
 		for (const KeyValue<ObjectID, ViewportState> &E : viewports) {
@@ -171,7 +180,7 @@ class StrandHairManager : public Object {
 			Viewport *viewport = ObjectDB::get_instance<Viewport>(E.key);
 			ViewportState &state = viewports[E.key];
 			if (state.effect.is_null()) {
-				state.effect.instantiate();
+				state.effect = Ref<MetaHumanStrandEffect>(memnew(MetaHumanStrandEffect(cache)));
 				state.render_target = rs->viewport_get_render_target(viewport->get_viewport_rid());
 				MetaHumanStrandEffect::attach(state.render_target, state.effect);
 			}
@@ -204,6 +213,7 @@ public:
 			MetaHumanStrandEffect::attach(E.value.render_target, Ref<MetaHumanStrandEffect>());
 		}
 		viewports.clear();
+		cache.unref();
 	}
 };
 

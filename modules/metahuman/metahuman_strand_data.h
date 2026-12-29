@@ -131,8 +131,12 @@ private:
 	float tip_scale = 1.0;
 	float width_scale = 1.0;
 
-	mutable LocalVector<uint32_t> strand_ends; // One past each strand's last point; built on demand.
-	void _update_strands() const;
+	// Made as the points arrive, so while the resource loads: the render thread only reads them.
+	LocalVector<uint32_t> strand_ends; // One past each strand's last point.
+	PackedInt32Array guide_words; // A guide word for each point, its strand's; zeros without guides.
+	uint64_t revision = 0; // Counts changes to what the card holds.
+	void _update_strands();
+	void _update_guide_words();
 
 protected:
 	static void _bind_methods();
@@ -144,7 +148,10 @@ public:
 	PackedInt32Array get_attributes() const { return attributes; }
 	void set_root_bindings(const PackedInt32Array &p_bindings) { root_bindings = p_bindings; }
 	PackedInt32Array get_root_bindings() const { return root_bindings; }
-	void set_guide_bindings(const PackedInt32Array &p_bindings) { guide_bindings = p_bindings; }
+	void set_guide_bindings(const PackedInt32Array &p_bindings) {
+		guide_bindings = p_bindings;
+		_update_guide_words();
+	}
 	PackedInt32Array get_guide_bindings() const { return guide_bindings; }
 	void set_skin_bones(const PackedInt32Array &p_bones) { skin_bones = p_bones; }
 	PackedInt32Array get_skin_bones() const { return skin_bones; }
@@ -163,7 +170,13 @@ public:
 	void set_head_center(const Vector3 &p_center) { head_center = p_center; }
 	Vector3 get_head_center() const { return head_center; }
 
-	void set_density(const Ref<MetaHumanHairDensity> &p_density) { density = p_density; }
+	PackedInt32Array get_guide_words() const { return guide_words; }
+	uint64_t get_revision() const { return revision; }
+
+	void set_density(const Ref<MetaHumanHairDensity> &p_density) {
+		density = p_density;
+		revision++;
+	}
 	Ref<MetaHumanHairDensity> get_density() const { return density; }
 
 #define STRAND_PARAMETER(m_type, m_name) \

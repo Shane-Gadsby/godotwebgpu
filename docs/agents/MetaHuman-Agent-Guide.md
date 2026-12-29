@@ -355,10 +355,13 @@ baker, so none compiles in the running game. With the setting off the export hol
 
 ## The first frame a character is drawn
 
-Its strand pass hair is copied to the card that frame, with the strands of every other head already drawn (about 40 MB a
-head; 150 ms or more for the second head on a desktop card). The copy is made again after every strand set has been hidden,
-freed or left without a view, so warming it needs each character drawn once (behind a loading screen) and at least one
-strand haired character left visible from then on. `RENDERING_INFO_PIPELINE_COMPILATIONS_PENDING` does not show this.
+Its strand pass hair is copied to the card that frame: that character's own, once, whatever else is on screen. The
+copy is shared by every viewport and stays while a `MetaHumanStrandHair` is in the tree and the groom's resource is
+loaded, so hiding a character, or freeing one whose scene is still loaded, costs nothing later. When the last strand haired
+node leaves the tree, or `rendering/hair/strand_pass` is turned off, everything is freed. To warm a character, draw it
+once behind a loading screen, keep its `PackedScene` loaded, and keep at least one strand haired node in the tree (it may
+be hidden). The very first strand hair of a run also compiles the pass's shaders.
+`RENDERING_INFO_PIPELINE_COMPILATIONS_PENDING` shows neither.
 
 ## Hidden characters
 

@@ -563,6 +563,11 @@ webgpu_tests/canvas_light_grid/run.sh [editor binary]
 # Native Forward+ under Xvfb, a few seconds; run after a change to sample_directional_soft_shadow() or the HAIR_SHELL shader:
 webgpu_tests/shadow_penumbra/run.sh [editor binary] [metahuman_shaders.h]
 
+# MetaHuman strand pass buffers (task 1199), made-up grooms, no export needed: one copy of each groom for every viewport, a freed
+# groom's room reused without disturbing the others, everything freed with the last strand hair and at shutdown with no leaks.
+# Native Forward+ under Xvfb, about 30 s; run after a change to metahuman_strand_effect.cpp or metahuman_strand_hair.cpp:
+webgpu_tests/metahuman/strand_cache.sh [editor binary]
+
 # Shadow clipmaps and the positional lights' shadow maps, native Vulkan under Xvfb on the real card (the run.sh header lists
 # every mode; `all` runs the checks). `floor`: no floor shadows itself under the sun or under low omni and area lights;
 # `slab`: light through a thin slab reads its thickness under every light. Both run the area and Dual Paraboloid omni

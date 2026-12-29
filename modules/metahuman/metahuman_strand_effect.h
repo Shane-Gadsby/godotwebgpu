@@ -31,6 +31,7 @@
 #pragma once
 
 #include "metahuman_strand_data.h"
+#include "metahuman_strand_ranges.h"
 
 #include "core/math/projection.h"
 #include "core/math/vector2i.h"
@@ -42,6 +43,22 @@
 #endif
 
 struct MetaHumanStrandGPU;
+struct MetaHumanStrandShared;
+
+// What the pass keeps on the card for every viewport: its shaders and the grooms' buffers. It lasts while a
+// reference does (the strand hair nodes' manager while any is in the tree, and each viewport's effect).
+class MetaHumanStrandCache : public RefCounted {
+	GDSOFTCLASS(MetaHumanStrandCache, RefCounted);
+
+	// Render thread only.
+	MetaHumanStrandShared *shared = nullptr;
+
+public:
+#ifdef RD_ENABLED
+	MetaHumanStrandShared &get_shared();
+#endif
+	~MetaHumanStrandCache();
+};
 
 // Draws MetaHumanStrandData grooms: every strand at its true width, rasterised in compute with coverage
 // below a pixel and shaded, for Forward+ to lay over the opaque scene (RendererRD::StrandHairSource). One a
@@ -84,6 +101,7 @@ public:
 private:
 	Mutex mutex;
 	Frame frame;
+	Ref<MetaHumanStrandCache> cache;
 	// Render thread only.
 	MetaHumanStrandGPU *gpu = nullptr;
 
@@ -127,6 +145,8 @@ public:
 		return Size2i((p_size.x + p_pixel_scale - 1) / p_pixel_scale, (p_size.y + p_pixel_scale - 1) / p_pixel_scale);
 	}
 
+	// An effect made without a cache has its own.
+	explicit MetaHumanStrandEffect(const Ref<MetaHumanStrandCache> &p_cache);
 	MetaHumanStrandEffect();
 	~MetaHumanStrandEffect();
 };
