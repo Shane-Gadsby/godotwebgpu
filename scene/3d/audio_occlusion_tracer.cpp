@@ -58,8 +58,6 @@ constexpr uint32_t MAX_SEARCHES_PER_FRAME = 4;
 // The time constant the direction a sound comes round from moves with, in seconds, and the step it is rounded to.
 constexpr float BEND_TIME = 0.12f;
 constexpr float BEND_STEP = 1.0f / 128.0f;
-// About what one search casts, for deciding whether a frame is worth the worker pool.
-constexpr int MIN_SEARCH_RAYS = 32;
 
 // AudioDiffraction's scene: any collider that blocks sound at all stops a segment.
 struct DiffractionScene {
@@ -81,6 +79,8 @@ struct DiffractionScene {
 #ifdef THREADS_ENABLED
 // Fewer rays than this in a frame are not worth waking the pool for.
 constexpr int MIN_RAYS_FOR_THREADS = 48;
+// About what one search casts, for deciding whether a frame is worth the worker pool.
+constexpr int MIN_SEARCH_RAYS = 32;
 // The flat part of the native scaling curve (webgpu_tests/audio_rays), and above the web's default pool of 4.
 constexpr int OCCLUSION_MAX_TRACE_THREADS = 8;
 #endif
@@ -393,16 +393,16 @@ void AudioOcclusionTracer::_update() {
 
 	int searches = 0;
 	int search_rays = 0;
-	int total_rays = 0;
-	for (uint32_t i = 0; i < job_count; i++) {
-		// A search casts many times a sound's own rays.
-		total_rays += jobs[i].rays + (jobs[i].search ? MIN_SEARCH_RAYS : 0);
-	}
 	if (job_count > 0) {
 		bool threaded = false;
 #ifdef THREADS_ENABLED
 		WorkerThreadPool *pool = WorkerThreadPool::get_singleton();
 		const int threads = MIN(pool ? pool->get_thread_count() : 0, OCCLUSION_MAX_TRACE_THREADS);
+		int total_rays = 0;
+		for (uint32_t i = 0; i < job_count; i++) {
+			// A search casts many times a sound's own rays.
+			total_rays += jobs[i].rays + (jobs[i].search ? MIN_SEARCH_RAYS : 0);
+		}
 		// GodotPhysics3D loses hits under concurrent queries (webgpu_tests/audio_rays).
 		if (threads > 1 && total_rays >= MIN_RAYS_FOR_THREADS && !jobs[0].space->is_class("GodotPhysicsDirectSpaceState3D")) {
 			// High priority: a low-priority group task runs on a third of the pool, one thread on the web's default.
