@@ -202,16 +202,19 @@ class CommandQueueMT {
 
 			lock.temp_unlock();
 			cmd_local->call();
+			const bool sync = cmd_local->sync;
+			// Destroyed unlocked too: its arguments can be the last references to resources, and freeing one takes
+			// ResourceCache::lock. A thread holding that lock may be pushing here (ResourceLoader setting the path of
+			// a texture does), so holding this queue's lock meanwhile deadlocks the two.
+			cmd_local->~CommandBase();
 			lock.temp_relock();
 
-			if (unlikely(cmd_local->sync)) {
+			if (unlikely(sync)) {
 				sync_head++;
 				lock.temp_unlock(); // Give an opportunity to awaiters right away.
 				sync_cond_var.notify_all();
 				lock.temp_relock();
 			}
-
-			cmd_local->~CommandBase();
 
 			flush_read_ptr += size;
 		}
