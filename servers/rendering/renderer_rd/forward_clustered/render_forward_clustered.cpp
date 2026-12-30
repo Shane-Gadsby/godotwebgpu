@@ -6640,11 +6640,11 @@ void RenderForwardClustered::_mesh_compile_pipelines_for_surface(const SurfacePi
 						}
 
 						// Transparent surfaces are never drawn with separate specular, nor with the base colour attachment.
-						const bool transparent = pipeline_key.color_pass_flags & SceneShaderForwardClustered::PIPELINE_COLOR_PASS_FLAG_TRANSPARENT;
-						if (separate_specular && transparent && p_surface.shader->uses_sss_world_radius) {
+						// The transparent pass takes both flags off before it draws (see _render_scene()), so nothing can draw these.
+						if (pipeline_key.color_pass_flags & SceneShaderForwardClustered::PIPELINE_COLOR_PASS_FLAG_TRANSPARENT) {
 							continue;
 						}
-						const bool sss_albedo = separate_specular && !transparent && (p_global.use_sss_albedo || p_surface.shader->uses_sss_world_radius);
+						const bool sss_albedo = separate_specular && (p_global.use_sss_albedo || p_surface.shader->uses_sss_world_radius);
 
 						pipeline_key.framebuffer_format_id = _get_color_framebuffer_format_for_pipeline(buffers_color_format, buffers_can_be_storage, RD::TextureSamples(p_global.texture_samples), separate_specular, motion_vectors, sss_albedo, view_count);
 						_mesh_compile_pipeline_for_surface(p_surface.shader, p_surface.mesh_surface, true, p_surface.instanced, p_source, pipeline_key, r_compilations);
