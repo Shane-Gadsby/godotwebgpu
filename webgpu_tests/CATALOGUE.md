@@ -42,6 +42,10 @@ webgpu_tests/async_readback/run_native.sh && cd webgpu_tests/async_readback && n
 # compiling in the background (RenderingDevice renderers; native Vulkan, needs the editor build and a card, ~1 min):
 webgpu_tests/pipeline_stutter/quality_change.sh
 
+# A transparent material gets no colour pipeline for motion vectors or separate specular, which the transparent pass never
+# draws, and compiles nothing more when drawn (native Vulkan, needs the editor build and a card, under a minute):
+webgpu_tests/pipeline_stutter/transparent_variants.sh
+
 # A threaded load of 100 materials with sub-threads while a window draws finishes, and does not deadlock the worker
 # pool (ShaderRD from pool threads; native Vulkan, needs the editor build and a card, ~4 min):
 webgpu_tests/pipeline_stutter/sub_threads_load.sh
