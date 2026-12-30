@@ -42,7 +42,12 @@ class EditorSceneFormatImporterMetaHuman : public EditorSceneFormatImporter {
 	GDCLASS(EditorSceneFormatImporterMetaHuman, EditorSceneFormatImporter);
 
 public:
+	// Raise this with every change to the importer, its shaders or its default options that characters already imported
+	// should get: they are then imported again when their project is opened in the newer editor.
+	static constexpr int IMPORT_VERSION = 1;
+
 	virtual void get_extensions(List<String> *r_extensions) const override;
+	virtual int get_import_version() const override { return IMPORT_VERSION; }
 	virtual Node *import_scene(const String &p_path, uint32_t p_flags, const HashMap<StringName, Variant> &p_options,
 			List<String> *r_missing_deps, Error *r_err = nullptr) override;
 	virtual void get_import_options(const String &p_path, List<ResourceImporter::ImportOption> *r_options) override;

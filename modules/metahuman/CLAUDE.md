@@ -28,8 +28,9 @@ Rules that cost time:
   lines in front of `HAIR_STRANDS`; the hair lighting model (`HAIR_BSDF`) replaces `//HAIR_BSDF`.
 - Do not draw strands with alpha to coverage: in the RD renderers it is an alpha pass material that also blends with
   the same alpha, and the hair comes out see-through (tried 2026-12-27, alpha-to-one too).
-- The shaders are baked into the imported scene, and `head.dna` never changes, so an importer or shader fix reaches an
-  existing project only after a Reimport (trap 71).
+- `head.dna` never changes, so an importer or shader fix reaches existing projects only when you **raise
+  `EditorSceneFormatImporterMetaHuman::IMPORT_VERSION` in the same commit**: their characters are then imported again by
+  themselves (user's decision, 31 December 2026). While developing, without a raise, use Reimport (trap 71).
 - The skin's `SSS_STRENGTH` is a radius in metres (`sss_world_radius`), weighted by the Scatter map: a few millimetres,
   never the map's raw value (task 1040).
 - The skin's pore normal tiles in UV space, and body UVs are 3.4x coarser than the face's: scale the tiling from the

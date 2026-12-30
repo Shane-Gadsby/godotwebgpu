@@ -294,6 +294,36 @@ int ResourceImporterScene::get_format_version() const {
 	return 1;
 }
 
+// Kept in the metadata of the .import file, next to `importer_version`, which is the same for every kind of 3D scene.
+static const char *SCENE_IMPORTER_VERSION_KEY = "scene_importer_version";
+
+bool ResourceImporterScene::are_import_settings_valid(const String &p_path, const Dictionary &p_meta) const {
+	const String ext = p_path.get_extension().to_lower();
+	for (const Ref<EditorSceneFormatImporter> &importer : scene_importers) {
+		List<String> extensions;
+		importer->get_extensions(&extensions);
+		for (const String &F : extensions) {
+			if (F.to_lower() == ext) {
+				return int(p_meta.get(SCENE_IMPORTER_VERSION_KEY, 0)) >= importer->get_import_version();
+			}
+		}
+	}
+	return true;
+}
+
+String ResourceImporterScene::get_import_settings_string() const {
+	// The file system trusts its cache for files that did not change on disk. A changed string makes it ask
+	// are_import_settings_valid() about every imported file once.
+	Vector<String> versions;
+	for (const Ref<EditorSceneFormatImporter> &importer : scene_importers) {
+		if (importer->get_import_version() > 0) {
+			versions.push_back(importer->get_class() + "=" + itos(importer->get_import_version()));
+		}
+	}
+	versions.sort();
+	return String(",").join(versions);
+}
+
 bool ResourceImporterScene::get_option_visibility(const String &p_path, const String &p_option, const HashMap<StringName, Variant> &p_options) const {
 	if (p_option.begins_with("mesh_library/")) {
 		return _scene_import_type == "MeshLibrary";
@@ -3881,6 +3911,12 @@ Error ResourceImporterScene::import(ResourceUID::ID p_source_id, const String &p
 
 	//this is not the time to reimport, wait until import process is done, import file is saved, etc.
 	//EditorNode::get_singleton()->reload_scene(p_source_file);
+
+	if (r_metadata && importer->get_import_version() > 0) {
+		Dictionary import_metadata;
+		import_metadata[SCENE_IMPORTER_VERSION_KEY] = importer->get_import_version();
+		*r_metadata = import_metadata;
+	}
 
 	return OK;
 }

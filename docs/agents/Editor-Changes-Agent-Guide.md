@@ -31,7 +31,7 @@ For an AI coding agent that drives the fork's editor (windowed or headless) or e
 5. **A new project is not a stock one.** See "New projects".
 6. **A `.gdb` script is a script.** Everything that lists, formats, exports or opens GDScript files handles `.gdb` too. See the
    braced GDScript guide.
-7. **After an engine update, reimport MetaHuman scenes and rebuild export templates** from the same tree as the editor; a
+7. **After an engine update, rebuild export templates** (MetaHuman scenes are imported again by themselves) from the same tree as the editor; a
    template from another commit's shader toolchain loads no baked shaders (see the web guide).
 
 ## New projects

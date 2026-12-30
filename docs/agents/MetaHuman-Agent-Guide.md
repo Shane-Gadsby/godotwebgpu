@@ -24,11 +24,11 @@ For an AI coding agent that imports an Epic MetaHuman export into a Godot WebGPU
    (a `SkeletonModifier3D`) that runs after animation and before skinning. The body rig adds the corrective joints for you. The
    face is driven by `rig.set_control("CTRL_expressions.jawOpen", 0.5)` or by animation tracks on `expressions/...` and
    `face_board/...` properties.
-4. **A fix to the importer reaches an existing project only after Reimport**; `head.dna` never changes, so select it in the
-   FileSystem dock and press **Reimport**. **A newer editor alone does not trigger it**: `--import` finds the file unchanged,
-   finishes in seconds and keeps the old character, so a test or timing after an engine update runs on the old one. Headless:
-   delete `.godot/imported/head.dna-*` and `.godot/imported/body.dna-*` in the project (made again by the import), then run
-   `godot --headless --path <project> --import`. The **shaders** are not baked into each character: every
+4. **A newer MetaHuman importer imports existing characters again by itself**, when the project is opened in the editor or
+   with `godot --headless --path <project> --import`. The importer's version is `scene_importer_version` in the `metadata` line
+   of `head.dna.import` and `body.dna.import`: commit the changed files. Your import options are kept, the look may change, and
+   that first start takes longer. Only `.dna` files are affected, not other 3D scenes. An editor from before this (30 December
+   2026 or older) keeps the old character: select `head.dna` in the FileSystem dock and press **Reimport**. The **shaders** are not baked into each character: every
    imported MetaHuman references one file per shader in `res://metahuman_shaders/`, so reimporting any one of them brings them all up to date. Commit that folder with the
    project. A file you edit there is kept (and warned about once it differs from the editor's); delete it to get the editor's
    back.
@@ -424,7 +424,7 @@ skin uploading for good.
 - **Old `.import` files keep the old hair options.** Delete the `metahuman/hair/*` lines (or set them in the Import dock)
   and reimport to get the current defaults.
 - **A software adapter** (swiftshader, lavapipe) runs Forward Mobile, not Forward+; judge looks on a real GPU.
-- **Reimport after every engine update** that touched the importer or its shaders (rule 4).
+- **Expect a new import after an engine update** that raised the importer's version (rule 4): run `--import` before a timing.
 - **Skin pores** tile in UV space and body UVs are 3.4 times coarser than the face's: scale from the mesh
   (`metahuman/materials/skin_detail_size`), never with a constant.
 - **Web:** textures and shaders are large; export with the shader baking path (see the web guide) and test a real export with
