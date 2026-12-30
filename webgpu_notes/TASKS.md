@@ -19422,6 +19422,13 @@ Tests: `[Dialogue][Import]`, corpus in `modules/dialogue/examples/import/`. arti
 - Left: the drag quad's bake was not seen working in a browser; a `VehicleSpray3D` made only in code gets no bake. Water, sand, terrain, `LightBeam2D`, OpenXR and user CSS shaders were not covered (carded).
 - Test: `webgpu_tests/runtime_shader_bake/run.sh` (7 misses without the fix).
 
+### 4.708 1206: Prefetched pipelines that can never be drawn (December 2026) *(board task 1206)*
+
+- Counted in the library game (matching bake, Forward+, RTX 4080 SUPER, cold, 150 s): 581 prefetched scene pipelines, 352 used, 524 thread seconds. Before the first 3D frame 257 made, 197 used; what is unused there is mostly meshes never on screen, which the code cannot know, so **nothing can be left out of the first frame**. Draws also ask for 401 specialised ones (173 thread seconds).
+- The transparent pass takes the separate specular and motion vector flags off before it draws, but the prefetch made those variants: up to four colour pipelines a format where one is used (26 pipelines, 47 thread seconds here). They are no longer made. Frames over 0.5 s while the game scene loads, summed, three pairs: 15.6 to 18.2 s before, 12.5 to 13.3 after. Late compiles the same. By hand, not media-bench. Forward Mobile never made them.
+- Seen: when a normal and roughness depth pass is first needed during play, every material's variant is queued at once and one frame takes about 230 ms. A game can ask for it behind its loading screen: `precompile_pipelines(PIPELINE_FEATURE_NORMAL_ROUGHNESS)`.
+- Test: `webgpu_tests/pipeline_stutter/transparent_variants.sh` (4 pipelines without the fix, 1 with). Not run on the web.
+
 ## 5. References: retired docs
 
 These were consolidated into this file on **2026-10-14** and deleted. Nothing listed here is needed
