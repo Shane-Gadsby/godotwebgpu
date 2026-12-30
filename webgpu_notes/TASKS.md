@@ -10645,6 +10645,8 @@ blit to the Xvfb window. `render_sdf` itself (60 occluders) and the canvas AO re
 180. **A `WorkerThreadPool` wait from a pool thread runs other tasks on top of the waiting one, and only one caller can wait on a task id** (2026-12-30, task 1200). Do not use a task id where several threads may need the result, or where someone must know whether it still runs before freeing what it uses. For pipelines use `PipelineCompilation`; a low priority task that blocks where the pool cannot see it calls `step_aside()`.
 181. **Toggle the environment of the viewport under test** (2026-12-30, tasks 1194, 1203): a probe that took the first `WorldEnvironment` it found had the inspect screen's `SubViewport`, and ruled SSAO and SSIL out wrongly. Use `find_world_3d().environment`.
 182. **Leaving the script languages waits for every pool thread to count itself idle** (2026-12-30, task 1204). A thread that gets work again must be uncounted (`_mark_busy()`), one that slept uncounted must be woken, and a task added from a pool thread once the languages are being left blocks for good.
+183. **Block and `step_aside()`, do not run other pool tasks while waiting** (2026-12-30, task 1205): what runs on top of the wait can come to wait for something further down the same stack, a deadlock with no cycle in the data.
+184. **Nothing that can free a `Resource` may run under a lock another thread can want while it holds `ResourceCache::lock`** (2026-12-30, task 1205). `CommandQueueMT` destroyed its commands locked, and `set_path()` on a texture pushes to that queue with the cache locked.
 
 ## 4. Archive: completed work
 
@@ -19403,6 +19405,14 @@ Tests: `[Dialogue][Import]`, corpus in `modules/dialogue/examples/import/`. arti
 - Quitting still finishes the frame being drawn and compiles for materials something holds: 24 to 31 s after a quit in the library game's first cold frame under Separate, 6 to 9 s under Safe.
 - Seen, not looked into: an exported library game, fullscreen 1920x1080 on Xvfb, showed no frame within 330 s, before and after, busy in the kernel under `vkQueueSubmit`. Not run in a browser.
 - Tests: two `[WorkerThreadPool]` doctests, `webgpu_tests/render_thread_quit/run.sh` (the unfixed editor fails 3 of 9 rows).
+
+### 4.706 1205: Threaded loads with sub threads no longer hand out empty scenes or hang (December 2026) *(board task 1205)*
+
+- Three faults, all in upstream too (no fix there at b729a56c899). The loader's cycle search counted a wait for a load that had finished; a waiting load called `yield()`, which ran unrelated loads on top of its own stack; both "cycles" were broken by running a load twice, and the second run took the half filled resource from the cache (`node count is 0`). `CommandQueueMT::_flush()` destroyed commands with the queue locked and deadlocked with a loader thread.
+- Now the search stops at finished loads, a waiting load blocks and steps aside, a queued task whose load is already being run returns at once (`has_own_task`), the first run decides the resource, and commands are destroyed unlocked.
+- Library game menu, headless: 44 of 439 loads went wrong before, 0 of 3400 after, then 0 of 1200 with sub threads and 0 of 1200 without on the final code. Median load 86 to 74 ms. 100 materials: no clear change (with sub threads 22.4 and 23.3 s before, 22.8 and 21.7 after; without, +1.4% over three pairs on a busy machine, taken as noise, not proved).
+- Left: resources that really need each other still hand one side an unfilled one. A load that needed a pool group task while every other pool thread was blocked would not finish; not seen. Not run in a browser or a template build.
+- Tests: `[ResourceLoader][Threads]` (three new), `[CommandQueue]` "arguments are freed without the queue locked". "Loads without sub threads that share dependencies" fails only with a 0.5 ms delay put before `_run_load_task()` in `_load_start()`.
 
 ## 5. References: retired docs
 
