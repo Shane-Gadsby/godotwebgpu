@@ -81,6 +81,11 @@ private:
 		PipelineCacheRD pipelines[DEPTH_WRITE_MAX];
 	} depth_write;
 	bool writes_depth = false;
+	// The depth writing version the shader baker asked for on an editor whose own device never makes one.
+	bool depth_write_for_bake = false;
+	static Resolve *singleton;
+	static void _create_depth_write_version_for_bake();
+	static Vector<String> _depth_write_modes();
 
 	void _write_depth(DepthWriteMode p_mode, RID p_source, RID p_dest_depth, int p_samples);
 

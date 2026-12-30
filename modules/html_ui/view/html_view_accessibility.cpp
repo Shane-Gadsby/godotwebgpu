@@ -382,6 +382,10 @@ void HtmlView::set_color_vision(ColorVision p_mode) {
 	}
 }
 
+void HtmlView::get_color_vision_shader_codes(Vector<Pair<String, String>> &r_codes) {
+	r_codes.push_back(Pair<String, String>("html_ui_color_vision", COLOR_VISION_SHADER));
+}
+
 void HtmlView::set_color_vision_correction(bool p_correct) {
 	if (color_vision_correction != p_correct) {
 		color_vision_correction = p_correct;

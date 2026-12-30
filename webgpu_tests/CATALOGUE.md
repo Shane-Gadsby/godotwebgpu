@@ -714,6 +714,11 @@ webgpu_tests/bake_key/run.sh
 # console error. Real-GPU Chrome under Xvfb, ~1 min; MUTATE=1 makes the page fetch the extras at start and the check must then fail:
 webgpu_tests/web_shader_extras/run.sh
 
+# The shaders the engine only makes while a game runs are in a web export's bake (board task 1207): Trail3D, the weather's rain,
+# lens and spray, HtmlView's and HtmlView3D's, camera local exposure and the web's depth writing. Real-GPU Chrome under Xvfb,
+# ~1 min, takes "pb lock gpu"; an EDITOR_BIN built without the task lists the misses:
+webgpu_tests/runtime_shader_bake/run.sh
+
 # Forward Mobile web export is baked (board task 999): exports a small Mobile 3D project and requires 0 shaders converted to
 # WGSL in the page, and first that a command line export from an editor without wgsl_convert_cli beside it (task 1001),
 # or started with --headless (task 1005), fails, and that shader_baker/allow_unbaked lets the headless one through. Real-GPU Chrome under Xvfb, ~1 min; MUTATE=1 exports with such an editor and shader_baker/allow_unbaked on, and

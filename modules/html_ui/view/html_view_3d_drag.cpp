@@ -157,6 +157,21 @@ Control *HtmlView3D::_drag_find_control(DragRoute &p_route, const Variant &p_dat
 // ---------------------------------------------------------------------------------------------------------------------
 // The ghost in the world
 
+// As the page's own surface draws: the canvas output is premultiplied, the picked up item rides above the world, as a 2D ghost does.
+static const char *const DRAG_GHOST_SHADER_CODE = R"(shader_type spatial;
+render_mode unshaded, cull_disabled, depth_test_disabled, blend_premul_alpha;
+uniform sampler2D ghost : source_color, filter_linear, repeat_disable;
+void fragment() {
+	vec4 c = texture(ghost, UV);
+	ALBEDO = c.rgb;
+	ALPHA = c.a;
+}
+)";
+
+void HtmlView3D::get_drag_shader_codes(Vector<Pair<String, String>> &r_codes) {
+	r_codes.push_back(Pair<String, String>("html_view_3d_drag_ghost", DRAG_GHOST_SHADER_CODE));
+}
+
 void HtmlView3D::_drag_make_ghost(DragRoute &p_route) {
 	p_route.ghost_tried = true;
 	if (!is_inside_tree()) {
@@ -182,18 +197,9 @@ void HtmlView3D::_drag_make_ghost(DragRoute &p_route) {
 	svp->set_size(px);
 	svp->set_update_mode(SubViewport::UPDATE_ONCE);
 
-	// As the page's own surface draws: the canvas output is premultiplied, the picked up item rides above the world, as a 2D ghost does.
 	Ref<Shader> shader;
 	shader.instantiate();
-	shader->set_code(R"(shader_type spatial;
-render_mode unshaded, cull_disabled, depth_test_disabled, blend_premul_alpha;
-uniform sampler2D ghost : source_color, filter_linear, repeat_disable;
-void fragment() {
-	vec4 c = texture(ghost, UV);
-	ALBEDO = c.rgb;
-	ALPHA = c.a;
-}
-)");
+	shader->set_code(DRAG_GHOST_SHADER_CODE);
 	Ref<ShaderMaterial> mat;
 	mat.instantiate();
 	mat->set_shader(shader);

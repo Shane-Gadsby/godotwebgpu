@@ -35,6 +35,7 @@
 #include "../paint/canvas_painter.h"
 #include "../paint/css_effects.h"
 #include "../view/html_devtools_pairing.h"
+#include "../view/html_view.h"
 #include "../view/html_view_3d.h"
 #include "../view/html_view_transition.h"
 #include "cdp/html_ui_cdp.h"
@@ -49,6 +50,7 @@ void HtmlUIExportPlugin::get_bakeable_shader_codes(Vector<Pair<String, String>> 
 	HtmlUI::CanvasPainter::get_shader_codes(r_canvas);
 	HtmlUI::ViewTransitions::get_shader_codes(r_canvas);
 	HtmlUI::html_ui_effect_shader_codes(r_canvas); // the -godot-effect shaders (task 661)
+	HtmlView::get_color_vision_shader_codes(r_canvas);
 	HtmlView3D::get_shader_codes(r_spatial);
 }
 

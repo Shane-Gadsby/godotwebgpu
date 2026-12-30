@@ -198,6 +198,7 @@
 
 #ifdef RD_ENABLED
 #include "editor/export/shader_baker/shader_baker_export_plugin.h"
+#include "servers/rendering/renderer_rd/renderer_scene_render_rd.h"
 
 #ifdef VULKAN_ENABLED
 #include "editor/shader/shader_baker/shader_baker_export_plugin_platform_vulkan.h"
@@ -242,6 +243,20 @@ extern void godot_js_os_download_buffer(const uint8_t *p_buf, int p_buf_size, co
 
 EditorNode *EditorNode::singleton = nullptr;
 bool EditorNode::cmdline_mode = false;
+
+#ifdef RD_ENABLED
+// Camera local exposure can be turned on by an Environment's camera at any time, and its shader is two small compute
+// variants: every export bakes it.
+static bool _bake_local_exposure_wanted(const Ref<EditorExportPreset> &p_preset) {
+	return true;
+}
+
+static void _bake_local_exposure_set_created(bool p_create) {
+	if (RendererSceneRenderRD::get_singleton()) {
+		RendererSceneRenderRD::get_singleton()->set_local_exposure_for_bake(p_create);
+	}
+}
+#endif // RD_ENABLED
 
 static const String EDITOR_NODE_CONFIG_SECTION = "EditorNode";
 
@@ -10029,6 +10044,11 @@ EditorNode::EditorNode() {
 	shader_baker_export_plugin_platform_webgpu.instantiate();
 	shader_baker_export_plugin->add_platform(shader_baker_export_plugin_platform_webgpu);
 #endif
+
+	ShaderBakerExportPlugin::RunTimeShaders local_exposure;
+	local_exposure.is_wanted = _bake_local_exposure_wanted;
+	local_exposure.set_created = _bake_local_exposure_set_created;
+	ShaderBakerExportPlugin::add_run_time_shaders(local_exposure);
 
 	EditorExport::get_singleton()->add_export_plugin(shader_baker_export_plugin);
 #endif // RD_ENABLED
