@@ -214,7 +214,9 @@ TEST_CASE("[HtmlUI][TextWork][Rebreak] a width change breaks again only the para
 	CHECK(whole.kept == 0);
 	CHECK(whole.broken >= 20 * 180);
 	CHECK_MESSAGE(whole.allocs < 20 * 8000, "allocations with every paragraph laid out in full: ", whole.allocs); // 13,736 a change before the arrays were kept
+#ifdef DEBUG_ENABLED // (a release build does not count allocations)
 	CHECK(run.allocs < whole.allocs);
+#endif // DEBUG_ENABLED
 	const String d = TestHtmlUILineShare::against_scratch(full);
 	CHECK_MESSAGE(d.is_empty(), d);
 }

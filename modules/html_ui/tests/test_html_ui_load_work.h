@@ -670,7 +670,12 @@ TEST_CASE("[HtmlUI][LoadWork][BoxSize] a layout box is small") {
 	box_memory("a little of everything", mixed_page(), boxes, mixed);
 	CHECK(boxes > 500);
 	// Before the change: sizeof(Box) 1144 and about that many bytes per box (the array doubles, so a little more).
-	CHECK_MESSAGE(sizeof(Box) <= 700, "a layout box carries what few boxes use");
+#ifdef REAL_T_IS_DOUBLE
+	const size_t box_limit = 800; // (its rectangles and vectors are twice the size)
+#else
+	const size_t box_limit = 700;
+#endif // REAL_T_IS_DOUBLE
+	CHECK_MESSAGE(sizeof(Box) <= box_limit, "a layout box carries what few boxes use");
 	CHECK_MESSAGE(plain <= 900, "plain blocks take too much");
 	CHECK_MESSAGE(busy <= 1000, "flex rows take too much");
 	CHECK_MESSAGE(mixed <= 1000, "a page of everything takes too much");

@@ -32,6 +32,8 @@
 
 TEST_FORCE_LINK(test_material_parallax)
 
+#ifndef _3D_DISABLED // (without 3D nothing sets BaseMaterial3D up)
+
 #include "scene/resources/material.h"
 #include "servers/rendering/rendering_server.h"
 
@@ -150,3 +152,5 @@ TEST_CASE("[SceneTree][BaseMaterial3D] Each parallax option writes its code and 
 }
 
 } // namespace TestMaterialParallax
+
+#endif // _3D_DISABLED

@@ -187,16 +187,23 @@ TEST_CASE("[HtmlUI][Console] case 2: an inline handler that fails every time is 
 			"</body>",
 			Dictionary());
 	// The load told the handler no receiver has (task 637): one page entry, and the engine's warning that goes with it.
+	// That check is in debug builds only: in a release build the first click is what tells it.
+#ifdef DEBUG_ENABLED
+	const int at_load = 1;
 	REQUIRE(entry_count(view) == 1);
 	CHECK(entry_at(view, 0).origin == HtmlConsole::ORIGIN_PAGE);
 	CHECK(entry_at(view, 0).text.contains("no such method 'missing'"));
-	CHECK(counter.warnings == 1);
+#else
+	const int at_load = 0;
+	REQUIRE(entry_count(view) == 0);
+#endif // DEBUG_ENABLED
+	CHECK(counter.warnings == at_load);
 	click(view, "gone");
 	click(view, "gone");
 	click(view, "gone");
-	REQUIRE(entry_count(view) == 2);
+	REQUIRE(entry_count(view) == at_load + 1);
 	{
-		const HtmlConsole::Entry &e = entry_at(view, 1);
+		const HtmlConsole::Entry &e = entry_at(view, at_load);
 		CHECK(e.count == 3);
 		CHECK(e.event_type == "click");
 		CHECK(e.element == "button#gone");
@@ -211,9 +218,9 @@ TEST_CASE("[HtmlUI][Console] case 2: an inline handler that fails every time is 
 
 	click(view, "arg");
 	click(view, "arg");
-	REQUIRE(entry_count(view) == 3);
+	REQUIRE(entry_count(view) == at_load + 2);
 	{
-		const HtmlConsole::Entry &e = entry_at(view, 2);
+		const HtmlConsole::Entry &e = entry_at(view, at_load + 1);
 		CHECK(e.count == 2);
 		CHECK(e.element == "button#arg");
 		CHECK(e.text.contains("nope.x"));
@@ -223,9 +230,9 @@ TEST_CASE("[HtmlUI][Console] case 2: an inline handler that fails every time is 
 
 	click(view, "recv"); // `holder` is nothing the page can reach
 	click(view, "recv");
-	REQUIRE(entry_count(view) == 4);
-	CHECK(entry_at(view, 3).count == 2);
-	CHECK(entry_at(view, 3).element == "button#recv");
+	REQUIRE(entry_count(view) == at_load + 3);
+	CHECK(entry_at(view, at_load + 2).count == 2);
+	CHECK(entry_at(view, at_load + 2).element == "button#recv");
 	CHECK(counter.warnings == 3);
 	memdelete(view);
 }

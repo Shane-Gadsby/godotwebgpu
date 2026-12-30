@@ -280,6 +280,7 @@ TEST_CASE("[Dialogue][LipSync][Audio] a lip sync with a recording and no track f
 	memdelete(lip);
 }
 
+#ifndef _3D_DISABLED
 TEST_CASE("[SceneTree][Dialogue][LipSync] the mouth follows the track: blend shapes, a sprite frame, and a class a page can bind") {
 	Node3D *root = memnew(Node3D);
 	SceneTree::get_singleton()->get_root()->add_child(root);
@@ -423,6 +424,7 @@ TEST_CASE("[SceneTree][Dialogue][LipSync] an actor's bark with a recording moves
 	SceneTree::get_singleton()->get_root()->remove_child(body);
 	memdelete(body);
 }
+#endif // _3D_DISABLED
 
 TEST_CASE("[SceneTree][Dialogue][LipSync] a conversation's line moves the runner's mouth, a line with no audio shuts it, and the end of the conversation shuts it too") {
 	Ref<DialogueVoiceBank> bank;

@@ -1341,8 +1341,8 @@ TEST_CASE("[Modules][GDScript][SafeMode] A static type opens nothing") {
 		"var t: Object = o\nreturn t[\"value\"]",
 		"var t: Object = o\nt[\"value\"] = 5\nreturn true",
 		"var t: Object = o\nreturn t.get(\"value\")",
-#ifdef DEBUG_ENABLED
-		// A release build refuses this at compile time, with or without safe mode.
+#ifdef TOOLS_ENABLED
+		// A template refuses this at compile time, with or without safe mode: only the editor registers Object's _iter_get().
 		"var t: Object = o\nvar out\nfor x in t:\n\tout = x\nreturn out",
 #endif
 		"var a: Array = [o]\nreturn a[0].greet()",

@@ -223,8 +223,9 @@ TEST_CASE("[MeshDisplacement] A plane takes the height map's shape with no new o
 	const Edges edges = _edges(mesh);
 	CHECK(edges.overused == 0);
 	for (const Pair<Vector3, Vector3> &edge : edges.open_edges) {
-		const bool on_x = Math::abs(edge.first.x) == 1.0f && edge.first.x == edge.second.x;
-		const bool on_z = Math::abs(edge.first.z) == 1.0f && edge.first.z == edge.second.z;
+		// (approximately: with precision=double the single precision weights leave the rim about 1e-8 off)
+		const bool on_x = Math::is_equal_approx(Math::abs(edge.first.x), (real_t)1.0) && Math::is_equal_approx(edge.first.x, edge.second.x);
+		const bool on_z = Math::is_equal_approx(Math::abs(edge.first.z), (real_t)1.0) && Math::is_equal_approx(edge.first.z, edge.second.z);
 		REQUIRE((on_x || on_z));
 	}
 }
