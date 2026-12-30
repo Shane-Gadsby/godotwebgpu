@@ -572,6 +572,7 @@ struct DisplayChunk {
 
 	ChunkPatchData *patch = nullptr; // see ChunkPatchData; null for most chunks
 	SubtreeScan *scan = nullptr; // see SubtreeScan; made when the builder first asks the chunk's box a question about its subtree, kept across a rebuild of the chunk
+	bool keeps_ranges = false; // a text or a width in it was set in place once: it keeps its box ranges however few its ops, for the next time (Builder::edit_ops_in_place())
 	ChunkEnv env;
 	Rect2 cull_bounds; // union of cull_extent for plain strict descendants inside this chunk (when culling is active)
 	bool has_cull_bounds = false;
