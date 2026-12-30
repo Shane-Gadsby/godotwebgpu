@@ -516,7 +516,7 @@ void initialize(VkInstance p_instance, VkPhysicalDevice p_physical_device, VkDev
 	if (rr_available) {
 		print_verbose("DLSS: Ray Reconstruction is available on this GPU.");
 	} else {
-		print_verbose(vformat("DLSS: Ray Reconstruction is not available here (feature init result 0x%x). Is libnvidia-ngx-dlssd.so next to the executable, or in GODOT_DLSS_PATH?", (uint32_t)rr_init_result));
+		print_verbose(vformat("DLSS: Ray Reconstruction is not available here (feature init result 0x%x). Is " DLSS_LIBRARY_NAME("dlssd") " next to the executable, or in GODOT_DLSS_PATH?", (uint32_t)rr_init_result));
 	}
 	if (fg_available) {
 		print_verbose(vformat("DLSS: Frame Generation is available on this GPU (multi frame count max %d).", (int)fg_multi_max));
