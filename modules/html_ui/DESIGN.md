@@ -2775,7 +2775,8 @@ no material, and the shader draws only the ring around it.
 ### Code shaders in the export bake (task 203)
 
 HtmlView builds its shaders from code (`RenderingServer::shader_set_code`): the painter's ten (full, simple, mask, mask layer,
-blend, picture, the two projections, the two filters), the view transitions' two, and HtmlView3D's four spatial ones. A shader
+blend, picture, the two projections, the two filters), the view transitions' two, and HtmlView3D's four spatial ones (task 1207
+added the colour vision filter to the canvas ones, and the quad of an item dragged off an HtmlView3D to the spatial ones). A shader
 made that way is not a project resource, so the shader baker's scan of the project never found them: the first HTML frame of a web
 export compiled each from GLSL in wasm (a stutter, and on WebGPU a synchronous pipeline compile on the GPU process's main thread).
 

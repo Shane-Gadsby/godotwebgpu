@@ -396,8 +396,10 @@ public:
 	static const LocalVector<HtmlView3D *> &get_instances() { return instances; }
 	static void free_shared_shaders();
 	// The name and code of the four spatial shaders the quad can use (cull_back or cull_disabled, opaque or premultiplied blend), for the
-	// export baker (task 203). The key of the name is the one of shared_shaders: bit 0 double sided, bit 1 transparent; the last entry is the blit.
+	// export baker (task 203). The key of the name is the one of shared_shaders: bit 0 double sided, bit 1 transparent; then the blit and the
+	// quad of a dragged item (get_drag_shader_codes(), task 1207).
 	static void get_shader_codes(Vector<Pair<String, String>> &r_codes);
+	static void get_drag_shader_codes(Vector<Pair<String, String>> &r_codes);
 
 	HtmlView3D();
 	~HtmlView3D();

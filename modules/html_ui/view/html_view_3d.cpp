@@ -544,6 +544,7 @@ void HtmlView3D::get_shader_codes(Vector<Pair<String, String>> &r_codes) {
 		r_codes.push_back(Pair<String, String>(vformat("html_view_3d_%d", key), _shader_code((key & 1) != 0, (key & 2) != 0)));
 	}
 	r_codes.push_back(Pair<String, String>("html_view_3d_blit", BLIT_SHADER_CODE));
+	get_drag_shader_codes(r_codes);
 }
 
 void HtmlView3D::_rebuild_material() {

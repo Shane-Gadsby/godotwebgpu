@@ -18,6 +18,7 @@
 		    weather.transition_to(storm, 30.0)
 		[/codeblock]
 		[b]Note:[/b] Rain and drops are drawn by the camera of the node's viewport (or [member camera]). The node does nothing in the editor.
+		A web export with [code]shader_baker/enabled[/code] also bakes the rain, lens and spray shaders when the project uses the weather, so the first rain of a session does not stall while they compile.
 	</description>
 	<tutorials>
 	</tutorials>

@@ -545,6 +545,8 @@ private:
 	void _images_arrived(const Vector<String> &p_keys, bool p_all = false);
 
 public:
+	// The name and code of the colour vision filter's shader, for the export baker (task 1207).
+	static void get_color_vision_shader_codes(Vector<Pair<String, String>> &r_codes);
 	static uint64_t get_image_key_builds_for_test(); // cache keys built while marking what an arrived picture is used by
 private:
 	HashSet<ObjectID> warned_children;

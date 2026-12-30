@@ -2042,6 +2042,17 @@ void RendererSceneRenderRD::set_debug_draw_mode(RSE::ViewportDebugDraw p_debug_d
 	debug_draw = p_debug_draw;
 }
 
+void RendererSceneRenderRD::set_local_exposure_for_bake(bool p_create) {
+	if (p_create && !camera_local_exposure) {
+		camera_local_exposure = memnew(RendererRD::CameraLocalExposure);
+		camera_local_exposure_for_bake = true;
+	} else if (!p_create && camera_local_exposure_for_bake) {
+		memdelete(camera_local_exposure);
+		camera_local_exposure = nullptr;
+		camera_local_exposure_for_bake = false;
+	}
+}
+
 void RendererSceneRenderRD::update() {
 	sky.update_dirty_skys();
 }

@@ -984,6 +984,8 @@ not the numbers.
     shader's text and the shader toolchain id, so a template whose compiler differs from the editor's compiles as before), which took
     the shaders from about 14 ms to 7 ms on Tuckr's menu (what is left is creating the WebGPU shader: the WGSL text scans and
     `createBindGroupLayout`). An unbaked export, a template older than its editor and the desktop still compile the text.
+    The bake covers the colour vision filter too, so turning `color_vision` on in a baked web export does not compile (about
+    160 ms before, on an RTX 4080).
 
 14. Memory (task 526, native Vulkan, Tuckr's café with ten views, then the bench's flying ghosts and twelve customers: live heap 262 MB
     against 220 MB for the same game as Controls; 238 MB now). The process pays once for each painter shader: six canvas variants of a long

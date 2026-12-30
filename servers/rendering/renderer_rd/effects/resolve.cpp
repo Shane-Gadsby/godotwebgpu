@@ -36,7 +36,34 @@
 
 using namespace RendererRD;
 
+Resolve *Resolve::singleton = nullptr;
+
+Vector<String> Resolve::_depth_write_modes() {
+	Vector<String> depth_modes;
+	depth_modes.push_back("");
+	depth_modes.push_back("\n#define MODE_COPY\n");
+	return depth_modes;
+}
+
+// Registered as a general-defines refresh callback, which the shader baker runs with the target's capability answers
+// installed, before it enumerates shaders. A web export (the only target with answers of its own) writes depth with this
+// shader; an editor on Vulkan resolves depth in compute and holds no version of it. Created once and kept: the baker
+// only finds versions that exist.
+void Resolve::_create_depth_write_version_for_bake() {
+	if (singleton == nullptr || singleton->writes_depth || singleton->prefer_raster_effects || singleton->depth_write_for_bake) {
+		return;
+	}
+	if (!RD::get_singleton()->shader_bake_feature_override_is_active()) {
+		return;
+	}
+	singleton->depth_write.shader.initialize(_depth_write_modes());
+	singleton->depth_write.shader_version = singleton->depth_write.shader.version_create();
+	singleton->depth_write_for_bake = true;
+}
+
 Resolve::Resolve(bool p_prefer_raster_effects) {
+	singleton = this;
+	ShaderRD::add_general_defines_refresh_callback(&Resolve::_create_depth_write_version_for_bake);
 	prefer_raster_effects = p_prefer_raster_effects;
 
 	if (prefer_raster_effects) {
@@ -64,10 +91,7 @@ Resolve::Resolve(bool p_prefer_raster_effects) {
 	if (!prefer_raster_effects && RD::get_singleton()->depth_sampling_needs_depth_format()) {
 		writes_depth = true;
 
-		Vector<String> depth_modes;
-		depth_modes.push_back("");
-		depth_modes.push_back("\n#define MODE_COPY\n");
-		depth_write.shader.initialize(depth_modes);
+		depth_write.shader.initialize(_depth_write_modes());
 		depth_write.shader_version = depth_write.shader.version_create();
 
 		RD::PipelineDepthStencilState depth_state;
@@ -81,7 +105,8 @@ Resolve::Resolve(bool p_prefer_raster_effects) {
 }
 
 Resolve::~Resolve() {
-	if (writes_depth) {
+	singleton = nullptr;
+	if (writes_depth || depth_write_for_bake) {
 		depth_write.shader.version_free(depth_write.shader_version);
 	}
 	if (prefer_raster_effects) {
