@@ -2000,7 +2000,7 @@ bool FlowCtx::patch_text(BoxId p_text) {
 		if (!dom.is_display_paragraph(tb.node) && paragraph_cache_set_digits(b(root).paragraph, text)) {
 			// A copy this box made with the first change, which nobody else holds: the new digits are written into it.
 			b(p_text).text = text;
-			tree.damage.mark_subtree(root);
+			tree.damage.mark_patched(root);
 			tree.text_patches++;
 			return true;
 		}
@@ -2011,7 +2011,7 @@ bool FlowCtx::patch_text(BoxId p_text) {
 			b(p_text).text = text;
 			b(p_text).text_fragments.write[0].shaped = made;
 			b(root).paragraph = made;
-			tree.damage.mark_subtree(root);
+			tree.damage.mark_patched(root);
 			tree.text_patches++;
 			return true;
 		}
@@ -2038,7 +2038,7 @@ bool FlowCtx::patch_text(BoxId p_text) {
 	f.text_end = ifc.text.length();
 	paragraph_cache_release(b(root).paragraph);
 	b(root).paragraph = ifc.para;
-	tree.damage.mark_subtree(root);
+	tree.damage.mark_patched(root);
 	tree.text_patches++;
 	return true;
 }

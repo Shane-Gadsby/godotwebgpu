@@ -2169,7 +2169,7 @@ static BoxId patch_width(FlowCtx &p_ctx, LayoutTree &r_tree, const Dom &p_dom, B
 		p_ctx.b(a).cached_max_content = -1.0f;
 		p_ctx.cache_invalidate(a);
 	}
-	r_tree.damage.mark_subtree(p_box);
+	r_tree.damage.mark_patched(p_box);
 	r_tree.width_patches++;
 	return top;
 }

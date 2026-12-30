@@ -6613,6 +6613,55 @@ struct StyleUpdate {
 		return !element_animates_customs(I.anims.getptr(p_node));
 	}
 
+	// Whether inline values a script wrote are all there is to style, and they are patched: the walk down to them has nothing else to do.
+	bool patch_inline_only() {
+		if (full || dom.has_mod_boxes || !I.prev_index.is_empty()) {
+			return false;
+		}
+		LocalVector<NodeId> written;
+		for (const NodeId id : dom.get_dirty_nodes()) {
+			const Node &n = dom.get(id);
+			const uint8_t bits = n.dirty & STYLE_BITS;
+			if (n.type == NODE_FREE || !bits || (n.type != NODE_ELEMENT && n.type != NODE_DOCUMENT)) {
+				continue;
+			}
+			if ((bits & (DIRTY_SUBTREE_STYLE | DIRTY_CHILDREN_CHANGED)) || (n.type == NODE_ELEMENT && n.style_index < 0)) {
+				return false;
+			}
+			if (bits & DIRTY_STYLE) {
+				if (n.type != NODE_ELEMENT || !n.style_inline_only || n.parent == INVALID_NODE || dom.get(n.parent).style_index < 0) {
+					return false;
+				}
+				written.push_back(id);
+			}
+		}
+		for (const NodeId id : written) {
+			child = id;
+			slot = dom.get(id).style_index;
+			patch_diff = 0;
+			// (What hit testing prunes by stays: css_patch_property() does not make a transform come or go.)
+			if (!I.patch_inline(dom, id, &result.styles[dom.get(dom.get(id).parent).style_index], result, patch_diff)) {
+				// The walk finds the bits that are still there. A value written before the one that could not be is in the style by now, so the
+				// walk will not see it as a change: what it changed is said here.
+				diff = patch_diff;
+				mark_dirty_from_diff();
+				diff = 0;
+				patch_diff = 0;
+				return false;
+			}
+			patch_inline_style();
+			dom.get_mut(id).dirty &= ~DIRTY_STYLE;
+		}
+		for (const NodeId id : dom.get_dirty_nodes()) {
+			Node &n = dom.get_mut(id);
+			if (n.type == NODE_ELEMENT || n.type == NODE_DOCUMENT) {
+				n.dirty &= ~STYLE_BITS;
+				n.style_structural = false;
+			}
+		}
+		return true;
+	}
+
 	// Starts the walk: the frame of the document, and the filter the selectors read the ancestors from.
 	void start_walk() {
 		I.customs_moves.clear(); // (Task 684: elements that read no custom property and sit on one shared style take the same new inherited map, Impl::inherit_customs)
@@ -7464,8 +7513,10 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 	up.forget_stale_fingerprints();
 	up.check_link_colors();
 	up.restyle_for_viewport();
-	up.start_walk();
-	up.walk();
+	if (!up.patch_inline_only()) {
+		up.start_walk();
+		up.walk();
+	}
 	if (restyle_scratch.computed) {
 		I.whole_style_updates++;
 	}
