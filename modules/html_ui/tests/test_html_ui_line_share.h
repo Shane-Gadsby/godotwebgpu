@@ -207,7 +207,7 @@ TEST_CASE("[HtmlUI][TextWork][Lines] twenty counters that change every frame mak
 // TXT-19. Before: 88 bytes a fragment, 24 of them fields that only ruby, vertical text, text-combine-upright, text-overflow and ::first-line set.
 TEST_CASE("[HtmlUI][TextWork][Fragment] a text fragment is at most 56 bytes, and its rare fields follow a copy and a move") {
 	MESSAGE("TXT-19: sizeof(TextFragment) = ", (int)sizeof(TextFragment), " (88 before)");
-	CHECK(sizeof(TextFragment) <= 56);
+	CHECK(sizeof(TextFragment) <= 40 + sizeof(Rect2)); // (56, and 72 with precision=double)
 	TextFragment plain;
 	CHECK(plain.inset() == 0.0f);
 	CHECK(plain.alpha_baseline() == 0.0f);
