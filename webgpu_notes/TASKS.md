@@ -10644,6 +10644,7 @@ blit to the Xvfb window. `render_sdf` itself (60 occluders) and the canvas AO re
 361. **Box3D's query callbacks run once per body type tree, and returning false ends only that tree.** A full result buffer must be checked again in the next call: with bodies of more than one type overlapping, `intersect_shape()`, `intersect_point()` and `hit_from_inside` rays wrote past their results. Test: `webgpu_tests/box3d_query_limits/`. *(December 2026, task 1173)*
 180. **A `WorkerThreadPool` wait from a pool thread runs other tasks on top of the waiting one, and only one caller can wait on a task id** (2026-12-30, task 1200). Do not use a task id where several threads may need the result, or where someone must know whether it still runs before freeing what it uses. For pipelines use `PipelineCompilation`; a low priority task that blocks where the pool cannot see it calls `step_aside()`.
 181. **Toggle the environment of the viewport under test** (2026-12-30, tasks 1194, 1203): a probe that took the first `WorldEnvironment` it found had the inspect screen's `SubViewport`, and ruled SSAO and SSIL out wrongly. Use `find_world_3d().environment`.
+182. **Leaving the script languages waits for every pool thread to count itself idle** (2026-12-30, task 1204). A thread that gets work again must be uncounted (`_mark_busy()`), one that slept uncounted must be woken, and a task added from a pool thread once the languages are being left blocks for good.
 
 ## 4. Archive: completed work
 
@@ -19394,6 +19395,14 @@ Tests: `[Dialogue][Import]`, corpus in `modules/dialogue/examples/import/`. arti
 - `MetaHumanHairShadow` sent `hair_head_x/y/z` only while it processed, so with the node off or freed ribbons, shell, skin and eye shell read the grids where the head had been: pale hair and dark blotches on the face. An instance uniform, `hair_head_followed` (default 0), is 1 only while the node keeps the grid on the head; at 0 the shaders take the no-grid path, byte for byte. Node on: byte for byte the same as before.
 - Existing imports need a Reimport. Only dark hair was tried; the baked fallback on light hair may still look pale. Not run on the web.
 - Tests: `[MetaHuman]` "a mesh is told while its grid is not kept on the head", `webgpu_tests/metahuman/hair_shadow_check.gd`.
+
+### 4.705 1204: The game never exited when it quit with work still queued (December 2026) *(board task 1204)*
+
+- Not the separate render thread but `WorkerThreadPool`, in upstream's code too (read, not run): `exit_languages_threads()` waits until every pool thread counts itself idle. A thread that slept while low priority tasks were over their limit never counted itself and nothing woke it; and one already counted stayed counted when it took more work, so a task it added blocked in `_post_tasks()`. Cold pipeline compiles make both likely. Under Safe the library game hung too, once.
+- Cold runs that hung, before and after: small project Separate 5 of 5, 0 of 5; library game Separate 2 of 2, 0 of 5; Safe 1 of 1, 0 of 2.
+- Quitting still finishes the frame being drawn and compiles for materials something holds: 24 to 31 s after a quit in the library game's first cold frame under Separate, 6 to 9 s under Safe.
+- Seen, not looked into: an exported library game, fullscreen 1920x1080 on Xvfb, showed no frame within 330 s, before and after, busy in the kernel under `vkQueueSubmit`. Not run in a browser.
+- Tests: two `[WorkerThreadPool]` doctests, `webgpu_tests/render_thread_quit/run.sh` (the unfixed editor fails 3 of 9 rows).
 
 ## 5. References: retired docs
 
