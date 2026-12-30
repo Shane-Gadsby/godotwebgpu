@@ -156,6 +156,7 @@ void WorkerThreadPool::_process_task(Task *p_task) {
 		// Let awaiters know.
 		for (uint32_t i = 0; i < threads.size(); i++) {
 			if (threads[i].awaited_task == p_task) {
+				_mark_busy(&threads[i]);
 				threads[i].cond_var.notify_one();
 				threads[i].signaled = true;
 			}
@@ -211,6 +212,7 @@ void WorkerThreadPool::_thread_function(void *p_user) {
 				}
 
 				// Got a task to process! Remove it from the queue, then break into the task handling section.
+				thread_data->pool->_mark_busy(thread_data);
 				task_to_process = thread_data->pool->task_queue.first()->self();
 				thread_data->pool->task_queue.remove(thread_data->pool->task_queue.first());
 				break;
@@ -508,6 +510,7 @@ void WorkerThreadPool::_wait_collaboratively(ThreadData *p_caller_pool_thread, T
 					}
 				}
 
+				_mark_busy(p_caller_pool_thread);
 				break;
 			}
 
@@ -524,6 +527,7 @@ void WorkerThreadPool::_wait_collaboratively(ThreadData *p_caller_pool_thread, T
 					_notify_threads(p_caller_pool_thread, 1, 0);
 				} else {
 					task_queue.remove(task_queue.first());
+					_mark_busy(p_caller_pool_thread);
 				}
 			}
 
@@ -562,6 +566,15 @@ void WorkerThreadPool::_switch_runlevel(Runlevel p_runlevel) {
 	control_cond_var.notify_all();
 }
 
+// A thread that has work again no longer counts as idle: it may add tasks, which would block for good once the script
+// languages are being left. Call with task_mutex locked.
+void WorkerThreadPool::_mark_busy(ThreadData *p_thread_data) {
+	if (runlevel == RUNLEVEL_PRE_EXIT_LANGUAGES && p_thread_data->pre_exited_languages) {
+		p_thread_data->pre_exited_languages = false;
+		runlevel_data.pre_exit_languages.num_idle_threads--;
+	}
+}
+
 // Returns whether threads have to exit. This may perform the check about handling needed.
 bool WorkerThreadPool::_handle_runlevel(ThreadData *p_thread_data, MutexLock<BinaryMutex> &p_lock) {
 	bool exit = false;
@@ -569,12 +582,13 @@ bool WorkerThreadPool::_handle_runlevel(ThreadData *p_thread_data, MutexLock<Bin
 		case RUNLEVEL_NORMAL: {
 		} break;
 		case RUNLEVEL_PRE_EXIT_LANGUAGES: {
-			if (!p_thread_data->pre_exited_languages) {
-				if (!task_queue.first() && !low_priority_task_queue.first()) {
+			if (!task_queue.first() && !low_priority_task_queue.first()) {
+				if (!p_thread_data->pre_exited_languages) {
 					p_thread_data->pre_exited_languages = true;
 					runlevel_data.pre_exit_languages.num_idle_threads++;
-					control_cond_var.notify_all();
 				}
+				// Also from a thread already counted, as it may be the last one to run out of work.
+				control_cond_var.notify_all();
 			}
 		} break;
 		case RUNLEVEL_EXIT_LANGUAGES: {
@@ -628,6 +642,7 @@ void WorkerThreadPool::notify_yield_over(TaskID p_task_id) {
 	}
 
 	ThreadData &td = threads[task->pool_thread_index];
+	_mark_busy(&td);
 	td.yield_is_over = true;
 	td.signaled = true;
 	td.cond_var.notify_one();
@@ -885,6 +900,16 @@ void WorkerThreadPool::exit_languages_threads() {
 	// Wait until all threads are idle.
 	_switch_runlevel(RUNLEVEL_PRE_EXIT_LANGUAGES);
 	while (runlevel_data.pre_exit_languages.num_idle_threads != threads.size()) {
+		// A thread that found work queued (low priority tasks over their limit, say) went to sleep without counting
+		// itself, and nothing else wakes it. Once nothing is queued, make those look again.
+		if (!task_queue.first() && !low_priority_task_queue.first()) {
+			for (ThreadData &data : threads) {
+				if (!data.pre_exited_languages) {
+					data.signaled = true;
+					data.cond_var.notify_one();
+				}
+			}
+		}
 		control_cond_var.wait(lock);
 	}
 
