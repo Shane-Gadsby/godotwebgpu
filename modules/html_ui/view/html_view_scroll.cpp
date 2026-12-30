@@ -403,6 +403,7 @@ void ScrollController::_start_anim(HtmlView &p_view, BoxId p_box, const Vector2 
 	}
 	a->target = p_target;
 	a->snap = p_snap;
+	p_view._rouse();
 	Activity *act = _activity(node);
 	act->last_moved = clock;
 	if (p_snap && p_result && _listens(p_view, node, "scrollsnapchanging")) {
@@ -500,6 +501,7 @@ void ScrollController::pan_step(HtmlView &p_view, BoxId p_box, const Vector2 &p_
 }
 
 void ScrollController::moved(HtmlView &p_view, BoxId p_box) {
+	p_view._rouse();
 	const NodeId node = _node_of(p_view, p_box);
 	Activity *a = _activity(node);
 	a->last_moved = clock;

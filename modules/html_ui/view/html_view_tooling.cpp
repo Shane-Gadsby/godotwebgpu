@@ -489,6 +489,7 @@ void HtmlView::_tooling_after_update(uint64_t p_restyled_before, bool p_laid_out
 		}
 	}
 	tooling.redraw = true;
+	_rouse();
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -600,6 +601,7 @@ void HtmlView::set_debug_draw(DebugDraw p_mode) {
 		painter.set_track_repaints(true);
 	}
 	tooling.redraw = true;
+	_rouse();
 	queue_update();
 }
 
@@ -607,6 +609,7 @@ void HtmlView::highlight_node(NodeId p_node, bool p_hover) {
 	NodeRef &ref = p_hover ? tooling.hover : tooling.selected;
 	ref = (p_node != INVALID_NODE && dom.is_alive(p_node)) ? _ref(p_node) : NodeRef();
 	tooling.redraw = true;
+	_rouse();
 	update_now();
 	_tooling_draw();
 }
@@ -618,6 +621,7 @@ void HtmlView::set_highlight_layer(int p_layer) {
 	}
 	tooling.highlight_layer = p_layer;
 	tooling.redraw = true;
+	_rouse();
 	_tooling_draw();
 }
 
@@ -631,6 +635,7 @@ void HtmlView::clear_highlight() {
 	tooling.selected = NodeRef();
 	tooling.hover = NodeRef();
 	tooling.redraw = true;
+	_rouse();
 	_tooling_draw();
 }
 

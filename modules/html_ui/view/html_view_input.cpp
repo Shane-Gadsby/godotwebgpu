@@ -3056,6 +3056,7 @@ void HtmlView::gui_input(const Ref<InputEvent> &p_event) {
 	Control::gui_input(p_event);
 	ERR_FAIL_COND(p_event.is_null());
 	_catch_up(); // (what it starts is timed from now)
+	_rouse(); // (a press, a hold or a drag that needs ticks)
 	pool_dirty |= POOL_INPUT; // (a pointer, a key or a touch reached the page: more than a reset undoes)
 	if (device_players.is_empty() || _player_of_event(p_event) == 0) {
 		note_input_event(p_event);

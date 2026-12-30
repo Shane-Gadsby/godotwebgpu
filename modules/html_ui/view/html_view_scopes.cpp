@@ -791,6 +791,7 @@ void HtmlView::input(const Ref<InputEvent> &p_event) {
 
 bool HtmlView::dispatch_action(const StringName &p_action, bool p_pressed, bool p_echo, float p_strength, const Ref<InputEvent> &p_event) {
 	actions_down[p_action] = p_pressed;
+	_rouse();
 	return _on_action(p_action, p_pressed, p_echo, p_strength, p_event);
 }
 
@@ -836,6 +837,7 @@ bool HtmlView::route_action(const StringName &p_action, bool p_pressed, float p_
 	ERR_FAIL_INDEX_V(p_player, MAX_PLAYERS, false);
 	PlayerScope scope(*this, p_player);
 	actions_down[p_action] = p_pressed;
+	_rouse();
 	return _on_action(p_action, p_pressed, p_echo, p_strength, Ref<InputEvent>());
 }
 

@@ -30,6 +30,7 @@
 
 #pragma once
 
+#include "core/templates/safe_refcount.h"
 #include "scene/main/node.h"
 #include "scene/resources/texture.h"
 #include "servers/rendering/rendering_server_enums.h"
@@ -187,6 +188,7 @@ private:
 	TextureRepeat texture_repeat = TEXTURE_REPEAT_PARENT_NODE;
 
 	Ref<Material> material;
+	static SafeNumeric<uint64_t> material_serial;
 	mutable HashMap<StringName, Variant> instance_shader_parameters;
 	mutable HashMap<StringName, StringName> instance_shader_parameter_property_remap;
 
@@ -348,6 +350,9 @@ public:
 
 	void set_clip_children_mode(ClipChildrenMode p_clip_mode);
 	ClipChildrenMode get_clip_children_mode() const;
+
+	// Moves when any item's material, use_parent_material or light mask is set: they have no notification, and a child may inherit them.
+	static uint64_t get_material_serial() { return material_serial.get(); }
 
 	virtual void set_light_mask(int p_light_mask);
 	int get_light_mask() const;

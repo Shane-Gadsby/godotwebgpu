@@ -64,6 +64,7 @@ const StringName &players_scope_attr() {
 // Swapping a player in
 
 void HtmlView::_player_swap(int p_player) {
+	_rouse();
 	PlayerFocus &pf = player_focus[p_player];
 	SWAP(focused, pf.focused);
 	SWAP(remembered_focus, pf.remembered_focus);

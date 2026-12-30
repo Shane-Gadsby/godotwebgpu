@@ -319,7 +319,7 @@ TEST_CASE("[HtmlUI][Idle][SceneTree] many sleeping views are asked in turn, and 
 		view->set_size(Size2(200, 100));
 		view->set_use_parent_material(true);
 		parent->add_child(view);
-		view->load_html_string("<div id=\"a\">one</div><input id=\"f\">");
+		view->load_html_string("<div id=\"a\">one</div><input id=\"f\"><div id=\"s\" style=\"height: 20px; overflow: auto\"><p style=\"height: 400px\"></p></div>");
 		views.push_back(view);
 	}
 	frames(30);
@@ -327,8 +327,36 @@ TEST_CASE("[HtmlUI][Idle][SceneTree] many sleeping views are asked in turn, and 
 		REQUIRE(sleeping(view));
 	}
 	uint64_t asked = HtmlView::get_sweep_asked_for_test();
+	frames(32);
+	CHECK(HtmlView::get_sweep_asked_for_test() - asked == 200); // each once in 32 frames
+	asked = HtmlView::get_sweep_asked_for_test();
+	parent->set_light_mask(3); // an item's material or light mask was set, whichever item's: each once in the next four, then slowly again
 	frames(4);
-	CHECK(HtmlView::get_sweep_asked_for_test() - asked == 200); // each once in four frames
+	CHECK(HtmlView::get_sweep_asked_for_test() - asked == 200);
+	frames(32);
+	CHECK(HtmlView::get_sweep_asked_for_test() - asked == 400);
+
+	// Set while the views are paused: they have it when they go on.
+	SceneTree::get_singleton()->set_pause(true);
+	{
+		Ref<CanvasItemMaterial> material;
+		material.instantiate();
+		parent->set_material(material);
+		frames(10);
+		LocalVector<uint64_t> before;
+		for (HtmlView *view : views) {
+			before.push_back(view->get_frames_worked_for_test());
+		}
+		SceneTree::get_singleton()->set_pause(false);
+		frames(2);
+		int late = 0;
+		for (uint32_t i = 0; i < views.size(); i++) {
+			late += views[i]->get_frames_worked_for_test() == before[i] ? 1 : 0;
+		}
+		CHECK(late == 0);
+		parent->set_material(Ref<Material>());
+		frames(30);
+	}
 
 	// What is announced arrives in the next frame, whichever view it is.
 	for (int i = 60; i < 68; i++) {
@@ -348,6 +376,31 @@ TEST_CASE("[HtmlUI][Idle][SceneTree] many sleeping views are asked in turn, and 
 	frames(20);
 	CHECK(sleeping(views[70]));
 
+	// What only needs ticks, with nothing on the page changed: a smooth scroll and a finger that is down.
+	for (int i = 72; i < 80; i++) {
+		if (i % 2) {
+			views[i]->get_element_by_id("s")->scroll_to(Vector2(0, 100), HtmlView::SCROLL_BEHAVIOR_SMOOTH);
+		} else {
+			Ref<InputEventScreenTouch> touch;
+			touch.instantiate();
+			touch->set_position(Vector2(5, 5));
+			touch->set_pressed(true);
+			views[i]->gui_input(touch);
+		}
+		CHECK(worked_in(views[i], 1) == 1);
+		if (i % 2 == 0) {
+			Ref<InputEventScreenTouch> touch;
+			touch.instantiate();
+			touch->set_position(Vector2(5, 5));
+			views[i]->gui_input(touch);
+			views[i]->release_focus(); // (a tap focuses the view, and a focused view stays awake)
+		}
+	}
+	frames(90);
+	for (int i = 72; i < 80; i++) {
+		CHECK(sleeping(views[i]));
+	}
+
 	// From a timer, which fires after the nodes have processed: in the same frame.
 	for (int i = 80; i < 84; i++) {
 		const uint64_t worked = views[i]->get_frames_worked_for_test();
@@ -357,7 +410,7 @@ TEST_CASE("[HtmlUI][Idle][SceneTree] many sleeping views are asked in turn, and 
 	}
 	frames(20);
 
-	// What nobody announces: every view has it within four frames.
+	// A material, which no view is told of: every view has it within four frames.
 	for (int on = 0; on < 2; on++) { // inherited from the parent, by all of them
 		LocalVector<uint64_t> before;
 		for (HtmlView *view : views) {
