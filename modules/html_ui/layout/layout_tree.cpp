@@ -248,6 +248,7 @@ void LayoutTree::clear() {
 	anchor_epoch++;
 	has_anchored = false;
 	has_flows = false;
+	has_columns = false;
 	sticky_boxes.clear();
 	has_collapsed_tables = false;
 	frame_views.clear();

@@ -644,6 +644,9 @@ double MediaHost::video_get_rate(NodeId p_node) const {
 }
 
 void MediaHost::poll() {
+	if (videos.is_empty()) {
+		return;
+	}
 	Vector<NodeId> ended, updated;
 	const double now = OS::get_singleton()->get_ticks_msec() / 1000.0;
 	for (KeyValue<NodeId, Video> &kv : videos) {

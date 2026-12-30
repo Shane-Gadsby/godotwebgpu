@@ -1058,6 +1058,7 @@ public:
 	// only the dirty regions when none of it changed; clear() resets it.
 	// Some box is vertical, or ruby: the layout works in frames (layout/layout_frame.h) and is not incremental. Set by the layout, cleared with the tree.
 	bool has_flows = false;
+	bool has_columns = false; // a multicol container was laid out in this tree since it was cleared: only then is a box looked for inside one
 	// The physical style seen from a frame (key: style pointer + frame), made by relabel_style(). The copies are owned by anonymous_styles.
 	HashMap<uint64_t, const ComputedStyle *> frame_views;
 	bool incremental_enabled = false; // Opt in: the owner of the tree promises to clear DIRTY_LAYOUT_SELF after each layout() and to reset `retained` when it forces a full layout.

@@ -535,6 +535,9 @@ void Pointers::tick(HtmlView &p_view, double p_delta) {
 			_announce_capture(p_view, id);
 		}
 	}
+	if (touches.is_empty() && !magnify_started) {
+		return; // no gesture is under way
+	}
 	const double t = now();
 	if (touches.size() == 1) {
 		Touch &tr = touches[0];
