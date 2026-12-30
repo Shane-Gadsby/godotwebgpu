@@ -25,9 +25,11 @@ For an AI coding agent that imports an Epic MetaHuman export into a Godot WebGPU
    face is driven by `rig.set_control("CTRL_expressions.jawOpen", 0.5)` or by animation tracks on `expressions/...` and
    `face_board/...` properties.
 4. **A fix to the importer reaches an existing project only after Reimport**; `head.dna` never changes, so select it in the
-   FileSystem dock and press **Reimport** (headless: `godot --headless --path <project> --import` after the file changed or the
-   editor is newer). The **shaders** are not baked into each character: every imported MetaHuman references one file per shader
-   in `res://metahuman_shaders/`, so reimporting any one of them brings them all up to date. Commit that folder with the
+   FileSystem dock and press **Reimport**. **A newer editor alone does not trigger it**: `--import` finds the file unchanged,
+   finishes in seconds and keeps the old character, so a test or timing after an engine update runs on the old one. Headless:
+   delete `.godot/imported/head.dna-*` and `.godot/imported/body.dna-*` in the project (made again by the import), then run
+   `godot --headless --path <project> --import`. The **shaders** are not baked into each character: every
+   imported MetaHuman references one file per shader in `res://metahuman_shaders/`, so reimporting any one of them brings them all up to date. Commit that folder with the
    project. A file you edit there is kept (and warned about once it differs from the editor's); delete it to get the editor's
    back.
 5. **Only Alembic files in the Ogawa format are read** (not HDF5), and the importer has been tested with a single MetaHuman.
