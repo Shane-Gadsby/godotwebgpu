@@ -52,6 +52,8 @@ class HeightmapTerrain3D : public Node3D {
 
 public:
 	static constexpr int MAX_LAYERS = 8;
+	// The terrain's shader for a quality tier (rendering/terrain/quality) and a number of layers.
+	static String build_shader_code(int p_quality, int p_layer_count);
 
 	// One rectangle of grid cells of the clipmap, in texel coordinates: `origin` is its lower corner and `cell` the
 	// texels per cell, which doubles with every level. Public so a test can check that the rings tile without gaps.

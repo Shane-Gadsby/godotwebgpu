@@ -263,12 +263,16 @@ void fragment() {
 )GLSL";
 
 String HeightmapTerrain3D::_build_shader_code() const {
-	const int quality = int(RS::get_singleton()->terrain_get_quality());
+	return build_shader_code(int(RS::get_singleton()->terrain_get_quality()), layer_count_in_use);
+}
+
+String HeightmapTerrain3D::build_shader_code(int p_quality, int p_layer_count) {
+	const int quality = CLAMP(p_quality, 0, 3);
 	String code = "shader_type spatial;\nrender_mode world_vertex_coords, cull_back, depth_draw_opaque, diffuse_burley, specular_schlick_ggx;\n";
 	code += vformat("#define TERRAIN_BLEND_N %d\n", QUALITY_BLEND[quality]);
 	code += vformat("#define TERRAIN_TRIPLANAR %d\n", quality >= 2 ? 1 : 0);
 	code += vformat("#define TERRAIN_ANTITILE %d\n", quality >= 3 ? 1 : 0);
-	code += vformat("#define TERRAIN_LAYER_COUNT %d\n", layer_count_in_use);
+	code += vformat("#define TERRAIN_LAYER_COUNT %d\n", p_layer_count);
 	code += TERRAIN_SHADER_BODY;
 	return code;
 }

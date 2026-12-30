@@ -46,6 +46,8 @@ class LightBeam2D {
 	static RID shader;
 
 public:
+	// The text of the one shader every beam uses, for the export's shader bake.
+	static const char *get_shader_code();
 	void set_rect(const Rect2 &p_rect);
 	void set_intensity(float p_intensity);
 	// Scales the beam by the light's energy too (PointLight2D.volumetric_use_energy).

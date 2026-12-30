@@ -197,7 +197,9 @@
 #include "servers/rendering/rendering_server.h"
 
 #ifdef RD_ENABLED
+#include "editor/export/scene_feature_texture_scan.h"
 #include "editor/export/shader_baker/shader_baker_export_plugin.h"
+#include "scene/2d/light_beam_2d.h"
 #include "servers/rendering/renderer_rd/renderer_scene_render_rd.h"
 
 #ifdef VULKAN_ENABLED
@@ -254,6 +256,24 @@ static bool _bake_local_exposure_wanted(const Ref<EditorExportPreset> &p_preset)
 static void _bake_local_exposure_set_created(bool p_create) {
 	if (RendererSceneRenderRD::get_singleton()) {
 		RendererSceneRenderRD::get_singleton()->set_local_exposure_for_bake(p_create);
+	}
+}
+
+// A light's beam (PointLight2D.volumetric_intensity) makes its canvas shader with the first one, so a web game would
+// compile it in the frame that draws it. Baked for a project that names the property.
+static RID light_beam_bake_shader;
+
+static bool _bake_light_beam_wanted(const Ref<EditorExportPreset> &p_preset) {
+	return !project_files_naming("volumetric_intensity").is_empty();
+}
+
+static void _bake_light_beam_set_created(bool p_create) {
+	if (p_create) {
+		light_beam_bake_shader = RS::get_singleton()->shader_create_from_code(LightBeam2D::get_shader_code());
+		RS::get_singleton()->sync();
+	} else if (light_beam_bake_shader.is_valid()) {
+		RS::get_singleton()->free_rid(light_beam_bake_shader);
+		light_beam_bake_shader = RID();
 	}
 }
 #endif // RD_ENABLED
@@ -10049,6 +10069,10 @@ EditorNode::EditorNode() {
 	local_exposure.is_wanted = _bake_local_exposure_wanted;
 	local_exposure.set_created = _bake_local_exposure_set_created;
 	ShaderBakerExportPlugin::add_run_time_shaders(local_exposure);
+	ShaderBakerExportPlugin::RunTimeShaders light_beam;
+	light_beam.is_wanted = _bake_light_beam_wanted;
+	light_beam.set_created = _bake_light_beam_set_created;
+	ShaderBakerExportPlugin::add_run_time_shaders(light_beam);
 
 	EditorExport::get_singleton()->add_export_plugin(shader_baker_export_plugin);
 #endif // RD_ENABLED

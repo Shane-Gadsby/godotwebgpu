@@ -11,6 +11,7 @@
 		- [b]Dry sand.[/b] Wind ripples (crests across the wind, bent and broken by noise, no tiling), a grain normal, and glints: a few grains in each patch whose faces catch the sun, which fade out with distance where they would only sparkle.
 		Without a sea it is dry sand; [code]wetness_override[/code] wets it by hand (rain, a tide you animate yourself). The class is a [ShaderMaterial] whose shader it owns, so its settings are the shader's parameters. [method get_shader_source] returns the shader if you want the look in a material of your own; a shader that declares [code]global uniform sampler2D water_shore_swash;[/code], [code]global uniform vec4 water_shore_rect;[/code] and [code]global uniform float water_sea_level;[/code] can use the same data (see [member WaterSurface3D.shore_publish] for what they hold).
 		[b]Note:[/b] Footprints, tracks and scattered shells are not part of this material.
+		[b]Note:[/b] A web export with [code]shader_baker/enabled[/code] bakes the sand's shader for a project that names this class, a material made by a script included. This adds about 850 KB to the download, gzipped, of which about 130 KB is needed before the game starts.
 	</description>
 	<tutorials>
 	</tutorials>

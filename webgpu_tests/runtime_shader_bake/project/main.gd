@@ -1,7 +1,8 @@
 extends Node3D
 # Uses, one a stage, the shaders the engine only makes while a game runs (webgpu_notes/TASKS.md, task 1207): Trail3D, the
 # weather's rain, lens drops and spray, the HtmlView painter, the 3D quad and its blit, the colour vision filter and camera
-# local exposure, plus the depth writing every WebGPU game makes at startup. A shader missing from the export's bake is
+# local exposure, water (with and
+# without fog, and from below), sand made by a script, heightmap terrain, LightBeam2D, a CSS shader and the quad of an item dragged off a 3D quad (task 1208), plus the depth writing every WebGPU game makes at startup. A shader missing from the export's bake is
 # compiled from GLSL when it is first needed, and the engine's verbose log says "Shader cache miss" for it.
 
 const PAGE := """
@@ -30,8 +31,8 @@ body { margin: 0; background: #202838; color: #fff; font: 16px sans-serif; }
 <div class="box" id="h">projection</div>
 """
 
-const STAGE_FRAMES := 20
-const STAGES := ["trail_billboard", "trail_billboard_additive", "trail_local", "trail_local_additive", "weather_rain", "weather_lens", "spray", "html_painter", "html_view_3d", "html_view_3d_blit", "color_vision", "local_exposure"]
+const STAGE_FRAMES := 30
+const STAGES := ["trail_billboard", "trail_billboard_additive", "trail_local", "trail_local_additive", "weather_rain", "weather_lens", "spray", "html_painter", "html_view_3d", "html_view_3d_blit", "color_vision", "local_exposure", "water", "water_no_fog", "underwater", "sand", "terrain", "light_beam", "css_shader", "drag"]
 
 @export var attributes: CameraAttributes
 
@@ -44,6 +45,9 @@ var movers: Array[Node3D] = []
 var html: HtmlView
 var quad: HtmlView3D
 var weather: Weather3D
+var water: WaterSurface3D
+var scratch: Node
+var dragged := false
 
 func _ready() -> void:
 	camera = Camera3D.new()
@@ -116,6 +120,72 @@ func _start(name: String) -> void:
 			html.color_vision = HtmlView.COLOR_VISION_PROTANOPIA
 		"local_exposure":
 			camera.attributes = attributes
+		"water":
+			_clear()
+			water = load("res://water.tscn").instantiate()
+			water.position.y = -0.5
+			add_child(water)
+		"water_no_fog":
+			water.receive_fog = false
+		"underwater":
+			camera.position.y = -2.0
+		"sand":
+			camera.position.y = 1.0
+			water.queue_free()
+			# A material made by a script: no saved resource of the project holds its shader.
+			_clear()
+			var plane := PlaneMesh.new()
+			plane.size = Vector2(4, 4)
+			plane.material = SandMaterial3D.new()
+			scratch = MeshInstance3D.new()
+			scratch.mesh = plane
+			add_child(scratch)
+		"terrain":
+			_swap("res://terrain.tscn")
+			scratch.position = Vector3(-64, -5, -100)
+		"light_beam":
+			_swap("res://beam.tscn")
+		"css_shader":
+			_clear()
+			html = HtmlView.new()
+			html.size = Vector2(640, 360)
+			add_child(html)
+			html.load_html_string("<div style='width:200px;height:100px;-godot-material:url(res://fx.gdshader)'>css</div>")
+			scratch = html
+		"drag":
+			_clear()
+			_drag()
+
+# Frees what the stage before made.
+func _clear() -> void:
+	if scratch:
+		scratch.queue_free()
+		scratch = null
+
+func _swap(path: String) -> void:
+	_clear()
+	scratch = load(path).instantiate()
+	add_child(scratch)
+
+# A ray straight at a position of the quad's page.
+func _point_at(page: Vector2) -> void:
+	quad.pointer_move(1, quad.page_to_world(page) + Vector3(0, 0, 3), Vector3(0, 0, -1))
+
+# Picks a card up on the 3D quad and drags it off the panel, which shows it on a quad of its own in the world.
+func _drag() -> void:
+	quad.load_html_string("<body style='margin:0;background:#222'><div draggable='true' style='position:absolute;left:50px;top:50px;width:100px;height:60px;background:#c93'>card</div></body>")
+	for i: int in 5:
+		await get_tree().process_frame
+	_point_at(Vector2(100, 80))
+	quad.pointer_button(1, MOUSE_BUTTON_LEFT, true)
+	_point_at(Vector2(100, 160))
+	await get_tree().process_frame
+	quad.pointer_move(1, camera.global_position, Vector3(0.6, 0.1, -1).normalized())
+	for i: int in 5:
+		await get_tree().process_frame
+	dragged = quad.get_drag_route(1).get("ghost_quad") != null
+	print("DRAG ghost ", dragged)
+	quad.pointer_button(1, MOUSE_BUTTON_LEFT, false)
 
 func _process(_delta: float) -> void:
 	var now := Time.get_ticks_usec()
@@ -132,7 +202,7 @@ func _process(_delta: float) -> void:
 		stage += 1
 		if stage >= STAGES.size():
 			set_process(false)
-			var text := JSON.stringify({"stages": times.keys()})
+			var text := JSON.stringify({"stages": times.keys(), "dragged": dragged})
 			print("BAKE_RESULT ", text)
 			if OS.has_feature("web"):
 				JavaScriptBridge.eval("window.BAKE_RESULT = " + JSON.stringify(text) + "; window.BAKE_DONE = true;")

@@ -34,6 +34,8 @@
 
 // The GDShader source of the ocean surface (used with the FFT textures) and of the flat fallback plane.
 const char *water_get_surface_shader_code();
+// The surface's code for a water that receives no fog (WaterSurface3D::receive_fog off).
+String water_shader_code_without_fog(const String &p_surface_code);
 const char *water_get_fallback_shader_code();
 // The full screen pass under the surface (fog, absorption and caustics); the add flavour is the light the water scatters.
 String water_get_underwater_shader_code(bool p_add_pass);

@@ -1329,7 +1329,7 @@ WaterSurface3D::WaterSurface3D() {
 		surface_shader.instantiate();
 		surface_shader->set_code(surface_code);
 		surface_shader_no_fog.instantiate();
-		surface_shader_no_fog->set_code(surface_code.replace("cull_disabled;", "cull_disabled, fog_disabled;"));
+		surface_shader_no_fog->set_code(water_shader_code_without_fog(surface_code));
 		fallback_shader.instantiate();
 		fallback_shader->set_code(water_get_fallback_shader_code());
 		underwater_shader.instantiate();

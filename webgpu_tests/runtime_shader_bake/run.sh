@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# The shaders the engine only makes while a game runs are in a web export's shader bake (webgpu_notes/TASKS.md, task 1207).
+# The shaders the engine only makes while a game runs are in a web export's shader bake (webgpu_notes/TASKS.md, tasks 1207 and 1208).
 #
 #   webgpu_tests/runtime_shader_bake/run.sh
 #
 # Exports the fixture project (Trail3D, the weather's rain, lens drops and spray, HtmlView with its colour vision filter,
-# HtmlView3D with mipmaps, camera local exposure) and runs it in headed system Chrome on the real GPU (the browser-gpu
+# HtmlView3D with mipmaps, camera local exposure, water, sand, heightmap terrain, LightBeam2D, a CSS shader, an item dragged off a 3D quad) and runs it in headed system Chrome on the real GPU (the browser-gpu
 # procedure's harness, under xvfb-run). The engine's verbose log must hold no "Shader cache miss" line.
-# It can fail: EDITOR_BIN pointed at an editor built without task 1207 lists the misses (the template may stay the same).
+# It can fail: EDITOR_BIN pointed at an editor built without the task's change lists the misses (the template may stay the same).
 # Take "pb lock gpu" around it. Environment: EDITOR_BIN, TEMPLATE_ZIP (a WebGPU nothreads web template whose shader
 # toolchain id is the editor's), SCRATCH, PB.
 # Exit: 0 pass, 1 fail, 2 skip (no xvfb-run).
@@ -47,8 +47,10 @@ r = json.load(open(sys.argv[1]))
 log = open(sys.argv[1] + ".log", errors="replace").read()
 stages = [s for s in r["stages"] if s != "warmup"]
 bad = []
-if len(stages) != 12:
-    bad.append(f"ran {len(stages)} of 12 stages")
+if len(stages) != 20:
+    bad.append(f"ran {len(stages)} of 20 stages")
+if not r["dragged"]:
+    bad.append("no quad was made for the dragged item, so its shader was not used")
 if "SHA256:" not in log:
     bad.append("the engine's log is not verbose, so a miss would not be seen")
 if "SCRIPT ERROR" in log:
@@ -59,7 +61,8 @@ for line in log.splitlines():
     if text.startswith("STAGE "):
         stage = text[6:]
     m = re.match(r"Shader cache miss for (\w+)", text)
-    if m:
+    # The ocean's two compute shaders compile in a few milliseconds and are not baked (task 1208).
+    if m and m[1] not in ("OceanFftShaderRD", "WaterShoreShaderRD"):
         bad.append(f"cache miss in {stage}: {m[1]}")
 for b in bad:
     print("   ", b)

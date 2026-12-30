@@ -21,6 +21,7 @@
 		Near a coast the node captures the ground from above (an orthographic render of the scene's opaque geometry, made now and then, which a compositor effect turns into a map), and runs the waves of the shore on it: they rise, steepen, break and run up the sand ([member shore_waves]). The highest water that has lately been over each spot is kept as the swash map, and published as global shader parameters, so a beach can be wet by the sea: see [SandMaterial3D].
 		[b]Note:[/b] The surface bends and reflects the screen, so it is drawn with the transparent objects. Reflections of the screen only show what is on screen; off screen, the sky and reflection probes are reflected. Wakes, spray and breaking shore waves are not part of the node yet.
 		Under the surface the node draws fog, absorption and caustics, and a waterline split when the camera is half in the water; see [member underwater_effect]. To float things on the sea, see [Buoyancy3D], [ShipPropulsion3D] and [Swimmer3D].
+		[b]Note:[/b] A web export with [code]shader_baker/enabled[/code] bakes the water's shaders for a project whose scenes, resources or scripts name [WaterSurface3D], so they are not compiled from source in the frame that first draws the sea. This adds about 1.2 MB to the download, gzipped, of which about 200 KB is needed before the game starts.
 	</description>
 	<tutorials>
 	</tutorials>

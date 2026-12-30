@@ -41,7 +41,96 @@
 #include "core/object/class_db.h"
 #include "servers/rendering/rendering_server.h"
 
+#if defined(TOOLS_ENABLED) && defined(RD_ENABLED) && !defined(_3D_DISABLED)
+#include "sand_shaders.h"
+#include "water_shaders.h"
+
+#include "editor/editor_node.h"
+#include "editor/export/scene_feature_texture_scan.h"
+#include "editor/export/shader_baker/shader_baker_export_plugin.h"
+#include "scene/resources/shader.h"
+
+// The water and the sand make their shaders in code when the first node or material is made, out of the project's sight,
+// so a web game would compile them in the frame that first draws them (webgpu_notes/TASKS.md, task 1208). The export
+// makes them in the editor for the bake instead, for a project that names the class.
+static LocalVector<Ref<Shader>> *water_bake_shaders = nullptr;
+static LocalVector<Ref<Shader>> *sand_bake_shaders = nullptr;
+// What the preset being exported asks for of the water's shaders, filled by _bake_water_wanted().
+static bool water_bake_forward_plus = false;
+static bool water_bake_without_fog = false;
+
+static void _bake_make_shader(LocalVector<Ref<Shader>> *p_shaders, const String &p_code) {
+	Ref<Shader> shader;
+	shader.instantiate();
+	shader->set_code(p_code);
+	shader->get_rid(); // A Shader makes its server shader on the first ask for it.
+	p_shaders->push_back(shader);
+}
+
+static bool _bake_water_wanted(const Ref<EditorExportPreset> &p_preset) {
+	if (project_files_naming("WaterSurface3D").is_empty()) {
+		return false;
+	}
+	water_bake_forward_plus = String(p_preset->get_project_setting("rendering/renderer/rendering_method")) == "forward_plus";
+	// A property is only saved, or written in a script, when it is not left at its default.
+	water_bake_without_fog = water_bake_forward_plus && !project_files_naming("receive_fog").is_empty();
+	return true;
+}
+
+static void _bake_water_set_created(bool p_create) {
+	if (p_create) {
+		water_bake_shaders = memnew(LocalVector<Ref<Shader>>);
+		if (water_bake_forward_plus) {
+			_bake_make_shader(water_bake_shaders, water_get_surface_shader_code());
+			_bake_make_shader(water_bake_shaders, water_get_underwater_shader_code(false));
+			_bake_make_shader(water_bake_shaders, water_get_underwater_shader_code(true));
+			if (water_bake_without_fog) {
+				_bake_make_shader(water_bake_shaders, water_shader_code_without_fog(water_get_surface_shader_code()));
+			}
+		} else {
+			// Without Forward+ there is no ocean, only the flat plane.
+			_bake_make_shader(water_bake_shaders, water_get_fallback_shader_code());
+		}
+		RS::get_singleton()->sync();
+	} else if (water_bake_shaders) {
+		memdelete(water_bake_shaders);
+		water_bake_shaders = nullptr;
+	}
+}
+
+static bool _bake_sand_wanted(const Ref<EditorExportPreset> &p_preset) {
+	return !project_files_naming("SandMaterial3D").is_empty();
+}
+
+static void _bake_sand_set_created(bool p_create) {
+	if (p_create) {
+		sand_bake_shaders = memnew(LocalVector<Ref<Shader>>);
+		_bake_make_shader(sand_bake_shaders, sand_get_shader_code());
+		RS::get_singleton()->sync();
+	} else if (sand_bake_shaders) {
+		memdelete(sand_bake_shaders);
+		sand_bake_shaders = nullptr;
+	}
+}
+
+static void _water_editor_init() {
+	ShaderBakerExportPlugin::RunTimeShaders water;
+	water.is_wanted = _bake_water_wanted;
+	water.set_created = _bake_water_set_created;
+	ShaderBakerExportPlugin::add_run_time_shaders(water);
+	ShaderBakerExportPlugin::RunTimeShaders sand;
+	sand.is_wanted = _bake_sand_wanted;
+	sand.set_created = _bake_sand_set_created;
+	ShaderBakerExportPlugin::add_run_time_shaders(sand);
+}
+#endif // TOOLS_ENABLED && RD_ENABLED && !_3D_DISABLED
+
 void initialize_water_module(ModuleInitializationLevel p_level) {
+#if defined(TOOLS_ENABLED) && defined(RD_ENABLED) && !defined(_3D_DISABLED)
+	if (p_level == MODULE_INITIALIZATION_LEVEL_EDITOR) {
+		EditorNode::add_init_callback(_water_editor_init);
+	}
+#endif
 	if (p_level == MODULE_INITIALIZATION_LEVEL_SCENE) {
 #ifndef _3D_DISABLED
 		GDREGISTER_CLASS(WaterSurface3D);

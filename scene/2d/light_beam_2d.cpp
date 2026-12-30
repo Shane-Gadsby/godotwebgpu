@@ -94,6 +94,10 @@ void LightBeam2D::set_dust(const LightingEnvironment2D::Dust &p_dust) {
 	rs->material_set_param(material, "dust_speed", p_dust.speed);
 }
 
+const char *LightBeam2D::get_shader_code() {
+	return beam_shader_code;
+}
+
 LightBeam2D::LightBeam2D(RID p_parent_item, RID p_light) {
 	RenderingServer *rs = RenderingServer::get_singleton();
 	if (shader.is_null()) {
