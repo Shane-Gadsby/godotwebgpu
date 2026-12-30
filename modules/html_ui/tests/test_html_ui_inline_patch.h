@@ -573,4 +573,89 @@ TEST_CASE("[HtmlUI][InlineSetters] a style change restyles the children only whe
 	memdelete(view);
 }
 
+// Task 1008: inline values that are all there is to style are patched where they are, with no walk down to them. The control page takes the
+// same writes and one class change on a box of its own, so its updates walk: every style and every box must come out the same.
+TEST_CASE("[HtmlUI][InlineSetters] inline values alone are patched without the style walk, and come out as the walk leaves them") {
+	const char *css = ".tick { color: rgb(1, 1, 1); } .wide { height: 33px; } .on #kid { height: 21px; } #slow { transition: width 1s; } .gone { display: none; }"
+					  " #list > :last-child { height: 17px; }";
+	const char *body = "<div id='a' style='width: 100px; height: 40px; opacity: 1'><div id='b' style='width: 50px; height: 20px'><i id='kid'>kid</i></div></div>"
+					   "<div id='c' style='width: 60px; height: 10px; transform: translate(0px, 0px)'>c</div><div id='slow' style='width: 10px; height: 5px'></div>"
+					   "<div id='list'><p id='l1' style='height: 9px'>1</p></div><div id='other'>other</div>";
+	HtmlView *view = make_page(css, body);
+	HtmlView *walks = make_page(css, body);
+	const StyleEngine &engine = view->get_style_engine();
+	const StyleEngine &control = walks->get_style_engine();
+	const char *ids[] = { "a", "b", "kid", "c", "slow", "list", "l1" };
+	const char *props[] = { "width", "height", "opacity", "transform", "font-size", "color", "display" };
+	bool tick = false;
+	auto frame = [&](const String &p_what, bool p_no_walk, const std::function<void(HtmlView *)> &p_write) {
+		const uint64_t looked_at = engine.get_style_walk_children(), control_looked_at = control.get_style_walk_children();
+		const uint32_t hit = engine.get_hit_stamp(), control_hit = control.get_hit_stamp();
+		p_write(view);
+		p_write(walks);
+		tick = !tick;
+		walks->get_element_by_id("other")->toggle_class("tick", tick);
+		view->update_now();
+		walks->update_now();
+		CHECK_MESSAGE((engine.get_style_walk_children() == looked_at) == p_no_walk, p_what);
+		CHECK_MESSAGE(control.get_style_walk_children() > control_looked_at, p_what);
+		CHECK_MESSAGE((engine.get_hit_stamp() != hit) == (control.get_hit_stamp() != control_hit), p_what);
+		for (const char *id : ids) {
+			Ref<HtmlElement> one = view->get_element_by_id(id), two = walks->get_element_by_id(id);
+			CHECK_MESSAGE(one->get_bounding_rect() == two->get_bounding_rect(), p_what, ": #", id);
+			for (const char *prop : props) {
+				CHECK_MESSAGE(one->get_computed_style(prop) == two->get_computed_style(prop), p_what, ": #", id, " ", prop);
+			}
+		}
+	};
+	auto set = [](const char *p_id, const char *p_prop, const char *p_value) {
+		return [=](HtmlView *p_view) { p_view->get_element_by_id(p_id)->set_style(p_prop, p_value); };
+	};
+	frame("a width", true, set("b", "width", "55px"));
+	frame("a width again", true, set("b", "width", "56px"));
+	frame("two boxes, one in the other", true, [&](HtmlView *p_view) {
+		set("b", "width", "57px")(p_view);
+		set("a", "width", "120px")(p_view);
+	});
+	frame("a moved box", true, set("c", "transform", "translate(4px, 2px)"));
+	frame("a transform that goes", false, set("c", "transform", "none"));
+	frame("and comes back", false, set("c", "transform", "translate(1px, 1px)"));
+	frame("a value its children inherit", false, set("a", "font-size", "20px"));
+	frame("after it", true, set("a", "width", "121px"));
+	frame("a class elsewhere", false, [&](HtmlView *p_view) {
+		set("b", "width", "58px")(p_view);
+		p_view->get_element_by_id("c")->add_class("wide");
+	});
+	frame("a class an element below reads", false, [&](HtmlView *p_view) {
+		set("b", "width", "59px")(p_view);
+		p_view->get_element_by_id("a")->add_class("on");
+	});
+	frame("one that can be patched and one that starts a transition", false, [&](HtmlView *p_view) {
+		set("b", "width", "60px")(p_view);
+		set("slow", "width", "90px")(p_view);
+		set("a", "width", "122px")(p_view);
+	});
+	frame("a width and a transform that starts, on one box", false, [&](HtmlView *p_view) {
+		set("b", "width", "77px")(p_view);
+		set("b", "transform", "translate(3px, 0px)")(p_view);
+	});
+	frame("a new child", false, [&](HtmlView *p_view) {
+		set("l1", "height", "11px")(p_view);
+		p_view->get_element_by_id("list")->insert_adjacent_html("beforeend", "<p>2</p>");
+	});
+	frame("a child that goes", false, [&](HtmlView *p_view) {
+		set("b", "width", "78px")(p_view);
+		p_view->query_selector("#list > :last-child")->remove();
+	});
+	frame("a box that goes, and one in it", false, [&](HtmlView *p_view) {
+		set("b", "width", "61px")(p_view);
+		p_view->get_element_by_id("a")->add_class("gone");
+	});
+	frame("a write in a box that is not shown", false, set("b", "width", "62px"));
+	frame("it comes back", false, [&](HtmlView *p_view) { p_view->get_element_by_id("a")->remove_class("gone"); });
+	frame("a width at the end", true, set("b", "width", "63px"));
+	memdelete(walks);
+	memdelete(view);
+}
+
 } // namespace TestHtmlUIInlinePatch

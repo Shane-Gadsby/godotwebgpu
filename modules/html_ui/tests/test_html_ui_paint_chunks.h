@@ -44,6 +44,8 @@
 #include "modules/html_ui/view/html_element.h"
 #include "modules/html_ui/view/html_view.h"
 
+#include <functional>
+
 // Equivalence and work-counting tests for the chunked retained display list (task 397 part b).
 // Every incremental mutation is compared field-for-field against a from-scratch build (paint_cache.enabled = false).
 
@@ -3098,6 +3100,68 @@ TEST_CASE("[HtmlUI][Paint][ChunkPainter] a box with a clip left out moves and re
 	CHECK(int(view->get_paint_stats()["scissor_clips"]) == 1);
 	check_painter_equiv(view, "a fill narrower than its text");
 	memdelete(view);
+}
+
+// Task 1008: a card whose number and bar change goes straight to the two chunks they are in. Anything else in the same frame that could reach
+// further (a box that starts to be stacked, a focus, a filter above) takes the steps that look for it. Either way the list is the one a page
+// with no cache makes.
+TEST_CASE("[HtmlUI][Paint][Chunks] texts and widths set in place go straight to their chunks") {
+	const String html = "<style>body{margin:0;font:12px sans-serif}.card{position:absolute;left:2px;top:2px;width:120px;height:90px;background:#223}"
+						".bar,.value,.name{position:absolute;left:5px;width:100px;height:18px;overflow:hidden;white-space:nowrap}.name{top:4px}.bar{top:26px;background:#445}"
+						"#fill{width:60px;height:18px;background:#d33}.value{top:50px}.dim{filter:brightness(0.5)}</style>"
+						"<div class='card' id='card'><div class='name' id='name'>Unit</div><div class='bar'><div id='fill'></div></div><div class='value' id='value'>HP 222</div></div>"
+						"<button id='b' style='position:absolute;left:150px;top:5px'>Use</button><input id='in' style='position:absolute;left:150px;top:40px;width:80px;outline:none' value='7'>"
+						"<svg style='position:absolute;left:240px;top:5px' width='50' height='30'><text id='st' x='2' y='20' fill='#fff'>1</text></svg>";
+	HtmlView *inc = make_chunk_view(html, true, Size2(300, 120));
+	HtmlView *fresh = make_chunk_view(html, false, Size2(300, 120));
+	HtmlView *drawn = make_clip_view(html); // (records what it draws)
+	const PaintCache &pc = inc->get_paint_cache();
+	check_equiv(inc, fresh, "initial");
+	int number = 222;
+	auto frame = [&](const String &p_what, bool p_straight, const std::function<void(HtmlView *)> &p_more) {
+		const uint32_t before = pc.patched_builds;
+		do {
+			number++;
+		} while (itos(number).contains("1")); // (a narrower digit is another width, which is not set in place)
+		for (HtmlView *v : { inc, fresh, drawn }) {
+			if (p_more) {
+				p_more(v); // (first: focus() runs the update that waits)
+			}
+			v->get_element_by_id("value")->set_text_content("HP " + itos(number));
+			v->get_element_by_id("fill")->set_style("width", itos(number - 200) + "px");
+			v->update_now();
+		}
+		CHECK_FALSE_MESSAGE(pc.full_rebuild, p_what);
+		CHECK_MESSAGE((pc.patched_builds != before) == p_straight, p_what);
+		check_equiv(inc, fresh, p_what);
+		check_painter_equiv(drawn, p_what);
+	};
+	auto style = [](const char *p_id, const char *p_prop, const char *p_value) {
+		return [=](HtmlView *p_view) { p_view->get_element_by_id(p_id)->set_style(p_prop, p_value); };
+	};
+	frame("the bar's first width of its own", false, nullptr);
+	frame("the number and the bar", true, nullptr);
+	frame("again", true, nullptr);
+	frame("the text's box fades", false, style("value", "opacity", "0.5"));
+	frame("after it", true, nullptr);
+	frame("the text's box is whole again", false, style("value", "opacity", "1"));
+	frame("the text's box moves", false, style("value", "transform", "translate(3px, 1px)"));
+	frame("another box is painted", false, style("name", "color", "#f00"));
+	frame("the bar has a colour too", false, style("fill", "background-color", "#3d3"));
+	frame("a focus", false, [](HtmlView *p_view) { p_view->get_element_by_id("b")->focus(); });
+	frame("the card gets a filter", false, [](HtmlView *p_view) { p_view->get_element_by_id("card")->add_class("dim"); });
+	frame("under the filter", false, nullptr);
+	frame("the filter goes", false, [](HtmlView *p_view) { p_view->get_element_by_id("card")->remove_class("dim"); });
+	frame("the card fades", false, style("card", "opacity", "0.6"));
+	frame("in the faded card", false, nullptr);
+	frame("the card is whole again", false, style("card", "opacity", "1"));
+	frame("text in a picture", false, [](HtmlView *p_view) { p_view->get_element_by_id("st")->set_text_content("2"); });
+	frame("a field with no outline takes the focus", false, [](HtmlView *p_view) { p_view->get_element_by_id("in")->focus(); });
+	frame("a box comes", false, [](HtmlView *p_view) { p_view->get_element_by_id("name")->insert_adjacent_html("beforeend", " <b>7</b>"); });
+	frame("at the end", true, nullptr);
+	memdelete(drawn);
+	memdelete(fresh);
+	memdelete(inc);
 }
 
 } // namespace TestHtmlUIPaintChunks

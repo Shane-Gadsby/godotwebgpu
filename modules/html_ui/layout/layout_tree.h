@@ -702,6 +702,7 @@ struct LayoutDamage {
 	bool structural = false; // Boxes were added, removed, or replaced under an owner.
 	bool positioned_changed = false; // An out-of-flow box was added, removed, or re-placed against an outside containing block.
 	bool document_scroll_changed = false; // LayoutTree::document_scroll_size or boxes[0].scroll_min changed.
+	uint32_t patched_in_place = 0; // How many of subtree_boxes are there only because a text or a width was set in place (mark_patched()): no box came, went or changed its style in kind.
 	LocalVector<BoxId> subtree_boxes; // Boxes whose entire subtree may have changed or moved.
 	LocalVector<BoxId> self_boxes; // Boxes whose own geometry, edges, scroll size, or child list changed (unchanged cached children kept).
 
@@ -735,6 +736,15 @@ struct LayoutDamage {
 		}
 		_mark(p_box, 1);
 		subtree_boxes.push_back(p_box);
+	}
+	// A text of the same measure or a width nothing else reads (FlowCtx::patch_text(), patch_width()).
+	void mark_patched(BoxId p_box) {
+		const uint32_t before = subtree_boxes.size();
+		mark_subtree(p_box);
+		patched_in_place += !full && subtree_boxes.size() > before ? 1 : 0;
+	}
+	bool only_patched_in_place() const {
+		return !full && !structural && !positioned_changed && !document_scroll_changed && self_boxes.is_empty() && !subtree_boxes.is_empty() && patched_in_place == subtree_boxes.size();
 	}
 	void mark_self(BoxId p_box) {
 		if (full || p_box == INVALID_BOX) {
@@ -777,6 +787,7 @@ private:
 		}
 		subtree_boxes.clear();
 		self_boxes.clear();
+		patched_in_place = 0;
 	}
 };
 

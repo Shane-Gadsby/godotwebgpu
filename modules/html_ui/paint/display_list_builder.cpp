@@ -8970,6 +8970,52 @@ class Builder {
 		pc->full_rebuild = false;
 	}
 
+	bool above_reads_geometry(BoxId p_chunk) const {
+		for (BoxId a = out.chunks[p_chunk]->parent_chunk; a != INVALID_BOX; a = a == 0 ? INVALID_BOX : out.chunks[a]->parent_chunk) {
+			if (a >= out.chunks.size() || !out.chunks[a] || out.chunks[a]->sensitive_to_desc_geometry || out.chunks[a]->sensitive_to_desc_backdrop) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	// Task 1008: whether all that changed is a few boxes the layout patched in place (a text of the same measure, a width nothing else reads:
+	// LayoutDamage::only_patched_in_place()), each in a chunk with no other below it. No box changed in kind, so the steps that look for what
+	// else a change reaches have nothing to find: the chunks are marked here, and built again. False: nothing is marked.
+	bool mark_patched_boxes() {
+		if (want_cull || pointer_moved || ctx.focus_key != pc->prev_focus_key || pc->prev_viewport_key != viewport_now() || ctx.scrolled_boxes || pc->test_ignore_sig || pc->test_ignore_dirty || !tree.damage.only_patched_in_place() || tree.damage.subtree_boxes.size() > 4 || !fx_sig.is_empty() || !pc->prev_fx_sig.is_empty() || !isolate_needed.is_empty()) {
+			return false;
+		}
+		// What else asks to be painted: only a text in the boxes that were patched, or an element whose width was, may.
+		for (const NodeId nid : dom->get_dirty_nodes()) {
+			const Node &n = dom->get(nid);
+			if (n.type == NODE_FREE || !(n.dirty & DIRTY_PAINT) || !n.dirty_paint_self) {
+				continue;
+			}
+			if (n.type == NODE_ELEMENT && !n.layout_width_only) {
+				return false; // (its opacity, a transform, a colour: it may be stacked or clipped in another way now)
+			}
+			BoxId a = out.extra_node_chunks.has(nid) ? INVALID_BOX : box_of(nid);
+			while (a != INVALID_BOX && !tree.damage.subtree_boxes.has(a)) {
+				a = box(a).parent;
+			}
+			if (a == INVALID_BOX) {
+				return false;
+			}
+		}
+		for (BoxId b : tree.damage.subtree_boxes) {
+			const BoxId oc = b < out.chunks.size() && out.chunks[b] && out.chunks[b]->mounted ? b : owning_chunk(b);
+			if (b == 0 || oc == INVALID_BOX || oc == 0 || out.chunks[oc]->child_chunk_count != 0 || out.chunks[oc]->had_fixed_descendant || out.chunks[oc]->had_escaped_children || out.chunks[oc]->was_3d_context || out.chunks[oc]->was_3d_participant || chunk_env_stale(out.chunks[oc]) || above_reads_geometry(oc)) {
+				dirty_subtree.clear();
+				return false;
+			}
+			drop_scans_above(b, true);
+			dirty_subtree.insert(oc);
+		}
+		pc->patched_builds++;
+		return true;
+	}
+
 	// The incremental build: PAINT_REBUILD_NONE when the last list is patched, or why it was not.
 	PaintRebuildReason incremental_build() {
 		PaintRebuildReason why = incremental_blocker();
@@ -8985,6 +9031,15 @@ class Builder {
 		begin_incremental_pass();
 		// The canvas is as big as the viewport, and so is the part that can be seen: the root's own ops (the canvas background) and what the
 		// chunks below read of the visible rectangle (can_reuse_chunk()) are the builds that a resize changes.
+		if (mark_patched_boxes()) {
+			commit_in_place_patches();
+			why = rebuild_dirty_chunks();
+			if (why == PAINT_REBUILD_NONE) {
+				check_created_chunks();
+				finish_incremental_build();
+			}
+			return why;
+		}
 		why = mark_layout_damage();
 		if (why != PAINT_REBUILD_NONE) {
 			return why;
