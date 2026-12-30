@@ -60,9 +60,9 @@ const SCENE_DIR = DIR_ARG || join(__dirname, BAKED ? 'export_baked' : 'export');
 // once the work/21 arms added their own GDScript-built shaders (14 scene-shader materials x 8 groups, the trail
 // ribbon's and skinned strip's among them, plus a fog shader, a trail process material and the compositor's compute
 // shader); it was under 80 before. 133 once work task 26's dof_nan arm added its GDScript-built NaN material
-// (2026-10-26). 157 once work task 58's image_formats arm added one more (8 groups). A broken bake translates the
-// ~440 baked shaders too, far past this.
-const TRANSLATED_CEILING = 170;
+// (2026-10-26). 157 once work task 58's image_formats arm added one more (8 groups). 175 once task
+// 1105's parallax_relief arm added two (2026-12-30). A broken bake translates the ~440 baked shaders too, far past this.
+const TRANSLATED_CEILING = 190;
 
 const MIME = {
   '.html': 'text/html', '.js': 'text/javascript', '.wasm': 'application/wasm',
