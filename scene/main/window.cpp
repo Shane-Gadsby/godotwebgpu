@@ -1513,7 +1513,12 @@ Size2 Window::_get_embedded_render_scale() const {
 
 Size2i Window::_get_texture_size() const {
 	const Size2i own = Viewport::_get_texture_size();
-	if (!embedder || is_using_xr()) {
+#ifndef XR_DISABLED
+	if (is_using_xr()) {
+		return own;
+	}
+#endif // XR_DISABLED
+	if (!embedder) {
 		return own;
 	}
 	return Size2i((Size2(own) * _get_embedded_render_scale()).ceil());

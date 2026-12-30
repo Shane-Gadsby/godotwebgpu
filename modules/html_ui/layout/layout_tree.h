@@ -221,7 +221,8 @@ private:
 	}
 };
 
-static_assert(sizeof(TextFragment) <= 56, "TextFragment grew: put a rarely set field in TextFragmentRare (task 706, TXT-19)");
+// 56 bytes with single precision. With precision=double only the Rect2 is larger.
+static_assert(sizeof(TextFragment) <= 40 + sizeof(Rect2), "TextFragment grew: put a rarely set field in TextFragmentRare (task 706, TXT-19)");
 
 // One fragment of a non-atomic inline box on one line (for backgrounds/borders of <span>s split across lines).
 struct InlineFragment {
