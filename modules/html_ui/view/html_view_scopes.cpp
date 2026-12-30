@@ -765,6 +765,7 @@ void HtmlView::note_input_event(const Ref<InputEvent> &p_event) {
 }
 
 void HtmlView::input(const Ref<InputEvent> &p_event) {
+	_catch_up();
 	// (another player's pad does not change the device the first player's prompts and focus rings follow)
 	if (device_players.is_empty() || _player_of_event(p_event) == 0) {
 		note_input_event(p_event);

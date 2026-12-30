@@ -1076,7 +1076,10 @@ them to the views that need them: a focused element or a modal dialog, a running
 debug build, any binding, for the unnotified-change warning), text effects and typewriters, `<godot-input>` prompts, a virtual cursor or player focus, an HDR 2D
 viewport, and a screen reader.
 After 8 frames with nothing to do a view also leaves the process list (`is_processing_internal()` is false); one check after each
-frame's processing looks at all of them and runs the update of a changed one in the same frame, so there is nothing to call. The project
+frame's processing runs the update of a changed one in the same frame, so there is nothing to call. With 64 or more sleeping views
+only a half, and from 128 a quarter, of them is looked at each frame (200 idle views cost 0.12 ms a frame, before 0.21 ms, GTX 1080 PC):
+a change to the page, the model, the size or the focus still shows in the same frame, but a `material` or `light_mask` set on the view
+or on a parent can take up to 4 frames. The project
 setting `html_ui/performance/idle_views_sleep` (default on) turns it off.
 
 ### Known cliffs (not fixed yet)

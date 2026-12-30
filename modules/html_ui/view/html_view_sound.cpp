@@ -204,6 +204,7 @@ bool HtmlView::_ui_sound_play(const String &p_key, float p_volume_db, float p_pi
 }
 
 bool HtmlView::_ui_sound_request(const String &p_key, int p_event, NodeId p_node, float p_volume_db, float p_pitch, bool p_forced) {
+	_catch_up();
 	if (!manual_clock && (!is_inside_tree() || (!can_process() && !get_tree()->is_paused()))) {
 		// No frames come to this view (a paused tree is not that: it keeps the clock still on purpose): the wall clock moves it.
 		const uint64_t usec = OS::get_singleton()->get_ticks_usec();

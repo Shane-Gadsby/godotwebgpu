@@ -309,6 +309,131 @@ TEST_CASE("[HtmlUI][Idle][SceneTree] what a timer changes on a view that sleeps 
 	memdelete(view);
 }
 
+// Task 1008: with many sleepers a part of them is asked each frame, in turn.
+TEST_CASE("[HtmlUI][Idle][SceneTree] many sleeping views are asked in turn, and no change is lost or late (task 1008)") {
+	Control *parent = memnew(Control);
+	SceneTree::get_singleton()->get_root()->add_child(parent);
+	LocalVector<HtmlView *> views;
+	for (int i = 0; i < 200; i++) {
+		HtmlView *view = memnew(HtmlView);
+		view->set_size(Size2(200, 100));
+		view->set_use_parent_material(true);
+		parent->add_child(view);
+		view->load_html_string("<div id=\"a\">one</div><input id=\"f\">");
+		views.push_back(view);
+	}
+	frames(30);
+	for (HtmlView *view : views) {
+		REQUIRE(sleeping(view));
+	}
+	uint64_t asked = HtmlView::get_sweep_asked_for_test();
+	frames(4);
+	CHECK(HtmlView::get_sweep_asked_for_test() - asked == 200); // each once in four frames
+
+	// What is announced arrives in the next frame, whichever view it is.
+	for (int i = 60; i < 68; i++) {
+		views[i]->get_element_by_id("a")->set_text_content("two");
+		CHECK(worked_in(views[i], 1) == 1);
+	}
+	frames(20);
+	for (int i = 60; i < 68; i++) {
+		views[i]->set_size(Size2(210, 100));
+		CHECK(worked_in(views[i], 1) == 1);
+	}
+	frames(20);
+	views[70]->get_element_by_id("f")->focus();
+	CHECK(worked_in(views[70], 10) == 10);
+	views[70]->get_element_by_id("f")->blur();
+	views[70]->release_focus();
+	frames(20);
+	CHECK(sleeping(views[70]));
+
+	// From a timer, which fires after the nodes have processed: in the same frame.
+	for (int i = 80; i < 84; i++) {
+		const uint64_t worked = views[i]->get_frames_worked_for_test();
+		SceneTree::get_singleton()->create_timer(0.001)->connect("timeout", callable_mp(views[i], &HtmlView::add_stylesheet_string).bind("div { height: 30px }"));
+		frames(1);
+		CHECK(views[i]->get_frames_worked_for_test() == worked + 1);
+	}
+	frames(20);
+
+	// What nobody announces: every view has it within four frames.
+	for (int on = 0; on < 2; on++) { // inherited from the parent, by all of them
+		LocalVector<uint64_t> before;
+		for (HtmlView *view : views) {
+			before.push_back(view->get_frames_worked_for_test());
+		}
+		Ref<CanvasItemMaterial> material;
+		if (on == 0) {
+			material.instantiate(); // on, then off again: one material for another needs no frame of the view
+		}
+		parent->set_material(material);
+		frames(4);
+		int late = 0;
+		for (uint32_t i = 0; i < views.size(); i++) {
+			late += views[i]->get_frames_worked_for_test() == before[i] ? 1 : 0;
+		}
+		CHECK(late == 0);
+		frames(21);
+	}
+	for (HtmlView *view : views) {
+		view->set_use_parent_material(false);
+	}
+	frames(20);
+	// Some of them, another mix each round: those that wake leave the list, and the others may not lose their turn by it.
+	for (int round = 0; round < 8; round++) {
+		LocalVector<HtmlView *> some;
+		LocalVector<uint64_t> before;
+		for (int i = 0; i < 60; i++) {
+			HtmlView *view = views[(i * 37 + i * i * 3 + round * 11) % 200];
+			if (some.find(view) < 0) {
+				some.push_back(view);
+			}
+		}
+		for (HtmlView *view : some) {
+			before.push_back(view->get_frames_worked_for_test());
+			Ref<CanvasItemMaterial> material;
+			if (view->get_material().is_null()) {
+				material.instantiate();
+			}
+			view->set_material(material);
+		}
+		frames(4);
+		int late = 0;
+		for (uint32_t i = 0; i < some.size(); i++) {
+			late += some[i]->get_frames_worked_for_test() == before[i] ? 1 : 0;
+		}
+		CHECK(late == 0);
+		frames(21); // (25 frames in all: the next round starts in another turn)
+	}
+
+	// A counter that all of them read: every view is asked at once.
+	asked = HtmlView::get_sweep_asked_for_test();
+	HtmlUI::ImageDecode::note_invalidated("res://not_there_1008.png");
+	frames(1);
+	CHECK(HtmlView::get_sweep_asked_for_test() - asked >= 200);
+	frames(20);
+
+	// The clocks of a view that was not asked are right when it wakes, whichever turn it was in and whoever woke it.
+	for (int i = 100; i < 108; i++) {
+		CHECK(sleeping(views[i]));
+		views[i]->get_element_by_id("a")->set_text_content("x");
+		frames(1);
+		const double clock = views[i]->get_ui_sound_clock();
+		frames(40 + i % 4);
+		REQUIRE(sleeping(views[i]));
+		if (i % 2) {
+			views[i]->get_element_by_id("a")->set_text_content("y");
+			frames(1);
+		} else {
+			SceneTree::get_singleton()->create_timer(0.001)->connect("timeout", callable_mp(views[i], &HtmlView::add_stylesheet_string).bind("div { height: 31px }"));
+			frames(1);
+		}
+		CHECK(Math::abs(views[i]->get_ui_sound_clock() - clock - 0.016 * (41 + i % 4)) < 0.004); // (a quarter of a frame)
+	}
+	memdelete(parent);
+}
+
 TEST_CASE("[HtmlUI][Idle][SceneTree] a sleeping view that is paused, removed or freed, and the setting that keeps views awake (task 1004)") {
 	HtmlView *view = make_sleeper("<div id=\"a\">one</div>");
 	view->set_process_mode(Node::PROCESS_MODE_DISABLED);

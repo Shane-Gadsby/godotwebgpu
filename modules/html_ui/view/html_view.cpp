@@ -1637,6 +1637,32 @@ void HtmlView::_skip_frame(double p_delta) {
 }
 
 LocalVector<HtmlView *> HtmlView::sleepers;
+LocalVector<uint8_t> HtmlView::sleeper_turns;
+uint8_t HtmlView::next_turn = 0;
+LocalVector<ObjectID> HtmlView::roused;
+uint32_t HtmlView::sweep_turn = 0;
+double HtmlView::sleep_time = 0.0;
+uint64_t HtmlView::shared_seen = 0;
+uint64_t HtmlView::sweep_asked = 0;
+
+// What _needs_frame() reads that is not a view's own: one of them moving may concern every view, so all of them are asked at once.
+uint64_t HtmlView::_shared_serials() {
+	uint64_t h = hash_murmur3_one_64(HtmlInputDevice::get_serial());
+	h = h * 31 + SystemEnvironment::get_serial();
+	h = h * 31 + HtmlUI::ImageDecode::invalidation_serial();
+	h = h * 31 + HtmlUI::ImageDecode::serial();
+	h = h * 31 + FontResolver::get_release_serial();
+	return h * 31 + (SceneTree::get_singleton()->is_accessibility_enabled() ? 1 : 0);
+}
+
+// The frames a sleeping view was not asked in, as one: its clocks are right before anything reads them.
+void HtmlView::_catch_up_to(double p_time) {
+	if (sleep_index >= 0 && slept_to < p_time) {
+		const double skipped = p_time - slept_to;
+		slept_to = p_time;
+		_skip_frame(skipped);
+	}
+}
 
 double HtmlView::_frame_delta() const {
 	// A hit-stop freezes the game, not its UI.
@@ -1645,6 +1671,7 @@ double HtmlView::_frame_delta() const {
 }
 
 void HtmlView::_process_tick() {
+	_catch_up();
 	_leave_sleepers();
 	_sync_canvas_item_state();
 	// The display's answers have no notification for some settings (high contrast): the first view to tick asks, every
@@ -1680,7 +1707,9 @@ void HtmlView::_sleep() {
 		return;
 	}
 	sleep_index = sleepers.size();
+	slept_to = sleep_time + _frame_delta(); // (this frame is counted: the sweep at its end adds it)
 	sleepers.push_back(this);
+	sleeper_turns.push_back(next_turn++ % MAX_SWEEP_PARTS);
 	set_process_internal(false);
 }
 
@@ -1691,13 +1720,16 @@ void HtmlView::_leave_sleepers() {
 	HtmlView *last = sleepers[sleepers.size() - 1];
 	sleepers[sleep_index] = last;
 	last->sleep_index = sleep_index;
+	sleeper_turns[sleep_index] = sleeper_turns[sleepers.size() - 1];
 	sleepers.resize(sleepers.size() - 1);
+	sleeper_turns.resize(sleepers.size());
 	sleep_index = -1;
 }
 
 void HtmlView::_rouse() {
 	if (sleep_index >= 0 && !is_processing_internal() && Thread::is_main_thread()) {
 		set_process_internal(true);
+		roused.push_back(get_instance_id());
 	}
 }
 
@@ -1711,25 +1743,45 @@ void HtmlView::_sweep_sleepers() {
 	// First only reading (a frame runs the page's handlers, which may free or add views): backwards, since a view that asks for an
 	// update on the way only goes back on the process list and stays here.
 	LocalVector<ObjectID> due;
-	double delta = -1.0;
-	for (int i = (int)sleepers.size() - 1; i >= 0; i--) {
-		HtmlView *view = sleepers[i];
-		if (!view->can_process()) {
-			continue; // paused: it looks again when the tree processes it again
+	const double delta = sleepers[0]->_frame_delta(); // (the same for every view)
+	sleep_time += delta;
+	const auto ask = [&](HtmlView *p_view) {
+		sweep_asked++;
+		if (!p_view->can_process()) {
+			p_view->slept_to = sleep_time; // paused: its clocks stand still, and it looks again when the tree processes it again
+			return;
 		}
-		view->_sync_canvas_item_state();
-		if (view->_needs_frame()) {
-			due.push_back(view->get_instance_id());
+		p_view->_sync_canvas_item_state();
+		if (p_view->_needs_frame()) {
+			due.push_back(p_view->get_instance_id());
 		} else {
-			if (delta < 0.0) {
-				delta = view->_frame_delta(); // (the same for every view)
+			p_view->_catch_up();
+		}
+	};
+	const uint64_t shared = _shared_serials();
+	const int many = shared != shared_seen ? 0 : sleepers.size() / SWEEP_ALL_UP_TO;
+	const int parts = many >= 4 ? MAX_SWEEP_PARTS : (many >= 2 ? 2 : 1);
+	shared_seen = shared;
+	if (parts > 1) {
+		for (uint32_t i = 0; i < roused.size(); i++) {
+			HtmlView *view = ObjectDB::get_instance<HtmlView>(roused[i]);
+			if (view && view->sleep_index >= 0) {
+				ask(view);
 			}
-			view->_skip_frame(delta);
+		}
+	}
+	roused.clear();
+	sweep_turn++;
+	for (int i = (int)sleepers.size() - 1; i >= 0; i--) {
+		if ((sweep_turn ^ sleeper_turns[i]) % parts == 0) {
+			ask(sleepers[i]);
 		}
 	}
 	for (const ObjectID &id : due) {
 		HtmlView *view = ObjectDB::get_instance<HtmlView>(id);
 		if (view && view->sleep_index >= 0 && view->is_inside_tree()) {
+			view->_catch_up_to(sleep_time - delta); // (this frame's own time is given to the frame it runs)
+			view->slept_to = sleep_time;
 			view->set_process_internal(true);
 			view->_process_tick();
 		}
@@ -2481,6 +2533,7 @@ void HtmlView::_notification(int p_what) {
 			_process_tick();
 		} break;
 		case NOTIFICATION_FOCUS_ENTER: {
+			_rouse();
 			if (_alive(remembered_focus) && !_alive(focused) && !view_inert) {
 				_set_focus(remembered_focus.id, keyboard_modality);
 			} else if (!_alive(focused) && !view_inert) {
@@ -2904,6 +2957,9 @@ BoxId HtmlView::_hit_box(const Vector2 &p_pos) const {
 	const uint32_t layouts = layout_tree.full_layouts + layout_tree.incremental_layouts;
 	const uint32_t stamp = style_engine.get_computed_stamp();
 	const Vector2 scroll = layout_tree.boxes.is_empty() ? Vector2() : layout_tree.boxes[0].scroll_position();
+	if (sleep_index >= 0 && slept_to < sleep_time) {
+		_hit_changed(); // frames went by that nobody asked this view in: a parent may have moved what is drawn here
+	}
 	HitMemo &m = hit_memo;
 	if (m.filled && m.pos == p_pos && m.content_version == dom.get_content_version() && m.layouts == layouts && m.stamp == stamp && m.scroll == scroll) {
 		return m.box;
