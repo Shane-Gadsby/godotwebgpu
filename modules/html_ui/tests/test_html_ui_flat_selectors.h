@@ -157,7 +157,11 @@ TEST_CASE("[HtmlUI][FlatSelectors] a copy of a selector takes a compound added t
 	for (int i = 0; i < builds.size(); i++) {
 		REQUIRE(again.take(builds.write[i]));
 	}
+#ifdef DEBUG_ENABLED // (a release build does not count allocations)
 	CHECK(Memory::get_thread_alloc_calls() - a0 == 1);
+#else
+	(void)a0;
+#endif // DEBUG_ENABLED
 	CHECK(builds[0].simple.is_empty()); // taken from
 	REQUIRE(again.parts.size() == first.compounds.parts.size());
 	for (int i = 0; i < again.parts.size(); i++) {

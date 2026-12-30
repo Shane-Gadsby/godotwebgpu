@@ -6005,7 +6005,7 @@ void CanvasPainter::_setup_ambient(Node *p_node, const Spec &p_spec, int p_kind)
 	if (amb->kind == Ambient::CLIP) {
 		const Vector2 hs = op.shape.rect.size * 0.5f;
 		const Vector2 c = op.shape.rect.position + hs;
-		const float shape[12] = { c.x, c.y, hs.x, hs.y, op.shape.radii[0].x, op.shape.radii[0].y, op.shape.radii[1].x, op.shape.radii[1].y, op.shape.radii[2].x, op.shape.radii[2].y, op.shape.radii[3].x, op.shape.radii[3].y };
+		const float shape[12] = { (float)c.x, (float)c.y, (float)hs.x, (float)hs.y, (float)op.shape.radii[0].x, (float)op.shape.radii[0].y, (float)op.shape.radii[1].x, (float)op.shape.radii[1].y, (float)op.shape.radii[2].x, (float)op.shape.radii[2].y, (float)op.shape.radii[3].x, (float)op.shape.radii[3].y };
 		memcpy(amb->shape, shape, sizeof(shape));
 		stats.shader_clips++;
 	} else {

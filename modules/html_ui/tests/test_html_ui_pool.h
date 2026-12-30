@@ -445,6 +445,11 @@ TEST_CASE("[SceneTree][HtmlUI][Pool][Steps] every reset step is needed: the comp
 	using namespace TestHtmlUIPool;
 	write_fixture();
 	for (const String &step : HtmlView::get_pool_steps_for_test()) {
+#ifndef DEBUG_ENABLED
+		if (step == "HANDLERS") {
+			continue; // (it runs, but what this comparison sees of it is the check for on:* methods, which only debug builds make)
+		}
+#endif // DEBUG_ENABLED
 		HtmlView::clear_pool();
 		{
 			// what this step puts back, dirtied on top of the use every step has
