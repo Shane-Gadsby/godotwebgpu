@@ -7744,7 +7744,7 @@ class Builder {
 		if (!pd) {
 			return;
 		}
-		pd->ranges_ok = !pd->ranges_bad && pd->has_inner && !pd->ranges.is_empty() && p_ch->ops.size() >= patch_min_ops;
+		pd->ranges_ok = !pd->ranges_bad && pd->has_inner && !pd->ranges.is_empty() && (p_ch->ops.size() >= patch_min_ops || p_ch->keeps_ranges);
 		if (!pd->ranges_ok && pd->scroll_op < 0) {
 			recycle_patch_data(pd);
 			p_ch->patch = nullptr;
@@ -8979,6 +8979,103 @@ class Builder {
 		return false;
 	}
 
+	struct OpEdit {
+		BoxId chunk = INVALID_BOX;
+		int at = -1; // the op that is another now, -1: only the texts read again
+		PaintOp op;
+	};
+	LocalVector<OpEdit> op_edits;
+
+	// Task 1008: what a text or a width set in place (box p_id, in chunk p_chunk) changes of the chunk's ops, without painting any of them again.
+	// The op of a text says which box it is of and not what it says, so it is the same op, for the painter to read again; the op of a plain
+	// bar has another shape. Only in a chunk of plain boxes and texts: false for any other, which is painted again.
+	bool edit_ops_in_place(BoxId p_id, BoxId p_chunk) {
+		DisplayChunk *ch = out.chunks[p_chunk];
+		if (pc->test_no_patch || tree.has_columns || ctx.selection || ctx.find || ctx.text_fx || chunk_env_stale(ch) || ch->tables || ch->has_shaders || ch->has_styleboxes || ch->uses_time || ch->uses_pointer || ch->has_shader_pictures || ch->sensitive_to_desc_geometry || ch->was_3d_participant || ch->has_cv_auto_desc || ch->had_culled_desc || ch->has_cull_bounds || !ch->escaped_outlines.is_empty() || ch->ops.size() > 24) {
+			return false;
+		}
+		for (const PaintOp &op : ch->ops) {
+			if (op.type == PAINT_TEXT ? (op.x().stroke_width > 0.0f || op.x().fx_count != 0 || op.text_part != 0) : (op.type != PAINT_BOX && op.type != PAINT_PUSH_CLIP && op.type != PAINT_POP_CLIP)) {
+				return false;
+			}
+		}
+		const Box &b = box(p_id);
+		if (!b.style || b.type != BOX_BLOCK_CONTAINER || b.node == INVALID_NODE || b.pseudo != PSEUDO_ELEMENT_NONE || !dom->is_alive(b.node) || b.style->used_content_visibility() == CONTENT_VISIBILITY_AUTO) {
+			return false;
+		}
+		OpEdit edit;
+		edit.chunk = p_chunk;
+		if (dom->get(b.node).layout_one_value == LAYOUT_ONE_WIDTH) {
+			const ComputedStyle &st = *b.style;
+			const StringName &tag = dom->get(b.node).tag;
+			if (p_id == p_chunk || p_id == root_box || p_id == propagated_bg_box || p_id == out.prev_propagated_bg_box || clips(p_id) || b.has_border_override || !st.background_layers.is_empty() || !st.box_shadow.is_empty() || !st.game().godot_stylebox.is_empty() || st.effects().border_image_source.image_kind != BackgroundLayer::IMAGE_NONE || tag == SNAME("fieldset") || tag == SNAME("input") || element_draw_of(b).is_valid()) {
+				return false;
+			}
+			if (!ch->patch || !ch->patch->ranges_ok || !build_range_index(*ch->patch)) {
+				return false;
+			}
+			HashMap<BoxId, uint32_t>::Iterator it = ch->patch->first_range.find(p_id);
+			if (!it) {
+				return false;
+			}
+			// Its own op, one, and nothing else that has any (a block with a ::first-line has a range for that too).
+			const BoxOpsRange *own = nullptr;
+			for (uint32_t at = it->value; at != 0xFFFFFFFFu; at = ch->patch->ranges[at].next_of_box) {
+				const BoxOpsRange &br = ch->patch->ranges[at];
+				if (br.kind == BoxOpsRange::OWN) {
+					own = &br;
+				} else if (br.end != br.begin) {
+					return false;
+				}
+			}
+			if (!own || own->outline || own->end != own->begin + 1 || own->end > ch->ops.size() || ch->ops[own->begin].type != PAINT_BOX) {
+				return false;
+			}
+			const BoxOpsRange &r = *own;
+			const PaintOp &was = ch->ops[r.begin];
+			edit.at = r.begin;
+			edit.op = make_box_op(b, st, make_border_shape(b, st), st.background_color.a > 0.0f, true);
+			edit.op.box = was.box;
+			if (edit.op.color != was.color) {
+				return false;
+			}
+			for (int i = 0; i < 4; i++) {
+				if (edit.op.border_widths[i] != was.border_widths[i] || edit.op.border_colors[i] != was.border_colors[i] || edit.op.border_styles[i] != was.border_styles[i]) {
+					return false;
+				}
+			}
+		}
+		op_edits.push_back(edit);
+		return true;
+	}
+
+	void commit_op_edits() {
+		for (const OpEdit &e : op_edits) {
+			if (dirty_subtree.has(e.chunk) || dirty_self.has(e.chunk)) {
+				continue; // painted again, which gives the same ops
+			}
+			DisplayChunk *ch = out.chunks[e.chunk];
+			if (e.at >= 0) {
+				ch->ops[e.at] = e.op;
+			}
+			for (PaintOp &op : ch->ops) {
+				if (op.type == PAINT_TEXT) {
+					op.paint_hash = 0; // the painter's key of it is made from the text
+				}
+			}
+			const uint64_t ver = out.next_chunk_version++;
+			ch->version = ver;
+			ch->subtree_version = ver;
+			if (!out.changed_chunks.has(e.chunk)) {
+				out.changed_chunks.push_back(e.chunk);
+			}
+			bubble_ops_and_version(ch->parent_chunk, 0, ver);
+			stats_ops_patched++;
+			stats_chunks_patched++;
+		}
+		op_edits.clear();
+	}
+
 	// Task 1008: whether all that changed is a few boxes the layout patched in place (a text of the same measure, a width nothing else reads:
 	// LayoutDamage::only_patched_in_place()), each in a chunk with no other below it. No box changed in kind, so the steps that look for what
 	// else a change reaches have nothing to find: the chunks are marked here, and built again. False: nothing is marked.
@@ -9003,14 +9100,19 @@ class Builder {
 				return false;
 			}
 		}
+		op_edits.clear();
 		for (BoxId b : tree.damage.subtree_boxes) {
 			const BoxId oc = b < out.chunks.size() && out.chunks[b] && out.chunks[b]->mounted ? b : owning_chunk(b);
 			if (b == 0 || oc == INVALID_BOX || oc == 0 || out.chunks[oc]->child_chunk_count != 0 || out.chunks[oc]->had_fixed_descendant || out.chunks[oc]->had_escaped_children || out.chunks[oc]->was_3d_context || out.chunks[oc]->was_3d_participant || chunk_env_stale(out.chunks[oc]) || above_reads_geometry(oc)) {
 				dirty_subtree.clear();
+				op_edits.clear();
 				return false;
 			}
 			drop_scans_above(b, true);
-			dirty_subtree.insert(oc);
+			if (!edit_ops_in_place(b, oc)) {
+				out.chunks[oc]->keeps_ranges = true;
+				dirty_subtree.insert(oc);
+			}
 		}
 		pc->patched_builds++;
 		return true;
@@ -9033,6 +9135,7 @@ class Builder {
 		// chunks below read of the visible rectangle (can_reuse_chunk()) are the builds that a resize changes.
 		if (mark_patched_boxes()) {
 			commit_in_place_patches();
+			commit_op_edits();
 			why = rebuild_dirty_chunks();
 			if (why == PAINT_REBUILD_NONE) {
 				check_created_chunks();

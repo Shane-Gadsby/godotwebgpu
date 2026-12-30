@@ -3217,4 +3217,61 @@ TEST_CASE("[HtmlUI][Paint][Chunks] a slider's value moves its thumb with nothing
 	memdelete(inc);
 }
 
+// Task 1008: the op of a bar that got another width, and the texts of the chunk it is in, are set in place when both are plain, and the chunk
+// is painted again when they are not. Either way the list is the one a page with no cache makes.
+TEST_CASE("[HtmlUI][Paint][Chunks] a plain bar and a plain text change without their chunk painted again") {
+	struct Case {
+		const char *fill; // the style of the bar
+		const char *value; // the style of the text's box
+		bool edited; // nothing is painted again from the second change on
+	};
+	const Case cases[] = {
+		{ "background:#d33", "", true },
+		{ "background:#d33;border-radius:4px 9px", "color:#fd0", true },
+		{ "background:#d33;border-radius:50%", "text-decoration:underline", true },
+		{ "background:#d33;border:2px solid #fff;border-right-color:#0f0;padding-left:3px", "background:#123;border-radius:3px", true },
+		{ "border:1px solid #fff", "letter-spacing:1px", true },
+		{ "background:#d33;opacity:0.5", "", false },
+		{ "background:linear-gradient(90deg,#d33,#33d)", "", false },
+		{ "background:#d33;box-shadow:0 0 4px #000", "", false },
+		{ "background:#d33;box-shadow:inset 0 0 4px #000", "", false },
+		{ "background:#d33;outline:1px solid #fff", "", false },
+		{ "background:#d33;border:3px solid;border-image:linear-gradient(#f00,#00f) 1", "", false },
+		{ "", "", false },
+		{ "background:#d33", "-webkit-text-stroke:1px #000", false },
+	};
+	RandomPCG rng(31);
+	for (const Case &c : cases) {
+		const String html = vformat("<style>body{margin:0;font:12px sans-serif}.card{position:absolute;left:2px;top:2px;width:120px;height:90px;background:#223}"
+									".bar,.value{position:absolute;left:5px;width:100px;height:22px;overflow:hidden;white-space:nowrap}.bar{top:26px;background:#445}.value{top:50px}"
+									"#fill{width:60px;height:14px;%s}#value{%s}</style>"
+									"<div class='card'><div class='bar'><div id='fill'></div></div><div class='value' id='value'>HP 222</div></div>",
+				c.fill, c.value);
+		HtmlView *inc = make_chunk_view(html, true, Size2(300, 120));
+		HtmlView *fresh = make_chunk_view(html, false, Size2(300, 120));
+		HtmlView *drawn = make_clip_view(html);
+		const PaintCache &pc = inc->get_paint_cache();
+		int again = 0;
+		for (int k = 0; k < 14; k++) {
+			const String width = itos((k * 37) % 95) + "px"; // (0 px is one of them)
+			const String text = vformat("HP %d%d%d", 2 + rng.rand() % 8, 2 + rng.rand() % 8, 2 + k % 7);
+			for (HtmlView *v : { inc, fresh, drawn }) {
+				v->get_element_by_id("fill")->set_style("width", width);
+				v->get_element_by_id("value")->set_text_content(text);
+				v->update_now();
+			}
+			again += k > 2 && pc.chunks_rebuilt > 0 ? 1 : 0;
+			const String what = vformat("%s | %s: %s, %s", c.fill, c.value, width, text);
+			check_equiv(inc, fresh, what);
+			if (!String(c.fill).begins_with("border:")) { // (task 1211: a bar of borders alone groups its canvas items in another way, with the same picture)
+				check_painter_equiv(drawn, what);
+			}
+		}
+		CHECK_MESSAGE((again == 0) == c.edited, String(c.fill), " | ", String(c.value), ": painted again in ", again, " of 11 frames");
+		memdelete(drawn);
+		memdelete(fresh);
+		memdelete(inc);
+	}
+}
+
 } // namespace TestHtmlUIPaintChunks
