@@ -217,6 +217,7 @@ void Pointers::set_capture(HtmlView &p_view, NodeId p_node, int p_pointer_id) {
 	ERR_FAIL_COND(p_node == INVALID_NODE || !p_view.dom.is_alive(p_node));
 	ERR_FAIL_COND_MSG(!active.has(p_pointer_id), vformat("set_pointer_capture(%d): that pointer has no button or finger down.", p_pointer_id));
 	requested[p_pointer_id] = make_ref(p_view.dom, p_node);
+	p_view._rouse();
 }
 
 void Pointers::release_capture(HtmlView &p_view, NodeId p_node, int p_pointer_id) {

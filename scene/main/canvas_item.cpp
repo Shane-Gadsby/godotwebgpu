@@ -995,6 +995,8 @@ Color CanvasItem::get_self_modulate() const {
 	return self_modulate;
 }
 
+SafeNumeric<uint64_t> CanvasItem::material_serial;
+
 void CanvasItem::set_light_mask(int p_light_mask) {
 	ERR_THREAD_GUARD;
 	if (light_mask == p_light_mask) {
@@ -1002,6 +1004,7 @@ void CanvasItem::set_light_mask(int p_light_mask) {
 	}
 
 	light_mask = p_light_mask;
+	material_serial.increment();
 	RS::get_singleton()->canvas_item_set_light_mask(canvas_item, p_light_mask);
 }
 
@@ -1777,6 +1780,7 @@ bool CanvasItem::is_draw_behind_parent_enabled() const {
 void CanvasItem::set_material(const Ref<Material> &p_material) {
 	ERR_THREAD_GUARD;
 	material = p_material;
+	material_serial.increment();
 	RID rid;
 	if (material.is_valid()) {
 		rid = material->get_rid();
@@ -1788,6 +1792,7 @@ void CanvasItem::set_material(const Ref<Material> &p_material) {
 void CanvasItem::set_use_parent_material(bool p_use_parent_material) {
 	ERR_THREAD_GUARD;
 	use_parent_material = p_use_parent_material;
+	material_serial.increment();
 	RS::get_singleton()->canvas_item_set_use_parent_material(canvas_item, p_use_parent_material);
 }
 

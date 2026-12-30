@@ -1643,6 +1643,8 @@ LocalVector<ObjectID> HtmlView::roused;
 uint32_t HtmlView::sweep_turn = 0;
 double HtmlView::sleep_time = 0.0;
 uint64_t HtmlView::shared_seen = 0;
+uint64_t HtmlView::material_seen = 0;
+int HtmlView::brisk_sweeps = 0;
 uint64_t HtmlView::sweep_asked = 0;
 
 // What _needs_frame() reads that is not a view's own: one of them moving may concern every view, so all of them are asked at once.
@@ -1760,7 +1762,16 @@ void HtmlView::_sweep_sleepers() {
 	};
 	const uint64_t shared = _shared_serials();
 	const int many = shared != shared_seen ? 0 : sleepers.size() / SWEEP_ALL_UP_TO;
-	const int parts = many >= 4 ? MAX_SWEEP_PARTS : (many >= 2 ? 2 : 1);
+#ifdef HTML_UI_GDEXTENSION
+	brisk_sweeps = BRISK_SWEEP_PARTS; // stock Godot does not count them
+#else
+	if (material_seen != CanvasItem::get_material_serial()) {
+		material_seen = CanvasItem::get_material_serial();
+		brisk_sweeps = BRISK_SWEEP_PARTS;
+	}
+#endif
+	const int parts = many >= 4 ? (brisk_sweeps > 0 ? BRISK_SWEEP_PARTS : MAX_SWEEP_PARTS) : (many >= 2 ? 2 : 1);
+	brisk_sweeps = MAX(brisk_sweeps - 1, 0);
 	shared_seen = shared;
 	if (parts > 1) {
 		for (uint32_t i = 0; i < roused.size(); i++) {
@@ -2531,6 +2542,15 @@ void HtmlView::_notification(int p_what) {
 		} break;
 		case NOTIFICATION_INTERNAL_PROCESS: {
 			_process_tick();
+		} break;
+		case NOTIFICATION_PAUSED:
+		case NOTIFICATION_DISABLED: {
+			_catch_up(); // (its clocks stand still from here)
+		} break;
+		case NOTIFICATION_UNPAUSED:
+		case NOTIFICATION_ENABLED: {
+			slept_to = sleep_time;
+			_rouse(); // what changed meanwhile
 		} break;
 		case NOTIFICATION_FOCUS_ENTER: {
 			_rouse();

@@ -141,6 +141,7 @@ void HtmlView::set_paper_white(float p_nits) {
 
 void HtmlView::set_hdr_test_environment(bool p_active, bool p_enabled, float p_reference_nits) {
 	hdr_test.active = p_active;
+	_rouse();
 	hdr_test.enabled = p_enabled;
 	hdr_test.reference_nits = p_reference_nits;
 	hdr_poll_time = 1e9;

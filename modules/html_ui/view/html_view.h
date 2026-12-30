@@ -1021,9 +1021,14 @@ private:
 	static LocalVector<uint8_t> sleeper_turns; // beside sleepers: which of the MAX_SWEEP_PARTS turns each has, kept while it sleeps (a place in the list is not: it changes when others wake)
 	static uint8_t next_turn;
 	// Task 1008: with many sleepers only a part of them is asked each frame, in turn, since what costs is fetching each view's memory. What
-	// announces itself (_rouse()) or moves a counter every view reads still arrives in the same frame; anything else within MAX_SWEEP_PARTS.
+	// announces itself (_rouse()) or moves a counter every view reads still arrives in the same frame. A material or a light mask, which a
+	// parent may pass on, arrives within BRISK_SWEEP_PARTS frames. Nothing else is known to change unannounced: the slow round is there
+	// for what was missed.
 	static constexpr int SWEEP_ALL_UP_TO = 32; // (so few are all asked, every frame)
-	static constexpr int MAX_SWEEP_PARTS = 4; // (a power of two, and so is every number of parts: a turn stays within four frames when it changes)
+	static constexpr int BRISK_SWEEP_PARTS = 4; // (a power of two, and so is every number of parts: every view has its turn within that many frames)
+	static constexpr int MAX_SWEEP_PARTS = 32;
+	static uint64_t material_seen; // CanvasItem::get_material_serial() at the last sweep
+	static int brisk_sweeps; // how many more sweeps go at BRISK_SWEEP_PARTS
 	static LocalVector<ObjectID> roused; // woken since the last sweep
 	static uint32_t sweep_turn;
 	static double sleep_time; // the frames' time while any view sleeps
