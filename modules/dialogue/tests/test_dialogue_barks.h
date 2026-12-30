@@ -469,6 +469,7 @@ TEST_CASE("[Dialogue][Barks] a bark shows for a while, a higher one interrupts i
 	drop_actor(g);
 }
 
+#ifndef _3D_DISABLED
 TEST_CASE("[SceneTree][Dialogue][Barks] a trigger with no actor picks the speaker, the nearest actor says it, and the next best line takes over when one is busy") {
 	Rig rig;
 	rig.add(
@@ -551,6 +552,7 @@ TEST_CASE("[SceneTree][Dialogue][Barks] a listener makes an actor turn to face t
 	SceneTree::get_singleton()->get_root()->remove_child(body);
 	memdelete(body);
 }
+#endif // _3D_DISABLED
 
 TEST_CASE("[Dialogue][Barks] why not: a missing pool, a pool whose `when` fails, and a bark switched off say so") {
 	Rig rig;
@@ -594,6 +596,7 @@ TEST_CASE("[Dialogue][Barks] a pool still plays in a conversation, with the same
 }
 
 #ifdef MODULE_HTML_UI_ENABLED
+#ifndef _3D_DISABLED
 TEST_CASE("[SceneTree][Dialogue][Barks] a bubble over a 3D actor is an HtmlView3D page that shows while it talks and goes when it is over") {
 	Rig rig;
 	rig.add("speaker g \"Guard\"\npool hi { g: Evening.  #id:h-0001 }\n");
@@ -623,6 +626,7 @@ TEST_CASE("[SceneTree][Dialogue][Barks] a bubble over a 3D actor is an HtmlView3
 	SceneTree::get_singleton()->get_root()->remove_child(body);
 	memdelete(body);
 }
+#endif // _3D_DISABLED
 #endif
 
 } // namespace TestDialogueBarks

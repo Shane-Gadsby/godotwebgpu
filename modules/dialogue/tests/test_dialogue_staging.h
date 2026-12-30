@@ -101,6 +101,7 @@ public:
 	virtual double get_length() const override { return length; }
 };
 
+#ifndef _3D_DISABLED
 static Ref<StageFixedStream> make_wav(double p_seconds) {
 	Ref<StageFixedStream> wav;
 	wav.instantiate();
@@ -448,6 +449,7 @@ TEST_CASE("[SceneTree][Dialogue][Staging] a script's `_handle_cue` is asked firs
 	CHECK_FALSE(w.staging->handle_builtin_cue("not_a_cue", Array()));
 	CHECK(w.staging->get_builtin_cues().has("shot"));
 }
+#endif // _3D_DISABLED
 
 TEST_CASE("[SceneTree][Dialogue][Staging] 2D: the camera is centred on the actor and zoomed by the framing") {
 	TestDialogueBarks::Rig rig;
