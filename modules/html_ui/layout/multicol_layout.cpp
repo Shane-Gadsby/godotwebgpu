@@ -2511,6 +2511,7 @@ bool mc_rows_equal(const LocalVector<float> &p_a, const LocalVector<float> &p_b)
 
 // Lays out the content of a multicol container in columns. Returns the content height.
 float FlowCtx::layout_multicol(BoxId p_box, float p_content_left, float p_content_top, float p_content_width, float p_cb_height, float p_max_content_h, bool &r_empty) {
+	tree.has_columns = true;
 	MulticolState mc(*this, p_box);
 	Box &bx = b(p_box);
 	const ComputedStyle &s = *bx.style;

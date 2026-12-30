@@ -2151,7 +2151,7 @@ static BoxId patch_width(FlowCtx &p_ctx, LayoutTree &r_tree, const Dom &p_dom, B
 		cb_width = parent.content_rect().size.x;
 		top = bx.parent;
 	}
-	if (inside_multicol(p_ctx, p_box) || !content_ignores_width(p_ctx, r_tree, p_box) || r_tree.positioned_children.has(p_box)) {
+	if ((r_tree.has_columns && inside_multicol(p_ctx, p_box)) || !content_ignores_width(p_ctx, r_tree, p_box) || r_tree.positioned_children.has(p_box)) {
 		return INVALID_BOX;
 	}
 	// As layout_block() and layout_one_positioned() have it.
@@ -2197,7 +2197,7 @@ static BoxId patch_grow(FlowCtx &p_ctx, LayoutTree &r_tree, const Dom &p_dom, Bo
 		}
 	}
 	const float inner = rb.content_rect().size.x;
-	if ((rs.column_gap.kind == Length::FIXED && rs.column_gap.resolve(inner) != 0.0f) || inside_multicol(p_ctx, row)) {
+	if ((rs.column_gap.kind == Length::FIXED && rs.column_gap.resolve(inner) != 0.0f) || (r_tree.has_columns && inside_multicol(p_ctx, row))) {
 		return INVALID_BOX;
 	}
 	float used = 0.0f; // the margins, and the items that do not grow
