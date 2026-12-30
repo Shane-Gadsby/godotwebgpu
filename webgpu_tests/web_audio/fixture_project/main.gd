@@ -757,8 +757,9 @@ func _diffraction() -> void:
 	AudioServer.occlusion_default_material = solid
 	AudioServer.occlusion_enabled = true
 
+	# A Sample's level is read from the page, by the tap run_e2e.mjs puts there. The scene smoketest has none.
 	var types := [AudioServer.PLAYBACK_TYPE_STREAM]
-	if OS.has_feature("web"):
+	if OS.has_feature("web") and JavaScriptBridge.eval("typeof window.godotAudioTap") == "object":
 		types.push_back(AudioServer.PLAYBACK_TYPE_SAMPLE)
 	var gains := []
 	for type: int in types:

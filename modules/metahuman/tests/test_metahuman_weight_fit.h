@@ -30,9 +30,11 @@
 
 #pragma once
 
-#include "../editor/metahuman_weight_fit.h"
-
 #include "tests/test_macros.h"
+
+#ifdef TOOLS_ENABLED
+
+#include "../editor/metahuman_weight_fit.h"
 
 namespace TestMetaHumanWeightFit {
 
@@ -117,3 +119,5 @@ TEST_CASE("[MetaHuman] Weights store as 16-bit fractions that sum to one") {
 }
 
 } // namespace TestMetaHumanWeightFit
+
+#endif // TOOLS_ENABLED

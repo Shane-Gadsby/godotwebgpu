@@ -30,10 +30,13 @@
 
 #pragma once
 
-#include "../editor/metahuman_groom.h"
 #include "../metahuman_strand_data.h"
 #include "../metahuman_strand_effect.h"
 #include "../metahuman_strand_hair.h"
+
+#ifdef TOOLS_ENABLED
+#include "../editor/metahuman_groom.h"
+#endif
 
 #include "core/math/triangle_mesh.h"
 #include "scene/3d/mesh_instance_3d.h"
@@ -62,6 +65,7 @@ inline void make_block(PackedFloat32Array &r_points, PackedInt32Array &r_attribu
 	}
 }
 
+#ifdef TOOLS_ENABLED
 TEST_CASE("[MetaHuman] A groom asset's Hair Width widens the groom to it, keeping the taper") {
 	MetaHumanGroom groom;
 	groom.widths.push_back(0.00002f);
@@ -76,6 +80,7 @@ TEST_CASE("[MetaHuman] A groom asset's Hair Width widens the groom to it, keepin
 	groom.widen_to(0.0f);
 	CHECK(groom.widths[1] == doctest::Approx(0.0001f));
 }
+#endif // TOOLS_ENABLED
 
 TEST_CASE("[MetaHuman] The density grid counts the hairs a ray crosses, and the head is solid") {
 	PackedFloat32Array points;
