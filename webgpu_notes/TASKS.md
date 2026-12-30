@@ -19414,6 +19414,14 @@ Tests: `[Dialogue][Import]`, corpus in `modules/dialogue/examples/import/`. arti
 - Left: resources that really need each other still hand one side an unfilled one. A load that needed a pool group task while every other pool thread was blocked would not finish; not seen. Not run in a browser or a template build.
 - Tests: `[ResourceLoader][Threads]` (three new), `[CommandQueue]` "arguments are freed without the queue locked". "Loads without sub threads that share dependencies" fails only with a 0.5 ms delay put before `_run_load_task()` in `_load_start()`.
 
+### 4.707 1207: Shaders the engine makes at run time are baked into web exports (December 2026) *(board task 1207)*
+
+- A shader the baker never meets is compiled from GLSL on the page's main thread when first needed. Chrome, RTX 4080, GLSL to SPIR-V to WGSL and the module: `DepthWriteShaderRD` 150 ms (every WebGPU game, at startup), weather rain 850, lens drops 315 to 360, spray 42 and 780, HtmlView's colour vision filter 160, camera local exposure 22. All are baked now, with no cache miss left in the test project. Trail3D, HtmlView's painter and filters and the HtmlView3D page were baked on the web already; 1201's list came from a desktop export.
+- How: `ShaderBakerExportPlugin::add_run_time_shaders()` (weather, only for a project the feature scan finds it in; local exposure, always), a general defines refresh callback in `Resolve` (depth writing), the HTML UI export plugin (colour vision, and the drag quad for projects that name HtmlView3D).
+- Small project: export time unchanged, shader files gzipped 2.81 to 3.21 MB at startup and 7.24 to 8.86 MB deferred, nearly all of it rain, lens, spray and drag quad.
+- Left: the drag quad's bake was not seen working in a browser; a `VehicleSpray3D` made only in code gets no bake. Water, sand, terrain, `LightBeam2D`, OpenXR and user CSS shaders were not covered (carded).
+- Test: `webgpu_tests/runtime_shader_bake/run.sh` (7 misses without the fix).
+
 ## 5. References: retired docs
 
 These were consolidated into this file on **2026-10-14** and deleted. Nothing listed here is needed
