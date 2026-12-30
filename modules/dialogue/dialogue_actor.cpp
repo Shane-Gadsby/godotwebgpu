@@ -33,8 +33,8 @@
 #include "dialogue_barks.h"
 
 #include "core/config/engine.h"
-#include "core/math/math_funcs.h"
 #include "core/io/resource_loader.h"
+#include "core/math/math_funcs.h"
 #include "core/object/callable_mp.h"
 #include "core/object/class_db.h"
 #include "scene/2d/audio_stream_player_2d.h"
@@ -48,7 +48,6 @@
 #include "scene/3d/audio_stream_player_3d.h"
 #include "scene/3d/camera_3d.h"
 #include "scene/3d/node_3d.h"
-#endif
 
 // The page of a bubble over a 3D actor when the actor does not name its own: the actor is its model.
 static const char *DEFAULT_BUBBLE_PAGE = R"HTML(<!DOCTYPE html>
@@ -67,6 +66,7 @@ body { display: flex; align-items: flex-end; justify-content: center; height: 10
 	<span bind:html="bubble_html"></span>
 </div>
 </body></html>)HTML";
+#endif // _3D_DISABLED
 
 static Variant _first_position(const Variant &p_target, bool &r_3d) {
 	r_3d = false;
