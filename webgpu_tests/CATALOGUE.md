@@ -823,6 +823,8 @@ webgpu_tests/terrain/run.sh bin/godot.linuxbsd.editor.dev.x86_64
 # web export on the real GPU (web.sh <template.zip>, hold the gpu lock). Fails on a binary from before the fix:
 webgpu_tests/water_refraction/run.sh
 webgpu_tests/water_refraction/web.sh bin/godot.web.template_release.wasm32.nothreads.zip
+# WaterSurface3D.receive_fog off keeps the fog off the sea (native; lavapipe will do):
+webgpu_tests/water_fog/run.sh
 
 # Physics ray cost for spatial audio, natively and in nothreads/threads web exports on all three engines, threaded and
 # not (npm install once; ~5 min; AUDIO_RAYS_THREADS=<n> for the scaling sweep). The source of SPATIAL_AUDIO_DESIGN.md §2:

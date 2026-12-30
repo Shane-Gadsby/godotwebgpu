@@ -580,7 +580,7 @@ const char *water_get_surface_shader_code() {
 }
 
 String water_shader_code_without_fog(const String &p_surface_code) {
-	return p_surface_code.replace("cull_disabled;", "cull_disabled, fog_disabled;");
+	return p_surface_code.replace_first("render_mode ", "render_mode fog_disabled, ");
 }
 
 const char *water_get_fallback_shader_code() {
