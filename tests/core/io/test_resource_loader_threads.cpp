@@ -40,8 +40,230 @@ TEST_FORCE_LINK(test_resource_loader_threads)
 #include "core/os/os.h"
 #include "core/os/semaphore.h"
 #include "core/os/thread.h"
+#include "core/templates/hash_map.h"
 
 namespace TestResourceLoaderThreads {
+
+// A graph of resources that load one another, as scenes, materials and textures do with sub threads. A path is
+// "res://<test>/<node>.graphprobe" and its dependencies are in `dependencies`.
+class GraphLoader : public ResourceFormatLoader {
+	GDSOFTCLASS(GraphLoader, ResourceFormatLoader)
+
+public:
+	HashMap<String, Vector<String>> dependencies;
+	// Like the binary loader, which puts its resource in the cache before it has read the properties.
+	bool register_early = false;
+	// A resource holds on to what it loaded, as a scene does. Not for a cycle, which would never be freed.
+	bool keep_dependencies = false;
+	// Each of these loads waits for all of them to have started, the first time it runs.
+	int gated = 0;
+	SafeNumeric<int> arrived;
+
+	Mutex mutex;
+	HashMap<String, int> runs;
+	HashMap<String, ObjectID> handed_out; // What a dependent was given.
+	SafeNumeric<int> unfilled; // Dependencies handed out before their loader was done with them.
+	SafeNumeric<int> missing; // Dependencies not handed out at all.
+
+	virtual Ref<Resource> load(const String &p_path, const String &p_original_path = "", Error *r_error = nullptr, bool p_use_sub_threads = false, float *r_progress = nullptr, CacheMode p_cache_mode = CACHE_MODE_REUSE) override {
+		int run = 0;
+		{
+			MutexLock lock(mutex);
+			run = ++runs[p_path];
+		}
+		if (run == 1 && gated > 0) {
+			arrived.increment();
+			for (int i = 0; i < 5000 && arrived.get() < gated; i++) {
+				OS::get_singleton()->delay_usec(1000);
+			}
+		}
+
+		Ref<Resource> res;
+		res.instantiate();
+		if (register_early && !ResourceCache::has(p_path)) {
+			res->set_path(p_path);
+		}
+
+		Vector<Ref<ResourceLoader::LoadToken>> tokens;
+		for (const String &dependency : dependencies[p_path]) {
+			tokens.push_back(ResourceLoader::_load_start(dependency, "", p_use_sub_threads ? ResourceLoader::LOAD_THREAD_DISTRIBUTE : ResourceLoader::LOAD_THREAD_FROM_CURRENT, CACHE_MODE_REUSE));
+		}
+		// Uneven amounts of work, so that the threads meet in ever different places.
+		OS::get_singleton()->delay_usec((p_path.hash() + run) % 700);
+		Array held;
+		for (const Ref<ResourceLoader::LoadToken> &token : tokens) {
+			Ref<Resource> dependency = ResourceLoader::_load_complete(*token.ptr(), nullptr);
+			if (dependency.is_valid() && !dependency->has_meta("filled")) {
+				unfilled.increment();
+			}
+			held.push_back(dependency);
+			if (dependency.is_null()) {
+				missing.increment();
+			}
+			if (dependency.is_valid()) {
+				MutexLock lock(mutex);
+				handed_out[dependencies[p_path][held.size() - 1]] = dependency->get_instance_id();
+			}
+		}
+		if (keep_dependencies) {
+			res->set_meta("dependencies", held);
+		}
+
+		res->set_meta("filled", true);
+		if (r_error) {
+			*r_error = OK;
+		}
+		return res;
+	}
+
+	virtual bool recognize_path(const String &p_path, const String &p_for_type = String()) const override { return p_path.ends_with(".graphprobe"); }
+	virtual bool handles_type(const String &p_type) const override { return p_type == "Resource"; }
+	virtual void get_recognized_extensions(List<String> *p_extensions) const override { p_extensions->push_back("graphprobe"); }
+	virtual String get_resource_type(const String &p_path) const override { return p_path.ends_with(".graphprobe") ? "Resource" : ""; }
+};
+
+static bool wait_for_load(const String &p_path, int p_ms) {
+	for (int i = 0; i < p_ms; i++) {
+		if (ResourceLoader::load_threaded_get_status(p_path) != ResourceLoader::THREAD_LOAD_IN_PROGRESS) {
+			return true;
+		}
+		OS::get_singleton()->delay_usec(1000);
+	}
+	return false;
+}
+
+// Layers of nodes, each depending on a few shared ones further down.
+static void build_layers(const Ref<GraphLoader> &p_loader, const String &p_prefix, uint32_t p_seed, const int *p_layers, int p_layer_count) {
+	uint32_t seed = p_seed;
+	for (int layer = 0; layer < p_layer_count; layer++) {
+		for (int node = 0; node < p_layers[layer]; node++) {
+			Vector<String> deps;
+			for (int i = 0; layer + 1 < p_layer_count && i < 8; i++) {
+				seed = seed * 1103515245 + 12345;
+				// Mostly the next layer, sometimes further down.
+				const int below = MIN(p_layer_count - 1, layer + 1 + ((seed >> 8) % 4 == 0 ? 1 : 0));
+				const String dep = p_prefix + itos(below) + "_" + itos((seed >> 16) % p_layers[below]) + ".graphprobe";
+				if (!deps.has(dep)) {
+					deps.push_back(dep);
+				}
+			}
+			p_loader->dependencies[p_prefix + itos(layer) + "_" + itos(node) + ".graphprobe"] = deps;
+		}
+	}
+}
+
+TEST_CASE("[ResourceLoader][Threads] Sub threaded loads load each resource once and hand out only finished ones") {
+	Ref<GraphLoader> loader;
+	loader.instantiate();
+	loader->register_early = true;
+	loader->keep_dependencies = true;
+	ResourceLoader::add_resource_format_loader(loader);
+
+	const int layers[] = { 1, 6, 16, 30, 40 };
+	const int rounds = 150;
+	int loaded = 0;
+	int repeated = 0;
+
+	for (int round = 0; round < rounds; round++) {
+		loader->dependencies.clear();
+		loader->runs.clear();
+		const String prefix = "res://resource_graph_" + itos(round) + "/";
+		build_layers(loader, prefix, 1 + round * 7919, layers, 5);
+
+		const String root = prefix + "0_0.graphprobe";
+		REQUIRE(ResourceLoader::load_threaded_request(root, "", true) == OK);
+		REQUIRE_MESSAGE(wait_for_load(root, 20000), "A sub threaded load never finished.");
+		Ref<Resource> res = ResourceLoader::load_threaded_get(root);
+		CHECK(res.is_valid());
+
+		for (const KeyValue<String, int> &E : loader->runs) {
+			loaded++;
+			repeated += E.value - 1;
+		}
+	}
+
+	CHECK(loaded > rounds * 50);
+	CHECK_MESSAGE(repeated == 0, vformat("%d resources were loaded a second time.", repeated));
+	CHECK_MESSAGE(loader->missing.get() == 0, vformat("%d dependencies were not handed out.", loader->missing.get()));
+	CHECK_MESSAGE(loader->unfilled.get() == 0, vformat("%d resources were handed out before they were filled.", loader->unfilled.get()));
+
+	ResourceLoader::remove_resource_format_loader(loader);
+}
+
+// Without sub threads each dependency is loaded by the task that asks for it, under that task's id.
+TEST_CASE("[ResourceLoader][Threads] Loads without sub threads that share dependencies load each resource once") {
+	Ref<GraphLoader> loader;
+	loader.instantiate();
+	loader->register_early = true;
+	loader->keep_dependencies = true;
+	ResourceLoader::add_resource_format_loader(loader);
+
+	const int layers[] = { 12, 6, 16, 30, 40 };
+	const int rounds = 100;
+	int repeated = 0;
+
+	for (int round = 0; round < rounds; round++) {
+		loader->dependencies.clear();
+		loader->runs.clear();
+		const String prefix = "res://resource_graph_single_" + itos(round) + "/";
+		build_layers(loader, prefix, 1 + round * 7919, layers, 5);
+
+		Vector<String> roots;
+		for (int i = 0; i < layers[0]; i++) {
+			roots.push_back(prefix + "0_" + itos(i) + ".graphprobe");
+			REQUIRE(ResourceLoader::load_threaded_request(roots[i]) == OK);
+		}
+		Vector<Ref<Resource>> results;
+		for (const String &root : roots) {
+			REQUIRE_MESSAGE(wait_for_load(root, 20000), "A load never finished.");
+		}
+		for (const String &root : roots) {
+			results.push_back(ResourceLoader::load_threaded_get(root));
+			CHECK(results[results.size() - 1].is_valid());
+		}
+
+		for (const KeyValue<String, int> &E : loader->runs) {
+			repeated += E.value - 1;
+		}
+	}
+
+	CHECK_MESSAGE(repeated == 0, vformat("%d resources were loaded a second time.", repeated));
+	CHECK_MESSAGE(loader->missing.get() == 0, vformat("%d dependencies were not handed out.", loader->missing.get()));
+	CHECK_MESSAGE(loader->unfilled.get() == 0, vformat("%d resources were handed out before they were filled.", loader->unfilled.get()));
+
+	ResourceLoader::remove_resource_format_loader(loader);
+}
+
+TEST_CASE("[ResourceLoader][Threads] Two threads loading resources that need each other both finish") {
+	Ref<GraphLoader> loader;
+	loader.instantiate();
+	loader->gated = 2;
+	const String a = "res://test_resource_loader_threads_a.graphprobe";
+	const String b = "res://test_resource_loader_threads_b.graphprobe";
+	loader->dependencies[a] = { b };
+	loader->dependencies[b] = { a };
+	ResourceLoader::add_resource_format_loader(loader);
+
+	// Each is being loaded by the time the other asks for it, so one thread has to run the other's load too.
+	CHECK(ResourceLoader::load_threaded_request(a) == OK);
+	CHECK(ResourceLoader::load_threaded_request(b) == OK);
+	REQUIRE_MESSAGE(wait_for_load(a, 10000), "The first of the two loads never finished.");
+	REQUIRE_MESSAGE(wait_for_load(b, 10000), "The second of the two loads never finished.");
+	CHECK(loader->runs[a] + loader->runs[b] == 3);
+
+	Ref<Resource> results[] = { ResourceLoader::load_threaded_get(a), ResourceLoader::load_threaded_get(b) };
+	const String paths[] = { a, b };
+	for (int i = 0; i < 2; i++) {
+		REQUIRE(results[i].is_valid());
+		if (loader->handed_out.has(paths[i])) {
+			// The second run of a load must not replace what the first one has already given away.
+			CHECK(results[i]->get_instance_id() == loader->handed_out[paths[i]]);
+		}
+		results[i].unref();
+	}
+
+	ResourceLoader::remove_resource_format_loader(loader);
+}
 
 // Stands in for GDScript's cache: one lock a thread holds while it works on a script, lets go of through an unlock
 // allowance zone when it waits on the worker pool, and a script load on another thread needs to get anywhere.
