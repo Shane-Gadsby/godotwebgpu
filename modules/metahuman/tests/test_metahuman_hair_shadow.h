@@ -36,7 +36,13 @@
 #include "../editor/metahuman_hair_shadow_import.h"
 #endif
 
+#include "scene/3d/mesh_instance_3d.h"
+#include "scene/3d/skeleton_3d.h"
+#include "scene/main/scene_tree.h"
+#include "scene/main/window.h"
+#include "scene/resources/3d/primitive_meshes.h"
 #include "scene/resources/mesh.h"
+#include "servers/rendering/rendering_server.h"
 #include "tests/test_macros.h"
 
 namespace TestMetaHumanHairShadow {
@@ -51,6 +57,75 @@ TEST_CASE("[MetaHuman] Hair shadows: a posed point goes back to where it was wit
 	CHECK(MetaHumanHairShadow::rest_from_posed(posed, rest).xform(carried).is_equal_approx(at_rest));
 	CHECK(MetaHumanHairShadow::rest_from_posed(rest, rest).is_equal_approx(Transform3D()));
 }
+
+#ifndef _3D_DISABLED
+
+TEST_CASE("[MetaHuman][SceneTree] Hair shadows: a mesh is told while its grid is not kept on the head") {
+	Node3D *root = memnew(Node3D);
+	Skeleton3D *skeleton = memnew(Skeleton3D);
+	skeleton->add_bone("head");
+	root->add_child(skeleton);
+	MeshInstance3D *mesh = memnew(MeshInstance3D);
+	mesh->set_name("Hair");
+	Ref<BoxMesh> box;
+	box.instantiate();
+	mesh->set_mesh(box);
+	skeleton->add_child(mesh);
+	MetaHumanHairShadow *shadow = memnew(MetaHumanHairShadow);
+	TypedArray<NodePath> meshes;
+	meshes.push_back(NodePath("../Hair"));
+	shadow->set_hair_meshes(meshes);
+
+	const auto step = []() {
+		SceneTree::get_singleton()->process(1.0 / 60.0);
+	};
+	const auto followed = [&]() {
+		return float(RenderingServer::get_singleton()->instance_geometry_get_shader_parameter(mesh->get_instance(), "hair_head_followed"));
+	};
+
+	SUBCASE("Switched off as the character is made") {
+		shadow->set_active(false);
+		skeleton->add_child(shadow);
+		SceneTree::get_singleton()->get_root()->add_child(root);
+		skeleton->set_bone_pose_position(0, Vector3(0, 0.1, 0));
+		step();
+		// The shaders' default, 0, holds: nothing was sent.
+		CHECK(followed() == 0.0f);
+		shadow->set_active(true);
+		step();
+		CHECK(followed() == 1.0f);
+	}
+
+	SUBCASE("Switched off, taken out or freed while running, and back") {
+		skeleton->add_child(shadow);
+		SceneTree::get_singleton()->get_root()->add_child(root);
+		step();
+		CHECK(followed() == 1.0f);
+
+		shadow->set_active(false);
+		CHECK(followed() == 0.0f);
+		step();
+		CHECK(followed() == 0.0f);
+		// The head has not moved: it is sent again all the same.
+		shadow->set_active(true);
+		step();
+		CHECK(followed() == 1.0f);
+
+		skeleton->remove_child(shadow);
+		CHECK(followed() == 0.0f);
+		skeleton->add_child(shadow);
+		step();
+		CHECK(followed() == 1.0f);
+
+		memdelete(shadow);
+		shadow = nullptr;
+		CHECK(followed() == 0.0f);
+	}
+
+	memdelete(root);
+}
+
+#endif // _3D_DISABLED
 
 #ifdef TOOLS_ENABLED
 

@@ -40,6 +40,9 @@
 // from its rest pose, which carries a posed point back into the grids' space. The grids are rigid with the
 // head bone.
 //
+// While the node is off, out of the tree or freed, the grids are not on the head: the meshes are told
+// (hair_head_followed) and are shaded as if there were no grid.
+//
 // Set as server parameters and not on the resources, so nothing is written into a scene saved from the
 // editor.
 class MetaHumanHairShadow : public SkeletonModifier3D {
@@ -59,14 +62,17 @@ class MetaHumanHairShadow : public SkeletonModifier3D {
 	// may give a mesh a material of its own.
 	HashSet<RID> mapped;
 	bool maps_dirty = true;
-	bool transform_dirty = false;
+	bool transform_dirty = true; // Not sent yet: the meshes start without the grids.
 
 	void _apply_maps();
+	void _set_mesh_parameter(const StringName &p_name, const Variant &p_value) const;
+	void _unfollow();
 	void _apply_transform(const Transform3D &p_rest_from_posed);
 
 protected:
 	static void _bind_methods();
 	void _notification(int p_what);
+	virtual void _set_active(bool p_active) override;
 	virtual void _process_modification(double p_delta) override;
 
 public:

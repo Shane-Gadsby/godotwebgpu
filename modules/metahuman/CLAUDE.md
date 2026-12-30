@@ -57,3 +57,5 @@ Rules that cost time:
   solver: change `PlainSolver` in `tests/test_metahuman_hair_solver.h` with it.
 - Hair shadows (§1115) come from two `MetaHumanHairDensity` grids kept on the head by `MetaHumanHairShadow`. It sets the
   maps as server parameters and looks for replaced materials every update: `MetaHumanHairSimulator` copies the hair's.
+  Shaders read a grid only while the node sets the instance uniform `hair_head_followed` (default 0), so a grid left where
+  the head was is never marched: anything new that reads `HAIR_GRID` needs the same check (task 1202).

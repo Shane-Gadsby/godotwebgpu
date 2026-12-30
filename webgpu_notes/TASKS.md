@@ -19375,11 +19375,12 @@ Tests: `[Dialogue][Import]`, corpus in `modules/dialogue/examples/import/`. arti
 - Left: `mesh_generate_pipelines` still reads `ShaderData` without a lock while it asks for pipelines (milliseconds, older code). A pool with every thread blocked while a `ShaderRD` task waits to run would deadlock; never seen. About 0.6% of headless sub threaded loads fail or hang, before and after: a card of its own. Not run in a browser (the web build compiles; nothing is queued there).
 - Tests: `[PipelineCompilation]`, `[WorkerThreadPool]`, `webgpu_tests/pipeline_stutter/free_while_loading.sh`.
 
-### 4.702 1201: Holding pipeline prefetches back does not help the first 3D frame (December 2026) *(board task 1201, open)*
+### 4.702 1201: The first 3D frame of a cold start, two attempts, no code change (December 2026) *(board task 1201)*
 
-- Tried: background prefetches limited to the threads minus two, so that one is free for what a frame waits for. Media server, job 4698, 5 pairs, library game, cold: first 3D frame 33.2 s before, 34.5 held back (+4.0%, 95% +2.6 to +5.4), 36.4 with half the threads (+10.0%). The last background pipeline was done at the same time. Not committed.
-- Sampled, the main thread waits in that frame for `ShaderRD` group tasks (`version_is_valid` from `mesh_generate_pipelines`, `_compile_version_end` from `get_vertex_input_mask`), the particles' `PipelineDeferredRD` task and its own pipelines. Look there next.
-- 19 misses of the baked cache in a cold start: 11 `SceneForwardClusteredShaderRD` (two group hashes), 6 `CanvasShaderRD`, camera exposure, blit. They look like shaders built at run time (`HtmlView3D`'s page, `Trail3D`), which the exporter never sees; not confirmed one by one.
+- **Check the bake before timing a cold start.** The first attempt's figures (media job 4698: 33.2 s before, 34.5 s with prefetches held back) are of an export whose bake nothing could load: 1192 changed `shader_rd.cpp`, part of the shader toolchain fingerprint, after the game was packaged. The log says "none of it matches what this build asks for". Export again with the build under test.
+- With a matching bake (library game, CHI, cold driver and Godot caches, shared machine, local runs) the frame takes 12.0 to 13.7 s. Main thread, one sampled run of 13.7 s: 5.8 s waiting for baked scene shaders to load, queued behind background pipeline compiles; 2.7 s for material pipelines; 2.0 s compiling its own (clouds 0.57, tonemapper 0.56, canvas 0.30, scene 0.22); 1.9 s for the particle process pipeline; 1.3 s the rest. The pool makes about 320 material pipelines meanwhile, 197 thread seconds.
+- Tried: prefetches held to threads minus two (no difference), to 12, 6 and 2 (worse), baked groups loaded on the main thread (worse), both together (-6.7%, 7 pairs). The frame needs most of those pipelines, so reordering only moves the wait. The one large lever seen is fewer or cheaper prefetched pipelines (carded).
+- Baked cache misses: `Trail3D`, the `HtmlView3D` page, weather rain and screen drops, the HTML UI canvas shaders and a blit shader are built at run time, so the exporter never sees them; `CameraLocalExposureShaderRD` is a baker gap (made when first drawn). At most 0.5 s of the frame here. On the web a miss converts to WGSL on the main thread, not measured (carded).
 
 ### 4.703 1203: Alpha to coverage cut-outs get the screen space effects in the alpha pass (December 2026) *(board task 1203)*
 
@@ -19387,6 +19388,12 @@ Tests: `[Dialogue][Import]`, corpus in `modules/dialogue/examples/import/`. arti
 - The library game's patron, legs, 0 to 255: MSAA 2x 75.6 to 63.8, TAA 75.5 to 63.9, FSR 3 63.0 to 63.2. The user, H1152: looks right.
 - Not tested: reflections, contact shadows and ray traced effects on these cut-outs, DLSS, the web. Not timed.
 - Test: `webgpu_tests/screen_effects_alpha_pass/run.sh` (6 failures without the fix).
+
+### 4.704 1202: MetaHuman hair with its MetaHumanHairShadow off (December 2026) *(board task 1202)*
+
+- `MetaHumanHairShadow` sent `hair_head_x/y/z` only while it processed, so with the node off or freed ribbons, shell, skin and eye shell read the grids where the head had been: pale hair and dark blotches on the face. An instance uniform, `hair_head_followed` (default 0), is 1 only while the node keeps the grid on the head; at 0 the shaders take the no-grid path, byte for byte. Node on: byte for byte the same as before.
+- Existing imports need a Reimport. Only dark hair was tried; the baked fallback on light hair may still look pale. Not run on the web.
+- Tests: `[MetaHuman]` "a mesh is told while its grid is not kept on the head", `webgpu_tests/metahuman/hair_shadow_check.gd`.
 
 ## 5. References: retired docs
 

@@ -90,23 +90,39 @@ void MetaHumanHairShadow::_apply_maps() {
 	apply(skin_meshes, skin_density);
 }
 
+void MetaHumanHairShadow::_set_mesh_parameter(const StringName &p_name, const Variant &p_value) const {
+	for (const TypedArray<NodePath> *meshes : { &hair_meshes, &skin_meshes }) {
+		for (int i = 0; i < meshes->size(); i++) {
+			const MeshInstance3D *mesh = Object::cast_to<MeshInstance3D>(get_node_or_null((*meshes)[i]));
+			if (mesh) {
+				RenderingServer::get_singleton()->instance_geometry_set_shader_parameter(mesh->get_instance(), p_name, p_value);
+			}
+		}
+	}
+}
+
+// Tells the meshes' shaders to do without the grids: they would stay where the head was.
+void MetaHumanHairShadow::_unfollow() {
+	transform_dirty = true;
+	_set_mesh_parameter(SNAME("hair_head_followed"), 0.0);
+}
+
 void MetaHumanHairShadow::_apply_transform(const Transform3D &p_rest_from_posed) {
 	sent = p_rest_from_posed;
 	transform_dirty = false;
 	// The three rows of the 3 x 4 matrix.
 	static const char *const NAMES[3] = { "hair_head_x", "hair_head_y", "hair_head_z" };
-	for (const TypedArray<NodePath> *meshes : { &hair_meshes, &skin_meshes }) {
-		for (int i = 0; i < meshes->size(); i++) {
-			const MeshInstance3D *mesh = Object::cast_to<MeshInstance3D>(get_node_or_null((*meshes)[i]));
-			if (!mesh) {
-				continue;
-			}
-			for (int row = 0; row < 3; row++) {
-				const Vector3 basis_row = p_rest_from_posed.basis.rows[row];
-				RenderingServer::get_singleton()->instance_geometry_set_shader_parameter(mesh->get_instance(), StringName(NAMES[row]),
-						Vector4(basis_row.x, basis_row.y, basis_row.z, p_rest_from_posed.origin[row]));
-			}
-		}
+	for (int row = 0; row < 3; row++) {
+		const Vector3 basis_row = p_rest_from_posed.basis.rows[row];
+		_set_mesh_parameter(StringName(NAMES[row]), Vector4(basis_row.x, basis_row.y, basis_row.z, p_rest_from_posed.origin[row]));
+	}
+	_set_mesh_parameter(SNAME("hair_head_followed"), 1.0);
+}
+
+void MetaHumanHairShadow::_set_active(bool p_active) {
+	// _unfollow() leaves transform_dirty set, so switched on again the head is sent, moved or not.
+	if (!p_active) {
+		_unfollow();
 	}
 }
 
@@ -114,6 +130,9 @@ void MetaHumanHairShadow::_notification(int p_what) {
 	if (p_what == NOTIFICATION_READY) {
 		// Before the skeleton's first update, for a head that is never posed.
 		_apply_maps();
+	} else if (p_what == NOTIFICATION_EXIT_TREE) {
+		// Freed, or taken out of the tree while the meshes stay.
+		_unfollow();
 	}
 }
 

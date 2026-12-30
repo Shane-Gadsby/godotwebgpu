@@ -5,7 +5,7 @@
 	</brief_description>
 	<description>
 		Added by the MetaHuman importer under the character's [Skeleton3D] (see [code]metahuman/hair/density_shadow[/code] and [code]metahuman/hair/skin_occlusion[/code] in [EditorSceneFormatImporterMetaHuman]). It gives the materials of the hair and skin meshes their [MetaHumanHairDensity] grid, and whenever the head bone moves it gives each of those meshes the matrix from the posed skeleton back to the grid. The grids are rigid with the head: hair that hangs on to the shoulders moves with the head here.
-		Without this node, or for a mesh it does not list, the hair and skin are lit as if no hair lay between them and the light.
+		While the node is off ([member SkeletonModifier3D.active] is [code]false[/code]), out of the tree or freed, the grids would not follow the head, so the meshes are shaded without them: the hair by its baked occlusion, as with [code]metahuman/hair/density_shadow[/code] off, and the skin without the darkening from the hair above it. Switching the node on again brings the grids back. The same goes for a mesh the node does not list. A character imported before this needs a Reimport.
 	</description>
 	<tutorials>
 	</tutorials>
