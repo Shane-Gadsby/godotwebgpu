@@ -775,6 +775,11 @@ webgpu_tests/shader_rd_group_failure/run.sh
 # no buffer off it), native Vulkan windowed under Xvfb (~15 s, TASKS.md 4.131):
 webgpu_tests/render_thread_tick/run.sh
 
+# The game exits when it quits (native Vulkan Forward+ under Xvfb, ~2 min): after 30 frames under every thread model
+# (task 170), and in its opening frames with low priority tasks queued, a threaded load running or pipelines still
+# compiling, under Safe and Separate (task 1204):
+webgpu_tests/render_thread_quit/run.sh [godot binary]
+
 # Glyph atlas uploads are batched once per frame, so adding many glyphs in one frame does not grow the upload staging blocks
 # (sixty labels in one frame; windowed Vulkan under Xvfb on a real GPU, board task 536):
 webgpu_tests/text_atlas_staging/run.sh
