@@ -1084,6 +1084,7 @@ public:
 	uint32_t soft_region_climbs = 0; // Statistics: such a region that came out another size, so the layout went on to the box above. Not reset by clear().
 	uint32_t dead_boxes = 0; // Slots of boxes dropped by incremental rebuilds; a full layout compacts them.
 	uint32_t text_patches = 0; // Statistics: texts swapped in their line without a layout (FlowCtx::patch_text()). Not reset by clear().
+	uint32_t grow_patches = 0; // The same for the items of a flex row that share its free space in another way (patch_grow()).
 	uint32_t width_patches = 0; // Statistics: boxes a script gave another width with nothing laid out (patch_width()). Not reset by clear().
 	uint32_t transform_patches = 0; // boxes that got or lost a transform with nothing below them placed by it: no layout
 	uint32_t positioned_regions = 0; // absolutely positioned boxes laid out alone

@@ -359,6 +359,90 @@ TEST_CASE("[HtmlUI][InlineValues] a bar that gets another width is the page laid
 	}
 }
 
+TEST_CASE("[HtmlUI][InlineValues] items of a row that grow in another way are the page laid out whole, with nothing laid out") {
+	struct Case {
+		const char *row; // the style of the row
+		const char *thumb; // what is between the two items that grow (#t and #u)
+		const char *item; // the style of both
+		bool patched; // the row has to be shared out in place (false: it may not)
+	};
+	const char *plain = "flex:1 1 0%;min-width:0;height:100%;";
+	const Case cases[] = {
+		{ "width:201.3px;height:20px", "<div style='flex:none;width:16px;height:16px'></div>", plain, true },
+		{ "width:200px;height:20px;padding:3px 7px;border:2px solid", "<div style='flex:none;width:16.7px;height:16px;margin:0 -3px 0 5px;border:1px solid'></div>", plain, true },
+		{ "height:20px", "<div style='flex:none'>a <b>thumb</b></div>", plain, true },
+		{ "height:20px;overflow:hidden", "", plain, true },
+		{ "width:200px;height:20px", "<div style='flex:3 1 0px;min-width:0'></div>", plain, true },
+		{ "width:200px", "<div style='flex:none;width:16px;height:16px;position:relative;left:3px'></div>", plain, false },
+		{ "width:200px;gap:4px", "<div style='flex:none;width:16px;height:16px'></div>", plain, false },
+		{ "width:200px;justify-content:center", "<div style='flex:none;width:16px;height:16px'></div>", plain, false },
+		{ "width:200px;direction:rtl", "<div style='flex:none;width:16px;height:16px'></div>", plain, false },
+		{ "width:200px;flex-direction:row-reverse", "<div style='flex:none;width:16px;height:16px'></div>", plain, false },
+		{ "width:200px;height:90px;flex-direction:column", "<div style='flex:none;width:16px;height:16px'></div>", plain, false },
+		{ "width:200px;flex-wrap:wrap", "<div style='flex:none;width:16px;height:16px'></div>", plain, false },
+		{ "width:20px", "<div style='flex:none;width:36px;height:16px'></div>", plain, false },
+		{ "width:200px", "<div style='flex:none;width:16px;height:16px;margin:0 auto'></div>", plain, false },
+		{ "width:200px", "<div style='flex:none;width:16px;height:16px;order:2'></div>", plain, false },
+		{ "width:200px;position:relative", "<div style='position:absolute;right:0;width:5px;height:5px'></div>", plain, false },
+		{ "width:200px", "<div style='flex:none;width:16px;height:16px'></div>", "flex:1 1 10px;min-width:0;height:9px;", false },
+		{ "width:200px", "<div style='flex:none;width:16px;height:16px'></div>", "flex:1 1 0%;min-width:30px;height:9px;", false },
+		{ "width:200px", "<div style='flex:none;width:16px;height:16px'></div>", "flex:1 1 0%;min-width:0;max-width:60px;height:9px;", false },
+		{ "width:200px", "<div style='flex:none;width:16px;height:16px'></div>", "flex:1 1 0%;min-width:0;padding:2px;", false },
+		{ "width:200px", "<div style='flex:none;width:16px;height:16px'></div>", "flex:1 1 0%;min-width:0;aspect-ratio:4;", false },
+	};
+	const char *grows[] = { "0", "0.25", "0.3333", "0.5", "0.77", "1", "2.5", "0.001" };
+	RandomPCG rng(23);
+	for (const Case &c : cases) {
+		const String body = vformat("<p>before</p><div id='o'><div id='r' style='display:flex;%s'><div id='t' style='%s'></div>%s<div id='u' style='%s'></div></div></div><p id='x'>after</p>", c.row, c.item, c.thumb, c.item);
+		IncPage page(body.utf8().get_data(), "");
+		write(page, "t", "flex-grow", "0.5");
+		page.update();
+		const uint32_t before = page.tree.grow_patches;
+		int alone = 0;
+		String was_t, was_u;
+		for (int k = 0; k < 60; k++) {
+			const char *t = grows[rng.rand() % std::size(grows)], *u = grows[rng.rand() % std::size(grows)];
+			write(page, "t", "flex-grow", t);
+			if (k % 4 != 1) {
+				write(page, "u", "flex-grow", u);
+			}
+			const bool changed = was_t != t || (k % 4 != 1 && was_u != u);
+			was_t = t;
+			was_u = k % 4 != 1 ? String(u) : was_u;
+			bool other = true;
+			switch (k % 12) {
+				case 3:
+					write(page, "o", "width", k % 24 == 3 ? "150px" : "330px"); // the row is laid out again for another width
+					break;
+				case 5:
+					write(page, "t", "height", k % 24 == 5 ? "7px" : "100%"); // more than the factor
+					break;
+				case 7:
+					write(page, "r", "margin-left", k % 24 == 7 ? "9px" : "0px");
+					break;
+				case 9:
+					page.dom.set_text(page.dom.get(page.id("x")).first_child, vformat("after %d", k * 1111)); // beside it
+					break;
+				default:
+					other = false;
+			}
+			alone += changed && !other ? 1 : 0;
+			page.update();
+			const String d = page.diff_from_scratch();
+			CHECK_MESSAGE(d.is_empty(), body, " step ", k, " ", t, " ", u, "\n", d);
+			if (!d.is_empty()) {
+				break;
+			}
+		}
+		const int done = (int)(page.tree.grow_patches - before);
+		if (c.patched) {
+			CHECK_MESSAGE(done >= alone, body, ": ", done, " of ", alone);
+		} else {
+			CHECK_MESSAGE(done == 0, body, ": ", done);
+		}
+	}
+}
+
 TEST_CASE("[HtmlUI][InlineValues] an absolutely positioned box laid out alone is the page laid out whole") {
 	// Where the box sits: in the page, in a positioned box, below a box that is not its containing block, in a scroller, in a clip, in a
 	// flex container, with a fixed box or another positioned box inside.

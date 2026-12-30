@@ -8992,7 +8992,7 @@ class Builder {
 			if (n.type == NODE_FREE || !(n.dirty & DIRTY_PAINT) || !n.dirty_paint_self) {
 				continue;
 			}
-			if (n.type == NODE_ELEMENT && !n.layout_width_only) {
+			if (n.type == NODE_ELEMENT && n.layout_one_value == LAYOUT_ONE_NONE) {
 				return false; // (its opacity, a transform, a colour: it may be stacked or clipped in another way now)
 			}
 			BoxId a = out.extra_node_chunks.has(nid) ? INVALID_BOX : box_of(nid);

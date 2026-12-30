@@ -3164,4 +3164,57 @@ TEST_CASE("[HtmlUI][Paint][Chunks] texts and widths set in place go straight to 
 	memdelete(inc);
 }
 
+// Task 1008: a slider's value moves its thumb: the row of its track is shared out again in place, and only what the track is painted in is
+// painted again. The list is the one a page with no cache makes, for a slider the page styles as well.
+TEST_CASE("[HtmlUI][Paint][Chunks] a slider's value moves its thumb with nothing laid out") {
+	const String html = "<style>body{margin:0;font:12px sans-serif}.g{display:grid;grid-template-columns:80px 200px;row-gap:6px;align-items:center}"
+						"input{width:180px;height:24px;accent-color:#fb0}#own::-webkit-slider-runnable-track{height:8px;background:#345;border-radius:4px}"
+						"#own::-webkit-slider-thumb{width:20px;height:20px;margin-top:-6px;background:#d33;border:1px solid #fff}</style>"
+						"<div class='g'><span>One</span><input type='range' id='a' value='50'><span>Two</span><input type='range' id='own' value='20'>"
+						"<span>Three</span><input type='range' id='c' min='-5' max='5' step='0.5' value='0'></div><p id='p'>after</p>";
+	HtmlView *inc = make_chunk_view(html, true, Size2(300, 160));
+	HtmlView *fresh = make_chunk_view(html, false, Size2(300, 160));
+	HtmlView *drawn = make_clip_view(html);
+	const PaintCache &pc = inc->get_paint_cache();
+	check_equiv(inc, fresh, "initial");
+	bool same_items = true;
+	auto frame = [&](const String &p_what, const Vector<Pair<String, String>> &p_values, int p_rows, bool p_straight, const std::function<void(HtmlView *)> &p_more) {
+		const uint32_t rows = inc->get_layout_tree().grow_patches, builds = pc.patched_builds;
+		for (HtmlView *v : { inc, fresh, drawn }) {
+			if (p_more) {
+				p_more(v);
+			}
+			for (const Pair<String, String> &w : p_values) {
+				v->get_element_by_id(w.first)->set_value(w.second);
+			}
+			v->update_now();
+		}
+		CHECK_MESSAGE(int(inc->get_layout_tree().grow_patches - rows) == p_rows, p_what, ": rows ", inc->get_layout_tree().grow_patches - rows);
+		CHECK_MESSAGE((pc.patched_builds != builds) == p_straight, p_what);
+		check_equiv(inc, fresh, p_what);
+		if (same_items) {
+			check_painter_equiv(drawn, p_what);
+		}
+	};
+	frame("first", { { "a", "60" }, { "own", "30" }, { "c", "1" } }, 3, true, nullptr);
+	frame("again", { { "a", "61" }, { "own", "99" }, { "c", "-4.5" } }, 3, true, nullptr);
+	frame("to the ends", { { "a", "0" }, { "own", "100" } }, 2, true, nullptr);
+	frame("from the ends", { { "a", "7" }, { "own", "93" } }, 2, true, nullptr);
+	frame("one of them", { { "c", "5" } }, 1, true, nullptr);
+	frame("nothing", { { "c", "5" } }, 0, false, nullptr);
+	frame("another width", { { "a", "20" } }, 0, false, [](HtmlView *p_view) { p_view->get_element_by_id("a")->set_style("width", "120px"); });
+	frame("at that width", { { "a", "70" } }, 1, true, nullptr);
+	frame("a colour beside it", { { "a", "71" } }, 1, false, [](HtmlView *p_view) { p_view->get_element_by_id("p")->set_style("color", "#f00"); });
+	// (After another part of the page was painted again the canvas items are grouped in another way than a first replay groups them, with the
+	// same picture and with or without a slider's row set in place: their digests are not compared from here on.)
+	same_items = false;
+	frame("a filled part of another colour", { { "a", "73" } }, 0, false, [](HtmlView *p_view) { p_view->get_element_by_id("a")->set_style("accent-color", "#0f0"); });
+	frame("after it", { { "a", "74" } }, 1, true, nullptr);
+	frame("a new range", { { "c", "2" } }, 0, false, [](HtmlView *p_view) { p_view->get_element_by_id("c")->set_attribute("max", "10"); });
+	frame("at the end", { { "a", "12" }, { "own", "13" }, { "c", "4" } }, 3, true, nullptr);
+	memdelete(drawn);
+	memdelete(fresh);
+	memdelete(inc);
+}
+
 } // namespace TestHtmlUIPaintChunks
