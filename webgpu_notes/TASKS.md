@@ -9477,6 +9477,9 @@ shaders are baked into the imported scene, so after a fix in `metahuman_shaders.
 failed the new NaN check on a 10-20 import with a fixed editor (7032 NaN pixels) and passed after a fresh one. `run.sh`
 now drops `.godot/imported` whenever the editor binary is newer than its last import; a user project needs
 **Reimport** on `head.dna` (or `.godot/imported` removed) after such a change.
+Since 2026-12-31 raising `EditorSceneFormatImporterMetaHuman::IMPORT_VERSION` does it: every `.dna` file imported by an older
+version is imported again when its project is opened (`EditorSceneFormatImporter::get_import_version()`, kept in the `.import`
+file's metadata; other scenes are left alone). A fix that forgets to raise it still falls into this trap.
 
 72. **An RG-compressed normal map samples blue as 0** (2026-10-26, §2.33). Godot imports normal maps as RG (BC5 / RG8)
 with swizzle b = ZERO, so a custom shader that reads `.rgb * 2.0 - 1.0` gets z = -1, not the normal's z. Rebuild z from
