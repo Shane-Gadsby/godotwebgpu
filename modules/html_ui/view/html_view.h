@@ -1018,6 +1018,21 @@ private:
 	// do, in the same frame, so nothing has to remember to wake a view.
 	static constexpr int FRAMES_BEFORE_SLEEP = 8; // (a view that changes every frame or nearly stays on the list, which is not re-sorted)
 	static LocalVector<HtmlView *> sleepers;
+	static LocalVector<uint8_t> sleeper_turns; // beside sleepers: which of the MAX_SWEEP_PARTS turns each has, kept while it sleeps (a place in the list is not: it changes when others wake)
+	static uint8_t next_turn;
+	// Task 1008: with many sleepers only a part of them is asked each frame, in turn, since what costs is fetching each view's memory. What
+	// announces itself (_rouse()) or moves a counter every view reads still arrives in the same frame; anything else within MAX_SWEEP_PARTS.
+	static constexpr int SWEEP_ALL_UP_TO = 32; // (so few are all asked, every frame)
+	static constexpr int MAX_SWEEP_PARTS = 4; // (a power of two, and so is every number of parts: a turn stays within four frames when it changes)
+	static LocalVector<ObjectID> roused; // woken since the last sweep
+	static uint32_t sweep_turn;
+	static double sleep_time; // the frames' time while any view sleeps
+	static uint64_t shared_seen; // _shared_serials() at the last sweep
+	static uint64_t _shared_serials();
+	double slept_to = 0.0; // how far of sleep_time this view's own clocks have come
+	void _catch_up() { _catch_up_to(sleep_time); }
+	void _catch_up_to(double p_time);
+	static uint64_t sweep_asked; // views asked, for the tests
 	int sleep_index = -1; // this view's place in sleepers, -1 while it is not there
 	uint8_t idle_frames = 0;
 	void _process_tick(); // what NOTIFICATION_INTERNAL_PROCESS does
@@ -1496,6 +1511,7 @@ public:
 	bool get_typewriter_accept() const { return typewriter_accept; }
 	bool is_sound_reduced() const; // what the preference resolves to: the view's own, else the project's html_ui/accessibility/reduced_sound
 	double get_ui_sound_clock() const { return ui_sound.clock; }
+	static uint64_t get_sweep_asked_for_test() { return sweep_asked; }
 	// The time the interaction windows run on (a double click's 600 ms, typing that is one undo step, the type-ahead buffer, how long a
 	// validation bubble stays): the wall clock, or the view's own when its clock is manual, so a test that steps the view's time
 	// gets the windows it stepped, not the ones the machine's speed happened to give.
