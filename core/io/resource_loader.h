@@ -234,7 +234,6 @@ private:
 
 	static HashMap<String, ThreadLoadTask> thread_load_tasks;
 	static HashMap<int, String> thread_waiting_on;
-	static LocalVector<int> yielders;
 	static bool cleaning_tasks;
 
 	static HashMap<String, LoadToken *> user_load_tokens;

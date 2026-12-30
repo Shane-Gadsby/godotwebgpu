@@ -348,11 +348,13 @@ void ResourceLoader::_run_load_task(void *p_userdata) {
 			return;
 		}
 
-		if (load_task.started_load && load_task.status != THREAD_LOAD_IN_PROGRESS) {
-			// Another run already finished this load. With sub-threads, a sub-resource's task is queued in the pool, and
+		const bool is_queued_run = load_task.task_id != 0 && load_task.task_id == WorkerThreadPool::get_singleton()->get_caller_task_id();
+		if (load_task.started_load && (load_task.status != THREAD_LOAD_IN_PROGRESS || is_queued_run)) {
+			// Another run has this load in hand. With sub-threads, a sub-resource's task is queued in the pool, and
 			// _load_complete_inner() runs it inline when the parent needs it before the pool got to it; the queued task
-			// still runs afterwards, often on the very thread that ran it inline, which the check below would take for
-			// the first run, loading the resource a second time (every texture twice, twice the GPU uploads).
+			// still runs afterwards. After a finished load, often on the very thread that ran it inline, the check below
+			// would take it for the first run and load the resource a second time (every texture twice). During one, it
+			// has nothing to add, and waiting here would only keep a pool thread.
 			already_done = true;
 		} else if (load_task.started_load && load_task.thread_index != thread_index) {
 			// If we were already waiting for task completion in a previous
@@ -392,6 +394,9 @@ void ResourceLoader::_run_load_task(void *p_userdata) {
 		ThreadLoadStatus status;
 		LocalVector<int> chain;
 
+		// Let the pool start another task while this one blocks.
+		const bool stepped_aside = WorkerThreadPool::get_singleton()->step_aside();
+
 		do {
 			chain.clear();
 
@@ -421,6 +426,11 @@ void ResourceLoader::_run_load_task(void *p_userdata) {
 						if (!waiting_on_task) {
 							break;
 						}
+					}
+
+					// A wait for a finished load blocks nobody: that thread has only not looked again yet.
+					if (waiting_on_task->status != THREAD_LOAD_IN_PROGRESS) {
+						break;
 					}
 
 					// Record the cycle so we can determine whether we should be the one
@@ -474,38 +484,15 @@ void ResourceLoader::_run_load_task(void *p_userdata) {
 				wait = false;
 			}
 
-			// Only yield if we ultimately found a task that we are waiting on.
-			bool should_yield = progress_blocked && wait && waiting_on_task && thread_index != -1;
-
-			if (should_yield) {
-				// We need to make sure we yield on our actual current task. If we are
-				// waiting we are certainly not the the task being ran.
-				yielders.push_back(WorkerThreadPool::get_singleton()->get_caller_task_id());
-			}
-
 			thread_load_mutex.unlock();
 
-			if (should_yield) {
-				// We are blocked on some upstream task in our dependency chain. We
-				// don't know how long it will take or what is needed to unblock it.
-				// If we yield we give the WTP a free thread to solve the problem.
-				int load_nesting_backup = load_nesting;
-				load_nesting = 0;
-				WorkerThreadPool::get_singleton()->yield();
-				DEV_ASSERT(load_nesting == 0);
-				load_nesting = load_nesting_backup;
-
-				thread_load_mutex.lock();
-				yielders.erase(WorkerThreadPool::get_singleton()->get_caller_task_id());
-				status = load_task.status;
-				thread_load_mutex.unlock();
-			} else if (wait) {
-				// Forward progress is being made, just wait for task completion.
-				// If we are not currently blocked more dependencies might block later,
-				// so we cannot yield or wait on a task.
-				// This is not the most optimal thing to do, but it is safe. Either the
-				// dependency will complete soon, or will block soon when we can safely
-				// yield.
+			if (wait) {
+				// Block, and run nothing else from the pool meanwhile (no yield()). A task run on top of this
+				// wait would be unrelated to it, and if it came to wait for a load further down this same stack,
+				// the threads would wait for one another with no cycle among the resources. Breaking that means
+				// running a load twice, and the second run finds the first one's half filled resource in the
+				// cache. With nothing unrelated on a stack, a thread only waits for a load that another thread
+				// has started, so waiting always ends unless the resources really are cyclic.
 				// A thread that is in the middle of something it holds a lock for (the GDScript cache while it
 				// analyses a script that preloads this resource) lets the lock go for the wait: the thread loading
 				// the resource may need that same lock, and then neither would ever finish.
@@ -514,6 +501,10 @@ void ResourceLoader::_run_load_task(void *p_userdata) {
 				WorkerThreadPool::thread_relock_unlockable_mutexes();
 			}
 		} while (wait && status == THREAD_LOAD_IN_PROGRESS && !cleaning_tasks);
+
+		if (stepped_aside) {
+			WorkerThreadPool::get_singleton()->step_back();
+		}
 
 		if (cleaning_tasks || status != THREAD_LOAD_IN_PROGRESS) {
 			curr_load_task = curr_load_task_backup;
@@ -572,19 +563,26 @@ void ResourceLoader::_run_load_task(void *p_userdata) {
 	thread_load_mutex.lock();
 	bool thread_load_mutex_held = true;
 
-	bool was_finished = load_task.finished_load;
-	if (load_task.resource.is_valid()) {
-		load_task.finished_load = true;
+	// With cyclic dependencies the same load can be run a second time (see above). The first run to get here
+	// decides what was loaded: replacing its resource would free the one that is in the cache and in use.
+	const bool duplicate = load_task.finished_load;
+	if (!duplicate) {
+		load_task.finished_load = res.is_valid();
+		load_task.resource = res;
+		load_task.progress = 1.0; // It was fully loaded at this point, so force progress to 1.0.
+		load_task.error = load_err;
 	}
-
-	load_task.resource = res;
-
-	load_task.progress = 1.0; // It was fully loaded at this point, so force progress to 1.0.
-	load_task.error = load_err;
 
 	bool ignoring = load_task.cache_mode == CACHE_MODE_IGNORE || load_task.cache_mode == CACHE_MODE_IGNORE_DEEP;
 	bool replacing = load_task.cache_mode == CACHE_MODE_REPLACE || load_task.cache_mode == CACHE_MODE_REPLACE_DEEP;
-	if (load_task.resource.is_valid()) {
+	if (duplicate) {
+		// Wait for the first run to have put the resource in the cache and marked the load as done.
+		while (load_task.status == THREAD_LOAD_IN_PROGRESS && !cleaning_tasks) {
+			thread_load_mutex.unlock();
+			OS::get_singleton()->delay_usec(1000);
+			thread_load_mutex.lock();
+		}
+	} else if (load_task.resource.is_valid()) {
 		// From now on, no critical section needed as no one will write to the task anymore.
 		// Moreover, the mutex being unlocked is a requirement if some of the calls below
 		// that set the resource up invoke code that in turn requests resource loading.
@@ -595,16 +593,6 @@ void ResourceLoader::_run_load_task(void *p_userdata) {
 			ResourceCache::lock.lock(); // Check and operations must happen atomically.
 			bool pending_unlock = true;
 			Ref<Resource> old_res = ResourceCache::get_ref(load_task.local_path);
-			if (was_finished) {
-				// If another thread already finished the entire load wait for it to complete
-				// cache registration, then use their instance.
-				while (!old_res.is_valid()) {
-					ResourceCache::lock.unlock();
-					OS::get_singleton()->delay_usec(1000);
-					ResourceCache::lock.lock();
-					old_res = ResourceCache::get_ref(load_task.local_path);
-				}
-			}
 			if (old_res.is_valid()) {
 				if (old_res != load_task.resource) {
 					// Resource can already exists at this point for two reasons:
@@ -665,18 +653,15 @@ void ResourceLoader::_run_load_task(void *p_userdata) {
 	}
 
 	if (cleaning_tasks) {
-		// If we are cleaning don't wake up yielders here.
-		// And don't unreference the load token, it will get destroyed
+		// Don't unreference the load token, it will get destroyed
 		// with the task later.
 		load_task.status = THREAD_LOAD_FAILED;
 		thread_load_mutex.unlock();
 		return;
 	}
 
-	if (load_task.error != OK) {
-		load_task.status = THREAD_LOAD_FAILED;
-	} else {
-		load_task.status = THREAD_LOAD_LOADED;
+	if (!duplicate) {
+		load_task.status = load_task.error != OK ? THREAD_LOAD_FAILED : THREAD_LOAD_LOADED;
 	}
 
 	if (load_task.cond_var && load_task.need_wait) {
@@ -686,13 +671,6 @@ void ResourceLoader::_run_load_task(void *p_userdata) {
 
 	if (!thread_waiting_on_backup.is_empty()) {
 		thread_waiting_on[thread_index] = thread_waiting_on_backup;
-	}
-
-	for (int tid : yielders) {
-		// Thundering herd, but not really an issue in practice. The
-		// number of threads in the WorkerThreadPool is bound and
-		// low.
-		WorkerThreadPool::get_singleton()->notify_yield_over(tid);
 	}
 
 	thread_load_mutex.unlock();
@@ -1632,9 +1610,6 @@ void ResourceLoader::clear_thread_load_tasks() {
 
 	while (true) {
 		bool none_running = true;
-		for (int tid : yielders) {
-			WorkerThreadPool::get_singleton()->notify_yield_over(tid);
-		}
 		if (thread_load_tasks.size()) {
 			for (KeyValue<String, ResourceLoader::ThreadLoadTask> &E : thread_load_tasks) {
 				if (E.value.status == THREAD_LOAD_IN_PROGRESS) {
@@ -1674,7 +1649,6 @@ void ResourceLoader::clear_thread_load_tasks() {
 
 	thread_load_tasks.clear();
 	thread_waiting_on.clear();
-	// yielders is already guaranteed to be empty now
 
 	cleaning_tasks = false;
 }
@@ -1837,7 +1811,6 @@ thread_local SafeBinaryMutex<ResourceLoader::BINARY_MUTEX_TAG>::TLSData SafeBina
 SafeBinaryMutex<ResourceLoader::BINARY_MUTEX_TAG> ResourceLoader::thread_load_mutex;
 HashMap<String, ResourceLoader::ThreadLoadTask> ResourceLoader::thread_load_tasks;
 HashMap<int, String> ResourceLoader::thread_waiting_on;
-LocalVector<int> ResourceLoader::yielders;
 
 bool ResourceLoader::cleaning_tasks = false;
 
