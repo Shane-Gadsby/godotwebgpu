@@ -19429,6 +19429,26 @@ Tests: `[Dialogue][Import]`, corpus in `modules/dialogue/examples/import/`. arti
 - Seen: when a normal and roughness depth pass is first needed during play, every material's variant is queued at once and one frame takes about 230 ms. A game can ask for it behind its loading screen: `precompile_pipelines(PIPELINE_FEATURE_NORMAL_ROUGHNESS)`.
 - Test: `webgpu_tests/pipeline_stutter/transparent_variants.sh` (4 pipelines without the fix, 1 with). Not run on the web.
 
+### 4.709 1208: Shader bake part 2: water, sand, terrain and stylesheet shaders on the web (December 2026) *(board task 1208)*
+
+Follows 4.707. Measured on Chrome, RTX 4080, main thread, at the first use of each.
+
+| Shader | Cost on the web | Baked for a project that | Added download (gzip, startup / extras) |
+|---|---|---|---|
+| water surface | 1140 ms | names `WaterSurface3D` | 169 / 794 KB |
+| underwater, add pass | 280 ms | (same) | 44 / 181 KB |
+| heightmap terrain, per layer count | 830 ms | has one saved in a scene | 134 / 735 KB |
+| sand made by a script | 815 ms | names `SandMaterial3D` | 132 / 708 KB |
+| `LightBeam2D` | 149 ms | names `volumetric_intensity` | 52 / 0 KB |
+| a `.gdshader` named by CSS | 151 ms each | writes the path plainly | 52 / 0 KB each |
+| ocean FFT and shore compute | 2 and 5 ms | not baked | 0 |
+
+- A project with none of these exports exactly as large as before. OpenXR is not built for the web. A saved sand material, the underwater multiply pass and a saved water node's flat fallback were baked already; the quad of an item dragged off an `HtmlView3D` (1207) was seen working in a browser.
+- `project_files_naming(text)` in `editor/export/scene_feature_texture_scan.h` answers "does the project use this?". Each question reads the project's scenes and scripts once more (about six passes an export now; not timed on a large project).
+- Still compiled at first draw: a terrain built by a script, an instanced scene that changes the layer count, a terrain quality changed while the game runs, a `.gdshader` path put together at run time. Naming a class is enough to pay its download.
+- **`WaterSurface3D.receive_fog = false` did nothing** since the wet surfaces work (1115a69ebbd), on every platform: `no_wetness` joined the render mode, so the replaced text no longer matched. Fixed; red over blue of the far sea in red fog 0.713 on and off before, 0.713 and -0.088 after (lavapipe).
+- Tests: `webgpu_tests/runtime_shader_bake` (20 stages; 8 misses without the change, 2 allowed compute ones with it), `webgpu_tests/water_fog/run.sh`. Catch: the older test scripts prefer `bin/godot.linuxbsd.editor.dev.x86_64`, and pool trees can hold one a week old: pass the binary.
+
 ## 5. References: retired docs
 
 These were consolidated into this file on **2026-10-14** and deleted. Nothing listed here is needed
