@@ -348,7 +348,9 @@ void ResourceLoader::_run_load_task(void *p_userdata) {
 			return;
 		}
 
-		const bool is_queued_run = load_task.task_id != 0 && load_task.task_id == WorkerThreadPool::get_singleton()->get_caller_task_id();
+		// Not a load that borrowed the id of the task that asked for it (LOAD_THREAD_FROM_CURRENT): another thread can
+		// start that one before the asking thread gets here, which then has to wait for it, not take it as done.
+		const bool is_queued_run = load_task.has_own_task && load_task.task_id == WorkerThreadPool::get_singleton()->get_caller_task_id();
 		if (load_task.started_load && (load_task.status != THREAD_LOAD_IN_PROGRESS || is_queued_run)) {
 			// Another run has this load in hand. With sub-threads, a sub-resource's task is queued in the pool, and
 			// _load_complete_inner() runs it inline when the parent needs it before the pool got to it; the queued task
@@ -855,6 +857,7 @@ Ref<ResourceLoader::LoadToken> ResourceLoader::_load_start(const String &p_path,
 				load_task_ptr->thread_id = Thread::get_caller_id();
 			}
 		} else {
+			load_task_ptr->has_own_task = true;
 			load_task_ptr->task_id = WorkerThreadPool::get_singleton()->add_native_task(&ResourceLoader::_run_load_task, load_task_ptr);
 		}
 	} // MutexLock(thread_load_mutex).

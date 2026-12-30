@@ -63,6 +63,7 @@ public:
 	HashMap<String, int> runs;
 	HashMap<String, ObjectID> handed_out; // What a dependent was given.
 	SafeNumeric<int> unfilled; // Dependencies handed out before their loader was done with them.
+	SafeNumeric<int> missing; // Dependencies not handed out at all.
 
 	virtual Ref<Resource> load(const String &p_path, const String &p_original_path = "", Error *r_error = nullptr, bool p_use_sub_threads = false, float *r_progress = nullptr, CacheMode p_cache_mode = CACHE_MODE_REUSE) override {
 		int run = 0;
@@ -96,6 +97,9 @@ public:
 				unfilled.increment();
 			}
 			held.push_back(dependency);
+			if (dependency.is_null()) {
+				missing.increment();
+			}
 			if (dependency.is_valid()) {
 				MutexLock lock(mutex);
 				handed_out[dependencies[p_path][held.size() - 1]] = dependency->get_instance_id();
@@ -128,6 +132,26 @@ static bool wait_for_load(const String &p_path, int p_ms) {
 	return false;
 }
 
+// Layers of nodes, each depending on a few shared ones further down.
+static void build_layers(const Ref<GraphLoader> &p_loader, const String &p_prefix, uint32_t p_seed, const int *p_layers, int p_layer_count) {
+	uint32_t seed = p_seed;
+	for (int layer = 0; layer < p_layer_count; layer++) {
+		for (int node = 0; node < p_layers[layer]; node++) {
+			Vector<String> deps;
+			for (int i = 0; layer + 1 < p_layer_count && i < 8; i++) {
+				seed = seed * 1103515245 + 12345;
+				// Mostly the next layer, sometimes further down.
+				const int below = MIN(p_layer_count - 1, layer + 1 + ((seed >> 8) % 4 == 0 ? 1 : 0));
+				const String dep = p_prefix + itos(below) + "_" + itos((seed >> 16) % p_layers[below]) + ".graphprobe";
+				if (!deps.has(dep)) {
+					deps.push_back(dep);
+				}
+			}
+			p_loader->dependencies[p_prefix + itos(layer) + "_" + itos(node) + ".graphprobe"] = deps;
+		}
+	}
+}
+
 TEST_CASE("[ResourceLoader][Threads] Sub threaded loads load each resource once and hand out only finished ones") {
 	Ref<GraphLoader> loader;
 	loader.instantiate();
@@ -135,9 +159,7 @@ TEST_CASE("[ResourceLoader][Threads] Sub threaded loads load each resource once 
 	loader->keep_dependencies = true;
 	ResourceLoader::add_resource_format_loader(loader);
 
-	// Layers of shared dependencies under one root.
 	const int layers[] = { 1, 6, 16, 30, 40 };
-	const int layer_count = 5;
 	const int rounds = 150;
 	int loaded = 0;
 	int repeated = 0;
@@ -145,23 +167,8 @@ TEST_CASE("[ResourceLoader][Threads] Sub threaded loads load each resource once 
 	for (int round = 0; round < rounds; round++) {
 		loader->dependencies.clear();
 		loader->runs.clear();
-		uint32_t seed = 1 + round * 7919;
 		const String prefix = "res://resource_graph_" + itos(round) + "/";
-		for (int layer = 0; layer < layer_count; layer++) {
-			for (int node = 0; node < layers[layer]; node++) {
-				Vector<String> deps;
-				for (int i = 0; layer + 1 < layer_count && i < 8; i++) {
-					seed = seed * 1103515245 + 12345;
-					// Mostly the next layer, sometimes further down.
-					const int below = MIN(layer_count - 1, layer + 1 + ((seed >> 8) % 4 == 0 ? 1 : 0));
-					const String dep = prefix + itos(below) + "_" + itos((seed >> 16) % layers[below]) + ".graphprobe";
-					if (!deps.has(dep)) {
-						deps.push_back(dep);
-					}
-				}
-				loader->dependencies[prefix + itos(layer) + "_" + itos(node) + ".graphprobe"] = deps;
-			}
-		}
+		build_layers(loader, prefix, 1 + round * 7919, layers, 5);
 
 		const String root = prefix + "0_0.graphprobe";
 		REQUIRE(ResourceLoader::load_threaded_request(root, "", true) == OK);
@@ -177,6 +184,51 @@ TEST_CASE("[ResourceLoader][Threads] Sub threaded loads load each resource once 
 
 	CHECK(loaded > rounds * 50);
 	CHECK_MESSAGE(repeated == 0, vformat("%d resources were loaded a second time.", repeated));
+	CHECK_MESSAGE(loader->missing.get() == 0, vformat("%d dependencies were not handed out.", loader->missing.get()));
+	CHECK_MESSAGE(loader->unfilled.get() == 0, vformat("%d resources were handed out before they were filled.", loader->unfilled.get()));
+
+	ResourceLoader::remove_resource_format_loader(loader);
+}
+
+// Without sub threads each dependency is loaded by the task that asks for it, under that task's id.
+TEST_CASE("[ResourceLoader][Threads] Loads without sub threads that share dependencies load each resource once") {
+	Ref<GraphLoader> loader;
+	loader.instantiate();
+	loader->register_early = true;
+	loader->keep_dependencies = true;
+	ResourceLoader::add_resource_format_loader(loader);
+
+	const int layers[] = { 12, 6, 16, 30, 40 };
+	const int rounds = 100;
+	int repeated = 0;
+
+	for (int round = 0; round < rounds; round++) {
+		loader->dependencies.clear();
+		loader->runs.clear();
+		const String prefix = "res://resource_graph_single_" + itos(round) + "/";
+		build_layers(loader, prefix, 1 + round * 7919, layers, 5);
+
+		Vector<String> roots;
+		for (int i = 0; i < layers[0]; i++) {
+			roots.push_back(prefix + "0_" + itos(i) + ".graphprobe");
+			REQUIRE(ResourceLoader::load_threaded_request(roots[i]) == OK);
+		}
+		Vector<Ref<Resource>> results;
+		for (const String &root : roots) {
+			REQUIRE_MESSAGE(wait_for_load(root, 20000), "A load never finished.");
+		}
+		for (const String &root : roots) {
+			results.push_back(ResourceLoader::load_threaded_get(root));
+			CHECK(results[results.size() - 1].is_valid());
+		}
+
+		for (const KeyValue<String, int> &E : loader->runs) {
+			repeated += E.value - 1;
+		}
+	}
+
+	CHECK_MESSAGE(repeated == 0, vformat("%d resources were loaded a second time.", repeated));
+	CHECK_MESSAGE(loader->missing.get() == 0, vformat("%d dependencies were not handed out.", loader->missing.get()));
 	CHECK_MESSAGE(loader->unfilled.get() == 0, vformat("%d resources were handed out before they were filled.", loader->unfilled.get()));
 
 	ResourceLoader::remove_resource_format_loader(loader);
