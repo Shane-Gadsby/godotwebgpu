@@ -69,7 +69,7 @@ class HtmlUIExportPlugin : public EditorExportPlugin {
 	HashSet<String> added;
 	int mode = 0;
 	Vector<RID> baked_canvas_shaders; // made for the bake, freed at the export's end
-	Vector<Ref<Shader>> baked_spatial_shaders;
+	Vector<Ref<Shader>> baked_spatial_shaders; // and the .gdshader files the pages name
 
 protected:
 	virtual void _get_export_options(const Ref<EditorExportPlatform> &p_export_platform, List<EditorExportPlatform::ExportOption> *r_options) const override;
@@ -88,7 +88,8 @@ public:
 	// What the project uses of the module, for the bake: p_canvas the painter and the transitions, p_spatial HtmlView3D's quad.
 	// Scans the editor's file system once: the extensions above, and the text of scripts and scenes.
 	// With r_effects, every file is read and the -godot-effect names the project asks for are gathered too.
-	static void find_module_use(bool &r_canvas, bool &r_spatial, HashSet<String> *r_effects = nullptr);
+	// With r_shaders, the .gdshader files that the project names for a page to draw with (url() or shader()).
+	static void find_module_use(bool &r_canvas, bool &r_spatial, HashSet<String> *r_effects = nullptr, Vector<String> *r_shaders = nullptr);
 	// The -godot-effect names a text asks for (only in a text that mentions the property). Tests call it.
 	static void find_effect_references(const String &p_text, HashSet<String> &r_effects);
 
@@ -97,6 +98,8 @@ public:
 
 	// The paths of the .svg files a text names (an HTML or CSS source), resolved against p_base_dir; those that exist. Tests call it.
 	static void find_svg_references(const String &p_text, const String &p_base_dir, Vector<String> &r_paths);
+	// The same for another extension (without the dot). Tests call it.
+	static void find_file_references(const String &p_text, const String &p_base_dir, const String &p_extension, Vector<String> &r_paths);
 };
 
 #endif // TOOLS_ENABLED

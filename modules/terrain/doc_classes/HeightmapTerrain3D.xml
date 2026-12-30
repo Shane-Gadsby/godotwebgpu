@@ -8,6 +8,7 @@
 		The heightmap is centered on the node, a texel is [member texel_size] meters across, and only the node's [i]position[/i] is used: its rotation and scale are ignored. The terrain follows the camera of the viewport it is in.
 		The quality is a global setting: see [method RenderingServer.terrain_set_quality] and [member ProjectSettings.rendering/terrain/quality]. The whole heightmap is kept in video memory (about 14 bytes a texel plus the splat maps) and in main memory (4 bytes a texel), and the terrain rebuilds it when the heightmap changes, so this is not yet a terrain to sculpt at run time.
 		[b]Note:[/b] Use a float image ([constant Image.FORMAT_RF], for example an OpenEXR file) for a heightmap with fine steps; an 8-bit image gives 256 terraces.
+		[b]Note:[/b] A web export with [code]shader_baker/enabled[/code] bakes the terrain's shader for the project's [member ProjectSettings.rendering/terrain/quality] and for each number of [member layers] that the terrains saved in its scenes have. Each adds about 870 KB to the download, gzipped, of which about 130 KB is needed before the game starts. A terrain that a script builds, a scene that changes the layer count of an instanced terrain, or a quality tier changed while the game runs compiles its shader when first drawn (about 0.8 seconds on a desktop).
 	</description>
 	<tutorials>
 	</tutorials>

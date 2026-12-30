@@ -42,6 +42,7 @@
 
 #include "core/config/project_settings.h"
 #include "core/io/file_access.h"
+#include "core/io/resource_loader.h"
 #include "editor/file_system/editor_file_system.h"
 #include "servers/rendering/rendering_server.h"
 #include "servers/rendering/shader_compile_cache.h"
@@ -73,17 +74,18 @@ void HtmlUIExportPlugin::find_effect_references(const String &p_text, HashSet<St
 
 // Walks the project's files: `canvas` as soon as one shows the module in use, `spatial` when something names HtmlView3D, `effects` the
 // -godot-effect names (every file is read for those).
-static void scan_directory(EditorFileSystemDirectory *p_dir, bool &r_canvas, bool &r_spatial, HashSet<String> *r_effects) {
-	if (!p_dir || (!r_effects && r_canvas && r_spatial)) {
+static void scan_directory(EditorFileSystemDirectory *p_dir, bool &r_canvas, bool &r_spatial, HashSet<String> *r_effects, Vector<String> *r_shaders) {
+	const bool read_all = r_effects || r_shaders;
+	if (!p_dir || (!read_all && r_canvas && r_spatial)) {
 		return;
 	}
-	for (int i = 0; i < p_dir->get_file_count() && (r_effects || !(r_canvas && r_spatial)); i++) {
+	for (int i = 0; i < p_dir->get_file_count() && (read_all || !(r_canvas && r_spatial)); i++) {
 		const String path = p_dir->get_file_path(i);
 		const String ext = path.get_extension().to_lower();
 		const bool document = ext == "html" || ext == "htm" || ext == "css";
 		if (document) {
 			r_canvas = true;
-			if (!r_effects) {
+			if (!read_all) {
 				continue;
 			}
 		} else if (ext != "gd" && ext != "gdb" && ext != "cs" && ext != "tscn" && ext != "tres") {
@@ -97,6 +99,10 @@ static void scan_directory(EditorFileSystemDirectory *p_dir, bool &r_canvas, boo
 		if (r_effects) {
 			HtmlUIExportPlugin::find_effect_references(text, *r_effects);
 		}
+		// A stylesheet's .gdshader (task 1208). A script or scene names one for a page only beside the property or function.
+		if (r_shaders && (document || text.contains("godot-material") || text.contains("godot_material") || text.contains("godotMaterial") || text.contains("shader(url"))) {
+			HtmlUIExportPlugin::find_file_references(text, path.get_base_dir(), "gdshader", *r_shaders);
+		}
 		if (document) {
 			continue;
 		}
@@ -107,16 +113,16 @@ static void scan_directory(EditorFileSystemDirectory *p_dir, bool &r_canvas, boo
 			r_canvas = true;
 		}
 	}
-	for (int i = 0; i < p_dir->get_subdir_count() && (r_effects || !(r_canvas && r_spatial)); i++) {
-		scan_directory(p_dir->get_subdir(i), r_canvas, r_spatial, r_effects);
+	for (int i = 0; i < p_dir->get_subdir_count() && (read_all || !(r_canvas && r_spatial)); i++) {
+		scan_directory(p_dir->get_subdir(i), r_canvas, r_spatial, r_effects, r_shaders);
 	}
 }
 
-void HtmlUIExportPlugin::find_module_use(bool &r_canvas, bool &r_spatial, HashSet<String> *r_effects) {
+void HtmlUIExportPlugin::find_module_use(bool &r_canvas, bool &r_spatial, HashSet<String> *r_effects, Vector<String> *r_shaders) {
 	r_canvas = false;
 	r_spatial = false;
 	if (EditorFileSystem::get_singleton()) {
-		scan_directory(EditorFileSystem::get_singleton()->get_filesystem(), r_canvas, r_spatial, r_effects);
+		scan_directory(EditorFileSystem::get_singleton()->get_filesystem(), r_canvas, r_spatial, r_effects, r_shaders);
 	}
 }
 
@@ -163,8 +169,12 @@ void HtmlUIExportPlugin::_export_begin(const HashSet<String> &p_features, bool p
 	}
 	bool canvas = true, spatial = true;
 	HashSet<String> effects;
+	Vector<String> shader_files;
 	if (bake == 0) {
-		find_module_use(canvas, spatial, &effects);
+		find_module_use(canvas, spatial, &effects, &shader_files);
+	} else {
+		bool in_canvas = false, in_spatial = false;
+		find_module_use(in_canvas, in_spatial, nullptr, &shader_files);
 	}
 	Vector<Pair<String, String>> canvas_codes, spatial_codes;
 	get_bakeable_shader_codes(canvas_codes, spatial_codes);
@@ -182,6 +192,16 @@ void HtmlUIExportPlugin::_export_begin(const HashSet<String> &p_features, bool p
 		for (const Pair<String, String> &code : canvas_codes) {
 			const RID shader = rs->shader_create_from_code(code.second, code.first);
 			baked_canvas_shaders.push_back(shader);
+		}
+	}
+	// The .gdshader files a stylesheet draws an element with: no material holds them, so the baker's walk passes them by.
+	if (canvas) {
+		for (const String &file : shader_files) {
+			const Ref<Shader> shader = ResourceLoader::load(file, "Shader");
+			if (shader.is_valid() && shader->get_mode() == Shader::MODE_CANVAS_ITEM) {
+				shader->get_rid();
+				baked_spatial_shaders.push_back(shader);
+			}
 		}
 	}
 	if (spatial) {
@@ -217,14 +237,19 @@ static bool is_path_delimiter(char32_t c) {
 }
 
 void HtmlUIExportPlugin::find_svg_references(const String &p_text, const String &p_base_dir, Vector<String> &r_paths) {
+	find_file_references(p_text, p_base_dir, "svg", r_paths);
+}
+
+void HtmlUIExportPlugin::find_file_references(const String &p_text, const String &p_base_dir, const String &p_extension, Vector<String> &r_paths) {
+	const String suffix = "." + p_extension;
 	const String lower = p_text.to_lower();
 	int from = 0;
 	while (true) {
-		int at = lower.find(".svg", from);
+		int at = lower.find(suffix, from);
 		if (at < 0) {
 			break;
 		}
-		from = at + 4;
+		from = at + suffix.length();
 		// What follows must end the name: a quote, a parenthesis, a fragment, a query or white space, not `.svgz` or `.svgfoo`.
 		if (from < lower.length() && !is_path_delimiter(lower[from]) && lower[from] != '#' && lower[from] != '?' && lower[from] != '/') {
 			continue;

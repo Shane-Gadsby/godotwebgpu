@@ -2792,6 +2792,12 @@ export compiled each from GLSL in wasm (a stutter, and on WebGPU a synchronous p
   version sha1) and `GODOT_SHADER_TOOLCHAIN_ID`, the code being the one the exported game asks for, so **templates needed no rebuild**
   then (nothing under `editor/export/shader_baker` or the other inputs of `shader_toolchain.py` was touched; the compile results
   below changed that). Only a web export with `shader_baker/enabled` makes any; native platforms bake what the project's resources reach.
+- **The project's own `.gdshader` files** (task 1208): no material holds a shader that a stylesheet names, so the baker's walk
+  missed it (about 150 ms at first use on the web). The same scan of the editor's file system collects the `.gdshader` paths that
+  stylesheets and pages write, and scripts and scenes that also write `godot-material`, `godotMaterial` or `shader(url`
+  (`find_file_references()`, which `find_svg_references()` now uses too); `_export_begin()` asks each canvas one for its RID and
+  `_export_end()` lets it go. A path that is put together at run time is not seen. This also runs with the setting at Always, which
+  makes the plugin read every file.
 - **Compile results** (task 522): a baked canvas shader still ran `ShaderLanguage` and `ShaderCompiler` at its first use (about 6 ms of
   the painter's two, most of it the browser compiling that code's WebAssembly on its first call), because only `ShaderRD`'s variants
   were baked. While the plugin makes the canvas shaders for the bake it records each compile (`ShaderCompileCache`,
