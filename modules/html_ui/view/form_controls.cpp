@@ -186,8 +186,9 @@ bool is_disabled(const Dom &p_dom, NodeId p_node) {
 	return (p_dom.get(p_node).state & STATE_DISABLED) || p_dom.has_attribute(p_node, names().disabled);
 }
 
-// Writes an attribute without marking style or layout dirty: only the paint changes (a typed value, a range thumb).
-void write_attr_quiet(HtmlView &p_view, Dom &p_dom, NodeId p_node, const StringName &p_name, const String &p_value) {
+// Writes an attribute without marking style or layout dirty: only the paint changes (a typed value, a range thumb). p_painted: the part that
+// shows it, when the control's own paint does not read it.
+void write_attr_quiet(HtmlView &p_view, Dom &p_dom, NodeId p_node, const StringName &p_name, const String &p_value, NodeId p_painted = INVALID_NODE) {
 	Node &node = p_dom.get_mut(p_node);
 	for (uint32_t i = 0; i < node.attributes.size(); i++) {
 		Attribute &a = node.attributes[i];
@@ -199,7 +200,7 @@ void write_attr_quiet(HtmlView &p_view, Dom &p_dom, NodeId p_node, const StringN
 			p_dom.set_attribute_spans(p_node, i, SourceSpan(), SourceSpan());
 			p_view.get_forms().note_changed(p_node); // prepare() works its text out again
 			p_dom.note_touched(p_node, p_name); // sync_parts() looks at this control with the next change
-			p_dom.mark_dirty(p_node, DIRTY_PAINT);
+			p_dom.mark_dirty(p_painted != INVALID_NODE ? p_painted : p_node, DIRTY_PAINT);
 			p_view.queue_update();
 			return;
 		}
@@ -596,9 +597,11 @@ void FormControls::set_value(HtmlView &p_view, NodeId p_node, const String &p_va
 			if (have && *have == nv) {
 				break; // the value it has: no thumb to move, nothing to repaint or validate
 			}
-			write_attr_quiet(p_view, dom, p_node, names().value, nv);
+			// What shows the value is where the thumb is: the part before it, not the control, asks to be painted (task 1008).
+			const NodeId filled = _find_part(dom, p_node, HTML_FORM_PART("slider-progress"));
+			write_attr_quiet(p_view, dom, p_node, names().value, nv, filled);
 			parts_wanted = true; // The next update places the thumb. No value of a range is invalid.
-			dom.mark_dirty(p_node, DIRTY_PAINT);
+			dom.mark_dirty(filled != INVALID_NODE ? filled : p_node, DIRTY_PAINT);
 			p_view.queue_update();
 			p_view.a11y_mark_dirty();
 		} break;

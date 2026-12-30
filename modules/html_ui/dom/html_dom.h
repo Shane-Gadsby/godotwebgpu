@@ -230,6 +230,13 @@ struct Attribute {
 	// Where the attribute was in the parsed text is not here: Dom::get_attribute_span() and get_attribute_value_span() (task 769).
 };
 
+// The one property a script gave another value, when nothing else asks for the element's layout (Node::layout_one_value).
+enum LayoutOneValue : uint8_t {
+	LAYOUT_ONE_NONE,
+	LAYOUT_ONE_WIDTH, // a bar
+	LAYOUT_ONE_GROW, // `flex-grow`: a slider's value moves its thumb this way
+};
+
 struct Node {
 	NodeType type = NODE_FREE;
 	uint8_t dirty = 0;
@@ -240,7 +247,7 @@ struct Node {
 	// engine holds for this element, and the attribute is written from them when something reads it (Dom::materialize_style_text()).
 	bool style_text_lazy = false;
 	bool style_inline_only = false; // DIRTY_STYLE is set because a script wrote properties StyleEngine can put into the style it has (StyleEngine::set_inline_property()), and for nothing else
-	bool layout_width_only = false; // DIRTY_LAYOUT_SELF is set because a script wrote another `width` (StyleEngine::update()), and for nothing else
+	uint8_t layout_one_value = 0; // DIRTY_LAYOUT_SELF is set because a script wrote another value of this one property (LAYOUT_ONE_*, StyleEngine::update()), and for nothing else; 0: not so
 	bool layout_containing_only = false; // the same, because it started or stopped being a containing block (a transform came or went)
 	bool layout_geometry_only = false; // the same, because a size, margin, padding, border width, gap or flex factor changed and nothing the boxes are made from (task 696): the layout keeps the element's boxes
 	// DIRTY_STYLE is set because of a state flip or an attribute write that selectors alone can read, and for nothing else: the style engine
@@ -484,7 +491,7 @@ private:
 			n.style_maybe = false;
 		}
 		if (p_flags & (DIRTY_LAYOUT_SELF | DIRTY_CHILD_LIST)) {
-			n.layout_width_only = false;
+			n.layout_one_value = LAYOUT_ONE_NONE;
 			n.layout_containing_only = false;
 			n.layout_geometry_only = false;
 		}

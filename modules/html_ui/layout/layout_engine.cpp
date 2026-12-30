@@ -2174,6 +2174,97 @@ static BoxId patch_width(FlowCtx &p_ctx, LayoutTree &r_tree, const Dom &p_dom, B
 	return top;
 }
 
+// A script gave items of a flex row another `flex-grow` and nothing else changed about the row: a slider's thumb between the two spacers that
+// share the track, a bar made of flex items. When every item that grows is an empty box that starts from nothing, the row's free space is
+// shared out again as FlexLayout::resolve_flexible_lengths() does it, the items move along, and that is the whole layout: the row keeps its
+// size, and neither its intrinsic widths nor its baselines read a flex factor. Returns the row, or INVALID_BOX (nothing was touched).
+static BoxId patch_grow(FlowCtx &p_ctx, LayoutTree &r_tree, const Dom &p_dom, BoxId p_item) {
+	const BoxId row = p_ctx.b(p_item).parent;
+	if (row == INVALID_BOX || row == 0) {
+		return INVALID_BOX;
+	}
+	const Box &rb = p_ctx.b(row);
+	if (rb.type != BOX_FLEX || !rb.style || rb.anonymous || rb.node == INVALID_NODE || rb.ruby != 0 || rb.orthogonal || rb.contents_skipped || rb.lazy_origin || rb.frame != FRAME_H || rb.view_frame != FRAME_H || rb.has_abspos_cb || r_tree.positioned_children.has(row)) {
+		return INVALID_BOX;
+	}
+	const ComputedStyle &rs = *rb.style;
+	if (rs.flex_direction != FLEX_ROW || rs.flex_wrap != FLEX_NOWRAP || rs.direction != DIRECTION_LTR || rs.justify_content.value != ALIGN_NORMAL || rb.scrollbar.left + rb.scrollbar.right != 0.0f) {
+		return INVALID_BOX;
+	}
+	for (NodeId a = rb.node; a != INVALID_NODE; a = p_dom.get(a).parent) {
+		if (p_dom.get(a).dirty & (DIRTY_LAYOUT_SELF | DIRTY_CHILD_LIST)) {
+			return INVALID_BOX; // laid out again with what is above it
+		}
+	}
+	const float inner = rb.content_rect().size.x;
+	if ((rs.column_gap.kind == Length::FIXED && rs.column_gap.resolve(inner) != 0.0f) || inside_multicol(p_ctx, row)) {
+		return INVALID_BOX;
+	}
+	float used = 0.0f; // the margins, and the items that do not grow
+	float weights = 0.0f;
+	for (BoxId c = rb.first_child; c != INVALID_BOX; c = p_ctx.b(c).next_sibling) {
+		const Box &cb = p_ctx.b(c);
+		if (!cb.style || cb.anonymous || cb.node == INVALID_NODE || cb.type != BOX_BLOCK_CONTAINER || cb.style->position != POSITION_STATIC || cb.style->order != 0 || cb.ruby != 0 || cb.orthogonal || cb.lazy_origin || cb.frame != FRAME_H || cb.view_frame != FRAME_H) {
+			return INVALID_BOX;
+		}
+		const ComputedStyle &s = *cb.style;
+		if (s.margin[1].is_auto() || s.margin[3].is_auto()) {
+			return INVALID_BOX;
+		}
+		const Node &n = p_dom.get(cb.node);
+		const bool written = n.dirty & (DIRTY_LAYOUT_SELF | DIRTY_CHILD_LIST);
+		if (written && n.layout_one_value != LAYOUT_ONE_GROW) {
+			return INVALID_BOX;
+		}
+		used += cb.margin.left + cb.margin.right;
+		if (!written && s.flex_grow <= 0.0f) {
+			used += cb.border_rect.size.x; // as wide as it was: the row had space left, and has it still
+			continue;
+		}
+		// Nothing in it, and nothing of its own that gives it a width or reads one.
+		if (cb.first_child != INVALID_BOX || !cb.lines.is_empty() || cb.border.left + cb.border.right + cb.padding.left + cb.padding.right + cb.scrollbar.left + cb.scrollbar.right != 0.0f || s.aspect_ratio != 0.0f || s.flex_basis.kind != Length::FIXED || s.flex_basis.calc.is_valid() || s.flex_basis.resolve(inner) != 0.0f || s.min_width.kind != Length::FIXED || s.min_width.resolve(inner) != 0.0f || s.max_width.kind != Length::NONE || s.padding[0].has_percent() || s.padding[2].has_percent()) {
+			return INVALID_BOX;
+		}
+		weights += MAX(0.0f, s.flex_grow);
+	}
+	const float free = inner - used;
+	if (!(free > 0.0f)) {
+		return INVALID_BOX; // the items shrink, or did
+	}
+	float rem = weights < 1.0f ? MIN(free, free * weights) : free;
+	float rem_weight = weights;
+	float at = 0.0f;
+	const float left = rb.content_rect().position.x;
+	for (BoxId c = rb.first_child; c != INVALID_BOX; c = p_ctx.b(c).next_sibling) {
+		Box &cb = p_ctx.b(c);
+		const float weight = MAX(0.0f, cb.style->flex_grow);
+		if (weight > 0.0f || (p_dom.get(cb.node).dirty & DIRTY_LAYOUT_SELF)) {
+			float width = 0.0f;
+			if (weight > 0.0f && rem_weight > 0.0f) {
+				width = snap_lu(rem * weight / rem_weight); // each takes its share of what is left, so that no space is lost to rounding
+				rem -= width;
+				rem_weight -= weight;
+			}
+			if (cb.border_rect.size.x != width) {
+				cb.border_rect.size.x = width;
+				cb.scroll_size.x = cb.scrollport_rect().size.x; // (nothing is in it: as compute_overflow() has it)
+				if (cb.last_forced_width >= 0.0f) {
+					cb.last_forced_width = width;
+				}
+				p_ctx.cache_invalidate(c);
+			}
+		}
+		const float x = left + snap_lu(at) + cb.margin.left;
+		if (x != cb.border_rect.position.x) {
+			p_ctx.eng.move_box(c, Vector2(x - cb.border_rect.position.x, 0.0f));
+		}
+		at += cb.margin.left + p_ctx.b(c).border_rect.size.x + cb.margin.right;
+	}
+	r_tree.damage.mark_patched(row);
+	r_tree.grow_patches++;
+	return row;
+}
+
 // Whether an absolute or fixed box may be below a box, which starts or stops being the containing block of it. A large subtree is not
 // searched to its end: the layout is asked then.
 static bool may_contain_positioned(const FlowCtx &p_ctx, const LayoutTree &p_tree, BoxId p_box) {
@@ -2397,19 +2488,37 @@ IncrementalStep IncrementalRun::patch_in_place() {
 		// What places a box by another one's size, or scrolls with it, is worked out for the whole page.
 		const bool widths = r_tree.regional_overflow && p_dom.get_top_layer().is_empty() && r_tree.top_layer.is_empty() && !r_tree.has_anchored && !r_tree.has_sticky && !r_tree.has_skipped && r_tree.split_groups.is_empty() && !r_tree.has_collapsed_tables;
 		LocalVector<BoxId> width_tops;
+		LocalVector<BoxId> grown_rows; // flex rows whose free space was shared out again
 		LocalVector<BoxId> transformed; // a transform came or went, and no box below is placed by it
 		for (const NodeId id : p_dom.get_dirty_nodes()) {
 			const Node &n = p_dom.get(id);
 			if (id == 0 || n.type == NODE_FREE || !(n.dirty & (DIRTY_LAYOUT_SELF | DIRTY_CHILD_LIST)) || !in_document(id)) {
 				continue;
 			}
-			if (n.type == NODE_ELEMENT && n.layout_width_only && widths) {
+			if (n.type == NODE_ELEMENT && n.layout_one_value == LAYOUT_ONE_WIDTH && widths) {
 				NodeBoxMap::ConstIterator wide = r_tree.node_to_box.find(id);
 				const BoxId top = wide ? patch_width(ctx, r_tree, p_dom, wide->value) : INVALID_BOX;
 				if (top != INVALID_BOX) {
 					patched.push_back(id);
 					if (!width_tops.has(top)) {
 						width_tops.push_back(top);
+					}
+					continue;
+				}
+			}
+			if (n.type == NODE_ELEMENT && n.layout_one_value == LAYOUT_ONE_GROW && widths) {
+				NodeBoxMap::ConstIterator item = r_tree.node_to_box.find(id);
+				// The items of a row are written together (a slider's two spacers): the first of them does the row.
+				const BoxId parent = item ? ctx.b(item->value).parent : INVALID_BOX;
+				const bool row_done = parent != INVALID_BOX && grown_rows.has(parent);
+				const BoxId top = row_done || !item ? parent : patch_grow(ctx, r_tree, p_dom, item->value);
+				if (top != INVALID_BOX) {
+					patched.push_back(id);
+					if (!row_done) {
+						grown_rows.push_back(top);
+						if (!width_tops.has(top)) {
+							width_tops.push_back(top);
+						}
 					}
 					continue;
 				}

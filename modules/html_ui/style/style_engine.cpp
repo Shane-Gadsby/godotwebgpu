@@ -6824,10 +6824,11 @@ struct StyleUpdate {
 		slot = dom.get(child).style_index; // a shared style was copied first
 		if (patch_diff & STYLE_DIFF_LAYOUT) {
 			const Node &pn = dom.get(child);
-			const bool width_only = I.patched_width_only && (!(pn.dirty & (DIRTY_LAYOUT_SELF | DIRTY_CHILD_LIST)) || pn.layout_width_only);
+			const uint8_t one = I.patched_width_only ? LAYOUT_ONE_WIDTH : (I.patched_grow_only ? LAYOUT_ONE_GROW : LAYOUT_ONE_NONE);
+			const uint8_t one_value = !(pn.dirty & (DIRTY_LAYOUT_SELF | DIRTY_CHILD_LIST)) || pn.layout_one_value == one ? one : (uint8_t)LAYOUT_ONE_NONE;
 			const bool geometry_only = !(patch_diff & STYLE_DIFF_LAYOUT_SHAPE) && (!(pn.dirty & (DIRTY_LAYOUT_SELF | DIRTY_CHILD_LIST)) || pn.layout_geometry_only);
 			dom.mark_dirty(child, DIRTY_LAYOUT | DIRTY_PAINT);
-			dom.get_mut(child).layout_width_only = width_only;
+			dom.get_mut(child).layout_one_value = one_value;
 			dom.get_mut(child).layout_geometry_only = geometry_only;
 		} else if (patch_diff & STYLE_DIFF_CONTAINING) {
 			dom.mark_containing_dirty(child);
@@ -8129,6 +8130,7 @@ bool StyleEngine::Impl::patch_inline(Dom &p_dom, NodeId p_node, const ComputedSt
 		}
 	}
 	patched_width_only = e->patched.size() == 1 && e->patched[0] == CSS_PROP_WIDTH;
+	patched_grow_only = e->patched.size() == 1 && e->patched[0] == CSS_PROP_FLEX_GROW;
 	patched_moved_only = true;
 	for (const uint16_t prop : e->patched) {
 		patched_moved_only = patched_moved_only && prop == CSS_PROP_TRANSFORM;
