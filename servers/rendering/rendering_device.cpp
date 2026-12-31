@@ -5814,6 +5814,10 @@ void RenderingDevice::set_pipeline_creation_async(bool p_enabled) {
 	driver->pipeline_set_async_creation(p_enabled);
 }
 
+uint32_t RenderingDevice::get_async_render_pipeline_count() const {
+	return driver->pipeline_get_async_count();
+}
+
 bool RenderingDevice::render_pipeline_is_ready(RID p_pipeline) {
 	_THREAD_SAFE_METHOD_
 

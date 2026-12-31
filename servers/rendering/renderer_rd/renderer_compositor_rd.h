@@ -113,6 +113,7 @@ protected:
 
 	static uint64_t frame;
 	static RendererCompositorRD *singleton;
+	bool draws_repeat = false;
 
 	BlitPipelines _get_blit_pipelines_for_format(RenderingDevice::FramebufferFormatID format);
 	float _compute_reference_multiplier(RD::ColorSpace p_color_space, const float p_reference_luminance, const float p_linear_luminance_scale);
@@ -134,6 +135,10 @@ public:
 	virtual RendererFog *get_fog() override { return fog; }
 	virtual RendererCanvasRender *get_canvas() override { return canvas; }
 	virtual RendererSceneRender *get_scene() override { return scene; }
+
+	// Whether the viewport being drawn is drawn again next frame, so that a draw may be left for later.
+	virtual void set_draws_repeat(bool p_repeat) override { draws_repeat = p_repeat; }
+	bool get_draws_repeat() const { return draws_repeat; }
 
 	virtual void set_boot_image_with_stretch(const Ref<Image> &p_image, const Color &p_color, RSE::SplashStretchMode p_stretch_mode, bool p_use_filter) override;
 

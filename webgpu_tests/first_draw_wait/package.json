@@ -1,0 +1,11 @@
+{
+  "name": "first_draw_wait",
+  "version": "1.0.0",
+  "description": "A viewport's first 3D frame waits for its background pipelines, and one-shot viewports do not.",
+  "type": "module",
+  "private": true,
+  "license": "ISC",
+  "dependencies": {
+    "playwright": "1.66.1"
+  }
+}

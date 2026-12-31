@@ -381,6 +381,10 @@ pending pipeline does the same (`render_pipelines_in_flight`). Strip pipelines n
 stay synchronous. Shader modules cannot be created asynchronously in WebGPU, so a variant's modules are still created
 on its first pipeline. Measured in TASKS.md §2.4.
 
+A viewport's first 3D frame needs nearly all of them at once, so Forward+ leaves it undrawn until none is in flight
+(`RenderForwardClustered::_wait_for_first_draw_pipelines()`, `pipeline_get_async_count()`), at most 30 s: drawing would
+compile each a second time, synchronously. `webgpu_tests/first_draw_wait/run.sh` checks it.
+
 ### Barrier No-ops
 WebGPU tracks resource hazards automatically. All barrier/sync commands are
 no-ops.

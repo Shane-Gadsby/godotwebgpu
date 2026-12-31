@@ -417,6 +417,9 @@ public:
 	String base_general_defines;
 	static String _raytracing_define();
 	static void _refresh_general_defines();
+	// Whether any material shader compiled so far has subsurface scattering, and with sss_world_radius.
+	bool sss_shader_loaded = false;
+	bool sss_world_radius_shader_loaded = false;
 	void set_default_specialization(const ShaderSpecialization &p_specialization);
 	void enable_multiview_shader_group();
 	void enable_advanced_shader_group(bool p_needs_multiview = false);

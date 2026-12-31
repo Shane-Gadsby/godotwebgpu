@@ -245,6 +245,8 @@ void SceneShaderForwardClustered::ShaderData::set_code(const String &p_code) {
 		gen_code.defines.push_back("\n#define TEMPORAL_CUTOUT\n");
 	}
 
+	SceneShaderForwardClustered::singleton->sss_shader_loaded |= uses_sss;
+	SceneShaderForwardClustered::singleton->sss_world_radius_shader_loaded |= uses_sss && uses_sss_world_radius;
 	SceneShaderForwardClustered::singleton->shader.version_set_code(version, gen_code.code, gen_code.uniforms, gen_code.stage_globals[ShaderCompiler::STAGE_VERTEX], gen_code.stage_globals[ShaderCompiler::STAGE_FRAGMENT], gen_code.defines);
 
 	ubo_size = gen_code.uniform_total_size;

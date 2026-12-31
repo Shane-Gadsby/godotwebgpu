@@ -723,6 +723,11 @@ webgpu_tests/bake_key/run.sh
 # console error. Real-GPU Chrome under Xvfb, ~1 min; MUTATE=1 makes the page fetch the extras at start and the check must then fail:
 webgpu_tests/web_shader_extras/run.sh
 
+# First 3D frame (board task 1223): on the web a viewport's first 3D frame waits for the pipelines compiling in the background; a viewport
+# drawn once does not wait and still gets its picture, and a view without separate specular next to one with it draws. Real-GPU Chrome under
+# Xvfb, ~30 s, takes "pb lock gpu"; MUTATE=1 never draws the one-shot viewport and the check must then fail:
+webgpu_tests/first_draw_wait/run.sh
+
 # The shaders the engine only makes while a game runs are in a web export's bake (board task 1207): Trail3D, the weather's rain,
 # lens and spray, HtmlView's and HtmlView3D's, camera local exposure and the web's depth writing. Real-GPU Chrome under Xvfb,
 # ~1 min, takes "pb lock gpu"; an EDITOR_BIN built without the task lists the misses:
