@@ -19504,6 +19504,18 @@ Traps:
   up closer than it does now would let `strand_switch` hand over sooner.
 - Looks: clearly hair, no helmet, a clean face edge, but coarse: broken up at half body, brows a little paler. The crawl in motion was not judged.
 
+### 4.714 1008: HtmlView keeps plain glyph quads (December 2026) *(board task 1008)*
+
+HtmlView keeps a glyph quad table (`modules/html_ui/paint/glyph_quad_cache.cpp`) for plain bitmap text instead of going through
+`TextServer::shaped_text_draw()`. New engine virtuals in `TextServer` (`font_get_glyph_quads_generation()`,
+`font_get_glyph_quad_shifts()`, `font_get_glyph_quad()`), implemented by the advanced text server only; the fallback server, text
+server extensions and the GDExtension build keep the old path. **Any new function in `text_server_adv.cpp` that changes or drops a
+font's glyphs must start with a `GlyphQuadsChange`**, or HtmlView draws from a stale atlas. Not needed when freeing a shaped text
+(that happens every frame). Measured on chi under load 11: the text draw call 564 ns before, 188 ns after, 200 calls a frame,
+about 75 us of a 2700 us update (2.8%). On the media server, 200 views all
+updating (job 4931, 8 pairs): the update 4,887 to 4,765 us (-2.8%, 95% 0.7 to 4.9), against 5,062 for Control.
+`GODOT_HTML_UI_GLYPH_QUADS=0` turns it off.
+
 ## 5. References: retired docs
 
 These were consolidated into this file on **2026-10-14** and deleted. Nothing listed here is needed
