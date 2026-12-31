@@ -36,6 +36,7 @@
 #include "display_list_builder.h"
 #include "element_draw.h"
 #include "filter_effects.h"
+#include "glyph_quad_cache.h"
 #include "paint_debug.h"
 #include "projection_layer.h"
 
@@ -3087,7 +3088,16 @@ void CanvasPainter::_draw_glyphs(const RID &p_shaped, const RID &p_canvas, const
 		return; // A position the text server turns into integers (glyph index bits): nothing to see there anyway.
 	}
 	if (!p_msdf && p_outline <= 0.0f && !p_fx) {
-		TS->shaped_text_draw(p_shaped, p_canvas, p_pos, -1, -1, p_color);
+		static const bool quads = _env_on("GODOT_HTML_UI_GLYPH_QUADS"); // plain glyphs from the table, not from the text server
+		static LocalVector<GlyphQuadCache::Quad> placed; // (kept for its storage; resolve() refuses other threads)
+		if (quads && Thread::is_main_thread() && GlyphQuadCache::resolve(p_shaped, p_pos, placed)) {
+			RenderingServer *server = RenderingServer::get_singleton();
+			for (const GlyphQuadCache::Quad &q : placed) {
+				server->canvas_item_add_texture_rect_region(p_canvas, q.rect, q.texture, q.uv, p_color, false, false);
+			}
+		} else {
+			TS->shaped_text_draw(p_shaped, p_canvas, p_pos, -1, -1, p_color);
+		}
 		return;
 	}
 	if (p_msdf) {

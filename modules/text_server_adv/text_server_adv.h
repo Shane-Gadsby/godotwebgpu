@@ -413,6 +413,23 @@ class TextServerAdvanced : public TextServerExtension {
 	bool _ensure_glyph(FontAdvanced *p_font_data, const Vector2i &p_size, int32_t p_glyph, FontGlyph &r_glyph, uint32_t p_oversampling = 0) const;
 	bool _ensure_cache_for_size(FontAdvanced *p_font_data, const Vector2i &p_size, FontForSizeAdvanced *&r_cache_for_size, bool p_silent = false, uint32_t p_oversampling = 0) const;
 	_FORCE_INLINE_ void _font_clear_cache(FontAdvanced *p_font_data);
+
+	mutable SafeNumeric<uint64_t> glyph_quads_generation{ 1 };
+	// Put first in every function that changes or drops a font's glyphs. It counts at both ends: another thread that looks a
+	// glyph up while the change is under way may keep the old one, and the second count drops that.
+	struct GlyphQuadsChange {
+		SafeNumeric<uint64_t> &generation;
+		GlyphQuadsChange(SafeNumeric<uint64_t> &p_generation) :
+				generation(p_generation) { generation.increment(); }
+		~GlyphQuadsChange() { generation.increment(); }
+	};
+
+public:
+	virtual uint64_t font_get_glyph_quads_generation() const override { return glyph_quads_generation.get(); }
+	virtual int font_get_glyph_quad_shifts(const RID &p_font_rid, int64_t p_size) const override;
+	virtual bool font_get_glyph_quad(const RID &p_font_rid, int64_t p_size, int64_t p_glyph, GlyphQuad &r_quad) const override;
+
+private:
 	static void _generateMTSDF_threaded(void *p_td, uint32_t p_y);
 
 	_FORCE_INLINE_ Vector2i _get_size(const FontAdvanced *p_font_data, int p_size) const {
