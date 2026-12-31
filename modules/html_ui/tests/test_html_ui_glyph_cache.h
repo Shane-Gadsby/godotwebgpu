@@ -158,6 +158,51 @@ TEST_CASE("[HtmlUI][GlyphCache] kept glyphs come back as the bytes the text serv
 	DirAccess::remove_absolute(dir);
 }
 
+TEST_CASE("[HtmlUI][GlyphCache] glyphs made together are the bytes of glyphs made one at a time") {
+	TextServer *ts = msdf_server();
+	if (!ts) {
+		return;
+	}
+	GlyphCache::set_dir_override(String(), true);
+	for (const bool slanted : { false, true }) {
+		PackedByteArray bytes[2];
+		int64_t counts[2] = {};
+		for (int together = 0; together < 2; together++) {
+			FontResolver::clear_font_faces(true);
+			Ref<Font> face = load_face("Inter_Regular.woff2");
+			twin_rid_of(face, "Together");
+			ComputedStyle s;
+			s.font_family.push_back("Together");
+			s.font_style = slanted ? FONT_STYLE_ITALIC : FONT_STYLE_NORMAL;
+			const Ref<Font> chain = FontResolver::resolve_msdf(s);
+			REQUIRE(chain.is_valid());
+			const RID rid = chain->get_rids()[0];
+			PackedInt32Array glyphs;
+			for (char32_t c = ' '; c < 0x17F; c++) { // more than one round, with a space and characters that share a glyph
+				glyphs.push_back(ts->font_get_glyph_index(rid, FontResolver::MSDF_SOURCE_SIZE, c, 0));
+			}
+			if (together) {
+				Dictionary wanted;
+				wanted[rid] = glyphs;
+				const int64_t made = ts->call("msdf_make_glyphs", wanted);
+				CHECK(made == counts[0]);
+				CHECK((int64_t)ts->call("msdf_make_glyphs", wanted) == 0); // all there already
+			} else {
+				for (const int32_t glyph : glyphs) {
+					ts->font_render_glyph(rid, Vector2i(FontResolver::MSDF_SOURCE_SIZE, 0), glyph);
+				}
+			}
+			counts[together] = ts->call("msdf_cache_glyph_count", rid);
+			bytes[together] = export_bytes(ts, rid);
+		}
+		CHECK(counts[0] > 128);
+		CHECK(counts[0] == counts[1]);
+		CHECK(same_bytes(bytes[0], bytes[1]));
+	}
+	FontResolver::clear_font_faces(true);
+	GlyphCache::set_dir_override(String(), false);
+}
+
 TEST_CASE("[HtmlUI][GlyphCache] the glyphs of a synthetic slant are kept beside the upright ones") {
 	TextServer *ts = msdf_server();
 	if (!ts) {

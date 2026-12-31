@@ -80,6 +80,8 @@ public:
 	struct Stats {
 		int created = 0; // canvas items recorded by the last replay
 		int texts = 0; // texts recorded by the last replay
+		int msdf_batched = 0; // MSDF glyphs the last replay had made together, before the first of them was drawn (_make_msdf_glyphs())
+		int msdf_batches = 0; // in how many goes: one, unless a text came up that the first did not cover
 		int kept = 0; // nodes of the last replay that were matched and not touched
 		int freed = 0; // canvas items freed by the last replay
 		int simple_runs = 0; // of the nodes recorded by the last replay, the runs drawn by the simple variant of the painter's shader (_simple_eligible())
@@ -689,6 +691,7 @@ private:
 		bool alpha_only = false; // a text-shadow takes the effects' opacity, not their colour
 		bool all_visible = true; // the whole fragment is shown: its ellipsis and hyphen are too
 	};
+	void _make_msdf_glyphs(const TextFragment &p_frag, const ComputedStyle *p_style);
 	void _draw_glyphs(const RID &p_shaped, const RID &p_canvas, const Vector2 &p_pos, const Color &p_color, bool p_msdf, float p_outline = 0.0f, float p_scale = 1.0f, const GlyphFxDraw *p_fx = nullptr, bool p_union = false, int p_glyph_from = 0, int p_glyph_to = -1);
 
 public:

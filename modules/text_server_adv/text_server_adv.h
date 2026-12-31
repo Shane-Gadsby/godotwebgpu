@@ -402,13 +402,21 @@ class TextServerAdvanced : public TextServerExtension {
 
 	_FORCE_INLINE_ FontTexturePosition find_texture_pos_for_glyph(FontForSizeAdvanced *p_data, int p_color_size, Image::Format p_image_format, int p_width, int p_height, bool p_msdf) const;
 #ifdef MODULE_MSDFGEN_ENABLED
-	_FORCE_INLINE_ FontGlyph rasterize_msdf(FontAdvanced *p_font_data, FontForSizeAdvanced *p_data, int p_pixel_range, int p_rect_margin, FT_Outline *p_outline, const Vector2 &p_advance) const;
+	struct MSDFJob;
+	static void msdf_prepare(MSDFJob &r_job, int p_pixel_range, int p_rect_margin, FT_Outline *p_outline, const Vector2 &p_advance);
+	static void msdf_generate(MSDFJob &r_job, bool p_split);
+	static void _msdf_generate_threaded(void *p_jobs, uint32_t p_index);
+	FontGlyph msdf_store(FontForSizeAdvanced *p_data, const MSDFJob &p_job, int p_rect_margin) const;
+	_FORCE_INLINE_ FontGlyph rasterize_msdf(FontForSizeAdvanced *p_data, int p_pixel_range, int p_rect_margin, FT_Outline *p_outline, const Vector2 &p_advance) const;
 #endif
 #ifdef MODULE_FREETYPE_ENABLED
 	_FORCE_INLINE_ FontGlyph rasterize_bitmap(FontForSizeAdvanced *p_data, int p_rect_margin, FT_Bitmap p_bitmap, int p_yofs, int p_xofs, const Vector2 &p_advance, bool p_bgra) const;
 #if HB_VERSION_ATLEAST(13, 0, 0)
 	_FORCE_INLINE_ FontGlyph rasterize_hb_bitmap(FontForSizeAdvanced *p_data, int p_rect_margin, hb_raster_image_t *p_image, const hb_raster_extents_t &p_ext, const Vector2 &p_advance, bool p_bgra) const;
 #endif
+#endif
+#ifdef MODULE_FREETYPE_ENABLED
+	bool _load_glyph_slot(FontAdvanced *p_font_data, const Vector2i &p_size, int32_t p_glyph, FT_Fixed &r_advance_h, FT_Fixed &r_advance_v) const;
 #endif
 	bool _ensure_glyph(FontAdvanced *p_font_data, const Vector2i &p_size, int32_t p_glyph, FontGlyph &r_glyph, uint32_t p_oversampling = 0) const;
 	bool _ensure_cache_for_size(FontAdvanced *p_font_data, const Vector2i &p_size, FontForSizeAdvanced *&r_cache_for_size, bool p_silent = false, uint32_t p_oversampling = 0) const;
@@ -888,6 +896,8 @@ public:
 	// The MSDF glyphs of a font kept between runs (html_ui, task 799): what a glyph depends on as one string, the glyphs and atlas pages the
 	// font has made as bytes, and those bytes put back into a font that has made none. Not part of the TextServer interface.
 	String msdf_cache_key(const RID &p_font_rid) const;
+	// Font RID -> PackedInt32Array of glyphs: those not made yet, of all the fonts, made together on the worker threads (task 1222).
+	int64_t msdf_make_glyphs(const Dictionary &p_glyphs);
 	int64_t msdf_cache_glyph_count(const RID &p_font_rid) const;
 	TypedArray<PackedByteArray> msdf_cache_export(const RID &p_font_rid) const;
 	int64_t msdf_cache_import(const RID &p_font_rid, const PackedByteArray &p_data);
