@@ -136,6 +136,10 @@ public:
 	// arranges for the runtime to receive it.
 	virtual bool uses_lazy_shader_extras(const Ref<EditorExportPreset> &p_preset) const { return false; }
 
+	// Optional: ship each cache file compressed (ShaderRD::compress_shader_cache_bytes()), for a container format that
+	// does not compress its own code.
+	virtual bool uses_compressed_cache_files() const { return false; }
+
 	virtual ~ShaderBakerExportPluginPlatform() {}
 };
 

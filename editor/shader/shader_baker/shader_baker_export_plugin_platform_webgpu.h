@@ -45,4 +45,5 @@ public:
 	virtual bool uses_separate_pack(const Ref<EditorExportPreset> &p_preset) const override;
 	virtual bool uses_variant_pruning(const Ref<EditorExportPreset> &p_preset) const override;
 	virtual bool uses_lazy_shader_extras(const Ref<EditorExportPreset> &p_preset) const override;
+	virtual bool uses_compressed_cache_files() const override { return true; }
 };

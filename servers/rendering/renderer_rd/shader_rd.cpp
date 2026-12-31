@@ -34,6 +34,7 @@
 #include "core/io/compression.h"
 #include "core/io/dir_access.h"
 #include "core/io/file_access.h"
+#include "core/io/file_access_memory.h"
 #include "core/io/marshalls.h"
 #include "core/object/worker_thread_pool.h"
 #include "core/os/os.h"
@@ -45,6 +46,8 @@
 #include "servers/rendering/shader_toolchain.h"
 
 #include "modules/modules_enabled.gen.h" // For MODULE_GLSLANG_ENABLED.
+
+#include <zstd.h>
 
 #if defined(MODULE_GLSLANG_ENABLED) && defined(TOOLS_ENABLED)
 #include "modules/glslang/shader_compile.h"
@@ -692,6 +695,8 @@ String ShaderRD::_version_get_sha1(Version *p_version) const {
 
 static const char *shader_file_header = "GDSC";
 static const uint32_t cache_file_version = 4;
+// A cache file wrapped by compress_shader_cache_bytes(): this, the unpacked size, the packed size, one Zstandard frame.
+static const char *shader_file_header_compressed = "GDSZ";
 
 String ShaderRD::_get_cache_file_relative_path(Version *p_version, int p_group, const String &p_api_name) {
 	String sha1 = _version_get_sha1(p_version);
@@ -860,6 +865,16 @@ bool ShaderRD::_load_from_cache(Version *p_version, int p_group) {
 
 	char header[5] = { 0, 0, 0, 0, 0 };
 	f->get_buffer((uint8_t *)header, 4);
+	PackedByteArray unpacked; // What f reads from, when the file is compressed.
+	if (header == String(shader_file_header_compressed)) {
+		unpacked = decompress_shader_cache_file(f);
+		ERR_FAIL_COND_V_MSG(unpacked.size() < 4, false, vformat("Compressed shader cache file for %s is damaged.", name));
+		Ref<FileAccessMemory> memory;
+		memory.instantiate();
+		memory->open_custom(unpacked.ptr(), unpacked.size());
+		f = memory;
+		f->get_buffer((uint8_t *)header, 4);
+	}
 	ERR_FAIL_COND_V(header != String(shader_file_header), false);
 
 	uint32_t file_version = f->get_32();
@@ -1955,6 +1970,46 @@ PackedByteArray ShaderRD::save_shader_cache_bytes(const LocalVector<int> &p_vari
 
 	DEV_ASSERT((bytes.ptrw() + bytes.size()) == bytes_ptr);
 	return bytes;
+}
+
+PackedByteArray ShaderRD::compress_shader_cache_bytes(const PackedByteArray &p_bytes) {
+	// Not Compression::compress(): its level is the project's, 3 by default, which leaves these files half as large again.
+	// Level 9 costs about a second for 190 MB; 19 takes fifteen times as long for another 10%.
+	constexpr int LEVEL = 9;
+	constexpr int64_t HEADER_SIZE = 4 + sizeof(uint32_t) * 2;
+	if (p_bytes.is_empty() || p_bytes.size() > INT32_MAX) {
+		return p_bytes;
+	}
+	PackedByteArray packed;
+	packed.resize(HEADER_SIZE + ZSTD_compressBound(p_bytes.size()));
+	uint8_t *w = packed.ptrw();
+	const size_t packed_size = ZSTD_compress(w + HEADER_SIZE, packed.size() - HEADER_SIZE, p_bytes.ptr(), p_bytes.size(), LEVEL);
+	if (ZSTD_isError(packed_size) || HEADER_SIZE + (int64_t)packed_size >= p_bytes.size()) {
+		return p_bytes;
+	}
+	memcpy(w, shader_file_header_compressed, 4);
+	encode_uint32(p_bytes.size(), w + 4);
+	encode_uint32(packed_size, w + 8);
+	packed.resize(HEADER_SIZE + packed_size);
+	return packed;
+}
+
+PackedByteArray ShaderRD::decompress_shader_cache_file(const Ref<FileAccess> &p_file) {
+	const uint32_t unpacked_size = p_file->get_32();
+	const uint32_t packed_size = p_file->get_32();
+	// Sizes from the file are checked before they are allocated.
+	if (unpacked_size == 0 || unpacked_size > INT32_MAX || packed_size > p_file->get_length() - p_file->get_position()) {
+		return PackedByteArray();
+	}
+	const PackedByteArray packed = p_file->get_buffer(packed_size);
+	if (packed.size() != packed_size || ZSTD_getFrameContentSize(packed.ptr(), packed.size()) != unpacked_size) {
+		return PackedByteArray();
+	}
+	PackedByteArray unpacked;
+	if (unpacked.resize(unpacked_size) != OK || Compression::decompress(unpacked.ptrw(), unpacked_size, packed.ptr(), packed.size(), Compression::MODE_ZSTD) != unpacked_size) {
+		return PackedByteArray();
+	}
+	return unpacked;
 }
 
 String ShaderRD::shader_cache_user_dir;
