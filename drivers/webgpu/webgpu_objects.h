@@ -32,6 +32,7 @@
 
 #ifdef WEBGPU_ENABLED
 
+#include "drivers/webgpu/webgpu_slice_diff.h"
 #include "servers/rendering/rendering_device_driver.h"
 
 #include <webgpu/webgpu.h>
@@ -81,6 +82,7 @@ struct WGBuffer {
 	uint32_t frame_idx = UINT32_MAX;
 	uint64_t per_frame_size = 0;
 	bool is_dynamic() const { return frame_idx != UINT32_MAX; }
+	WebGPUSliceDiff slice_diff; // What a flush can leave out, for buffers of two slices.
 };
 
 // =============================================================================

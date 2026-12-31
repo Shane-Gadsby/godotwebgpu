@@ -92,6 +92,7 @@ public:
 		int buckets_reused = 0; // buckets a new grouping took over unread: no chunk in them changed
 		int run_batches = 0; // of the runs recorded by the last replay, the draws their commands make in the engine (a texture switch starts one), as they were recorded
 		int run_batches_paint_order = 0; // the same runs counted as if their commands were in paint order (what run_batches is with _plan_run() off)
+		float box_quad_area = 0.0f; // px^2 the boxes recorded by the last replay put on the canvas for the painter's shader (a hoisted interior is not among them)
 		float shadow_quad_area = 0.0f; // px^2 the box-shadows recorded by the last replay put on the canvas (each pixel runs the shadow's fragment code)
 		int rows = 0; // rows of the data texture in use
 		int grown_in_place = 0; // times the data texture grew taller without a full replay (_grow_in_place())
@@ -611,6 +612,8 @@ private:
 	static int _ring_strips(const Rect2 &p_outer, const Rect2 &p_interior, Rect2 *r_strips);
 	bool _layer_keeps_pixels(const PaintOp &p_op) const;
 	bool _box_interior(const PaintOp &p_op, Rect2 &r_interior) const;
+	bool _box_hollow(const PaintOp &p_op, Rect2 &r_inside) const;
+	bool _box_inside(const PaintOp &p_op, Rect2 &r_interior) const;
 	bool _ink_bounds(const PaintOp &p_op, Rect2 &r_bounds) const;
 	bool _clip_ink(const PaintOp &p_op, Rect2 &r_ink, const Rect2 *p_within = nullptr) const;
 	static bool _glyph_ink(const TextFragment &p_frag, Rect2 &r_ink);

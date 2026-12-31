@@ -1065,6 +1065,62 @@ static HtmlView *make_row_view(const String &p_html, bool p_split_boxes, bool p_
 	return view;
 }
 
+TEST_CASE("[HtmlUI][Paint] a box that is only a border draws its ring and not the empty middle") {
+	// Frames over a picture (guides, a selection, a focus frame): the middle ran the painter's shader for nothing (task 1214).
+	const String frame = "<div id='b' style='width:300px;height:200px;border:2px solid #fff;border-radius:8px'></div>";
+	HtmlView *whole = make_row_view(frame, false);
+	HtmlView *ring = make_row_view(frame, true);
+	const float whole_area = whole->get_painter().get_stats().box_quad_area;
+	const float ring_area = ring->get_painter().get_stats().box_quad_area;
+	CHECK_MESSAGE(whole_area > 60000.0f, whole_area);
+	CHECK_MESSAGE(ring_area < whole_area * 0.12f, ring_area);
+	memdelete(whole);
+	memdelete(ring);
+
+	// Every change of what the ring is made of ends as a fresh page of it draws.
+	struct Step {
+		const char *property;
+		const char *value;
+	};
+	static const Step STEPS[] = {
+		{ "border-width", "9px" },
+		{ "border-color", "#f80" },
+		{ "background-color", "#246" },
+		{ "border-width", "3px" },
+		{ "background-color", "transparent" },
+		{ "border-radius", "40px" },
+		{ "border-style", "none" },
+		{ "border-style", "dashed" },
+		{ "opacity", "0.5" },
+		{ "border-width", "12px" },
+	};
+	HtmlView *view = make_row_view(frame, true);
+	Ref<HtmlElement> box = view->get_element_by_id("b");
+	REQUIRE(box.is_valid());
+	HashMap<String, String> now;
+	now["width"] = "300px";
+	now["height"] = "200px";
+	now["border-width"] = "2px";
+	now["border-style"] = "solid";
+	now["border-color"] = "#fff";
+	now["border-radius"] = "8px";
+	for (const Step &step : STEPS) {
+		now[step.property] = step.value;
+		box->set_style(step.property, step.value);
+		view->update_now();
+		String style;
+		for (const KeyValue<String, String> &E : now) {
+			style += E.key + ":" + E.value + ";";
+		}
+		HtmlView *fresh = make_row_view("<div id='b' style='" + style + "'></div>", true);
+		CHECK_MESSAGE(view->get_painter().get_recorded_digest() == fresh->get_painter().get_recorded_digest(), step.property, " ", step.value);
+		String error;
+		CHECK_MESSAGE(view->get_painter().check_integrity(error), error);
+		memdelete(fresh);
+	}
+	memdelete(view);
+}
+
 TEST_CASE("[HtmlUI][Paint] a box that only changes colour has its op row rewritten and no canvas item recorded again") {
 	const String a = "<div id='b' style='width:80px;height:30px;border:2px solid #fff;border-radius:6px;background:#246'>x</div><p>text</p>";
 	const String b = "<div id='b' style='width:80px;height:30px;border:2px solid #fff;border-radius:6px;background:#a46'>x</div><p>text</p>";

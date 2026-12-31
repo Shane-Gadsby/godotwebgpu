@@ -1082,6 +1082,10 @@ only a half of them is looked at each frame, and from 128 one in 32 (a quarter f
 a change to the page, the model, the size or the focus still shows in the same frame, but a `material` or `light_mask` set on the view
 or on a parent can take up to 4 frames. The project
 setting `html_ui/performance/idle_views_sleep` (default on) turns it off.
+That is the page's own work. The engine still draws the page every frame, as it does any canvas: its draw calls and its pixels stay.
+On WebGPU the canvas data of a frame that is the same as the last is not uploaded again (31 December), which leaves 256 bytes a draw
+call. A box that is only a border (a guide, a selection frame) draws its ring and not the empty middle, unless it is inside a
+transformed or half transparent layer, so a frame laid over a picture costs what its border covers.
 What changes often on a page is drawn in canvas items of its own, so that its neighbours are not recorded again with it. When such a
 page has slept for a second they are joined again, once, so a page that was busy ends up with about the draw calls of a fresh one (`items` in
 `get_paint_stats()`); this needs the sleep above.
