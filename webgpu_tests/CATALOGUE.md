@@ -388,7 +388,7 @@ modules/html_ui/tests/live_pixels/run.sh
 
 # The stock Godot version (godot-htmlui-gdextension, task 1174): its whole file list compiles against this module, and stock 4.8 loads the
 # library and lays out a page (headless, no GPU; minutes the first time, seconds after; needs that repository beside this one, or GDEXT).
-# After any change to modules/html_ui's runtime sources (css, dom, style, layout, paint, theme, view):
+# Only when the user asks for that repository to be updated, not after a change to the module:
 modules/html_ui/tests/gdextension_port/run.sh
 
 # A transparent HtmlView3D over a plain sky (task 770), windowed under Xvfb, ~20 s a renderer, all three by default: the empty part of the panel is the
