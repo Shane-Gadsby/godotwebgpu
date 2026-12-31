@@ -33,6 +33,7 @@
 #ifdef WEBGPU_ENABLED
 
 #include "drivers/webgpu/webgpu_slice_diff.h"
+#include "drivers/webgpu/wgsl_text_scan.h"
 #include "servers/rendering/rendering_device_driver.h"
 
 #include <webgpu/webgpu.h>
@@ -158,6 +159,11 @@ struct WGShader {
 	// RenderingDeviceDriverWebGPU::_get_stage_module()). Read them through that.
 	WGPUShaderModule stage_modules[6] = {}; // SHADER_STAGE_MAX = 6 (vertex/frag/tess×2/compute/max)
 	CharString stage_wgsl[6];
+	// Set when the variables between the vertex and fragment stages had to be moved to fit the device
+	// (wgsl_text_scan::plan_interstage_variables()); a module made again with other constants moves them the same way.
+	wgsl_text_scan::InterstagePlan interstage_plan;
+	// The most sampled textures one of its stages reads: over the device's limit, no pipeline can be made with it.
+	uint32_t max_sampled_textures = 0;
 	WGPUShaderModule module = nullptr; // Legacy alias — points to first non-null module.
 
 	// Per-stage raw SPIR-V bytes. Stored for deferred specialization constant patching.

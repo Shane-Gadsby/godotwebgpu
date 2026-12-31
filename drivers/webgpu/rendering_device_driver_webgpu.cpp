@@ -5146,6 +5146,19 @@ RDD::ShaderID RenderingDeviceDriverWebGPU::shader_create_from_container(const Re
 			}
 		}
 
+		// A module that reads more than 16 textures was converted for an adapter with 48, where its texture arrays have a binding per
+		// element. On one with fewer (a software adapter: 16) they go back to one binding, or the layouts it shares with every other
+		// shader of the scene would be invalid, and with them the whole frame (1224).
+		if (device_limits.maxSampledTexturesPerShaderStage < 48) {
+			std::string ws(wgsl_str);
+			uint32_t textures = wgsl_text_scan::count_sampled_textures(wgsl_text_scan::scan_resource_vars(ws));
+			if (textures > device_limits.maxSampledTexturesPerShaderStage && wgsl_text_scan::collapse_texture_arrays(ws) > 0) {
+				_set_wgsl_text(wgsl_str, ws);
+				textures = wgsl_text_scan::count_sampled_textures(wgsl_text_scan::scan_resource_vars(ws));
+			}
+			shader->max_sampled_textures = MAX(shader->max_sampled_textures, textures);
+		}
+
 		// The module itself is created when a pipeline first needs it
 		// (_get_stage_module()). A loaded shader holds every variant of its
 		// group, most of which a given game never draws with, and Chrome parses
@@ -5317,6 +5330,39 @@ RDD::ShaderID RenderingDeviceDriverWebGPU::shader_create_from_container(const Re
 
 	if (!error_text.is_empty()) {
 		goto cleanup;
+	}
+
+	// An adapter at WebGPU's minimum of 16 inter-stage variables refuses any location past it, and the engine's shaders leave gaps
+	// before a material's own (1225). Up to 4 fragment built-ins count against the same limit, hence the margin.
+	if (wgsl_text_scan::interstage_locations_end(shader->stage_wgsl[SHADER_STAGE_VERTEX].get_data(), shader->stage_wgsl[SHADER_STAGE_VERTEX].length()) + 4 > device_limits.maxInterStageShaderVariables) {
+		std::string vertex_text(shader->stage_wgsl[SHADER_STAGE_VERTEX].get_data());
+		std::string fragment_text(shader->stage_wgsl[SHADER_STAGE_FRAGMENT].get_data());
+		shader->interstage_plan = wgsl_text_scan::plan_interstage_variables(vertex_text, fragment_text, device_limits.maxInterStageShaderVariables, !any_stage_froze_spec_constants);
+		if (wgsl_text_scan::apply_interstage_plan(vertex_text, true, shader->interstage_plan)) {
+			shader->stage_wgsl[SHADER_STAGE_VERTEX] = CharString(vertex_text.c_str());
+		}
+		if (wgsl_text_scan::apply_interstage_plan(fragment_text, false, shader->interstage_plan)) {
+			shader->stage_wgsl[SHADER_STAGE_FRAGMENT] = CharString(fragment_text.c_str());
+		}
+	}
+
+	// No pipeline is ever made with a shader over the texture limit (render_pipeline_create()), but its layouts are made here, and one over
+	// the limit is an error in the browser. So the set with the most textures, the material's, is made visible to no stage.
+	if (shader->max_sampled_textures > device_limits.maxSampledTexturesPerShaderStage) {
+		HashMap<uint32_t, uint32_t> set_textures;
+		uint32_t largest = 0;
+		for (const KeyValue<uint32_t, WGPUTextureSampleType> &kv : wgsl_tex_sample_type) {
+			if (wgsl_binding_stages.has(kv.key)) {
+				const uint32_t set = kv.key >> 16;
+				set_textures[set]++;
+				largest = set_textures[set] > set_textures[largest] ? set : largest;
+			}
+		}
+		for (KeyValue<uint32_t, uint32_t> &kv : wgsl_binding_stages) {
+			if ((kv.key >> 16) == largest) {
+				kv.value = 0;
+			}
+		}
 	}
 
 	{ // Block scope: variables here (LocalVector, String) have non-trivial
@@ -9970,7 +10016,8 @@ WGPUShaderModule RenderingDeviceDriverWebGPU::_create_module_with_spec_constants
 		const PackedByteArray &p_spirv,
 		VectorView<PipelineSpecializationConstant> p_constants,
 		ShaderStage p_stage,
-		const HashMap<uint32_t, uint32_t> &p_rw_storage_splits) {
+		const HashMap<uint32_t, uint32_t> &p_rw_storage_splits,
+		const wgsl_text_scan::InterstagePlan &p_interstage_plan) {
 	PackedByteArray patched = webgpu::patch_spirv_spec_constants(p_spirv, p_constants);
 
 	// Cached SPIR-V → WGSL via SPIRV-Cross (see _spv_to_wgsl_cached above). Only
@@ -10037,6 +10084,13 @@ WGPUShaderModule RenderingDeviceDriverWebGPU::_create_module_with_spec_constants
 		}
 	}
 
+	if (p_interstage_plan.active && (p_stage == SHADER_STAGE_VERTEX || p_stage == SHADER_STAGE_FRAGMENT)) {
+		std::string ws(wgsl_str);
+		if (wgsl_text_scan::apply_interstage_plan(ws, p_stage == SHADER_STAGE_VERTEX, p_interstage_plan)) {
+			_set_wgsl_text(wgsl_str, ws);
+		}
+	}
+
 	WGPUShaderSourceWGSL wgsl_source = {};
 	wgsl_source.chain.sType = WGPUSType_ShaderSourceWGSL;
 	wgsl_source.code = { wgsl_str, WGPU_STRLEN };
@@ -10083,6 +10137,9 @@ RDD::PipelineID RenderingDeviceDriverWebGPU::render_pipeline_create(
 	// (spirv_to_wgsl_with_overrides), we can pass specialization values as
 	// pipeline constants instead of creating specialized shader modules.
 	// This eliminates all runtime SPIR-V patching and re-conversion.
+	// Neither is handed to the browser: an invalid pipeline makes every command buffer that sets it invalid, so the whole frame would go.
+	ERR_FAIL_COND_V_MSG(shader->interstage_plan.needed > device_limits.maxInterStageShaderVariables, PipelineID(), vformat("WebGPU: shader '%s' passes %d variables from its vertex to its fragment stage and this device allows %d. Use fewer varyings, or pack small ones together: each takes a whole vec4.", shader->name, shader->interstage_plan.needed, device_limits.maxInterStageShaderVariables));
+	ERR_FAIL_COND_V_MSG(shader->max_sampled_textures > device_limits.maxSampledTexturesPerShaderStage, PipelineID(), vformat("WebGPU: shader '%s' reads %d textures in one stage and this device allows %d, so what it draws is left out. Use fewer textures in the material, or a device with a real GPU.", shader->name, shader->max_sampled_textures, device_limits.maxSampledTexturesPerShaderStage));
 	WGPUShaderModule vertex_module = _get_stage_module(shader, SHADER_STAGE_VERTEX);
 	WGPUShaderModule fragment_module = _get_stage_module(shader, SHADER_STAGE_FRAGMENT);
 	WGPUShaderModule specialized_vertex = nullptr;
@@ -10135,14 +10192,14 @@ RDD::PipelineID RenderingDeviceDriverWebGPU::render_pipeline_create(
 			// Legacy path: patch SPIR-V and create specialized modules by re-converting.
 			if (!shader->stage_spirv[SHADER_STAGE_VERTEX].is_empty()) {
 				specialized_vertex = _create_module_with_spec_constants(
-						shader->stage_spirv[SHADER_STAGE_VERTEX], p_specialization_constants, SHADER_STAGE_VERTEX, shader->rw_storage_splits);
+						shader->stage_spirv[SHADER_STAGE_VERTEX], p_specialization_constants, SHADER_STAGE_VERTEX, shader->rw_storage_splits, shader->interstage_plan);
 				if (specialized_vertex) {
 					vertex_module = specialized_vertex;
 				}
 			}
 			if (!shader->stage_spirv[SHADER_STAGE_FRAGMENT].is_empty()) {
 				specialized_fragment = _create_module_with_spec_constants(
-						shader->stage_spirv[SHADER_STAGE_FRAGMENT], p_specialization_constants, SHADER_STAGE_FRAGMENT, shader->rw_storage_splits);
+						shader->stage_spirv[SHADER_STAGE_FRAGMENT], p_specialization_constants, SHADER_STAGE_FRAGMENT, shader->rw_storage_splits, shader->interstage_plan);
 				if (specialized_fragment) {
 					fragment_module = specialized_fragment;
 				}
@@ -11106,7 +11163,7 @@ bool RenderingDeviceDriverWebGPU::_ensure_compute_pipeline(WGPipelineWrapper *p_
 			_fill_compute_constants(shader, p_pipeline->pending_specialization_constants, compute_constants, compute_key_storage);
 		} else if (!shader->stage_spirv[SHADER_STAGE_COMPUTE].is_empty()) {
 			specialized_compute = _create_module_with_spec_constants(
-					shader->stage_spirv[SHADER_STAGE_COMPUTE], p_specialization_constants, SHADER_STAGE_COMPUTE, shader->rw_storage_splits);
+					shader->stage_spirv[SHADER_STAGE_COMPUTE], p_specialization_constants, SHADER_STAGE_COMPUTE, shader->rw_storage_splits, shader->interstage_plan);
 			if (specialized_compute) {
 				compute_module = specialized_compute;
 			}
@@ -11645,7 +11702,9 @@ uint64_t RenderingDeviceDriverWebGPU::limit_get(Limit p_limit) {
 		case LIMIT_MAX_COMPUTE_WORKGROUP_SIZE_Z:
 			return device_limits.maxComputeWorkgroupSizeZ;
 		case LIMIT_MAX_SHADER_VARYINGS:
-			return device_limits.maxInterStageShaderVariables;
+			// Counted by the shader language from the first location after every built-in varying, most of which a given shader does
+			// not have. shader_create_from_container() closes those gaps, and render_pipeline_create() says when it was not enough.
+			return MAX(device_limits.maxInterStageShaderVariables, 31u);
 		case LIMIT_MAX_DRAW_INDEXED_INDEX:
 			return 0xFFFFFFFFu; // 32-bit indices, the full range.
 		case LIMIT_MAX_FRAMEBUFFER_WIDTH:

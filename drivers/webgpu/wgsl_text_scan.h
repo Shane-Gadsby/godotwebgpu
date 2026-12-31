@@ -47,6 +47,7 @@
 
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <set>
 #include <string>
 #include <vector>
@@ -162,5 +163,31 @@ std::vector<ReadStorageConversion> convert_read_storage_to_sampled(std::string &
 // Rewrites single-component-read `texture_2d<f32>` bindings with "depth" in the
 // name to texture_depth_2d (see the .cpp). Returns whether anything changed.
 bool reclassify_single_component_depth_textures(std::string &r_wgsl, const std::set<uint32_t> &p_exclude_keys);
+
+// How many sampled textures (depth and multisampled ones included, storage ones not) a stage's text declares.
+uint32_t count_sampled_textures(const std::vector<ResourceVar> &p_vars);
+// Gives every texture array expand_binding_arrays() split into one binding per element back its single binding, element 0, for a device
+// with fewer sampled textures per stage than the text was converted for. Returns how many bindings went.
+uint32_t collapse_texture_arrays(std::string &r_wgsl);
+
+// --- Inter-stage variables. ---
+
+// Where each variable passed from the vertex to the fragment stage goes, when their locations as written do not fit the device.
+struct InterstagePlan {
+	std::map<uint32_t, uint32_t> locations; // Old location -> new one. A location that is not here is dropped.
+	uint32_t needed = 0; // Variables left, with the fragment built-ins WebGPU counts against the same limit.
+	bool active = false; // False: the text fits as it is, or could not be read, and is left alone.
+};
+
+// WebGPU promises 16 inter-stage variables and refuses any location at or past the limit, while the engine's shaders leave gaps:
+// a material's own varyings start at a fixed location after every built-in one, used or not. The plan closes the gaps and drops
+// what the fragment stage never reads. p_drop_unread = false keeps every declared one (for a text that is converted again with
+// other constants, which may read more). An empty p_fragment is a pipeline with no fragment stage.
+InterstagePlan plan_interstage_variables(const std::string &p_vertex, const std::string &p_fragment, uint32_t p_limit, bool p_drop_unread);
+// The number of locations a vertex stage's text writes up to (its highest one + 1), read from the end of the text, where the struct is:
+// cheap enough to ask of every shader loaded, to learn whether a plan is needed at all.
+uint32_t interstage_locations_end(const char *p_vertex, size_t p_length);
+// Applies a plan to one stage's text. Returns whether anything changed.
+bool apply_interstage_plan(std::string &r_wgsl, bool p_vertex, const InterstagePlan &p_plan);
 
 } // namespace wgsl_text_scan

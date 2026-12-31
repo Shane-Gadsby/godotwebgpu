@@ -16,13 +16,18 @@ here="$(cd "$(dirname "$0")" && pwd)"
 repo="$(cd "$here/../.." && pwd)"
 run="${1:?usage: run_tests.sh <converter_smoke run dir>}"
 bin="$(mktemp -d)/scan_dump"
-c++ -std=c++17 -O1 -Wall -Wextra -I"$repo/drivers/webgpu" "$here/scan_dump.cpp" "$repo/drivers/webgpu/wgsl_text_scan.cpp" -o "$bin"
+c++ -std=c++17 -O1 -Wall -Wextra -I"$repo" -I"$repo/drivers/webgpu" "$here/scan_dump.cpp" "$repo/drivers/webgpu/wgsl_text_scan.cpp" -o "$bin"
 
 # The one-walk needle scan the stage loop uses (drivers/webgpu/wgsl_needles.h) against the strstr searches it replaced.
 needles="$(mktemp -d)/needles_test"
-c++ -std=c++17 -O1 -Wall -Wextra -I"$repo/drivers/webgpu" "$here/needles_test.cpp" -o "$needles"
+c++ -std=c++17 -O1 -Wall -Wextra -I"$repo" -I"$repo/drivers/webgpu" "$here/needles_test.cpp" -o "$needles"
 fail=0
 "$needles" || fail=1
+
+# The fit of inter-stage variables and texture arrays to a device at WebGPU's minimum of 16 each (1225, 1224).
+limits="$(mktemp -d)/limits_test"
+c++ -std=c++17 -O1 -Wall -Wextra -I"$repo" -I"$repo/drivers/webgpu" "$here/limits_test.cpp" "$repo/drivers/webgpu/wgsl_text_scan.cpp" -o "$limits"
+"$limits" "$here/limits" || fail=1
 facts="$(mktemp)"
 total=0
 for mode in "" "--keep-rw"; do
