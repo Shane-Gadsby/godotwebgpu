@@ -1479,6 +1479,21 @@ void light_process_spot(uint idx, vec3 vertex, hvec3 eye_vec, hvec3 normal, vec3
 			diffuse_light, specular_light);
 }
 
+// The mean of a value over the 2x2 pixels that are shaded together.
+float quad_average(float p_value) {
+	vec2 side = 0.5 - vec2(ivec2(gl_FragCoord.xy) & 1);
+	p_value += dFdxFine(p_value) * side.x;
+	return p_value + dFdyFine(p_value) * side.y;
+}
+
+// How many samples look for an area light's blockers: the count RendererSceneRenderRD made the kernel's zw for.
+uint area_blocker_samples() {
+	return sc_penumbra_shadow_samples() < 8 ? sc_penumbra_shadow_samples() : max(sc_penumbra_shadow_samples(), 12U);
+}
+
+// How far out a blocker still counts in an area light's search, in widths of its own penumbra.
+#define AREA_BLOCKER_REACH 4.0
+
 // implementation of area lights with Linearly Transformed Cosines (LTC): https://eheitzresearch.wordpress.com/415-2/
 void light_process_area(uint idx, vec3 vertex, hvec3 eye_vec, hvec3 normal, vec3 vertex_ddx, vec3 vertex_ddy, hvec3 f0, half roughness, half metallic, float taa_frame_count, hvec3 albedo, inout half alpha, vec2 screen_uv, hvec3 energy_compensation,
 #ifdef LIGHT_BACKLIGHT_USED
@@ -1559,7 +1574,10 @@ void light_process_area(uint idx, vec3 vertex, hvec3 eye_vec, hvec3 normal, vec3
 
 			mat2 disk_rotation;
 			{
-				float r = quick_hash(gl_FragCoord.xy + vec2(taa_frame_count * 5.588238)) * 2.0 * M_PI;
+				// A quarter turn between the four pixels of a quad, whose results are averaged below: together they sample
+				// four times as densely.
+				ivec2 pixel = ivec2(gl_FragCoord.xy);
+				float r = (quick_hash(vec2(pixel >> 1) + vec2(taa_frame_count * 5.588238)) + 0.25 * float((pixel.x & 1) + 2 * (pixel.y & 1))) * 2.0 * M_PI;
 				float sr = sin(r);
 				float cr = cos(r);
 				disk_rotation = mat2(vec2(cr, -sr), vec2(sr, cr));
@@ -1578,8 +1596,10 @@ void light_process_area(uint idx, vec3 vertex, hvec3 eye_vec, hvec3 normal, vec3
 			bitangent *= area_lights.data[idx].soft_shadow_size * area_lights.data[idx].soft_shadow_scale;
 
 			SPEC_CONSTANT_LOOP_ANNOTATION
-			for (uint i = 0; i < sc_penumbra_shadow_samples(); i++) {
-				vec2 disk = disk_rotation * scene_data_block.data.penumbra_shadow_kernel[i].xy;
+			for (uint i = 0; i < area_blocker_samples(); i++) {
+				// Much closer together towards the middle (zw): the disk is the light's size, and what is near the receiver
+				// only matters in a small part of it, which evenly spread samples find in some pixels and miss in others.
+				vec2 disk = disk_rotation * scene_data_block.data.penumbra_shadow_kernel[i].zw;
 
 				vec3 offset = tangent * disk.x + bitangent * disk.y;
 				vec3 pos = normalize(local_vert + offset);
@@ -1597,15 +1617,24 @@ void light_process_area(uint idx, vec3 vertex, hvec3 eye_vec, hvec3 normal, vec3
 
 				float d = textureLod_linear_depth(shadow_atlas, pos.xy);
 				if (d > receiver_z) {
-					blocker_average += d;
-					blocker_count += 1.0;
+					// How wide this blocker's penumbra is here. A blocker farther out than that hides nothing of the light from
+					// this point. One a little outside still counts, so that every pixel finds the penumbra's outer edge.
+					float blocker_penumbra = max(d - z_norm, 0.0) / max(1.0 - d, 0.0001);
+					float weight = clamp(AREA_BLOCKER_REACH - length(disk) / max(blocker_penumbra, 0.0001), 0.0, 1.0);
+					blocker_average += d * weight;
+					blocker_count += weight;
 				}
 			}
 
-			if (blocker_count > 0.0) {
+			blocker_average = quad_average(blocker_average);
+			blocker_count = quad_average(blocker_count);
+			float disk_pixels = 0.0;
+
+			if (blocker_count > 0.0001) {
 				//blockers found, do soft shadow
 				blocker_average /= blocker_count;
 				float penumbra = (-z_norm + blocker_average) / (1.0 - blocker_average);
+				disk_pixels = penumbra * length(tangent) / max(max(length(vertex_ddx), length(vertex_ddy)), 0.000001);
 				tangent *= penumbra;
 				bitangent *= penumbra;
 
@@ -1637,6 +1666,9 @@ void light_process_area(uint idx, vec3 vertex, hvec3 eye_vec, hvec3 normal, vec3
 				//no blockers found, so no shadow
 				shadow = half(1.0);
 			}
+
+			// Averaged only where the penumbra is wide on the screen, so that a sharp contact keeps its full resolution.
+			shadow = half(mix(float(shadow), quad_average(float(shadow)), clamp(quad_average(disk_pixels) * 0.125 - 0.5, 0.0, 1.0)));
 		} else {
 			vec4 uv_rect = base_uv_rect;
 

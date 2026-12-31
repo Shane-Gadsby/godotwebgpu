@@ -776,6 +776,10 @@ node tests/web_audio_profiling.mjs --tab <url-or-title-substring> --fn setVolume
 # end of the ray no hard step, the edge softens away from the caster, and lamps show and save the settings (task 1084):
 webgpu_tests/contact_shadow_cost/run.sh
 
+# An area light's soft shadow has no dot grid in its penumbra at qualities 2 to 5, native Vulkan Forward+ and Mobile under
+# Xvfb (~15 s, task 1220):
+webgpu_tests/area_shadow_grid/run.sh
+
 # ShaderRD survives one variant failing to compile (a DEV_ENABLED hook fails it; TAA enables a group mid-run), native
 # Vulkan Forward+ windowed under Xvfb, needs the dev_build editor (~30 s, TASKS.md 4.131):
 webgpu_tests/shader_rd_group_failure/run.sh
