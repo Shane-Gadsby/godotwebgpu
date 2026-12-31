@@ -314,6 +314,18 @@ class TextServerAdvanced : public TextServerExtension {
 		double baseline_offset = 0.0;
 	};
 
+#ifdef MODULE_FREETYPE_ENABLED
+	// The bytes of a WOFF2 font once unpacked, shared by the faces opened from it (_open_face()). Made and dropped with ft_mutex locked.
+	class UnpackedFont : public RefCounted {
+	public:
+		HashMap<String, UnpackedFont *> *owner = nullptr;
+		String key;
+		Vector<uint8_t> bytes;
+		~UnpackedFont();
+	};
+	mutable HashMap<String, UnpackedFont *> unpacked_fonts; // By a hash of the packed bytes.
+#endif
+
 	struct FontAdvanced {
 		Mutex mutex;
 
@@ -377,6 +389,7 @@ class TextServerAdvanced : public TextServerExtension {
 		FT_Face face = nullptr;
 		int8_t digits_shaping = 0; // What shaping does to the digits of this face (DigitsState).
 		FT_StreamRec stream;
+		Ref<UnpackedFont> unpacked; // What `face` reads, for a WOFF2 font: dropped after it.
 #endif
 
 		~FontAdvanced() {
@@ -416,6 +429,7 @@ class TextServerAdvanced : public TextServerExtension {
 #endif
 #endif
 #ifdef MODULE_FREETYPE_ENABLED
+	int _open_face(FontAdvanced *p_font_data) const;
 	bool _load_glyph_slot(FontAdvanced *p_font_data, const Vector2i &p_size, int32_t p_glyph, FT_Fixed &r_advance_h, FT_Fixed &r_advance_v) const;
 #endif
 	bool _ensure_glyph(FontAdvanced *p_font_data, const Vector2i &p_size, int32_t p_glyph, FontGlyph &r_glyph, uint32_t p_oversampling = 0) const;

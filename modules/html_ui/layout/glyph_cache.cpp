@@ -135,10 +135,14 @@ TextServer *text_server() {
 // The glyphs of one variation of a font file. FontFile::get_rids() lists the first alone: synthetic bold, a synthetic slant and a variable
 // font's axes each have a set of their own (task 1222).
 RID variation_rid(const Ref<FontFile> &p_font, int p_cache) {
+#ifdef HTML_UI_GDEXTENSION
 	return p_font->find_variation(p_font->get_variation_coordinates(p_cache), p_font->get_face_index(p_cache), p_font->get_embolden(p_cache), p_font->get_transform(p_cache),
 			p_font->get_extra_spacing(p_cache, TextServer::SPACING_TOP), p_font->get_extra_spacing(p_cache, TextServer::SPACING_BOTTOM),
 			p_font->get_extra_spacing(p_cache, TextServer::SPACING_SPACE), p_font->get_extra_spacing(p_cache, TextServer::SPACING_GLYPH),
 			p_font->get_extra_baseline_offset(p_cache)); // (not the palette: colour glyphs are never MSDF)
+#else
+	return p_font->get_cache_rid(p_cache); // (find_variation() opens the font to ask for its axes: every font of the chain, drawn or not)
+#endif
 }
 
 String engine_prefix() {

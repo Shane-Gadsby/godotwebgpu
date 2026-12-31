@@ -313,6 +313,7 @@ public:
 	virtual RID _get_rid() const override;
 
 	virtual int get_cache_count() const;
+	RID get_cache_rid(int p_cache_index) const; // Unlike find_variation(), does not open the font's file.
 	virtual void clear_cache();
 	virtual void remove_cache(int p_cache_index);
 

@@ -34,6 +34,7 @@ TEST_FORCE_LINK(test_text_server)
 
 #ifdef TOOLS_ENABLED
 
+#include "core/io/file_access.h"
 #include "core/variant/typed_array.h"
 #include "editor/themes/builtin_fonts.gen.h"
 #include "servers/text/text_server.h"
@@ -1187,6 +1188,66 @@ TEST_SUITE("[TextServer]") {
 		}
 	}
 }
+
+#ifdef DEBUG_ENABLED
+TEST_CASE("[TextServer] Fonts made from the same WOFF2 file share its unpacked bytes") {
+	Ref<TextServer> ts;
+	for (int i = 0; i < TextServerManager::get_singleton()->get_interface_count(); i++) {
+		if (TextServerManager::get_singleton()->get_interface(i)->get_name() == "ICU / HarfBuzz / Graphite (Built-in)") {
+			ts = TextServerManager::get_singleton()->get_interface(i);
+		}
+	}
+	if (ts.is_null()) {
+		return; // The fallback text server does not share them.
+	}
+	PackedByteArray data = FileAccess::get_file_as_bytes("thirdparty/fonts/Inter_Regular.woff2");
+	REQUIRE(data.size() > 28);
+	data.write[27] = 77; // The font's own version number, which nothing reads: no font made elsewhere has these bytes.
+	const Vector2i size(24, 0);
+
+	// What the font gives with nothing to share.
+	RID alone = ts->create_font();
+	ts->font_set_data(alone, data);
+	const uint64_t before = Memory::get_mem_usage();
+	const int64_t glyph = ts->font_get_glyph_index(alone, 24, 'g', 0);
+	const uint64_t unpacked = Memory::get_mem_usage() - before;
+	CHECK(glyph > 0);
+	CHECK(unpacked > (uint64_t)data.size()); // The bytes are kept here, and are more than the file.
+	const Vector2 advance = ts->font_get_glyph_advance(alone, 24, glyph);
+	ts->font_render_glyph(alone, size, glyph);
+	const Rect2 rect = ts->font_get_glyph_uv_rect(alone, size, glyph);
+	const Ref<Image> image = ts->font_get_texture_image(alone, size, 0);
+	REQUIRE(image.is_valid());
+
+	// The same file in a buffer of its own: no second copy of the unpacked bytes.
+	PackedByteArray copy = data;
+	copy.ptrw();
+	REQUIRE(copy.ptr() != data.ptr());
+	RID second = ts->create_font();
+	ts->font_set_data(second, copy);
+	const uint64_t before_second = Memory::get_mem_usage();
+	CHECK(ts->font_get_glyph_index(second, 24, 'g', 0) == glyph);
+	CHECK(Memory::get_mem_usage() - before_second < unpacked / 2);
+
+	// The font that unpacked them goes; the other still reads them.
+	ts->free_rid(alone);
+	ts->font_render_glyph(second, size, glyph);
+	CHECK(ts->font_get_glyph_advance(second, 24, glyph) == advance);
+	CHECK(ts->font_get_glyph_uv_rect(second, size, glyph) == rect);
+	const Ref<Image> again = ts->font_get_texture_image(second, size, 0);
+	REQUIRE(again.is_valid());
+	CHECK(again->get_data() == image->get_data());
+
+	// With the last one gone they are dropped, and the next font unpacks them again.
+	ts->free_rid(second);
+	RID third = ts->create_font();
+	ts->font_set_data(third, data);
+	const uint64_t before_third = Memory::get_mem_usage();
+	CHECK(ts->font_get_glyph_index(third, 24, 'g', 0) == glyph);
+	CHECK(Memory::get_mem_usage() - before_third > unpacked / 2);
+	ts->free_rid(third);
+}
+#endif // DEBUG_ENABLED
 
 } // namespace TestTextServer
 
