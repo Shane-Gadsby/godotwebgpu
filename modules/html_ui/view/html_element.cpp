@@ -29,6 +29,7 @@
 /**************************************************************************/
 
 #include "html_element.h"
+#include "html_element.compat.inc"
 
 #include "../css/css_types.h"
 #include "../layout/image_source.h"
@@ -913,9 +914,9 @@ Ref<Texture2D> HtmlElement::get_canvas_texture() const {
 	return view->media.get_canvas_texture(node);
 }
 
-void HtmlElement::set_canvas_viewport(SubViewport *p_viewport, bool p_resize_to_box) {
+void HtmlElement::set_canvas_viewport(SubViewport *p_viewport, bool p_resize_to_box, const Vector2i &p_max_size) {
 	MEDIA_ELEMENT_VOID("canvas");
-	view->media.set_canvas_viewport(node, p_viewport, p_resize_to_box);
+	view->media.set_canvas_viewport(node, p_viewport, p_resize_to_box, p_max_size);
 }
 
 Ref<Image> HtmlElement::get_canvas_image() {
@@ -1568,7 +1569,7 @@ void HtmlElement::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("click"), &HtmlElement::click);
 	ClassDB::bind_method(D_METHOD("set_canvas_texture", "texture"), &HtmlElement::set_canvas_texture);
 	ClassDB::bind_method(D_METHOD("get_canvas_texture"), &HtmlElement::get_canvas_texture);
-	ClassDB::bind_method(D_METHOD("set_canvas_viewport", "viewport", "resize_to_box"), &HtmlElement::set_canvas_viewport, DEFVAL(false));
+	ClassDB::bind_method(D_METHOD("set_canvas_viewport", "viewport", "resize_to_box", "max_size"), &HtmlElement::set_canvas_viewport, DEFVAL(false), DEFVAL(Vector2i()));
 	ClassDB::bind_method(D_METHOD("get_canvas_image"), &HtmlElement::get_canvas_image);
 	ClassDB::bind_method(D_METHOD("update_canvas"), &HtmlElement::update_canvas);
 	ClassDB::bind_method(D_METHOD("play"), &HtmlElement::play);

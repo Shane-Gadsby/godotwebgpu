@@ -27,7 +27,7 @@ elements, except custom elements (a tag with a hyphen in its name), which are th
 | --- | --- |
 | `<img>`, `<picture>` | Images from the project or `user://`: PNG, JPEG, WebP, BMP and SVG files, and any texture resource (`<img src="res://icon.tres">`; an `AtlasTexture` draws its region). `srcset`, `<source>`, `image-set()` and `object-fit` work |
 | `<svg>` | Inline SVG, drawn by the engine with its own attributes and the SVG presentation properties (`fill`, `stroke`, ...). Also as `<img src="a.svg">` and `url(a.svg)` |
-| `<canvas>` | A bitmap you draw into from script: `get_canvas_image()` and `update_canvas()`, or `set_canvas_texture()` and `set_canvas_viewport()` to show a texture or a `SubViewport`. There is no `getContext("2d")` |
+| `<canvas>` | A bitmap you draw into from script: `get_canvas_image()` and `update_canvas()`, or `set_canvas_texture()` and `set_canvas_viewport()` to show a texture or a `SubViewport` (with `resize_to_box` the viewport is kept at the canvas box's size in device pixels). There is no `getContext("2d")` |
 | `<video>`, `<audio>` | Played by the engine's own players, with a default control bar and `poster`, `autoplay`, `loop` and `muted`; `play()` and `pause()` from script. Video is Ogg Theora (`.ogv`), the format Godot plays |
 | `<iframe>` | A nested view, sized like a replaced element, with `srcdoc`, and `sandbox` mapped onto the nested view's limits. It loads only what the page is allowed to read, and nests only so deep |
 | `<lottie src="...">` | A Lottie or dotLottie animation (`LottieTexture`), with state-machine events |

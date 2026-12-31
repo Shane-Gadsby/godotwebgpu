@@ -3262,6 +3262,9 @@ class Builder {
 			dynamic_marks++; // a canvas or a video frame is drawn into that texture without a repaint
 			// A canvas is as big as its width and height say; the texture is stretched to that, then object-fit applies.
 			Vector2 natural = b.intrinsic_size.x > 0.0f && b.intrinsic_size.y > 0.0f ? b.intrinsic_size : img.size;
+			if (ctx.media->media_fills_box(b.node)) {
+				natural = p_content.rect.size; // its SubViewport has the box's shape already
+			}
 			emit_fitted_image(p_id, p_style, p_content, img, natural);
 		} else if (node.tag == input_tag) {
 			const String *type = dom->get_attribute(b.node, SNAME("type"));

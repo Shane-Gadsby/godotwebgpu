@@ -37,9 +37,12 @@
 
 #include "core/io/file_access.h"
 #include "core/io/resource_loader.h"
+#include "core/object/callable_mp.h"
 #include "core/object/class_db.h"
 #include "core/os/os.h"
+#include "scene/gui/subviewport_container.h"
 #include "scene/gui/video_stream_player.h"
+#include "scene/main/scene_tree.h"
 #include "scene/main/viewport.h"
 #include "scene/resources/video_stream.h"
 #include "servers/audio/audio_server.h"
@@ -242,7 +245,7 @@ Ref<Texture2D> MediaHost::get_canvas_texture(NodeId p_node) const {
 	return c ? get_media_texture(p_node) : Ref<Texture2D>();
 }
 
-void MediaHost::set_canvas_viewport(NodeId p_node, SubViewport *p_viewport, bool p_resize_to_box) {
+void MediaHost::set_canvas_viewport(NodeId p_node, SubViewport *p_viewport, bool p_resize_to_box, const Vector2i &p_max_size) {
 	Canvas &c = canvases[p_node];
 	c.generation = view->dom.get(p_node).generation;
 	c.texture.unref();
@@ -250,7 +253,163 @@ void MediaHost::set_canvas_viewport(NodeId p_node, SubViewport *p_viewport, bool
 	c.image_texture.unref();
 	c.viewport = p_viewport ? p_viewport->get_instance_id() : ObjectID();
 	c.resize_viewport = p_resize_to_box;
+	c.viewport_max = p_max_size;
+	if (p_viewport && !listed) {
+		listed = true;
+		viewport_views.push_back(view->get_instance_id());
+	}
+	if (p_viewport && p_resize_to_box) {
+		c.claim = ++claim_serial;
+		// A viewport still at the size a canvas gave it keeps the natural size it had before: the box of a canvas with no width and
+		// height must not grow each time the viewport is given again.
+		const Vector2i size = p_viewport->get_size();
+		const Vector4i meta = p_viewport->get_meta(SNAME("_html_canvas_size"), Vector4i());
+		c.viewport_natural = Vector2i(meta.z, meta.w) == size ? Vector2i(meta.x, meta.y) : size;
+		p_viewport->set_meta(SNAME("_html_canvas_size"), Vector4i(c.viewport_natural.x, c.viewport_natural.y, size.x, size.y));
+		SceneTree *tree = SceneTree::get_singleton();
+		if (tree && !tree->is_connected(SNAME("process_frame"), callable_mp_static(&MediaHost::_poll_canvas_viewports))) {
+			tree->connect(SNAME("process_frame"), callable_mp_static(&MediaHost::_poll_canvas_viewports));
+		}
+	}
 	_request_layout();
+}
+
+LocalVector<ObjectID> MediaHost::viewport_views;
+uint64_t MediaHost::claim_serial = 0;
+
+bool MediaHost::media_fills_box(NodeId p_node) const {
+	const Canvas *c = canvases.getptr(p_node);
+	return c && c->resize_viewport && c->viewport.is_valid();
+}
+
+bool MediaHost::_claims(uint64_t p_claim, ObjectID p_viewport) const {
+	for (const KeyValue<NodeId, Canvas> &kv : canvases) {
+		if (kv.value.resize_viewport && kv.value.viewport == p_viewport && kv.value.claim > p_claim && view->dom.is_alive(kv.key) && view->dom.get(kv.key).generation == kv.value.generation) {
+			return true;
+		}
+	}
+	return false;
+}
+
+void MediaHost::_poll_canvas_viewports() {
+	LocalVector<ObjectID> views; // a copy: a size_changed handler may change the list
+	for (const ObjectID &id : viewport_views) {
+		views.push_back(id);
+	}
+	for (const ObjectID &id : views) {
+		if (HtmlView *v = ObjectDB::get_instance<HtmlView>(id)) {
+			v->media.sync_canvas_viewports();
+		}
+	}
+	// Forget the views that are gone or have no viewport left, and stop polling when none is resized.
+	bool resizing = false;
+	for (int i = (int)viewport_views.size() - 1; i >= 0; i--) {
+		HtmlView *v = ObjectDB::get_instance<HtmlView>(viewport_views[i]);
+		bool shows = false;
+		if (v) {
+			for (const KeyValue<NodeId, Canvas> &kv : v->media.canvases) {
+				if (ObjectDB::get_instance(kv.value.viewport)) {
+					shows = true;
+					resizing = resizing || kv.value.resize_viewport;
+				}
+			}
+			v->media.listed = shows;
+		}
+		if (!shows) {
+			viewport_views.remove_at_unordered(i);
+		}
+	}
+	SceneTree *tree = SceneTree::get_singleton();
+	if (!resizing && tree && tree->is_connected(SNAME("process_frame"), callable_mp_static(&MediaHost::_poll_canvas_viewports))) {
+		tree->disconnect(SNAME("process_frame"), callable_mp_static(&MediaHost::_poll_canvas_viewports));
+	}
+}
+
+void MediaHost::sync_canvas_viewports() {
+	if (!view->is_inside_tree() || !view->is_visible_in_tree()) {
+		return; // a hidden page keeps the last size
+	}
+	LocalVector<NodeId> resized;
+	for (const KeyValue<NodeId, Canvas> &kv : canvases) {
+		if (kv.value.resize_viewport && kv.value.viewport.is_valid()) {
+			resized.push_back(kv.key);
+		}
+	}
+	const ObjectID self = view->get_instance_id();
+	for (NodeId n : resized) {
+		if (!ObjectDB::get_instance(self)) {
+			return; // a size_changed handler freed the view
+		}
+		_sync_canvas_viewport(n);
+	}
+}
+
+void MediaHost::_sync_canvas_viewport(NodeId p_node) {
+	const Canvas *c = canvases.getptr(p_node);
+	if (!c || !c->resize_viewport || !view->dom.is_alive(p_node) || view->dom.get(p_node).generation != c->generation) {
+		return;
+	}
+	const ObjectID id = c->viewport;
+	SubViewport *vp = ObjectDB::get_instance<SubViewport>(id);
+	// (A viewport the view is drawn in would grow with it for ever.)
+	if (!vp || vp == view->get_viewport() || vp->is_ancestor_of(view)) {
+		return;
+	}
+	const SubViewportContainer *container = Object::cast_to<SubViewportContainer>(vp->get_parent());
+	if (container && container->is_stretch_enabled()) {
+		return; // the container sizes it
+	}
+	for (const ObjectID &other : viewport_views) {
+		const HtmlView *v = ObjectDB::get_instance<HtmlView>(other);
+		if (v && v->media._claims(c->claim, id)) {
+			return; // a canvas given the viewport later resizes it
+		}
+	}
+	NodeBoxMap::ConstIterator it = view->layout_tree.node_to_box.find(p_node);
+	if (!it || it->value >= view->layout_tree.boxes.size() || view->layout_tree.boxes[it->value].node != p_node) {
+		return; // no box: keep the last size
+	}
+	const Size2 scale = (view->get_viewport()->get_final_transform() * view->get_global_transform_with_canvas()).get_scale().abs();
+	Size2 px = view->layout_tree.boxes[it->value].content_rect().size * scale;
+	if (px.x <= 0.0f || px.y <= 0.0f) {
+		return;
+	}
+	real_t fit = 1.0f;
+	if (c->viewport_max.x > 0) {
+		fit = MIN(fit, c->viewport_max.x / px.x);
+	}
+	if (c->viewport_max.y > 0) {
+		fit = MIN(fit, c->viewport_max.y / px.y);
+	}
+	px *= fit;
+	const Vector2i size(MAX(1, (int)Math::round(px.x)), MAX(1, (int)Math::round(px.y)));
+	const Vector2i before = vp->get_size();
+	if (before == size) {
+		return;
+	}
+	const Vector2i natural = c->viewport_natural;
+	vp->set_size(size); // (`c` is not used past this: size_changed runs the game's code)
+	vp = ObjectDB::get_instance<SubViewport>(id);
+	if (!vp || vp->get_size() == before) {
+		return;
+	}
+	vp->set_meta(SNAME("_html_canvas_size"), Vector4i(natural.x, natural.y, vp->get_size().x, vp->get_size().y));
+	// The display list holds the texture's size: every page showing this viewport paints again.
+	for (const ObjectID &other : viewport_views) {
+		HtmlView *v = ObjectDB::get_instance<HtmlView>(other);
+		if (!v) {
+			continue;
+		}
+		for (const KeyValue<NodeId, Canvas> &kv : v->media.canvases) {
+			if (kv.value.viewport == id) {
+				v->paint_forced = true;
+				if (!kv.value.resize_viewport) {
+					v->media._request_layout(); // its natural size is the viewport's
+				}
+				v->queue_update();
+			}
+		}
+	}
 }
 
 Ref<Image> MediaHost::get_canvas_image(NodeId p_node) {
@@ -317,6 +476,10 @@ Ref<Texture2D> MediaHost::get_media_texture(NodeId p_node) const {
 }
 
 bool MediaHost::get_media_size(NodeId p_node, Vector2 &r_size) const {
+	if (media_fills_box(p_node) && ObjectDB::get_instance(canvases[p_node].viewport)) {
+		r_size = canvases[p_node].viewport_natural; // not the viewport's size, which follows the box
+		return r_size.x > 0.0f && r_size.y > 0.0f;
+	}
 	if (Lottie *const *l = lotties.getptr(p_node)) {
 		if (!(*l)->player.is_loaded()) {
 			return false;

@@ -1449,6 +1449,9 @@ void HtmlView::_update_once(bool p_force, bool p_measure_only) {
 	seen_version = dom.get_version();
 	_tooling_after_update(restyled_before, laid_out, painted);
 	updating = false;
+	if (media.has_canvas_viewports()) {
+		media.sync_canvas_viewports(); // a box that was laid out again resizes its SubViewport
+	}
 	_fire_layout_scrolls(); // `scroll` for the containers the layout moved (the anchor, the end that is followed)
 	if (!ui_sound.deferred_close.is_empty()) {
 		Vector<NodeRef> closed = ui_sound.deferred_close;

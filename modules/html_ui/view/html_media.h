@@ -68,6 +68,14 @@ namespace HtmlUI {
 
 class MediaHost : public MediaProvider {
 	HtmlView *view;
+	// The views with a SubViewport on a <canvas>. While one of them resizes its viewport, _poll_canvas_viewports() runs each frame: a
+	// CanvasLayer's or a camera's scale moves without a notification. It only compares sizes, so an idle page stays idle.
+	static LocalVector<ObjectID> viewport_views;
+	static uint64_t claim_serial;
+	bool listed = false; // in viewport_views
+	static void _poll_canvas_viewports();
+	void _sync_canvas_viewport(NodeId p_node);
+	bool _claims(uint64_t p_claim, ObjectID p_viewport) const; // a claim on p_viewport above p_claim
 	static constexpr int64_t MAX_FILE_BYTES = 32 * 1024 * 1024; // a Lottie file bigger than this is refused
 
 	struct Canvas {
@@ -75,6 +83,9 @@ class MediaHost : public MediaProvider {
 		Ref<Texture2D> texture;
 		ObjectID viewport; // a SubViewport whose texture the canvas shows
 		bool resize_viewport = false;
+		Vector2i viewport_max; // the cap on a resized viewport; 0 is none
+		Vector2i viewport_natural; // the viewport's size when it was given: the canvas's natural size while it is resized
+		uint64_t claim = 0; // of two canvases resizing one viewport, the higher one does
 		Ref<Image> image; // the script's own pixels
 		Ref<ImageTexture> image_texture;
 	};
@@ -209,7 +220,11 @@ public:
 	// <canvas>
 	void set_canvas_texture(NodeId p_node, const Ref<Texture2D> &p_texture);
 	Ref<Texture2D> get_canvas_texture(NodeId p_node) const;
-	void set_canvas_viewport(NodeId p_node, SubViewport *p_viewport, bool p_resize_to_box);
+	void set_canvas_viewport(NodeId p_node, SubViewport *p_viewport, bool p_resize_to_box, const Vector2i &p_max_size);
+	bool media_fills_box(NodeId p_node) const override;
+	bool has_canvas_viewports() const { return listed; }
+	// Sets the size of each SubViewport this view's canvases resize, where it differs from the box's in device pixels.
+	void sync_canvas_viewports();
 	Ref<Image> get_canvas_image(NodeId p_node);
 	void update_canvas(NodeId p_node);
 

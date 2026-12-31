@@ -33,12 +33,14 @@
 #include "core/io/file_access.h"
 #include "core/io/image.h"
 #include "scene/gui/video_stream_player.h"
+#include "scene/main/canvas_layer.h"
 #include "scene/main/scene_tree.h"
 #include "scene/main/viewport.h"
 #include "scene/resources/font.h"
 #include "scene/resources/image_texture.h"
 #include "servers/audio/audio_driver.h"
 #include "servers/audio/audio_server.h"
+#include "tests/signal_watcher.h"
 #include "tests/test_macros.h"
 
 #include "modules/html_ui/dom/html_parser.h"
@@ -705,6 +707,139 @@ TEST_CASE("[HtmlUI][Replaced2] a canvas can show a SubViewport and draw into its
 	Ref<HtmlElement> c = view->get_element_by_id("b");
 	CHECK(count_image_ops(view) == 2);
 	memdelete(view);
+}
+
+// ---- resize_to_box ----
+
+static void run_frames(int p_count) {
+	for (int i = 0; i < p_count; i++) {
+		SceneTree::get_singleton()->process(0.016);
+	}
+}
+
+static SubViewport *add_viewport(::Node *p_parent, const Size2i &p_size) {
+	SubViewport *vp = memnew(SubViewport);
+	vp->set_size(p_size);
+	p_parent->add_child(vp);
+	return vp;
+}
+
+TEST_CASE("[HtmlUI][Replaced2][SceneTree] a canvas resizes its SubViewport to the box in device pixels") {
+	Window *root = SceneTree::get_singleton()->get_root();
+	HtmlView *view = make_view("<body style='margin:0'><canvas id=a style='display:block;width:200px;height:100px;padding:5px;border:2px solid'></canvas></body>");
+	root->add_child(view);
+	SubViewport *vp = add_viewport(root, Size2i(1280, 720));
+	vp->set_size_2d_override(Size2i(640, 360));
+	Ref<HtmlElement> a = view->get_element_by_id("a");
+
+	a->set_canvas_viewport(vp);
+	view->update_now();
+	run_frames(2);
+	CHECK(vp->get_size() == Size2i(1280, 720)); // false leaves it alone
+
+	a->set_canvas_viewport(vp, true);
+	view->update_now();
+	CHECK(vp->get_size() == Size2i(200, 100)); // the content box
+	CHECK(vp->get_size_2d_override() == Size2i(640, 360));
+	view->update_now();
+	bool found = false;
+	for (const PaintOp &op : view->get_display_list().ops) {
+		if (op.type == PAINT_IMAGE && op.texture == vp->get_texture()->get_rid()) {
+			found = true;
+			CHECK(op.shape.rect.size == Size2(200, 100)); // the whole box, whatever the viewport's first shape
+		}
+	}
+	CHECK(found);
+
+	a->set_attribute("style", "display:block;width:300px;height:100px");
+	view->update_now();
+	CHECK(vp->get_size() == Size2i(300, 100)); // layout
+
+	view->set_scale(Size2(2, 2));
+	run_frames(1);
+	CHECK(vp->get_size() == Size2i(600, 200)); // the view's transform
+	view->set_scale(Size2(1, 1));
+	CanvasLayer *layer = memnew(CanvasLayer);
+	root->add_child(layer);
+	view->reparent(layer, false);
+	view->update_now();
+	run_frames(2);
+	layer->set_transform(Transform2D().scaled(Size2(1.5, 1.5))); // no notification reaches the view
+	run_frames(1);
+	CHECK(vp->get_size() == Size2i(450, 150));
+
+	a->set_canvas_viewport(vp, true, Vector2i(150, 0));
+	view->update_now();
+	CHECK(vp->get_size() == Size2i(150, 50)); // capped, keeping the shape
+	a->set_canvas_viewport(vp, true, Vector2i(400, 100));
+	view->update_now();
+	CHECK(vp->get_size() == Size2i(300, 100));
+
+	// Nothing changed: no viewport resize and no frame of the view's own.
+	run_frames(40);
+	const uint64_t worked = view->get_frames_worked_for_test();
+	SIGNAL_WATCH(vp, "size_changed");
+	run_frames(20);
+	CHECK(view->get_frames_worked_for_test() == worked);
+	SIGNAL_CHECK_FALSE("size_changed");
+	SIGNAL_UNWATCH(vp, "size_changed");
+
+	// Hidden, without a box or zero-size: the last size stays.
+	view->hide();
+	layer->set_transform(Transform2D());
+	run_frames(2);
+	CHECK(vp->get_size() == Size2i(300, 100));
+	view->show();
+	run_frames(2);
+	CHECK(vp->get_size() == Size2i(300, 100)); // still 300x100 px of box at scale 1
+	a->set_attribute("style", "display:none");
+	view->update_now();
+	CHECK(vp->get_size() == Size2i(300, 100));
+	a->set_attribute("style", "display:block;width:0;height:0");
+	view->update_now();
+	CHECK(vp->get_size() == Size2i(300, 100));
+
+	memdelete(vp); // a freed viewport
+	a->set_attribute("style", "display:block;width:80px;height:40px");
+	view->update_now();
+	run_frames(2);
+	a->set_canvas_viewport(nullptr, true);
+	view->update_now();
+	memdelete(layer);
+}
+
+TEST_CASE("[HtmlUI][Replaced2][SceneTree] a resized canvas keeps its natural size, and the last canvas given a viewport sizes it") {
+	Window *root = SceneTree::get_singleton()->get_root();
+	HtmlView *view = make_view("<body style='margin:0'><canvas id=a style='display:block'></canvas><canvas id=b style='display:block;width:50px;height:30px'></canvas></body>");
+	root->add_child(view);
+	view->set_scale(Size2(2, 2));
+	SubViewport *vp = add_viewport(root, Size2i(80, 40));
+	Ref<HtmlElement> a = view->get_element_by_id("a");
+	Ref<HtmlElement> b = view->get_element_by_id("b");
+
+	a->set_canvas_viewport(vp, true);
+	view->update_now();
+	view->update_now();
+	run_frames(3);
+	CHECK(border_rect_of(view, "a").size == Size2(80, 40)); // not growing with the viewport
+	CHECK(vp->get_size() == Size2i(160, 80));
+	a->set_canvas_viewport(vp, true); // given again
+	view->update_now();
+	run_frames(2);
+	CHECK(border_rect_of(view, "a").size == Size2(80, 40));
+
+	b->set_canvas_viewport(vp, true);
+	view->update_now();
+	run_frames(3);
+	CHECK(vp->get_size() == Size2i(100, 60)); // b has it now
+	b->set_canvas_texture(Ref<Texture2D>());
+	view->update_now();
+	run_frames(2);
+	CHECK(vp->get_size() == Size2i(160, 80)); // and a again once b lets go
+
+	memdelete(view);
+	run_frames(2);
+	memdelete(vp);
 }
 
 // ---- <video> ----
