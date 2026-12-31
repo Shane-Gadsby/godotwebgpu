@@ -2029,6 +2029,8 @@ void CanvasPainter::_find_quad_texture(const Spec &p_spec) {
 
 // In the commands hash of a box cut into ring and interior that stayed in its run (_draw_run_box()), apart from a hoisted one.
 static const uint64_t SPLIT_IN_PLACE = 0x59117ULL;
+// And of a box that is only its ring (_box_hollow()): where its strips are depends on the borders' widths and the corners.
+static const uint64_t HOLLOW_BOX = 0x4011013ULL;
 
 // A box is drawn on whole device pixels, as Blink does (PixelSnappedIntRect): each edge is rounded to a pixel, the size is the
 // difference of the rounded edges. A border one pixel wide then covers exactly one row of pixels wherever the layout put the box
@@ -2067,13 +2069,17 @@ void CanvasPainter::_draw_box(const PaintOp &p_op, bool p_snap, const Rect2 *p_i
 	if (p_interior) {
 		for (int i = 0; i < strip_count; i++) {
 			_draw_quad(_run(), strips[i], row);
+			stats.box_quad_area += strips[i].get_area();
 		}
 		if (p_in_place) {
 			_draw_quad(_run(), *p_interior, row, quads_on_text); // the interior stayed in the run
+			stats.box_quad_area += p_interior->get_area();
 		}
 		return;
 	}
-	_draw_quad(_run(), empty ? Rect2(shape.rect.position, Vector2()) : shape.rect.grow(1.0f), row);
+	const Rect2 quad = empty ? Rect2(shape.rect.position, Vector2()) : shape.rect.grow(1.0f);
+	_draw_quad(_run(), quad, row);
+	stats.box_quad_area += quad.get_area();
 }
 
 // A box of a run is cut into its ring and its interior whether or not the interior is hoisted out of the run (drawn before it, as a plain
@@ -2084,7 +2090,8 @@ void CanvasPainter::_draw_run_box(const Spec &p_spec, int p_i, const PaintOp &p_
 	Rect2 inner;
 	const bool hoist = hoisted[p_i] != 0;
 	const bool split = (hoist || !p_spec.in_layer) && _box_interior(p_op, inner);
-	_draw_box(p_op, true, split ? &inner : nullptr, split && !hoist);
+	const bool hollow = !split && !p_spec.in_layer && _box_hollow(p_op, inner);
+	_draw_box(p_op, true, split || hollow ? &inner : nullptr, split && !hoist);
 }
 
 // p_outer without p_hole, as up to four rectangles that share the hole's edges exactly (top, bottom, left, right). The hole is cut to
@@ -4119,6 +4126,10 @@ uint64_t CanvasPainter::_hash_op_commands(const PaintOp &p_op, uint64_t p_full, 
 				h = hbytes(h, p_interior, sizeof(Rect2));
 				h = hfloat(h, render_scale);
 			}
+			Rect2 inside;
+			if (_box_hollow(p_op, inside)) {
+				h = hfloat(hbytes(hmix(h, HOLLOW_BOX), &inside, sizeof(Rect2)), render_scale);
+			}
 			return h;
 		}
 		case PAINT_SHADOW: {
@@ -4406,9 +4417,17 @@ bool CanvasPainter::_fill_eligible(const PaintOp &p_op) const {
 // 3.5 times a plain rectangle a pixel, and a box is mostly interior). The interior is chosen, so it snaps even where the box does not.
 // False for a box too small to be worth four more quads.
 bool CanvasPainter::_box_interior(const PaintOp &p_op, Rect2 &r_interior) const {
-	if (!split_boxes || p_op.type != PAINT_BOX || p_op.color.a <= 0.0f) {
-		return false;
-	}
+	return split_boxes && p_op.type == PAINT_BOX && p_op.color.a > 0.0f && _box_inside(p_op, r_interior);
+}
+
+// The same part of a box that is only a border: there is nothing in it to draw, so the box is its ring alone (_draw_run_box()). A frame laid
+// over a picture otherwise runs the painter's shader for every pixel of the picture (task 1214).
+bool CanvasPainter::_box_hollow(const PaintOp &p_op, Rect2 &r_inside) const {
+	const float *bw = p_op.border_widths;
+	return split_boxes && p_op.type == PAINT_BOX && p_op.color.a <= 0.0f && MAX(MAX(bw[0], bw[1]), MAX(bw[2], bw[3])) > 0.0f && _box_inside(p_op, r_inside);
+}
+
+bool CanvasPainter::_box_inside(const PaintOp &p_op, Rect2 &r_interior) const {
 	const Rect2 r = snap_box_rect(p_op.shape.rect);
 	if (r.size.x <= 0.0f || r.size.y <= 0.0f) {
 		return false;

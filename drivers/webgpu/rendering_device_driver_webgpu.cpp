@@ -1879,6 +1879,7 @@ uint8_t *RenderingDeviceDriverWebGPU::buffer_persistent_map_advance(BufferID p_b
 		// writes per_frame_size bytes instead of the entire multi-frame buffer.
 		buf->dirty_offset = slice_offset;
 		buf->dirty_end = slice_offset + buf->per_frame_size;
+		buf->slice_diff.begin();
 		return buf->shadow_map + slice_offset;
 	}
 	return buf->shadow_map;
@@ -1905,6 +1906,10 @@ uint64_t RenderingDeviceDriverWebGPU::buffer_get_dynamic_offsets(Span<BufferID> 
 void RenderingDeviceDriverWebGPU::buffer_flush(BufferID p_buffer) {
 	WGBuffer *buf = (WGBuffer *)(p_buffer.id);
 	if (buf && buf->shadow_map) {
+		if (buf->is_dynamic() && buf->per_frame_size > 0 && frame_count > 1) {
+			buffer_flush_range(p_buffer, 0, buf->per_frame_size);
+			return;
+		}
 		// Flush only the dirty range if one was set (e.g., by
 		// buffer_persistent_map_advance), otherwise fall back to full buffer.
 		uint64_t flush_offset = 0;
@@ -1916,6 +1921,19 @@ void RenderingDeviceDriverWebGPU::buffer_flush(BufferID p_buffer) {
 		wgpuQueueWriteBuffer(queue, buf->handle, flush_offset, buf->shadow_map + flush_offset, flush_size);
 		buf->dirty_offset = 0;
 		buf->dirty_end = 0;
+	}
+}
+
+// Sends [p_begin, p_end) of the slice at p_slice_offset, less what the card already has.
+void RenderingDeviceDriverWebGPU::_flush_slice(WGBuffer *p_buffer, uint64_t p_slice_offset, uint64_t p_begin, uint64_t p_end) {
+	const uint8_t *slice = p_buffer->shadow_map + p_slice_offset;
+	if (frame_count != WebGPUSliceDiff::SLICES) {
+		wgpuQueueWriteBuffer(queue, p_buffer->handle, p_slice_offset + p_begin, slice + p_begin, p_end - p_begin);
+		return;
+	}
+	p_buffer->slice_diff.flush(p_buffer->shadow_map, p_buffer->per_frame_size, p_buffer->frame_idx, p_begin, p_end, flush_ranges);
+	for (const WebGPUSliceDiff::Range &range : flush_ranges) {
+		wgpuQueueWriteBuffer(queue, p_buffer->handle, p_slice_offset + range.begin, slice + range.begin, range.end - range.begin);
 	}
 }
 
@@ -1939,7 +1957,11 @@ void RenderingDeviceDriverWebGPU::buffer_flush_range(BufferID p_buffer, uint64_t
 	uint64_t flush_offset = slice_offset + (p_offset & ~3ULL);
 	uint64_t flush_end = MIN(slice_offset + ((p_offset + p_size + 3) & ~3ULL), slice_end);
 	if (flush_end > flush_offset) {
-		wgpuQueueWriteBuffer(queue, buf->handle, flush_offset, buf->shadow_map + flush_offset, flush_end - flush_offset);
+		if (slice_end < buf->size || slice_offset > 0) {
+			_flush_slice(buf, slice_offset, flush_offset - slice_offset, flush_end - slice_offset);
+		} else {
+			wgpuQueueWriteBuffer(queue, buf->handle, flush_offset, buf->shadow_map + flush_offset, flush_end - flush_offset);
+		}
 	}
 	buf->dirty_offset = 0;
 	buf->dirty_end = 0;

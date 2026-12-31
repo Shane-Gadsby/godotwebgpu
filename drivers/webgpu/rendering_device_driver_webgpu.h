@@ -55,6 +55,8 @@ class RenderingDeviceDriverWebGPU : public RenderingDeviceDriver {
 	bool _check_device_lost();
 
 	uint32_t frame_count = 1;
+	LocalVector<WebGPUSliceDiff::Range> flush_ranges; // Scratch of _flush_slice().
+	void _flush_slice(WGBuffer *p_buffer, uint64_t p_slice_offset, uint64_t p_begin, uint64_t p_end);
 	uint32_t frame_index = 0;
 	uint32_t frames_drawn = 0;
 
