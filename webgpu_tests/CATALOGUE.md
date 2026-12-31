@@ -783,7 +783,7 @@ webgpu_tests/contact_shadow_cost/run.sh
 
 # An area light's soft shadow has no dot grid in its penumbra at qualities 2 to 5, native Vulkan Forward+ and Mobile under
 # Xvfb (~15 s, task 1220):
-webgpu_tests/area_shadow_grid/run.sh
+webgpu_tests/area_shadow_grid/run.sh [editor] [out] [WebGPU template zip]  # with a template, in Chrome too
 
 # ShaderRD survives one variant failing to compile (a DEV_ENABLED hook fails it; TAA enables a group mid-run), native
 # Vulkan Forward+ windowed under Xvfb, needs the dev_build editor (~30 s, TASKS.md 4.131):

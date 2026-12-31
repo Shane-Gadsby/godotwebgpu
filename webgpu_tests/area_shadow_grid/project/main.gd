@@ -102,8 +102,9 @@ func _ready() -> void:
 			for i in 12:
 				await get_tree().process_frame
 			await RenderingServer.frame_post_draw
-			var picture := get_viewport().get_texture().get_image()
-			picture.save_png("%s/%s_%s_q%s.png" % [a.out, a.tag, v, q])
+			var picture: Image = await get_viewport().get_texture().get_image_awaitable()
+			if not OS.has_feature("web"):
+				picture.save_png("%s/%s_%s_q%s.png" % [a.out, a.tag, v, q])
 			for at_pixel: Vector2i in PATCHES[v]:
 				var grain := roughness(picture, at_pixel)
 				var ok := grain < MAX_GRAIN

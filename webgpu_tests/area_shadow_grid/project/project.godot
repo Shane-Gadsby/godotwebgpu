@@ -12,3 +12,4 @@ lights_and_shadows/positional_shadow/atlas_quadrant_0_subdiv=1
 lights_and_shadows/positional_shadow/atlas_quadrant_1_subdiv=1
 lights_and_shadows/positional_shadow/atlas_quadrant_2_subdiv=1
 lights_and_shadows/positional_shadow/atlas_quadrant_3_subdiv=1
+renderer/rendering_method.web="forward_plus"
