@@ -322,6 +322,7 @@ private:
 	HashSet<BoxId> cut_chunks;
 	void _cut_chunk(const DisplayChunk *p_chunk, LocalVector<uint32_t> &r_starts) const;
 	bool regroup_lone = false; // the next replay makes the buckets again
+	bool rejoin_due = false; // the next replay puts what was split off back with its neighbours (rejoin())
 	bool _bucket_takes(const ChunkBucket &p_bucket, BoxId p_chunk) const { return lone_chunks.is_empty() || !(lone_chunks.has(p_chunk) || (!p_bucket.slices.is_empty() && lone_chunks.has(p_bucket.slices[p_bucket.slices.size() - 1].chunk))); }
 	void _note_lone_change(ChunkBucket &r_bucket, const DisplayList &p_list, bool p_text_still);
 
@@ -743,6 +744,10 @@ public:
 		fold_filters = p_other.fold_filters;
 		glyph_clip_misses = p_other.glyph_clip_misses; // and which texts it no longer measures by their glyphs (task 1008)
 	}
+	// What changed often is in canvas items of its own, which cost a draw each in every frame, changed or not. The view asks for them to be
+	// joined again when nothing has changed for a while (HtmlView::_sweep_sleepers(), task 1008).
+	bool has_split_items() const;
+	void rejoin();
 	void set_hot_cuts(bool p_enabled) {
 		hot_cuts_enabled = p_enabled;
 		chunk_map_valid = false;

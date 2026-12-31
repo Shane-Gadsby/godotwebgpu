@@ -1710,6 +1710,7 @@ void HtmlView::_sleep() {
 	}
 	sleep_index = sleepers.size();
 	slept_to = sleep_time + _frame_delta(); // (this frame is counted: the sweep at its end adds it)
+	rejoin_at = painter.has_split_items() ? sleep_time + REJOIN_AFTER : Math::INF;
 	sleepers.push_back(this);
 	sleeper_turns.push_back(next_turn++ % MAX_SWEEP_PARTS);
 	set_process_internal(false);
@@ -1747,6 +1748,7 @@ void HtmlView::_sweep_sleepers() {
 	LocalVector<ObjectID> due;
 	const double delta = sleepers[0]->_frame_delta(); // (the same for every view)
 	sleep_time += delta;
+	int rejoins = 0;
 	const auto ask = [&](HtmlView *p_view) {
 		sweep_asked++;
 		if (!p_view->can_process()) {
@@ -1758,6 +1760,13 @@ void HtmlView::_sweep_sleepers() {
 			due.push_back(p_view->get_instance_id());
 		} else {
 			p_view->_catch_up();
+			if (unlikely(sleep_time >= p_view->rejoin_at) && rejoins < REJOINS_A_FRAME && p_view->is_visible_in_tree()) {
+				rejoins++;
+				p_view->rejoin_at = Math::INF;
+				p_view->painter.rejoin();
+				p_view->paint_soft = true;
+				p_view->queue_update();
+			}
 		}
 	};
 	const uint64_t shared = _shared_serials();

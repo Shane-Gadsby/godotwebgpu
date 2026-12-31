@@ -8461,6 +8461,19 @@ void CanvasPainter::_note_lone_change(ChunkBucket &r_bucket, const DisplayList &
 	regroup_lone = true;
 }
 
+bool CanvasPainter::has_split_items() const {
+	return small_buckets || !lone_chunks.is_empty() || !cut_chunks.is_empty() || hot_runs > 0;
+}
+
+void CanvasPainter::rejoin() {
+	lone_chunks.clear();
+	cut_chunks.clear();
+	replay_serial += HOT_QUIET + 1; // no op is hot
+	small_buckets = false;
+	structure_churn = STRUCTURE_CHURN_MAX / 2; // as a new page: small again if it goes on changing
+	rejoin_due = true;
+}
+
 // Notes what kind of change this list is. True when the buckets are worth making again in the other size.
 bool CanvasPainter::_choose_bucket_size(const DisplayList &p_list) {
 	structure_churn = p_list.structure_changed ? MIN(structure_churn + STRUCTURE_CHURN_MAX / 8, STRUCTURE_CHURN_MAX) : MAX(structure_churn - 1, 0);
@@ -8694,6 +8707,8 @@ void CanvasPainter::replay(const LayoutTree &p_tree, const DisplayList &p_list, 
 		return;
 	}
 	msdf_resolved.clear();
+	const bool rejoining = rejoin_due;
+	rejoin_due = false;
 
 	if (p_full || !root) {
 		lone_chunks.clear();
@@ -8704,7 +8719,7 @@ void CanvasPainter::replay(const LayoutTree &p_tree, const DisplayList &p_list, 
 	bool carry_rows_dirty = false;
 	if (use_chunks && !p_full && root && parent_item == p_parent && ops_texture.is_valid() && chunk_map_valid) {
 		const bool same_build = (last_list_ptr == &p_list && last_list_serial == p_list.build_serial);
-		if (same_build || (!p_list.structure_changed && p_list.changed_chunks.is_empty())) {
+		if (!rejoining && (same_build || (!p_list.structure_changed && p_list.changed_chunks.is_empty()))) {
 			last_list_ptr = &p_list;
 			last_list_serial = p_list.build_serial;
 			stats = Stats();
@@ -8714,7 +8729,7 @@ void CanvasPainter::replay(const LayoutTree &p_tree, const DisplayList &p_list, 
 			_count_replay(PAINT_REPLAY_UNTOUCHED);
 			return;
 		}
-		const bool regroup = _choose_bucket_size(p_list) || regroup_lone;
+		const bool regroup = _choose_bucket_size(p_list) || regroup_lone || rejoining;
 		regroup_lone = false;
 		if (regroup) {
 			why = PAINT_REPLAY_REGROUP;
