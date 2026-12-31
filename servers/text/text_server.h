@@ -392,6 +392,20 @@ public:
 	virtual void font_set_scale(const RID &p_font_rid, int64_t p_size, double p_scale) = 0;
 	virtual double font_get_scale(const RID &p_font_rid, int64_t p_size) const = 0;
 
+	// A caller that draws glyphs itself (HtmlView) can keep what font_draw_glyph() would look up, for plain bitmap glyphs, until
+	// the generation changes. A text server that does not track that returns a generation of 0, and nothing may be kept.
+	struct GlyphQuad {
+		RID texture; // Invalid: there is nothing to draw for this glyph.
+		Rect2 uv;
+		Point2 offset;
+		Size2 size;
+	};
+	virtual uint64_t font_get_glyph_quads_generation() const { return 0; } // Changes when a kept quad may have gone stale.
+	// The number of horizontal subpixel positions of the font at this size (1, 2 or 4), or 0 if its glyphs are not plain quads.
+	virtual int font_get_glyph_quad_shifts(const RID &p_font_rid, int64_t p_size) const { return 0; }
+	// p_glyph carries the subpixel shift in bits 27 and 28. False: draw this glyph with font_draw_glyph().
+	virtual bool font_get_glyph_quad(const RID &p_font_rid, int64_t p_size, int64_t p_glyph, GlyphQuad &r_quad) const { return false; }
+
 	virtual int64_t font_get_texture_count(const RID &p_font_rid, const Vector2i &p_size) const = 0;
 	virtual void font_clear_textures(const RID &p_font_rid, const Vector2i &p_size) = 0;
 	virtual void font_remove_texture(const RID &p_font_rid, const Vector2i &p_size, int64_t p_texture_index) = 0;
