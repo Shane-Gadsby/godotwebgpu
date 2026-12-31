@@ -1005,7 +1005,9 @@ TEST_CASE("[HtmlUI][Paint] a page that fits the window works out no culling data
 TEST_CASE("[HtmlUI][Paint] a rounded clip follows its content from a scissor to a mask and back") {
 	const String a = "<div id='c' style='width:120px;height:24px;border-radius:4px;overflow:hidden'><span style='margin-left:12px'>text</span><div id='k' style='width:0;height:24px;background:#246'></div></div>";
 	HtmlView *view = make_digest_view(a);
-	CHECK(view->get_painter().get_stats().square_clips == 1);
+	// No mask, and no scissor either: the text is inside the box.
+	CHECK(int(view->get_paint_stats()["clip_groups"]) == 0);
+	CHECK(int(view->get_paint_stats()["idle_scissor_clips"]) == 1);
 	Ref<HtmlElement> k = view->get_element_by_id("k");
 	REQUIRE(k.is_valid());
 	k->set_style("width", "120px");
@@ -1019,7 +1021,7 @@ TEST_CASE("[HtmlUI][Paint] a rounded clip follows its content from a scissor to 
 	k->set_style("width", "0");
 	view->update_now();
 	CHECK_MESSAGE(view->get_painter().check_integrity(error), error);
-	CHECK(view->get_painter().get_stats().square_clips == 1);
+	CHECK(int(view->get_paint_stats()["clip_groups"]) == 0);
 	memdelete(view);
 }
 
