@@ -154,6 +154,7 @@ POOL_MEMBER(sheet_edit_marked, COUNTER, "a count of work done, over the view's w
 POOL_MEMBER(frames_worked, COUNTER, "a count of work done, over the view's whole life")
 POOL_MEMBER(sleep_index, KEEP, "a view in the pool is out of the tree, so not among the sleeping ones")
 POOL_MEMBER(slept_to, KEEP, "how far a sleeping view's clocks have come: _sleep() sets it, and nothing reads it of a view that is awake or out of the tree")
+POOL_MEMBER(rejoin_at, KEEP, "set each time the view goes to sleep, and read only while it sleeps")
 POOL_MEMBER(idle_frames, KEEP, "set back to 0 when the view leaves the tree")
 POOL_MEMBER(font_faces_kept, COUNTER, "a count of work done, over the view's whole life")
 POOL_MEMBER(style_full, KEEP, "the page's pipeline: equal to a new view's after the same update, which the incremental stages guarantee (compare_trees, the display list and every computed style are tested)")

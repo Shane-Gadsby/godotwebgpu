@@ -41,6 +41,7 @@
 
 #include "core/io/image.h"
 #include "core/os/os.h"
+#include "core/os/thread.h"
 #include "scene/resources/font.h"
 #include "servers/rendering/rendering_server.h"
 #include "servers/text/text_server.h"
@@ -1114,6 +1115,17 @@ static String shared_shader_code(SharedShader p_kind) {
 
 static RID shared_shaders[PS_MAX];
 
+// Where the pixels of a glyph are from the pen, by font, size and glyph (CanvasPainter::_glyph_ink()): asking the text server takes a lock
+// and two lookups. A size of -1: cannot be told.
+struct GlyphPlaceKey {
+	uint64_t font = 0;
+	uint64_t glyph = 0;
+	static uint32_t hash(const GlyphPlaceKey &p_key) { return hash_one_uint64(p_key.font * 31 + p_key.glyph); }
+	bool operator==(const GlyphPlaceKey &p_key) const { return font == p_key.font && glyph == p_key.glyph; }
+};
+
+static HashMap<GlyphPlaceKey, Rect2, GlyphPlaceKey> *glyph_places = nullptr; // freed in free_shared_shader()
+
 // What the quads of every view draw with (_draw_quad()): only its size counts, 4 x 4. Not RenderingServer::get_white_texture(), which
 // nothing frees at exit.
 static RID &quad_texture_rid() { // (in a function: an extension cannot make a RID while it is being loaded)
@@ -1265,6 +1277,10 @@ void CanvasPainter::free_shared_shader() {
 		RenderingServer::get_singleton()->free_rid(quad_texture_rid());
 	}
 	quad_texture_rid() = RID();
+	if (glyph_places) {
+		memdelete(glyph_places);
+		glyph_places = nullptr;
+	}
 #ifdef HTML_UI_GDEXTENSION
 	if (capture_shader_rid().is_valid() && RenderingServer::get_singleton()) {
 		RenderingServer::get_singleton()->free_rid(capture_shader_rid());
@@ -4419,10 +4435,97 @@ bool CanvasPainter::_ink_bounds(const PaintOp &p_op, Rect2 &r_bounds) const {
 	}
 }
 
+// The pixels the glyphs of a line of plain text fill, as the text server draws them: a label that starts at the edge of its box is inside
+// it, which the measures of its line cannot tell (they are padded, and a font's ascent and descent are more than most letters take).
+// False when they cannot be told: an ellipsis, bitmap or colour fonts that are scaled.
+bool CanvasPainter::_glyph_ink(const TextFragment &p_frag, Rect2 &r_ink) {
+	const int count = TS->shaped_text_get_glyph_count(p_frag.shaped);
+	if (count > 64 || TS->shaped_text_get_ellipsis_pos(p_frag.shaped) >= 0 || TS->shaped_text_get_trim_pos(p_frag.shaped) >= 0) {
+		return false;
+	}
+	const float width = (float)TS->shaped_text_get_size(p_frag.shaped).x;
+	if (width <= 1.0f) {
+		return false;
+	}
+	// _draw_text() stretches a line about its start to the width it was laid out with, which is mostly a little less than the shaped one.
+	float stretch = p_frag.rect.size.x / width;
+	if (Math::abs(stretch - 1.0f) <= 0.0005f || Math::abs(stretch - 1.0f) >= 0.03f) {
+		stretch = 1.0f; // (as there: more than that is not the rounding of the width)
+	}
+	if (!Thread::is_main_thread()) {
+		return false; // (the cache is the main thread's)
+	}
+	if (!glyph_places) {
+		glyph_places = memnew((HashMap<GlyphPlaceKey, Rect2, GlyphPlaceKey>));
+	}
+	HashMap<GlyphPlaceKey, Rect2, GlyphPlaceKey> &known = *glyph_places;
+	static uint64_t fonts_seen = 0;
+	if (known.size() > 4096 || fonts_seen != FontResolver::get_release_serial()) {
+		known.clear();
+		fonts_seen = FontResolver::get_release_serial();
+	}
+	const Glyph *glyphs = TS->shaped_text_get_glyphs(p_frag.shaped);
+	const float start = p_frag.rect.position.x;
+	Vector2 pen(start, p_frag.baseline);
+	Rect2 ink;
+	for (int i = 0; i < count; i++) {
+		const Glyph &g = glyphs[i];
+		if (!g.font_rid.is_valid()) {
+			if (g.index != 0) {
+				return false; // the box with the code of a letter no font has
+			}
+			pen.x += g.advance * g.repeat;
+			continue;
+		}
+		GlyphPlaceKey key;
+		key.font = g.font_rid.get_id();
+		key.glyph = ((uint64_t)(uint32_t)g.font_size << 32) | (uint32_t)g.index;
+		const Rect2 *place = known.getptr(key);
+		if (!place) {
+			Rect2 r;
+			if (g.index != 0) {
+				if (TS->font_get_fixed_size(g.font_rid) > 0 || TS->font_get_scale(g.font_rid, g.font_size) != 1.0) {
+					r.size = Vector2(-1, -1);
+				} else {
+					const Vector2i size(g.font_size, 0);
+					r = Rect2(TS->font_get_glyph_offset(g.font_rid, size, g.index), TS->font_get_glyph_size(g.font_rid, size, g.index));
+					r = r.size.x > 2.0f && r.size.y > 2.0f ? r.grow(-1.0f) : Rect2(); // (the text server's picture has an empty pixel around)
+				}
+			}
+			place = &known.insert(key, r)->value;
+		}
+		if (place->size.x < 0.0f) {
+			return false;
+		}
+		for (int k = 0; k < g.repeat; k++) {
+			if (place->has_area()) {
+				Rect2 r = *place;
+				const Vector2 at = pen + Vector2(g.x_off, g.y_off);
+				r.position += at;
+				r.position.x = start + (r.position.x - start) * stretch;
+				r.size.x *= stretch;
+				// Not on whole pixels: drawn from a picture made for the fraction, an eighth of a pixel off at most, or blended by the
+				// stretch, which leaves the start of the line where it is.
+				if (at.x != Math::floor(at.x) || (stretch != 1.0f && at.x != start)) {
+					r = r.grow_individual(1.25f, 0.0f, 1.25f, 0.0f);
+				}
+				if (at.y != Math::floor(at.y)) { // (the text server rounds it down)
+					r = r.grow_individual(0.0f, 1.0f, 0.0f, 1.0f);
+				}
+				ink = ink.has_area() ? ink.merge(r) : r;
+			}
+			pen.x += g.advance;
+		}
+	}
+	r_ink = ink;
+	return true;
+}
+
 // Everything an op can put on the canvas, padded for what it may reach past its box: what a scissor that is left off (CLIP_IDLE) would
 // have had to cut. False when that cannot be told, which keeps the scissor. _ink_bounds() is not enough: a glyph may stand above its line
 // box (a small line-height), and a blur's tail goes past the radius.
-bool CanvasPainter::_clip_ink(const PaintOp &p_op, Rect2 &r_ink) const {
+// A text that does not fit p_within by the measures of its line is bounded by its glyphs, when p_within is given.
+bool CanvasPainter::_clip_ink(const PaintOp &p_op, Rect2 &r_ink, const Rect2 *p_within) const {
 	r_ink = Rect2();
 	switch (p_op.type) {
 		case PAINT_SLOT:
@@ -4469,6 +4572,12 @@ bool CanvasPainter::_clip_ink(const PaintOp &p_op, Rect2 &r_ink) const {
 			r_ink = r.grow(1.0f + shift);
 			r_ink.position.x -= lean;
 			r_ink.size.x += 2.0f * lean;
+			if (p_within && !_clip_holds(*p_within, r_ink) && !p_op.text_msdf && shift == 0.0f && frag.inset() == 0.0f && style->letter_spacing == 0.0f && style->inherited_text().word_spacing == 0.0f) {
+				Rect2 glyphs;
+				if (_glyph_ink(frag, glyphs)) {
+					r_ink = glyphs;
+				}
+			}
 			return true;
 		}
 		default:
@@ -4688,7 +4797,10 @@ bool CanvasPainter::_check_clips(const DisplayList &p_list, BoxId p_box, const C
 			} else if (p_check && cur.has) {
 				active_tables = c->tables;
 				Rect2 ink;
-				if (!_clip_ink(op, ink) || !_hold_admits(cur.hold, ink)) {
+				if (!_clip_ink(op, ink, _by_glyphs(p_box) ? &cur.hold.rect : nullptr) || !_hold_admits(cur.hold, ink)) {
+					if (op.type == PAINT_TEXT && glyph_clip_misses.size() < MAX_GLYPH_CLIP_MISSES) {
+						glyph_clip_misses.insert(p_box);
+					}
 					return false;
 				}
 			}
@@ -6599,12 +6711,12 @@ void CanvasPainter::_find_square_clips() {
 			o.holds = o.holds && _clip_holds(o.clip, p_ink);
 		}
 	};
-	auto reach_of = [&](const PaintOp &p_op) {
+	auto reach_of = [&](const PaintOp &p_op, int p_i) {
 		if (!idle_clips || open.is_empty()) {
 			return;
 		}
 		Rect2 ink;
-		if (_clip_ink(p_op, ink)) {
+		if (_clip_ink(p_op, ink, _by_glyphs(using_chunk_ops ? chunk_ops[p_i].chunk_id : INVALID_BOX) ? &open[open.size() - 1].clip : nullptr)) {
 			reach(ink);
 		} else {
 			open[open.size() - 1].holds = false;
@@ -6683,10 +6795,10 @@ void CanvasPainter::_find_square_clips() {
 				if (!ok) {
 					unbounded();
 				}
-				reach_of(op);
+				reach_of(op, i);
 			} break;
 			default:
-				reach_of(op);
+				reach_of(op, i);
 				add(paint_op_bounds(*tree, op));
 				break;
 		}
@@ -8349,6 +8461,19 @@ void CanvasPainter::_note_lone_change(ChunkBucket &r_bucket, const DisplayList &
 	regroup_lone = true;
 }
 
+bool CanvasPainter::has_split_items() const {
+	return small_buckets || !lone_chunks.is_empty() || !cut_chunks.is_empty() || hot_runs > 0;
+}
+
+void CanvasPainter::rejoin() {
+	lone_chunks.clear();
+	cut_chunks.clear();
+	replay_serial += HOT_QUIET + 1; // no op is hot
+	small_buckets = false;
+	structure_churn = STRUCTURE_CHURN_MAX / 2; // as a new page: small again if it goes on changing
+	rejoin_due = true;
+}
+
 // Notes what kind of change this list is. True when the buckets are worth making again in the other size.
 bool CanvasPainter::_choose_bucket_size(const DisplayList &p_list) {
 	structure_churn = p_list.structure_changed ? MIN(structure_churn + STRUCTURE_CHURN_MAX / 8, STRUCTURE_CHURN_MAX) : MAX(structure_churn - 1, 0);
@@ -8582,6 +8707,8 @@ void CanvasPainter::replay(const LayoutTree &p_tree, const DisplayList &p_list, 
 		return;
 	}
 	msdf_resolved.clear();
+	const bool rejoining = rejoin_due;
+	rejoin_due = false;
 
 	if (p_full || !root) {
 		lone_chunks.clear();
@@ -8592,7 +8719,7 @@ void CanvasPainter::replay(const LayoutTree &p_tree, const DisplayList &p_list, 
 	bool carry_rows_dirty = false;
 	if (use_chunks && !p_full && root && parent_item == p_parent && ops_texture.is_valid() && chunk_map_valid) {
 		const bool same_build = (last_list_ptr == &p_list && last_list_serial == p_list.build_serial);
-		if (same_build || (!p_list.structure_changed && p_list.changed_chunks.is_empty())) {
+		if (!rejoining && (same_build || (!p_list.structure_changed && p_list.changed_chunks.is_empty()))) {
 			last_list_ptr = &p_list;
 			last_list_serial = p_list.build_serial;
 			stats = Stats();
@@ -8602,7 +8729,7 @@ void CanvasPainter::replay(const LayoutTree &p_tree, const DisplayList &p_list, 
 			_count_replay(PAINT_REPLAY_UNTOUCHED);
 			return;
 		}
-		const bool regroup = _choose_bucket_size(p_list) || regroup_lone;
+		const bool regroup = _choose_bucket_size(p_list) || regroup_lone || rejoining;
 		regroup_lone = false;
 		if (regroup) {
 			why = PAINT_REPLAY_REGROUP;

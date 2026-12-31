@@ -310,6 +310,46 @@ TEST_CASE("[HtmlUI][Idle][SceneTree] what a timer changes on a view that sleeps 
 }
 
 // Task 1008: with many sleepers a part of them is asked each frame, in turn.
+TEST_CASE("[HtmlUI][Idle][SceneTree] a page that was busy joins its canvas items again once it has been quiet, and only once (task 1008)") {
+	const char *page = "<style>body{margin:0}.r{position:absolute;left:0;width:90px;height:18px;overflow:hidden;white-space:nowrap}</style>"
+					   "<div class='r' style='top:0'>Unit 1</div><div class='r' style='top:20px'><div id='f' style='width:50px;height:18px;background:#d33'></div></div>"
+					   "<div class='r' id='v' style='top:40px'>HP 100</div><div class='r' style='top:60px'>Use</div>";
+	HtmlView *view = make_view(page);
+	const int joined = view->get_paint_stats()["items"];
+	const auto busy = [&]() {
+		for (int i = 0; i < 40; i++) { // (enough for the smaller groups too, _choose_bucket_size())
+			view->get_element_by_id("f")->set_style("width", vformat("%dpx", 20 + i));
+			view->get_element_by_id("v")->set_text_content(vformat("HP %d", 10 + i));
+			frames(1);
+		}
+	};
+	for (int round = 0; round < 2; round++) {
+		busy();
+		const int split = view->get_paint_stats()["items"];
+		CHECK(split > joined);
+		CHECK(view->get_painter().has_split_items());
+		frames(40); // asleep, and not long enough
+		REQUIRE(sleeping(view));
+		CHECK(int(view->get_paint_stats()["items"]) == split);
+		frames(60);
+		CHECK(int(view->get_paint_stats()["items"]) == joined);
+		CHECK_FALSE(view->get_painter().has_split_items());
+		String error;
+		CHECK_MESSAGE(view->get_painter().check_integrity(error), error);
+		REQUIRE(sleeping(view));
+		CHECK(worked_in(view, 200) == 0);
+	}
+	// Hidden while it is due: nothing runs until it is shown.
+	busy();
+	view->hide();
+	frames(20);
+	CHECK(worked_in(view, 200) == 0);
+	view->show();
+	frames(140);
+	CHECK(int(view->get_paint_stats()["items"]) == joined);
+	memdelete(view);
+}
+
 TEST_CASE("[HtmlUI][Idle][SceneTree] many sleeping views are asked in turn, and no change is lost or late (task 1008)") {
 	Control *parent = memnew(Control);
 	SceneTree::get_singleton()->get_root()->add_child(parent);

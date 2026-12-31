@@ -903,7 +903,7 @@ not the numbers.
    (a change beside it renders it no more: `viewport_renders_armed` in the painter's stats), and the data texture of a list that outgrows its rows grows in place instead of recording the whole page again. `GODOT_HTML_UI_QUIET_LAYERS=0` and
    `GODOT_HTML_UI_GROW=0` turn those two off (A/B runs and the pixel tests).
    An `overflow: hidden` whose content provably stays inside it (boxes, images, gradients, shadows and plain upright text; no layer, outline, `text-shadow`, decoration or ellipsis in it, and no other clip that sticks out) is left out altogether: no scissor and no break in the batching, so it draws like `overflow: visible`, with no canvas item and no draw call
-   of its own (`idle_scissor_clips` in `get_paint_stats()`, against `scissor_clips`). The clip comes back in the same update when something inside grows past it or the box is resized; that update records the page again, so a box whose content keeps crossing its edge costs more than one that stays on one side. `GODOT_HTML_UI_IDLE_CLIP=0` turns this off. Leave room between text and the box's edges: text flush against the edge keeps the scissor.
+   of its own (`idle_scissor_clips` in `get_paint_stats()`, against `scissor_clips`). The clip comes back in the same update when something inside grows past it or the box is resized; that update records the page again, so a box whose content keeps crossing its edge costs more than one that stays on one side. `GODOT_HTML_UI_IDLE_CLIP=0` turns this off. A label may start flush against the box's edge: text that does not fit by the measures of its line is measured by the pixels of its glyphs. That does not apply to text with `letter-spacing` or `word-spacing`, more than 64 glyphs, or a scaled bitmap or colour font: leave those room. A label that once grew past its box is measured by its line from then on, and after eight such labels so is every text of the page.
    A rounded `overflow: hidden` clip whose content is only boxes, text, images and plain layers (a transform or a fade of items that do not overlap) is no canvas group: its runs are drawn by the ambient variant of the
    painter's shader, which takes each pixel to the clip's space and multiplies the colour by the same coverage the group's mask draw gave (an offscreen pass, a mask draw and a copy of the render target a frame, now none; a scroll layer inside it
    moves with no update, since the clip is placed from the view's transform and the layers above it). The same variant applies a `filter` of colour functions that cannot clamp (`brightness(k <= 1)`, `grayscale`, `saturate(k <= 1)`,
@@ -1081,6 +1081,9 @@ only a half of them is looked at each frame, and from 128 one in 32 (a quarter f
 a change to the page, the model, the size or the focus still shows in the same frame, but a `material` or `light_mask` set on the view
 or on a parent can take up to 4 frames. The project
 setting `html_ui/performance/idle_views_sleep` (default on) turns it off.
+What changes often on a page is drawn in canvas items of its own, so that its neighbours are not recorded again with it. When such a
+page has slept for a second they are joined again, once, so a page that was busy ends up with about the draw calls of a fresh one (`items` in
+`get_paint_stats()`); this needs the sleep above.
 
 ### Known cliffs (not fixed yet)
 

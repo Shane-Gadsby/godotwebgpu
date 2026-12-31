@@ -1040,6 +1040,9 @@ private:
 	static uint64_t sweep_asked; // views asked, for the tests
 	int sleep_index = -1; // this view's place in sleepers, -1 while it is not there
 	uint8_t idle_frames = 0;
+	static constexpr double REJOIN_AFTER = 1.0; // seconds of sleep before the canvas items a busy page was split into are joined again
+	static constexpr int REJOINS_A_FRAME = 4;
+	double rejoin_at = Math::INF; // the sleep_time at which this view's are, if it has any
 	void _process_tick(); // what NOTIFICATION_INTERNAL_PROCESS does
 	double _frame_delta() const;
 	void _sleep();

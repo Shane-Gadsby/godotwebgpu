@@ -322,6 +322,7 @@ private:
 	HashSet<BoxId> cut_chunks;
 	void _cut_chunk(const DisplayChunk *p_chunk, LocalVector<uint32_t> &r_starts) const;
 	bool regroup_lone = false; // the next replay makes the buckets again
+	bool rejoin_due = false; // the next replay puts what was split off back with its neighbours (rejoin())
 	bool _bucket_takes(const ChunkBucket &p_bucket, BoxId p_chunk) const { return lone_chunks.is_empty() || !(lone_chunks.has(p_chunk) || (!p_bucket.slices.is_empty() && lone_chunks.has(p_bucket.slices[p_bucket.slices.size() - 1].chunk))); }
 	void _note_lone_change(ChunkBucket &r_bucket, const DisplayList &p_list, bool p_text_still);
 
@@ -601,7 +602,13 @@ private:
 	bool _layer_keeps_pixels(const PaintOp &p_op) const;
 	bool _box_interior(const PaintOp &p_op, Rect2 &r_interior) const;
 	bool _ink_bounds(const PaintOp &p_op, Rect2 &r_bounds) const;
-	bool _clip_ink(const PaintOp &p_op, Rect2 &r_ink) const;
+	bool _clip_ink(const PaintOp &p_op, Rect2 &r_ink, const Rect2 *p_within = nullptr) const;
+	static bool _glyph_ink(const TextFragment &p_frag, Rect2 &r_ink);
+	// Chunks whose text once grew past a clip that was left out by its glyphs (_glyph_ink()). That records the page again, so a text that
+	// goes in and out is held to the bounds of its line from then on, and after a few of them so is every text of the page (task 1008).
+	static constexpr uint32_t MAX_GLYPH_CLIP_MISSES = 8;
+	HashSet<BoxId> glyph_clip_misses;
+	bool _by_glyphs(BoxId p_chunk) const { return glyph_clip_misses.size() < MAX_GLYPH_CLIP_MISSES && !glyph_clip_misses.has(p_chunk); }
 	static bool _clip_holds(const Rect2 &p_clip, const Rect2 &p_ink);
 	bool _simple_eligible(const PaintOp &p_op) const;
 	void _record_fill_run(Node *p_node, const Spec &p_spec);
@@ -735,7 +742,12 @@ public:
 		world_valid = p_other.world_valid;
 		shader_clips = p_other.shader_clips;
 		fold_filters = p_other.fold_filters;
+		glyph_clip_misses = p_other.glyph_clip_misses; // and which texts it no longer measures by their glyphs (task 1008)
 	}
+	// What changed often is in canvas items of its own, which cost a draw each in every frame, changed or not. The view asks for them to be
+	// joined again when nothing has changed for a while (HtmlView::_sweep_sleepers(), task 1008).
+	bool has_split_items() const;
+	void rejoin();
 	void set_hot_cuts(bool p_enabled) {
 		hot_cuts_enabled = p_enabled;
 		chunk_map_valid = false;

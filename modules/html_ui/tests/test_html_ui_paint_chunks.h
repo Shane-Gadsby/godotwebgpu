@@ -1316,7 +1316,7 @@ TEST_CASE("[HtmlUI][Paint][ChunkPainter] 3D viewport, tooltips, content-visibili
 		view->get_element_by_id("rt3")->set_text_content("Changed");
 		view->update_now();
 		CHECK(view->get_painter().get_stats().chunk_fast_path);
-		CHECK(view->get_painter().get_stats().chunks_patched == 1);
+		CHECK(view->get_painter().get_stats().chunks_patched <= 2); // (a row's clip cuts nothing: its cells share items with their neighbours)
 		check_painter_equiv(view, "cv painter visible row edit");
 
 		view->get_element_by_id("sc")->scroll_to(Vector2(0, 2400));
@@ -2897,6 +2897,57 @@ TEST_CASE("[HtmlUI][Paint][ChunkPainter] an overflow: hidden box whose content f
 	st = clip_stats(css + "<div class='c'><div style='overflow:hidden;height:20px'><div style='height:80px;background:#456'></div></div></div>");
 	CHECK(int(st["scissor_clips"]) == 1);
 	CHECK(int(st["idle_scissor_clips"]) == 1);
+}
+
+// A label starts at the very edge of its box, and its font's ascent and descent are more than the box is high (task 1008).
+TEST_CASE("[HtmlUI][Paint][ChunkPainter] a clipped label is measured by its glyphs: one that fits its box has no scissor") {
+	const String css = "<style>body{margin:0}.c{position:absolute;left:10px;top:10px;width:90px;height:16px;line-height:16px;font-size:13px;overflow:hidden;white-space:nowrap}</style>";
+	for (const char *fits : { "HP 100", "Attack", "Unit 1", "0123456789", "Use", "Volume" }) {
+		const Dictionary st = clip_stats(css + "<div class='c'>" + fits + "</div>");
+		CHECK_MESSAGE(int(st["scissor_clips"]) == 0, String(fits));
+		CHECK_MESSAGE(int(st["idle_scissor_clips"]) == 1, String(fits));
+	}
+	const char *keeps[] = {
+		"A label that is longer than its box",
+		"jgpq", // the hook of a j is left of where it starts
+		"<span style='letter-spacing:9px'>HP 100 of 100</span>",
+		"<span style='position:relative;top:-6px'>HP</span>", // the tops are cut
+		"<span style='position:relative;left:-3px'>HP</span>",
+		"<span style='position:relative;top:7px'>gg</span>", // the tails are cut
+	};
+	for (const char *inside : keeps) {
+		const Dictionary st = clip_stats(css + "<div class='c'>" + inside + "</div>");
+		CHECK_MESSAGE(int(st["scissor_clips"]) == 1, String(inside));
+	}
+}
+
+TEST_CASE("[HtmlUI][Paint][ChunkPainter] a label that goes in and out of its box records the page again once, not each time") {
+	String html = "<style>body{margin:0}.c{height:16px;line-height:16px;width:60px;font-size:13px;overflow:hidden;white-space:nowrap;background:#123}</style>";
+	for (int i = 0; i < 12; i++) {
+		html += vformat("<div class='c' id='l%d'>HP %d</div>", i, i);
+	}
+	HtmlView *view = memnew(HtmlView);
+	view->set_content_minimum_size(false);
+	view->set_size(Size2(300, 300));
+	view->get_painter().set_record_digest(true);
+	view->get_painter().set_hot_cuts(false);
+	view->load_html_string(html);
+	view->update_now();
+	CHECK(int(view->get_paint_stats()["idle_scissor_clips"]) == 12);
+	int full = 0;
+	for (int round = 0; round < 6; round++) {
+		for (int i = 0; i < 12; i++) {
+			view->get_element_by_id(vformat("l%d", i))->set_text_content(round % 2 == 0 ? "jjjj jjjj" : "HP 5");
+			view->update_now();
+			full += view->get_painter().get_stats().chunk_fast_path ? 0 : 1;
+			if (i == 5) {
+				check_painter_equiv(view, "a label past its clip");
+			}
+		}
+	}
+	CHECK(full >= 1);
+	CHECK(full <= 9); // 8 that were caught out, and then none is measured by its glyphs
+	memdelete(view);
 }
 
 TEST_CASE("[HtmlUI][Paint][ChunkPainter] a scissor left off comes back when its content grows past it") {
