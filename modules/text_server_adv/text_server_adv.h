@@ -415,7 +415,14 @@ class TextServerAdvanced : public TextServerExtension {
 	_FORCE_INLINE_ void _font_clear_cache(FontAdvanced *p_font_data);
 
 	mutable SafeNumeric<uint64_t> glyph_quads_generation{ 1 };
-	_FORCE_INLINE_ void _glyph_quads_changed() const { glyph_quads_generation.increment(); }
+	// Put first in every function that changes or drops a font's glyphs. It counts at both ends: another thread that looks a
+	// glyph up while the change is under way may keep the old one, and the second count drops that.
+	struct GlyphQuadsChange {
+		SafeNumeric<uint64_t> &generation;
+		GlyphQuadsChange(SafeNumeric<uint64_t> &p_generation) :
+				generation(p_generation) { generation.increment(); }
+		~GlyphQuadsChange() { generation.increment(); }
+	};
 
 public:
 	virtual uint64_t font_get_glyph_quads_generation() const override { return glyph_quads_generation.get(); }
