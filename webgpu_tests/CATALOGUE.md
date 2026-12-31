@@ -182,6 +182,11 @@ webgpu_tests/a2c_temporal/web.sh
 # KEEP=<dir> keeps the pictures:
 webgpu_tests/compat_light_features/run.sh
 
+# LIGHT_SPECULAR_ALPHA_WIDENING in a spatial shader's light() (board task 1218): 0.15 for a 0.45 m omni or spot light 1.5 m
+# away, 0 at size 0 and for directional and area lights. Forward+, Mobile and Compatibility on a hidden display, under a
+# minute with the editor built:
+webgpu_tests/light_specular_widening/run.sh
+
 # RenderingServer.bake_render_uv2() in the Compatibility renderer against Forward+ (albedo, normal, ORM and emission baked to
 # UV2; board task 966). Native GL and Vulkan on a hidden display, under a minute with the editor built; KEEP=<dir> keeps the images:
 webgpu_tests/compat_bake_uv2/run.sh
