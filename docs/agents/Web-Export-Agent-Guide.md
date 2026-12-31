@@ -370,6 +370,10 @@ for a feature's tier.
   While Loading` moves them to the loading screen (off by default; it records the scenes in a small second editor window, so the
   exporting machine needs a display and OpenGL).
 - A feature that is unused costs nothing: shader code for it is compiled out, not branched around.
+- **Measuring with Chrome's frame-rate limit off** (`--disable-gpu-vsync --disable-frame-rate-limit`): report frames per second and GPU
+  milliseconds only. The page runs ahead of the card, about 30 frames queue up, then Chrome blocks it until they are drawn, so
+  `requestAnimationFrame` shows a median of 4 ms and a p99 of 300 ms, and neither is real. Judge stutter with the limit on, on a display
+  with a real refresh rate (a hidden Xvfb display gives about 15 fps with it on).
 - A performance problem you find in passing becomes a board task with numbers and a way to reproduce it.
 
 ## 10. Traps

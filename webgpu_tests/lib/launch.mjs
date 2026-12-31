@@ -43,6 +43,8 @@ export const NATIVE_GPU_ARGS = ['--enable-unsafe-webgpu', '--ignore-gpu-blocklis
 export const SOFTWARE_GPU_ARGS = ['--enable-unsafe-webgpu', '--enable-features=Vulkan,UseSkiaRenderer', '--use-vulkan=swiftshader', '--use-angle=swiftshader', '--enable-gpu'];
 // A headed Chrome on a hidden display throttles timers and rendering of what it thinks is a background window.
 export const ANTI_THROTTLING_ARGS = ['--disable-background-timer-throttling', '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows'];
+// Without the limit a page that is faster than the card queues about 30 frames, then Chrome blocks it until they are drawn: the
+// median frame interval, p99 and the gaps are that queue, not the game (board task 1217). Report frames per second and GPU ms.
 export const UNCAPPED_ARGS = ['--disable-frame-rate-limit', '--disable-gpu-vsync'];
 
 const SWIFTSHADER_DEFAULT = '--enable-unsafe-swiftshader';
