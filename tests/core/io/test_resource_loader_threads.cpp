@@ -64,6 +64,7 @@ public:
 	HashMap<String, ObjectID> handed_out; // What a dependent was given.
 	SafeNumeric<int> unfilled; // Dependencies handed out before their loader was done with them.
 	SafeNumeric<int> missing; // Dependencies not handed out at all.
+	SafeNumeric<int> running; // Loads that are inside load() now.
 
 	virtual Ref<Resource> load(const String &p_path, const String &p_original_path = "", Error *r_error = nullptr, bool p_use_sub_threads = false, float *r_progress = nullptr, CacheMode p_cache_mode = CACHE_MODE_REUSE) override {
 		int run = 0;
@@ -71,6 +72,7 @@ public:
 			MutexLock lock(mutex);
 			run = ++runs[p_path];
 		}
+		running.increment();
 		if (run == 1 && gated > 0) {
 			arrived.increment();
 			for (int i = 0; i < 5000 && arrived.get() < gated; i++) {
@@ -113,6 +115,7 @@ public:
 		if (r_error) {
 			*r_error = OK;
 		}
+		running.decrement();
 		return res;
 	}
 
@@ -262,6 +265,12 @@ TEST_CASE("[ResourceLoader][Threads] Two threads loading resources that need eac
 		results[i].unref();
 	}
 
+	// The load that ran twice is finished once its second run is. The first may still be in the loader, which must
+	// outlive it.
+	for (int i = 0; i < 10000 && loader->running.get() > 0; i++) {
+		OS::get_singleton()->delay_usec(1000);
+	}
+	CHECK(loader->running.get() == 0);
 	ResourceLoader::remove_resource_format_loader(loader);
 }
 
