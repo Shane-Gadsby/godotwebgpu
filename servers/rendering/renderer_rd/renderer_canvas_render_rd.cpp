@@ -1384,6 +1384,8 @@ void RendererCanvasRenderRD::canvas_render_items(RID p_to_render_target, Item *p
 
 	bool update_skeletons = false;
 	bool time_used = false;
+	const CanvasShaderData *asked_shader = nullptr; // (is_valid() takes two locks, and neighbours mostly share a shader)
+	bool asked_shader_valid = false;
 
 	bool backbuffer_cleared = false;
 	// GODOT_NO_CANVAS_GROUP_RUNS=1 draws every group on its own again (A/B measurements, bisecting).
@@ -1508,7 +1510,11 @@ void RendererCanvasRenderRD::canvas_render_items(RID p_to_render_target, Item *p
 
 		if (material.is_valid()) {
 			CanvasMaterialData *md = static_cast<CanvasMaterialData *>(material_storage->material_get_data(material, RendererRD::MaterialStorage::SHADER_TYPE_2D));
-			if (md && md->shader_data->is_valid()) {
+			if (md && md->shader_data != asked_shader) {
+				asked_shader = md->shader_data;
+				asked_shader_valid = asked_shader->is_valid();
+			}
+			if (md && asked_shader_valid) {
 				if (md->shader_data->uses_screen_texture && canvas_group_owner == nullptr) {
 					// What of the item can be seen: its rectangle cut to the render target (and to its clip).
 					Rect2 visible = ci->global_rect_cache.grow(1.0f);
@@ -3125,6 +3131,8 @@ void RendererCanvasRenderRD::_render_batch_items(RenderTarget p_to_render_target
 	// premultiplied alpha keep a destination alpha of 1), this draw list ends by setting it back to 1.
 	const bool opaque_alpha = !p_to_backbuffer && texture_storage->render_target_needs_opaque_alpha(p_to_render_target.render_target);
 	bool alpha_changed = false;
+	const CanvasShaderData *asked_shader = nullptr; // (is_valid() takes two locks, and neighbours mostly share a shader)
+	bool asked_shader_valid = false;
 
 	if (p_to_backbuffer) {
 		framebuffer = texture_storage->render_target_get_rd_backbuffer_framebuffer(p_to_render_target.render_target);
@@ -3196,7 +3204,11 @@ void RendererCanvasRenderRD::_render_batch_items(RenderTarget p_to_render_target
 		CanvasShaderData *shader_data = shader.default_version_data;
 		CanvasMaterialData *material_data = current_batch->material_data;
 		if (material_data) {
-			if (material_data->shader_data->version.is_valid() && material_data->shader_data->is_valid()) {
+			if (material_data->shader_data != asked_shader) {
+				asked_shader = material_data->shader_data;
+				asked_shader_valid = asked_shader->is_valid();
+			}
+			if (asked_shader_valid) {
 				shader_data = material_data->shader_data;
 				// Update uniform set.
 				RID uniform_set = texture_storage->render_target_is_using_hdr(p_to_render_target.render_target) ? material_data->uniform_set : material_data->uniform_set_srgb;
