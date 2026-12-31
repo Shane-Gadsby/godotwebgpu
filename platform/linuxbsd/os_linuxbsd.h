@@ -33,6 +33,8 @@
 #include "crash_handler_linuxbsd.h"
 
 #include "core/input/input_event.h"
+#include "core/os/mutex.h"
+#include "core/templates/hash_map.h"
 #include "drivers/alsa/audio_driver_alsa.h"
 #include "drivers/alsamidi/midi_driver_alsamidi.h"
 #include "drivers/pulseaudio/audio_driver_pulseaudio.h"
@@ -51,6 +53,12 @@ class OS_LinuxBSD : public OS_Unix {
 #ifdef FONTCONFIG_ENABLED
 	bool font_config_initialized = false;
 	FcConfig *config = nullptr;
+
+	// What get_system_font_path() answered, a miss included. fontconfig reads its font list once, at start, so an answer holds for the
+	// whole run. A SystemFont asks again for each property it is given, and each look-up takes a millisecond or more.
+	mutable Mutex font_path_mutex;
+	mutable HashMap<String, String> font_paths;
+	String _find_system_font_path(const String &p_font_name, int p_weight, int p_stretch, bool p_italic) const;
 	FcObjectSet *object_set = nullptr;
 
 	int _weight_to_fc(int p_weight) const;

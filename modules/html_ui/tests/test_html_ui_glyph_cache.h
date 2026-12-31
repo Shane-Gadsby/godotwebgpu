@@ -158,6 +158,56 @@ TEST_CASE("[HtmlUI][GlyphCache] kept glyphs come back as the bytes the text serv
 	DirAccess::remove_absolute(dir);
 }
 
+TEST_CASE("[HtmlUI][GlyphCache] the glyphs of a synthetic slant are kept beside the upright ones") {
+	TextServer *ts = msdf_server();
+	if (!ts) {
+		return;
+	}
+	const String dir = fresh_dir();
+	GlyphCache::set_dir_override(dir, true);
+
+	int64_t upright_made = 0;
+	int64_t slanted_made = 0;
+	PackedByteArray slanted_fresh;
+	for (int run = 0; run < 2; run++) {
+		FontResolver::clear_font_faces(true);
+		GlyphCache::reset_stats();
+		Ref<Font> face = load_face("Inter_Regular.woff2");
+		const RID upright = twin_rid_of(face, "KeptSlant");
+		ComputedStyle s;
+		s.font_family.push_back("KeptSlant");
+		s.font_style = FONT_STYLE_ITALIC; // the family has no italic face
+		const Ref<Font> chain = FontResolver::resolve_msdf(s);
+		REQUIRE(chain.is_valid());
+		const RID slanted = chain->get_rids()[0];
+		REQUIRE(slanted != upright);
+		if (run == 0) {
+			make_glyphs(ts, upright, 'A', 'Z');
+			make_glyphs(ts, slanted, 'a', 'f');
+			upright_made = ts->call("msdf_cache_glyph_count", upright);
+			slanted_made = ts->call("msdf_cache_glyph_count", slanted);
+			REQUIRE(slanted_made > 0);
+			CHECK(slanted_made != upright_made);
+			slanted_fresh = export_bytes(ts, slanted);
+			GlyphCache::flush();
+			CHECK(GlyphCache::get_stats().files_written == 2);
+		} else {
+			CHECK(GlyphCache::get_stats().caches_restored == 2);
+			CHECK((int64_t)ts->call("msdf_cache_glyph_count", upright) == upright_made);
+			CHECK((int64_t)ts->call("msdf_cache_glyph_count", slanted) == slanted_made);
+			CHECK(same_bytes(export_bytes(ts, slanted), slanted_fresh));
+		}
+	}
+
+	FontResolver::clear_font_faces(true);
+	GlyphCache::set_dir_override(String(), false);
+	Ref<DirAccess> da = DirAccess::open(dir);
+	if (da.is_valid()) {
+		da->erase_contents_recursive();
+	}
+	DirAccess::remove_absolute(dir);
+}
+
 TEST_CASE("[HtmlUI][GlyphCache] the glyphs of a kept file are the ones the file has, not made again") {
 	TextServer *ts = msdf_server();
 	if (!ts) {
