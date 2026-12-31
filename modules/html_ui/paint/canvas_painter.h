@@ -362,6 +362,16 @@ private:
 	LocalVector<uint8_t> square_clips; // per op of the display list: the CLIP_* bits of a PUSH_CLIP
 	LocalVector<uint8_t> hoisted; // per op of the display list: a PAINT_BOX whose interior is drawn by the run of interiors before its run (_box_interior())
 	bool split_boxes = true;
+	static constexpr float QUAD_UV_BASE = 65536.0f; // (in the shaders too)
+	bool quads_on_text = _env_on("GODOT_HTML_UI_TEXT_TEXTURE"); // _draw_quad(): quads draw with the texture of the text beside them, and a box's interior that is not large stays in its run, as a rectangle of one colour
+	RID quad_texture; // the texture quads draw with, and the font it is of
+	RID quad_font;
+	int64_t quad_font_size = 0;
+	uint64_t quad_font_serial = 0;
+	uint64_t quad_key = QUAD_KEY; // _plan_key() of a quad in the run being recorded: that of the text whose texture it draws with
+	static constexpr uint64_t QUAD_KEY = 0xDA7A7E87ULL;
+	void _find_quad_texture(const Spec &p_spec);
+	bool _drawn_apart(const Rect2 &p_interior) const { return !quads_on_text || p_interior.get_area() >= FILL_MIN_AREA; }
 	bool order_by_texture = _env_on("GODOT_HTML_UI_ORDER"); // _plan_run(): a run draws its ops grouped by texture where their ink does not overlap
 	bool shadow_rings = _env_on("GODOT_HTML_UI_SHADOW_RING"); // _draw_shadow(): an outer shadow is drawn as the frame around the part of its box that hides it
 	bool quiet_layers = _env_on("GODOT_HTML_UI_QUIET_LAYERS"); // _set_viewport_update(): a layer whose content stands still renders once per change, not every frame
@@ -523,7 +533,7 @@ private:
 	bool _grow_in_place(int p_rows);
 	bool grow_in_place = _env_on("GODOT_HTML_UI_GROW"); // _grow_in_place(): the data texture grows taller under the same RID, with nothing recorded again
 	void _upload();
-	void _draw_quad(RID p_item, const Rect2 &p_rect, int p_row);
+	void _draw_quad(RID p_item, const Rect2 &p_rect, int p_row, bool p_solid = false);
 	static bool _env_on(const char *p_name); // true unless the environment variable is set to 0
 	static int _frame_strips(const Rect2 &p_outer, const Rect2 &p_hole, Rect2 *r_strips);
 	bool _shadow_hole(const RoundedRect &p_box, Rect2 &r_hole) const;
@@ -781,6 +791,7 @@ public:
 	// The render-target copies the page's backdrop filters and blend layers ask for: how many want the whole target, and the area (px^2, in the
 	// space of the layers) of the others.
 	void get_backdrop_copies(int &r_full, float &r_area) const;
+	void set_quads_on_text(bool p_enabled) { quads_on_text = p_enabled; } // tests: before the first paint
 	void set_split_boxes(bool p_enabled) {
 		split_boxes = p_enabled;
 		chunk_map_valid = false;

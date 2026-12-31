@@ -133,8 +133,10 @@ void vertex() {
 	v_s6 = vec4(0.0);
 	v_s7 = vec4(0.0);
 //@FULL_END
-	if (UV.x >= 2.0) {
-		ivec2 b = ivec2(floor((UV - vec2(4.0, 0.0)) * 4.0 + vec2(0.5))); // (4: the quad's texture, _draw_quad())
+	if (UV.x <= -3.5) { // a box's plain interior: only its colour (_draw_quad())
+		v_mod = COLOR * f(ivec2(floor(UV / TEXTURE_PIXEL_SIZE + vec2(65536.0, 0.0) + vec2(0.5))), 4);
+	} else if (UV.x >= 2.0) {
+		ivec2 b = ivec2(floor(UV / TEXTURE_PIXEL_SIZE - vec2(65536.0, 0.0) + vec2(0.5))); // (_draw_quad())
 //@FULL_BEGIN
 		int kind = int(fl(b, 60) + 0.5);
 		v_kind = float(kind);
@@ -775,7 +777,7 @@ vec4 draw_gradient(ivec2 b, float aa) {
 
 void fragment() {
 	if (v_op.x >= 2.0) {
-		ivec2 b = ivec2(floor((v_op - vec2(4.0, 0.0)) * 4.0 + vec2(0.5))); // (4: the quad's texture, _draw_quad())
+		ivec2 b = ivec2(floor(v_op / TEXTURE_PIXEL_SIZE - vec2(65536.0, 0.0) + vec2(0.5))); // (_draw_quad())
 		float aa = max(0.5 * (length(dFdx(v_pos)) + length(dFdy(v_pos))), 0.0001);
 		vec4 res;
 //@FULL_BEGIN
@@ -790,6 +792,8 @@ void fragment() {
 //@FULL_END
 //@SIMPLE_ONLY res = draw_box(b, aa);
 		COLOR = res * v_mod;
+	} else if (v_op.x <= -3.5) {
+		COLOR = v_mod;
 	} else if (v_mod.a < 0.0) {
 		// An image drawn as a silhouette (a drop-shadow of an <img> without a canvas group): the picture's alpha, in the colour of the item.
 		COLOR = vec4(v_mod.rgb, textureLod(TEXTURE, UV, 0.0).a * -v_mod.a);
@@ -1003,7 +1007,7 @@ float mask_alpha(ivec2 b, float aa) {
 }
 
 void fragment() {
-	ivec2 b = ivec2(floor((v_op - vec2(4.0, 0.0)) * 4.0 + vec2(0.5))); // (4: the quad's texture, _draw_quad())
+	ivec2 b = ivec2(floor(v_op / TEXTURE_PIXEL_SIZE - vec2(65536.0, 0.0) + vec2(0.5))); // (_draw_quad())
 	float aa = max(0.5 * (length(dFdx(v_pos)) + length(dFdy(v_pos))), 0.0001);
 	float m = mask_alpha(b, aa);
 	vec4 c = textureLod(screen_texture, SCREEN_UV, 0.0);
@@ -1126,7 +1130,7 @@ struct GlyphPlaceKey {
 
 static HashMap<GlyphPlaceKey, Rect2, GlyphPlaceKey> *glyph_places = nullptr; // freed in free_shared_shader()
 
-// What the quads of every view draw with (_draw_quad()): only its size counts, 4 x 4. Not RenderingServer::get_white_texture(), which
+// What quads draw with where there is no text beside them (_draw_quad()): white, 4 x 4. Not RenderingServer::get_white_texture(), which
 // nothing frees at exit.
 static RID &quad_texture_rid() { // (in a function: an extension cannot make a RID while it is being loaded)
 	static RID texture;
@@ -1963,20 +1967,63 @@ static uint64_t _hash_decorations(uint64_t p_hash, const Box &p_box, const Compu
 	return h;
 }
 
-void CanvasPainter::_draw_quad(RID p_item, const Rect2 &p_rect, int p_row) {
+// What stands for the texture the glyphs of a text are in.
+static uint64_t text_texture_key(const Glyph &p_glyph, bool p_msdf) {
+	return hmix(hmix(0x7E87000ULL, p_glyph.font_rid.get_id()), (uint64_t)p_glyph.font_size | (p_msdf ? (1ULL << 40) : 0));
+}
+
+void CanvasPainter::_draw_quad(RID p_item, const Rect2 &p_rect, int p_row, bool p_solid) {
 	if (rows_only) {
 		return; // the quad is as it was: only the row it addresses has new numbers
 	}
 	const int page = p_row / tex_rows;
 	const int y = p_row % tex_rows;
-	// The engine multiplies this source rectangle (pixels) by 1 / texture size to make the UV the shader reads back as the row
-	// address: from 4 on it means "an op", since plain draws have UV in [0, 1]. The texture is only there for its size. It is one all
-	// views share, a white one of 4 x 4: with its own a view cost the renderer a look at one more texture each frame
-	// (task 1008), and in GL the filter of `ops`, which is nearest, changed back and forth (task 825).
-	const Rect2 src(Vector2(4.0f * 4 + page * 64, (float)y), Vector2());
-	RenderingServer::get_singleton()->canvas_item_add_texture_rect_region(p_item, p_rect, get_quad_texture(), src, Color(1, 1, 1, 1));
+	// The engine multiplies this source rectangle (pixels) by 1 / texture size to make the UV, and the shader takes that back to pixels:
+	// the row's address, QUAD_UV_BASE along (past any texture, so its UV is over 2, where plain draws have theirs in [0, 1]), or as far
+	// the other way for a rectangle of the box's plain colour. The texture is only there for its size, so it is the one the glyphs
+	// beside the quad are in: boxes and text of the same texture are one draw, across items and views (task 1008).
+	const Rect2 src(Vector2((p_solid ? -QUAD_UV_BASE : QUAD_UV_BASE) + page * 64, (float)y), Vector2());
+	RenderingServer::get_singleton()->canvas_item_add_texture_rect_region(p_item, p_rect, quad_texture.is_valid() ? quad_texture : get_quad_texture(), src, Color(1, 1, 1, 1));
 	if (record_digest) { // not the row: where the data went is the allocator's business
-		cur_digest = hbytes(cur_digest, &p_rect, sizeof(Rect2));
+		cur_digest = hmix(hbytes(cur_digest, &p_rect, sizeof(Rect2)), p_solid ? 0x501DULL : 0);
+	}
+}
+
+// The quads recorded from here on draw with the texture of the first text of the run. One without a text keeps that of the last run.
+void CanvasPainter::_find_quad_texture(const Spec &p_spec) {
+	quad_key = QUAD_KEY;
+	if (!quads_on_text) {
+		return;
+	}
+	for (int i = p_spec.op_begin; i < p_spec.op_end; i++) {
+		const PaintOp &op = _op_at(i);
+		if (op.type != PAINT_TEXT || op.text_msdf || op.box >= (BoxId)tree->boxes.size()) {
+			continue;
+		}
+		const Box &box = tree->boxes[op.box];
+		if (op.text_fragment < 0 || op.text_fragment >= box.text_fragments.size() || !box.text_fragments[op.text_fragment].shaped.is_valid()) {
+			continue;
+		}
+		TextServer *ts = TS.ptr(); // (TS counts a reference each time)
+		const RID shaped = box.text_fragments[op.text_fragment].shaped;
+		const Glyph *glyphs = ts->shaped_text_get_glyphs(shaped);
+		if (ts->shaped_text_get_glyph_count(shaped) <= 0 || !glyphs || !glyphs[0].font_rid.is_valid()) {
+			continue;
+		}
+		const uint64_t serial = FontResolver::get_release_serial();
+		if (quad_texture.is_valid() && quad_font == glyphs[0].font_rid && quad_font_size == glyphs[0].font_size && quad_font_serial == serial) {
+			quad_key = text_texture_key(glyphs[0], false);
+			return;
+		}
+		const RID texture = ts->font_get_glyph_texture_rid(glyphs[0].font_rid, Vector2i(glyphs[0].font_size, 0), glyphs[0].index);
+		if (texture.is_valid()) {
+			quad_texture = texture;
+			quad_font = glyphs[0].font_rid;
+			quad_font_size = glyphs[0].font_size;
+			quad_font_serial = serial;
+			quad_key = text_texture_key(glyphs[0], false);
+			return;
+		}
 	}
 }
 
@@ -2022,7 +2069,7 @@ void CanvasPainter::_draw_box(const PaintOp &p_op, bool p_snap, const Rect2 *p_i
 			_draw_quad(_run(), strips[i], row);
 		}
 		if (p_in_place) {
-			_draw_quad(_run(), *p_interior, row); // the interior stayed in the run: the shader draws it too
+			_draw_quad(_run(), *p_interior, row, quads_on_text); // the interior stayed in the run
 		}
 		return;
 	}
@@ -4907,18 +4954,18 @@ bool CanvasPainter::_plan_key(const PaintOp &p_op, uint64_t &r_key, Rect2 &r_ink
 		case PAINT_BOX:
 		case PAINT_OUTLINE:
 		case PAINT_FOCUS_RING:
-			r_key = 0xDA7A7E87ULL; // the data texture the painter's shader reads
+			r_key = quad_key;
 			r_ink = snap_box_rect(p_op.shape.rect).grow(1.0f); // the quad _draw_box() draws
 			return true;
 		case PAINT_GRADIENT:
-			r_key = 0xDA7A7E87ULL;
+			r_key = quad_key;
 			r_ink = p_op.shape.rect.grow(1.5f);
 			return true;
 		case PAINT_SHADOW: {
 			if (p_op.x().shadow.color.a <= 0.0f) {
 				return false;
 			}
-			r_key = 0xDA7A7E87ULL;
+			r_key = quad_key;
 			if (p_op.x().shadow.inset) {
 				r_ink = p_op.shape.rect.grow(1.5f);
 			} else {
@@ -4957,7 +5004,7 @@ bool CanvasPainter::_plan_key(const PaintOp &p_op, uint64_t &r_key, Rect2 &r_ink
 			if (count <= 0 || !glyphs) {
 				return false;
 			}
-			r_key = hmix(hmix(0x7E87000ULL, glyphs[0].font_rid.get_id()), (uint64_t)glyphs[0].font_size | (p_op.text_msdf ? (1ULL << 40) : 0));
+			r_key = text_texture_key(glyphs[0], p_op.text_msdf);
 			const ComputedStyle *style = frag.style() ? frag.style() : box.style;
 			if (p_op.x().stroke_width > 0.0f || p_op.x().fx_count != 0 || frag.flow != FRAME_H || !style) {
 				r_bounded = false;
@@ -5193,6 +5240,7 @@ void CanvasPainter::_record_run(Node *p_node, const Spec &p_spec) {
 	p_node->row_start = start;
 	p_node->row_count = rows;
 	_begin_record(p_node->item, start, rows);
+	_find_quad_texture(p_spec);
 	int batches = 0;
 	int batches_paint = 0;
 	_plan_run(p_spec, p_node->run_order, batches, batches_paint);
@@ -7045,7 +7093,7 @@ void CanvasPainter::_build_specs(const LayoutTree &p_tree, const DisplayList &p_
 				uint64_t key_h = h; // what the run of the op's companion (a hoisted interior) draws
 				Rect2 inner;
 				const bool splits = !fill && layers_open == 0 && _box_interior(op, inner);
-				bool hoist = splits && !run_unbounded;
+				bool hoist = splits && !run_unbounded && _drawn_apart(inner);
 				for (uint32_t k = 0; hoist && k < run_ink.size(); k++) {
 					hoist = !run_ink[k].intersects(inner);
 				}
@@ -7456,7 +7504,7 @@ void CanvasPainter::_specs_feed_draw_op(SpecsFold &s, int p_i, bool p_nearest, b
 	uint64_t key_h = h;
 	Rect2 inner;
 	const bool splits = !p_fill && s.layers_open == 0 && _box_interior(op, inner);
-	bool hoist = splits && !p_whole && !s.run_unbounded;
+	bool hoist = splits && !p_whole && !s.run_unbounded && _drawn_apart(inner);
 	for (uint32_t k = 0; hoist && k < s.run_ink.size(); k++) {
 		hoist = !s.run_ink[k].intersects(inner);
 	}
@@ -8291,7 +8339,7 @@ bool CanvasPainter::_update_chunk_bucket(ChunkBucket &r_bucket, const DisplayLis
 		for (const OpFacts &f : s.facts) {
 			const int i = at++;
 			hoisted[i] = 0;
-			bool hoist = f.has_interior && !run_unbounded;
+			bool hoist = f.has_interior && !run_unbounded && _drawn_apart(f.interior);
 			for (uint32_t k = 0; hoist && k < run_ink.size(); k++) {
 				hoist = !run_ink[k].intersects(f.interior);
 			}

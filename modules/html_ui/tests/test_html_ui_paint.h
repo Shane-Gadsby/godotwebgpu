@@ -696,11 +696,38 @@ TEST_CASE("[HtmlUI][Paint] the interior of a rounded or bordered box is drawn ap
 	// A long span ends its run of interiors, so that a box is never tested against thousands of earlier rings.
 	String many;
 	for (int i = 0; i < 400; i++) {
-		many += "<div style='height:30px;margin:2px;background:#246;border-radius:6px'></div>";
+		many += "<div style='height:50px;margin:2px;background:#246;border-radius:6px'></div>";
 	}
-	CHECK(interior_runs_of(many, true, Size2(400, 14000)) > 1);
+	CHECK(interior_runs_of(many, true, Size2(400, 21000)) > 1);
+	// One that is not large stays in the run of its ring, which it is one draw with.
+	CHECK(interior_runs_of("<div style='width:120px;height:100px;background:#246;border-radius:12px'>text</div>") == 0);
 	// Boxes inside boxes: each interior is drawn before the rings, in order.
 	CHECK(interior_runs_of("<div style='height:200px;background:#246;border-radius:12px;padding:20px'><div style='height:100px;background:#468;border:2px solid #fff;border-radius:8px'></div></div>") == 1);
+}
+
+// Boxes draw with the texture of the text beside them (CanvasPainter::_draw_quad()), so the engine batches the two (task 1008).
+static int run_batches_of(const String &p_html, bool p_on_text) {
+	HtmlView *view = memnew(HtmlView);
+	view->set_size(Size2(400, 300));
+	view->get_painter().set_quads_on_text(p_on_text);
+	view->get_painter().set_record_digest(true);
+	view->load_html_string(p_html);
+	view->update_now();
+	const int batches = view->get_painter().get_stats().run_batches;
+	String error;
+	CHECK_MESSAGE(view->get_painter().check_integrity(error), error);
+	memdelete(view);
+	return batches;
+}
+
+TEST_CASE("[HtmlUI][Paint] boxes and the text over them are one texture, unless the text has more than one or is drawn from a distance field") {
+	const String card = "<div style='width:120px;height:80px;background:#246;border:1px solid #fff;border-radius:8px'>one<div style='height:20px;background:#a31;border-radius:4px'>two</div>three</div>";
+	CHECK(run_batches_of(card, true) == 1);
+	CHECK(run_batches_of(card, false) > 1);
+	// A second size of text has a texture of its own: what is under it does not.
+	CHECK(run_batches_of("<div style='width:120px;height:80px;background:#246;border-radius:8px'>one<div style='font-size:30px'>two</div></div>", true) == 2);
+	// No text: the boxes are one texture either way.
+	CHECK(run_batches_of("<div style='width:120px;height:80px;background:#246;border-radius:8px'><div style='height:20px;background:#a31;border-radius:4px'></div></div>", true) == 1);
 }
 
 TEST_CASE("[HtmlUI][Paint] a run of box interiors is recorded as a fresh paint records it, and follows a change") {
