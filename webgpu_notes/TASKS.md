@@ -13081,7 +13081,8 @@ soft, dotted blob with no umbra, where a spot casts a crisp one. The fork's only
 reading the shadow atlas through `textureLod_linear_depth()`; swapping upstream's two reads back gives the same frame
 (mean 0.0002, sampling noise). So it is upstream Godot's own area shadow (PCSS-style sampling noise meant for TAA), not
 the fork; no open upstream issue describes it (#119183, #120162, #120412, #120742 are closed). Off camera-sim's path
-since §4.105. Not reported upstream (user answer `area-light-shadow-upstream`, 2026-10-30: don't report).
+since §4.105. Not reported upstream (user answer `area-light-shadow-upstream`, 2026-10-30: don't report). **Fixed in the fork since, and
+the cause was the blocker search: §4.715.**
 ### 4.107 Emscripten 6.0.12, the pin (October 2026) *(work task 91, §2.63)*
 
 Upstream Godot (0fd56b4b3e, PR #124321: "regression fixed upstream in 6.0.12") needs 6.0.12 for dlink+threads. What
@@ -19555,3 +19556,29 @@ git show <commit>^:webgpu_notes/HANDOFF.md                # read a file as it wa
 real project), `webgpu_tests/forward_plus/README.md` (the add-a-feature rule), `misc/emsdk_patches/`
 (the toolchain patches and how to add a third), `thirdparty/README.md` (the vendored SPIRV-Cross and amd-fsr2 patches), and
 `webgpu_site/{ARCHITECTURE_AND_DESIGN,TECHNICAL_REFERENCE,PERFORMANCE_AND_OPTIMIZATION,CORRECTNESS_AND_COMPATIBILITY,FAQ}.md`.
+
+### 4.715 1220: AreaLight3D: the dot grid in soft shadows (December 2026) *(board task 1220, corrects §4.106)*
+
+The dots were the blocker search, not only sampling noise. It spread its samples evenly over a disk of the light's size (times
+`shadow_blur`), so a blocker near the receiver, which matters in a small part of that disk, was found by some pixels and missed by
+others. At low quality the shadow was mostly missing too. More samples did not cure it (quality 5 was worse on a neck than 2).
+
+Now: the search draws its samples in to the middle (radius `u^2.5`, in the penumbra kernel's zw, 12 at least from quality 2), a blocker
+counts only within four widths of its own penumbra, and the four pixels of a quad take quarter turns of the disk and average the search
+and, where the penumbra is wide on the screen, the shadow (`quad_average()`). Grain over three patches, old and new, of 255:
+quality 2: 1.3 3.6 4.5 → 1.1 1.3 0.9; quality 5: 2.8 5.5 1.3 → 0.7 0.7 0.8. Test: `webgpu_tests/area_shadow_grid/run.sh`.
+
+- A smaller search disk looks better and is wrong: it misses blockers close to the light (try a box beside the lamp).
+- Left as they were: grain when a caster sits right beside a large light (about half of what it was), the stepped line where a coarse
+  mesh turns away from the light, and omni and spot lights, whose search is the old one.
+- A light seen alone with the web template: Chrome and Firefox give native Vulkan's numbers. An export baked with `--headless` has no shaders
+  (`run_web.mjs` exports with a display).
+
+### 4.716 1218 and 1219: a light's specular size in light(), and a canvas that sizes its SubViewport (December 2026) *(board tasks 1218, 1219)*
+
+`LIGHT_SPECULAR_ALPHA_WIDENING` in a spatial shader's `light()`: size / (2 x distance) for omni and spot lights, 0 for others, in all three
+renderers. The MetaHuman eye draws it as a soft disc (reimport needed). Test: `webgpu_tests/light_specular_widening/run.sh`.
+`HtmlElement.set_canvas_viewport(viewport, resize_to_box, max_size)`: `resize_to_box` was stored and never read. It now follows the box in
+device pixels (checked in a stretched window at four sizes). It compares sizes once a frame while any canvas asks for it, because a canvas
+layer's scale sends no notification. `eye_check.gd` needs `nan_probe.gd` beside it, or its NaN check stops with a script error and still
+prints `failures=0`.
