@@ -1130,6 +1130,7 @@ struct GlyphPlaceKey {
 };
 
 static HashMap<GlyphPlaceKey, Rect2, GlyphPlaceKey> *glyph_places = nullptr; // freed in free_shared_shader()
+static HashSet<GlyphPlaceKey, GlyphPlaceKey> *msdf_glyphs_asked = nullptr; // CanvasPainter::_make_msdf_glyphs(), freed there too
 
 // What quads draw with where there is no text beside them (_draw_quad()): white, 4 x 4. Not RenderingServer::get_white_texture(), which
 // nothing frees at exit.
@@ -1285,6 +1286,10 @@ void CanvasPainter::free_shared_shader() {
 	if (glyph_places) {
 		memdelete(glyph_places);
 		glyph_places = nullptr;
+	}
+	if (msdf_glyphs_asked) {
+		memdelete(msdf_glyphs_asked);
+		msdf_glyphs_asked = nullptr;
 	}
 #ifdef HTML_UI_GDEXTENSION
 	if (capture_shader_rid().is_valid() && RenderingServer::get_singleton()) {
@@ -3612,6 +3617,77 @@ void CanvasPainter::_draw_emphasis(const Box &p_box, const TextFragment &p_frag,
 	}
 }
 
+// Before a text's MSDF glyphs are drawn: when one of them has not been asked for yet, the glyphs of every MSDF text about to be drawn are
+// made together, on the worker threads, instead of one at a time as each is first drawn (most of a page's first open, task 1222). A
+// glyph this misses is made when it is drawn, as ever, so it only has to be right about most of them.
+void CanvasPainter::_make_msdf_glyphs(const TextFragment &p_frag, const ComputedStyle *p_style) {
+	if (rows_only || !Thread::is_main_thread()) {
+		return; // (nothing is drawn, or the set is not ours to touch)
+	}
+	if (!msdf_glyphs_asked) {
+		msdf_glyphs_asked = memnew((HashSet<GlyphPlaceKey, GlyphPlaceKey>));
+	}
+	HashSet<GlyphPlaceKey, GlyphPlaceKey> &asked = *msdf_glyphs_asked;
+	static uint64_t fonts_seen = 0;
+	if (asked.size() > 65536 || fonts_seen != FontResolver::get_release_serial()) {
+		asked.clear();
+		fonts_seen = FontResolver::get_release_serial();
+	}
+	const Glyph *own = TS->shaped_text_get_glyphs(p_frag.shaped);
+	const int64_t own_count = TS->shaped_text_get_glyph_count(p_frag.shaped);
+	bool missing = false;
+	for (int64_t i = 0; i < own_count && !missing; i++) {
+		missing = own[i].font_rid.is_valid() && !asked.has(GlyphPlaceKey{ own[i].font_rid.get_id(), (uint64_t)(uint32_t)own[i].index });
+	}
+	static const StringName make = "msdf_make_glyphs";
+	if (!missing || !TS->has_method(make)) { // (another text server: each glyph is made when it is drawn)
+		return;
+	}
+	HashMap<RID, PackedInt32Array> wanted; // by MSDF font, in the order they are drawn
+	auto want = [&](const TextFragment &p_text, const ComputedStyle *p_text_style) {
+		if (!msdf_resolved.has(p_text_style)) {
+			msdf_resolved.insert(p_text_style);
+			FontResolver::resolve_msdf(*p_text_style); // Registers the twins looked up below.
+		}
+		const Glyph *glyphs = TS->shaped_text_get_glyphs(p_text.shaped);
+		const int64_t count = TS->shaped_text_get_glyph_count(p_text.shaped);
+		for (int64_t i = 0; i < count; i++) {
+			const GlyphPlaceKey key{ glyphs[i].font_rid.get_id(), (uint64_t)(uint32_t)glyphs[i].index };
+			if (!glyphs[i].font_rid.is_valid() || asked.has(key)) {
+				continue;
+			}
+			asked.insert(key);
+			const RID twin = FontResolver::msdf_twin_rid(glyphs[i].font_rid);
+			if (twin.is_valid()) {
+				wanted[twin].push_back(glyphs[i].index);
+			}
+		}
+	};
+	want(p_frag, p_style);
+	const int count = _op_count();
+	for (int i = 0; i < count; i++) {
+		const PaintOp &op = _op_at(i);
+		if (op.type != PAINT_TEXT || !op.text_msdf || op.box >= (BoxId)tree->boxes.size()) {
+			continue;
+		}
+		const Box &box = tree->boxes[op.box];
+		if (op.text_fragment < 0 || op.text_fragment >= (int)box.text_fragments.size()) {
+			continue;
+		}
+		const TextFragment &frag = box.text_fragments[op.text_fragment];
+		const ComputedStyle *style = frag.style() ? frag.style() : box.style;
+		if (frag.shaped.is_valid() && style) {
+			want(frag, style);
+		}
+	}
+	Dictionary glyphs;
+	for (const KeyValue<RID, PackedInt32Array> &font : wanted) {
+		glyphs[font.key] = font.value;
+	}
+	stats.msdf_batched += (int)(int64_t)TS->call(make, glyphs);
+	stats.msdf_batches++;
+}
+
 void CanvasPainter::_draw_text(const PaintOp &p_op) {
 	stats.texts++;
 	ERR_FAIL_UNSIGNED_INDEX(p_op.box, tree->boxes.size());
@@ -3633,6 +3709,9 @@ void CanvasPainter::_draw_text(const PaintOp &p_op) {
 		for (int i = 0; i < fx_count; i++) {
 			fx_all_visible = fx_all_visible && fx_states[i].visible;
 		}
+	}
+	if (p_op.text_msdf && style) {
+		_make_msdf_glyphs(frag, style);
 	}
 	if (frag.flow != FRAME_H) {
 		if (p_op.text_msdf && style && !msdf_resolved.has(style)) {

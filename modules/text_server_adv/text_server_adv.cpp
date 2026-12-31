@@ -1048,8 +1048,21 @@ void TextServerAdvanced::_generateMTSDF_threaded(void *p_td, uint32_t p_y) {
 	}
 }
 
-_FORCE_INLINE_ TextServerAdvanced::FontGlyph TextServerAdvanced::rasterize_msdf(FontAdvanced *p_font_data, FontForSizeAdvanced *p_data, int p_pixel_range, int p_rect_margin, FT_Outline *p_outline, const Vector2 &p_advance) const {
+// A glyph on its way into the atlas. msdf_prepare() reads the FreeType outline (which the face holds one of at a time), msdf_generate()
+// makes the pixels and touches nothing but the job, so many can run at once, and msdf_store() puts them in the atlas.
+struct TextServerAdvanced::MSDFJob {
 	msdfgen::Shape shape;
+	msdfgen::Shape::Bounds bounds;
+	msdfgen::Bitmap<float, 4> image;
+	FontGlyph glyph;
+	uint64_t cost = 0; // About how long it takes, to compare with the others.
+	int pixel_range = 0;
+	int w = 0; // 0: nothing to draw, the glyph is ready as it is
+	int h = 0;
+};
+
+void TextServerAdvanced::msdf_prepare(MSDFJob &r_job, int p_pixel_range, int p_rect_margin, FT_Outline *p_outline, const Vector2 &p_advance) {
+	msdfgen::Shape &shape = r_job.shape;
 
 	shape.contours.clear();
 	shape.inverseYAxis = false;
@@ -1065,7 +1078,7 @@ _FORCE_INLINE_ TextServerAdvanced::FontGlyph TextServerAdvanced::rasterize_msdf(
 	ft_functions.delta = 0;
 
 	int error = FT_Outline_Decompose(p_outline, &ft_functions, &context);
-	ERR_FAIL_COND_V_MSG(error, FontGlyph(), "FreeType: Outline decomposition error: '" + String(FT_Error_String(error)) + "'.");
+	ERR_FAIL_COND_MSG(error, "FreeType: Outline decomposition error: '" + String(FT_Error_String(error)) + "'.");
 	if (!shape.contours.empty() && shape.contours.back().edges.empty()) {
 		shape.contours.pop_back();
 	}
@@ -1079,7 +1092,9 @@ _FORCE_INLINE_ TextServerAdvanced::FontGlyph TextServerAdvanced::rasterize_msdf(
 	shape.inverseYAxis = true;
 	shape.normalize();
 
-	msdfgen::Shape::Bounds bounds = shape.getBounds(p_pixel_range);
+	const msdfgen::Shape::Bounds bounds = shape.getBounds(p_pixel_range);
+	r_job.bounds = bounds;
+	r_job.pixel_range = p_pixel_range;
 
 	FontGlyph chr;
 	chr.found = true;
@@ -1087,68 +1102,93 @@ _FORCE_INLINE_ TextServerAdvanced::FontGlyph TextServerAdvanced::rasterize_msdf(
 
 	if (shape.validate() && shape.contours.size() > 0) {
 		// Round the glyph size up to whole pixels so the bitmap fully covers the shape.
-		int w = Math::ceil(bounds.r - bounds.l);
-		int h = Math::ceil(bounds.t - bounds.b);
+		const int w = Math::ceil(bounds.r - bounds.l);
+		const int h = Math::ceil(bounds.t - bounds.b);
 
-		if (w == 0 || h == 0) {
-			chr.texture_idx = -1;
-			chr.uv_rect = Rect2();
-			chr.rect = Rect2();
-			return chr;
+		if (w > 0 && h > 0) {
+			ERR_FAIL_COND(w + p_rect_margin * 4 > 4096);
+			ERR_FAIL_COND(h + p_rect_margin * 4 > 4096);
+			r_job.w = w;
+			r_job.h = h;
 		}
+	}
+	r_job.glyph = chr;
+}
 
-		int mw = w + p_rect_margin * 4;
-		int mh = h + p_rect_margin * 4;
+// p_split: the rows are shared out between the worker threads, for a glyph made alone.
+void TextServerAdvanced::msdf_generate(MSDFJob &r_job, bool p_split) {
+	const int w = r_job.w;
+	const int h = r_job.h;
+	const int p_pixel_range = r_job.pixel_range;
+	if (w == 0) {
+		return;
+	}
+	msdfgen::Shape &shape = r_job.shape;
+	edgeColoringSimple(shape, 3.0); // Max. angle.
+	r_job.image = msdfgen::Bitmap<float, 4>(w, h); // Texture size.
+	msdfgen::Bitmap<float, 4> &image = r_job.image;
 
-		ERR_FAIL_COND_V(mw > 4096, FontGlyph());
-		ERR_FAIL_COND_V(mh > 4096, FontGlyph());
+	DistancePixelConversion distancePixelConversion(p_pixel_range);
+	msdfgen::Projection projection(msdfgen::Vector2(1.0, 1.0), msdfgen::Vector2(-r_job.bounds.l, -r_job.bounds.b));
+	msdfgen::MSDFGeneratorConfig config(true, msdfgen::ErrorCorrectionConfig());
 
-		FontTexturePosition tex_pos = find_texture_pos_for_glyph(p_data, 4, Image::FORMAT_RGBA8, mw, mh, true);
-		ERR_FAIL_COND_V(tex_pos.index < 0, FontGlyph());
-		ShelfPackTexture &tex = p_data->textures.write[tex_pos.index];
+	MSDFThreadData td;
+	td.output = &image;
+	td.shape = &shape;
+	td.projection = &projection;
+	td.distancePixelConversion = &distancePixelConversion;
 
-		edgeColoringSimple(shape, 3.0); // Max. angle.
-		msdfgen::Bitmap<float, 4> image(w, h); // Texture size.
-
-		DistancePixelConversion distancePixelConversion(p_pixel_range);
-		msdfgen::Projection projection(msdfgen::Vector2(1.0, 1.0), msdfgen::Vector2(-bounds.l, -bounds.b));
-		msdfgen::MSDFGeneratorConfig config(true, msdfgen::ErrorCorrectionConfig());
-
-		MSDFThreadData td;
-		td.output = &image;
-		td.shape = &shape;
-		td.projection = &projection;
-		td.distancePixelConversion = &distancePixelConversion;
-
+	if (p_split) {
 		WorkerThreadPool::GroupID group_task = WorkerThreadPool::get_singleton()->add_native_group_task(&TextServerAdvanced::_generateMTSDF_threaded, &td, h, -1, true, String("FontServerRasterizeMSDF"));
 		WorkerThreadPool::get_singleton()->wait_for_group_task_completion(group_task);
+	} else {
+		for (int y = 0; y < h; y++) {
+			_generateMTSDF_threaded(&td, y);
+		}
+	}
 
-		// Where a point is level with the tangent of a sharp corner's edge, the nearest edge is picked by rounding noise and its sign is random,
-		// so isolated pixels far outside the glyph read "inside" (specks around the serifs of Megrath, in every channel). The scanline
-		// fill of the shape says which side each pixel centre is on for certain: pixels that disagree are flipped. The error correction
-		// cannot do it, it only ever replaces a pixel's channels with their median.
-		msdfgen::distanceSignCorrection(image, shape, projection);
+	// Where a point is level with the tangent of a sharp corner's edge, the nearest edge is picked by rounding noise and its sign is random,
+	// so isolated pixels far outside the glyph read "inside" (specks around the serifs of Megrath, in every channel). The scanline
+	// fill of the shape says which side each pixel centre is on for certain: pixels that disagree are flipped. The error correction
+	// cannot do it, it only ever replaces a pixel's channels with their median.
+	msdfgen::distanceSignCorrection(image, shape, projection);
 
-		msdfgen::msdfErrorCorrection(image, shape, projection, p_pixel_range, config);
+	msdfgen::msdfErrorCorrection(image, shape, projection, p_pixel_range, config);
 
-		// Past a very sharp tip the extension of its edge keeps a channel (and so the median) near zero for tens of pixels, a ray of
-		// partial coverage on empty ground (the hairlines by the serifs of Megrath). The alpha channel holds the true distance: where the
-		// median says "at the edge" but the true distance puts the pixel well outside, the pixel gets the true distance (plus the
-		// allowance that keeps a sharp corner sharp). Error correction cannot do it, it only ever replaces channels with their median.
-		{
-			const float to_px = 2.0f * p_pixel_range; // Distance in texels of 0..1.
-			for (int i = 0; i < h; i++) {
-				for (int j = 0; j < w; j++) {
-					float *px = image(j, i);
-					const float median = MAX(MIN(px[0], px[1]), MIN(MAX(px[0], px[1]), px[2]));
-					const float median_px = (median - 0.5f) * to_px;
-					const float true_px = (px[3] - 0.5f) * to_px;
-					if (median_px > -MSDF_RAY_ZONE && true_px < -MSDF_RAY_MIN_OUTSIDE && median_px - true_px > MSDF_RAY_ALLOWANCE) {
-						px[0] = px[1] = px[2] = CLAMP(0.5f + (true_px + MSDF_RAY_ALLOWANCE) / to_px, 0.0f, 1.0f);
-					}
+	// Past a very sharp tip the extension of its edge keeps a channel (and so the median) near zero for tens of pixels, a ray of
+	// partial coverage on empty ground (the hairlines by the serifs of Megrath). The alpha channel holds the true distance: where the
+	// median says "at the edge" but the true distance puts the pixel well outside, the pixel gets the true distance (plus the
+	// allowance that keeps a sharp corner sharp). Error correction cannot do it, it only ever replaces channels with their median.
+	{
+		const float to_px = 2.0f * p_pixel_range; // Distance in texels of 0..1.
+		for (int i = 0; i < h; i++) {
+			for (int j = 0; j < w; j++) {
+				float *px = image(j, i);
+				const float median = MAX(MIN(px[0], px[1]), MIN(MAX(px[0], px[1]), px[2]));
+				const float median_px = (median - 0.5f) * to_px;
+				const float true_px = (px[3] - 0.5f) * to_px;
+				if (median_px > -MSDF_RAY_ZONE && true_px < -MSDF_RAY_MIN_OUTSIDE && median_px - true_px > MSDF_RAY_ALLOWANCE) {
+					px[0] = px[1] = px[2] = CLAMP(0.5f + (true_px + MSDF_RAY_ALLOWANCE) / to_px, 0.0f, 1.0f);
 				}
 			}
 		}
+	}
+}
+
+void TextServerAdvanced::_msdf_generate_threaded(void *p_jobs, uint32_t p_index) {
+	msdf_generate(*static_cast<MSDFJob **>(p_jobs)[p_index], false);
+}
+
+TextServerAdvanced::FontGlyph TextServerAdvanced::msdf_store(FontForSizeAdvanced *p_data, const MSDFJob &p_job, int p_rect_margin) const {
+	FontGlyph chr = p_job.glyph;
+	const int w = p_job.w;
+	const int h = p_job.h;
+	if (w > 0) {
+		const msdfgen::Bitmap<float, 4> &image = p_job.image;
+		const msdfgen::Shape::Bounds &bounds = p_job.bounds;
+		FontTexturePosition tex_pos = find_texture_pos_for_glyph(p_data, 4, Image::FORMAT_RGBA8, w + p_rect_margin * 4, h + p_rect_margin * 4, true);
+		ERR_FAIL_COND_V(tex_pos.index < 0, FontGlyph());
+		ShelfPackTexture &tex = p_data->textures.write[tex_pos.index];
 
 		{
 			uint8_t *wr = tex.image->ptrw();
@@ -1176,6 +1216,13 @@ _FORCE_INLINE_ TextServerAdvanced::FontGlyph TextServerAdvanced::rasterize_msdf(
 		chr.rect.size = chr.uv_rect.size;
 	}
 	return chr;
+}
+
+_FORCE_INLINE_ TextServerAdvanced::FontGlyph TextServerAdvanced::rasterize_msdf(FontForSizeAdvanced *p_data, int p_pixel_range, int p_rect_margin, FT_Outline *p_outline, const Vector2 &p_advance) const {
+	MSDFJob job;
+	msdf_prepare(job, p_pixel_range, p_rect_margin, p_outline, p_advance);
+	msdf_generate(job, true);
+	return msdf_store(p_data, job, p_rect_margin);
 }
 #endif
 
@@ -1373,6 +1420,64 @@ _FORCE_INLINE_ TextServerAdvanced::FontGlyph TextServerAdvanced::rasterize_bitma
 /* Font Cache                                                            */
 /*************************************************************************/
 
+#ifdef MODULE_FREETYPE_ENABLED
+// Loads a glyph into the face's slot, with the font's hinting, subpixel shift, embolden and transform applied. The size must be active.
+bool TextServerAdvanced::_load_glyph_slot(FontAdvanced *p_font_data, const Vector2i &p_size, int32_t p_glyph, FT_Fixed &r_advance_h, FT_Fixed &r_advance_v) const {
+	const int32_t glyph_index = p_glyph & 0xffffff; // Remove subpixel shifts.
+	FT_Int32 flags = FT_LOAD_DEFAULT;
+
+	bool outline = p_size.y > 0;
+	switch (p_font_data->hinting) {
+		case TextServer::HINTING_NONE:
+			flags |= FT_LOAD_NO_HINTING;
+			break;
+		case TextServer::HINTING_LIGHT:
+			flags |= FT_LOAD_TARGET_LIGHT;
+			break;
+		default:
+			flags |= FT_LOAD_TARGET_NORMAL;
+			break;
+	}
+	if (p_font_data->force_autohinter) {
+		flags |= FT_LOAD_FORCE_AUTOHINT;
+	}
+	if (outline || (p_font_data->disable_embedded_bitmaps && !FT_HAS_COLOR(p_font_data->face))) {
+		flags |= FT_LOAD_NO_BITMAP;
+	} else if (FT_HAS_COLOR(p_font_data->face)) {
+		flags |= FT_LOAD_COLOR;
+	}
+
+	FT_Get_Advance(p_font_data->face, glyph_index, flags, &r_advance_h);
+	FT_Get_Advance(p_font_data->face, glyph_index, flags | FT_LOAD_VERTICAL_LAYOUT, &r_advance_v);
+
+	int error = FT_Load_Glyph(p_font_data->face, glyph_index, flags);
+	if (error) {
+		return false;
+	}
+
+	if (!p_font_data->msdf) {
+		if ((p_font_data->subpixel_positioning == SUBPIXEL_POSITIONING_ONE_QUARTER) || (p_font_data->subpixel_positioning == SUBPIXEL_POSITIONING_AUTO && p_size.x <= SUBPIXEL_POSITIONING_ONE_QUARTER_MAX_SIZE * 64)) {
+			FT_Pos xshift = (int)((p_glyph >> 27) & 3) << 4;
+			FT_Outline_Translate(&p_font_data->face->glyph->outline, xshift, 0);
+		} else if ((p_font_data->subpixel_positioning == SUBPIXEL_POSITIONING_ONE_HALF) || (p_font_data->subpixel_positioning == SUBPIXEL_POSITIONING_AUTO && p_size.x <= SUBPIXEL_POSITIONING_ONE_HALF_MAX_SIZE * 64)) {
+			FT_Pos xshift = (int)((p_glyph >> 27) & 3) << 5;
+			FT_Outline_Translate(&p_font_data->face->glyph->outline, xshift, 0);
+		}
+	}
+
+	if (p_font_data->embolden != 0.f) {
+		FT_Pos strength = p_font_data->embolden * p_size.x / 16; // 26.6 fractional units (1 / 64).
+		FT_Outline_Embolden(&p_font_data->face->glyph->outline, strength);
+	}
+
+	if (p_font_data->transform != Transform2D()) {
+		FT_Matrix mat = { FT_Fixed(p_font_data->transform[0][0] * 65536), FT_Fixed(p_font_data->transform[0][1] * 65536), FT_Fixed(p_font_data->transform[1][0] * 65536), FT_Fixed(p_font_data->transform[1][1] * 65536) }; // 16.16 fractional units (1 / 65536).
+		FT_Outline_Transform(&p_font_data->face->glyph->outline, &mat);
+	}
+	return true;
+}
+#endif
+
 bool TextServerAdvanced::_ensure_glyph(FontAdvanced *p_font_data, const Vector2i &p_size, int32_t p_glyph, FontGlyph &r_glyph, uint32_t p_oversampling) const {
 	FontForSizeAdvanced *fd = nullptr;
 	ERR_FAIL_COND_V(!_ensure_cache_for_size(p_font_data, p_size, fd, false, p_oversampling), false);
@@ -1408,58 +1513,12 @@ bool TextServerAdvanced::_ensure_glyph(FontAdvanced *p_font_data, const Vector2i
 #ifdef MODULE_FREETYPE_ENABLED
 	FontGlyph gl;
 	if (p_font_data->face) {
-		FT_Int32 flags = FT_LOAD_DEFAULT;
-
-		bool outline = p_size.y > 0;
-		switch (p_font_data->hinting) {
-			case TextServer::HINTING_NONE:
-				flags |= FT_LOAD_NO_HINTING;
-				break;
-			case TextServer::HINTING_LIGHT:
-				flags |= FT_LOAD_TARGET_LIGHT;
-				break;
-			default:
-				flags |= FT_LOAD_TARGET_NORMAL;
-				break;
-		}
-		if (p_font_data->force_autohinter) {
-			flags |= FT_LOAD_FORCE_AUTOHINT;
-		}
-		if (outline || (p_font_data->disable_embedded_bitmaps && !FT_HAS_COLOR(p_font_data->face))) {
-			flags |= FT_LOAD_NO_BITMAP;
-		} else if (FT_HAS_COLOR(p_font_data->face)) {
-			flags |= FT_LOAD_COLOR;
-		}
-
+		const bool outline = p_size.y > 0;
 		FT_Fixed v, h;
-		FT_Get_Advance(p_font_data->face, glyph_index, flags, &h);
-		FT_Get_Advance(p_font_data->face, glyph_index, flags | FT_LOAD_VERTICAL_LAYOUT, &v);
-
-		int error = FT_Load_Glyph(p_font_data->face, glyph_index, flags);
-		if (error) {
+		if (!_load_glyph_slot(p_font_data, p_size, p_glyph, h, v)) {
 			E = fd->glyph_map.insert(p_glyph, FontGlyph());
 			r_glyph = E->value;
 			return false;
-		}
-
-		if (!p_font_data->msdf) {
-			if ((p_font_data->subpixel_positioning == SUBPIXEL_POSITIONING_ONE_QUARTER) || (p_font_data->subpixel_positioning == SUBPIXEL_POSITIONING_AUTO && p_size.x <= SUBPIXEL_POSITIONING_ONE_QUARTER_MAX_SIZE * 64)) {
-				FT_Pos xshift = (int)((p_glyph >> 27) & 3) << 4;
-				FT_Outline_Translate(&p_font_data->face->glyph->outline, xshift, 0);
-			} else if ((p_font_data->subpixel_positioning == SUBPIXEL_POSITIONING_ONE_HALF) || (p_font_data->subpixel_positioning == SUBPIXEL_POSITIONING_AUTO && p_size.x <= SUBPIXEL_POSITIONING_ONE_HALF_MAX_SIZE * 64)) {
-				FT_Pos xshift = (int)((p_glyph >> 27) & 3) << 5;
-				FT_Outline_Translate(&p_font_data->face->glyph->outline, xshift, 0);
-			}
-		}
-
-		if (p_font_data->embolden != 0.f) {
-			FT_Pos strength = p_font_data->embolden * p_size.x / 16; // 26.6 fractional units (1 / 64).
-			FT_Outline_Embolden(&p_font_data->face->glyph->outline, strength);
-		}
-
-		if (p_font_data->transform != Transform2D()) {
-			FT_Matrix mat = { FT_Fixed(p_font_data->transform[0][0] * 65536), FT_Fixed(p_font_data->transform[0][1] * 65536), FT_Fixed(p_font_data->transform[1][0] * 65536), FT_Fixed(p_font_data->transform[1][1] * 65536) }; // 16.16 fractional units (1 / 65536).
-			FT_Outline_Transform(&p_font_data->face->glyph->outline, &mat);
 		}
 
 		FT_Render_Mode aa_mode = FT_RENDER_MODE_NORMAL;
@@ -1505,7 +1564,7 @@ bool TextServerAdvanced::_ensure_glyph(FontAdvanced *p_font_data, const Vector2i
 		if (!outline) {
 			if (p_font_data->msdf) {
 #ifdef MODULE_MSDFGEN_ENABLED
-				gl = rasterize_msdf(p_font_data, fd, p_font_data->msdf_range, rect_range, &slot->outline, Vector2((h + (1 << 9)) >> 10, (v + (1 << 9)) >> 10) / 64.0);
+				gl = rasterize_msdf(fd, p_font_data->msdf_range, rect_range, &slot->outline, Vector2((h + (1 << 9)) >> 10, (v + (1 << 9)) >> 10) / 64.0);
 #else
 				fd->glyph_map[p_glyph] = FontGlyph();
 				ERR_FAIL_V_MSG(false, "Compiled without MSDFGEN support!");
@@ -1584,7 +1643,7 @@ bool TextServerAdvanced::_ensure_glyph(FontAdvanced *p_font_data, const Vector2i
 						}
 					}
 					if (!is_rasterized) {
-						error = FT_Render_Glyph(slot, aa_mode);
+						int error = FT_Render_Glyph(slot, aa_mode);
 						if (!error) {
 							gl = rasterize_bitmap(fd, rect_range, slot->bitmap, slot->bitmap_top, slot->bitmap_left, Vector2((h + (1 << 9)) >> 10, (v + (1 << 9)) >> 10) / 64.0, bgra);
 						}
@@ -1593,7 +1652,7 @@ bool TextServerAdvanced::_ensure_glyph(FontAdvanced *p_font_data, const Vector2i
 #else
 				{
 #endif
-					error = FT_Render_Glyph(slot, aa_mode);
+					int error = FT_Render_Glyph(slot, aa_mode);
 					if (!error) {
 						gl = rasterize_bitmap(fd, rect_range, slot->bitmap, slot->bitmap_top, slot->bitmap_left, Vector2((h + (1 << 9)) >> 10, (v + (1 << 9)) >> 10) / 64.0, bgra);
 					}
@@ -4003,6 +4062,7 @@ void TextServerAdvanced::_bind_methods() {
 #ifdef MODULE_MSDFGEN_ENABLED
 	ClassDB::bind_method(D_METHOD("msdf_cache_key", "font_rid"), &TextServerAdvanced::msdf_cache_key);
 	ClassDB::bind_method(D_METHOD("msdf_cache_glyph_count", "font_rid"), &TextServerAdvanced::msdf_cache_glyph_count);
+	ClassDB::bind_method(D_METHOD("msdf_make_glyphs", "glyphs"), &TextServerAdvanced::msdf_make_glyphs);
 	ClassDB::bind_method(D_METHOD("msdf_cache_export", "font_rid"), &TextServerAdvanced::msdf_cache_export);
 	ClassDB::bind_method(D_METHOD("msdf_cache_import", "font_rid", "data"), &TextServerAdvanced::msdf_cache_import);
 #endif
@@ -4139,6 +4199,96 @@ int64_t TextServerAdvanced::msdf_cache_glyph_count(const RID &p_font_rid) const 
 		}
 	}
 	return n;
+}
+
+int64_t TextServerAdvanced::msdf_make_glyphs(const Dictionary &p_glyphs) {
+	int64_t made = 0;
+#ifdef MODULE_FREETYPE_ENABLED
+	struct Wanted {
+		RID font;
+		int32_t glyph = 0;
+	};
+	LocalVector<Wanted> wanted;
+	for (const KeyValue<Variant, Variant> &kv : p_glyphs) {
+		const RID font = kv.key;
+		FontAdvanced *fd = _get_font_data(font);
+		ERR_CONTINUE(!fd);
+		MutexLock lock(fd->mutex);
+		const Vector2i size = Vector2i(fd->msdf_source_size * 64, 0);
+		FontForSizeAdvanced *ffsd = nullptr;
+		if (!fd->msdf || !_ensure_cache_for_size(fd, size, ffsd) || !fd->face) {
+			continue;
+		}
+		HashSet<int32_t> asked;
+		const PackedInt32Array glyphs = kv.value;
+		for (const int32_t glyph : glyphs) {
+			const int32_t index = glyph & 0xffffff; // Remove subpixel shifts.
+			if (index != 0 && !ffsd->glyph_map.has(index) && !asked.has(index)) {
+				asked.insert(index);
+				wanted.push_back(Wanted{ font, index });
+			}
+		}
+	}
+
+	// All the fonts' glyphs in one go, as a page has several fonts and each wait is as long as its slowest glyph. In rounds, because the
+	// unpacked pixels of a glyph are about 64 KB until it is stored.
+	constexpr uint32_t ROUND = 256;
+	for (uint32_t from = 0; from < wanted.size(); from += ROUND) {
+		const uint32_t count = MIN(ROUND, wanted.size() - from);
+		LocalVector<MSDFJob> jobs;
+		jobs.resize(count);
+		// No font is locked while the glyphs are made. A font that changes meanwhile (this counts every change) drops the round, and its
+		// glyphs are made when they are drawn.
+		const uint64_t generation = glyph_quads_generation.get();
+		for (uint32_t i = 0; i < count; i++) {
+			const Wanted &want = wanted[from + i];
+			MSDFJob &job = jobs[i];
+			FontAdvanced *fd = _get_font_data(want.font);
+			if (!fd) {
+				continue;
+			}
+			MutexLock lock(fd->mutex);
+			const Vector2i size = Vector2i(fd->msdf_source_size * 64, 0);
+			FontForSizeAdvanced *ffsd = nullptr;
+			FT_Fixed v, h;
+			if (_ensure_cache_for_size(fd, size, ffsd) && fd->face && _load_glyph_slot(fd, size, want.glyph, h, v)) {
+				msdf_prepare(job, fd->msdf_range, rect_range, &fd->face->glyph->outline, Vector2((h + (1 << 9)) >> 10, (v + (1 << 9)) >> 10) / 64.0);
+			}
+		}
+		if (count == 1) {
+			msdf_generate(jobs[0], true); // Alone, its rows are what is shared out.
+		} else {
+			// The slowest first, so that none of them is left for the end.
+			LocalVector<MSDFJob *> order;
+			for (MSDFJob &job : jobs) {
+				job.cost = (uint64_t)job.w * job.h * job.shape.edgeCount();
+				order.push_back(&job);
+			}
+			struct Slowest {
+				bool operator()(const MSDFJob *p_a, const MSDFJob *p_b) const { return p_a->cost > p_b->cost; }
+			};
+			order.sort_custom<Slowest>();
+			WorkerThreadPool::GroupID group_task = WorkerThreadPool::get_singleton()->add_native_group_task(&TextServerAdvanced::_msdf_generate_threaded, order.ptr(), count, -1, true, String("FontServerMakeMSDFGlyphs"));
+			WorkerThreadPool::get_singleton()->wait_for_group_task_completion(group_task);
+		}
+		for (uint32_t i = 0; i < count; i++) {
+			const Wanted &want = wanted[from + i];
+			FontAdvanced *fd = _get_font_data(want.font);
+			if (!fd) {
+				continue;
+			}
+			MutexLock lock(fd->mutex);
+			FontForSizeAdvanced *ffsd = nullptr;
+			if (glyph_quads_generation.get() != generation || !_ensure_cache_for_size(fd, Vector2i(fd->msdf_source_size * 64, 0), ffsd) || ffsd->glyph_map.has(want.glyph)) {
+				continue;
+			}
+			const FontGlyph gl = msdf_store(ffsd, jobs[i], rect_range);
+			ffsd->glyph_map.insert(want.glyph, gl);
+			made += gl.found ? 1 : 0;
+		}
+	}
+#endif
+	return made;
 }
 
 TypedArray<PackedByteArray> TextServerAdvanced::msdf_cache_export(const RID &p_font_rid) const {

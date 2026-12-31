@@ -38,5 +38,12 @@
 				Returns a string that names everything the font's MSDF glyphs depend on: the engine build, a hash of the font's bytes, its face index, variation axes, embolden, transform, hinting and the MSDF size and range. Two fonts with the same key make the same glyphs. Returns an empty string for a font that is not an MSDF font made from a font file's bytes.
 			</description>
 		</method>
+		<method name="msdf_make_glyphs">
+			<return type="int" />
+			<param index="0" name="glyphs" type="Dictionary" />
+			<description>
+				Makes MSDF glyphs before they are drawn, and returns how many it made. [param glyphs] has a font [RID] for each key and a [PackedInt32Array] of glyph indices (as in [method TextServer.shaped_text_get_glyphs]) for each value. Glyphs a font has already made, and fonts that are not MSDF fonts, are skipped. The glyphs of all the fonts are made at the same time on the worker threads, so this is faster than drawing the text and having each glyph made when it is first drawn. The glyphs are the same either way. Used by [HtmlView] for the text of a page.
+			</description>
+		</method>
 	</methods>
 </class>
