@@ -31,6 +31,12 @@ and reflection probes (their ambient light inside, the sky's outside), and the s
 `run.sh`: it needs a dlink web template and a real card, under `xvfb-run`) exports that project with the pass on and off,
 and checks that the game compiles no strand shader and that the export without holds none.
 
+`ribbons_check.gd` (always run) imports that copy again with `metahuman/hair/scalp_ribbons` at Far Step Only and at
+None, and checks which scalp meshes there are, that the strand pass still takes the near step's width and root shade,
+and that the stand-in comes back on the Ribbons tier. On Ava (all scalp strands, 16 points) the whole character's vertex
+and index data is 451 MB with All Steps, 70 MB with Far Step Only and 27 MB with None (17 MB of it the fuzz's
+ribbons), and the imported head scene 177, 68 and 55 MB.
+
 `strand_shadow_check.gd` (always run) checks that brows, lashes and fuzz take shadows and that fuzz hardly changes the
 face, and that lit from behind at 0.35 m the fuzz shows past the cheek's outline (task 1120).
 

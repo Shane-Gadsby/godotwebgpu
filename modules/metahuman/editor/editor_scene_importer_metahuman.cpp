@@ -94,6 +94,9 @@ const float THIN_OVERLAP = 1.02f;
 const float SHELL_APPEAR_FROM = 0.9f;
 const float SHELL_APPEAR_TO = 1.05f;
 const float SHELL_STRANDS_GONE = 1.15f;
+// How far the shell is drawn in from the voxels round the strands, meters; its shadow copy goes less far.
+const float SHELL_INSET = 0.008f;
+const float SHADOW_SHELL_INSET = 0.006f;
 
 // Default LOD switch distances in meters, scaled by the `lods/distance_scale` option. The face
 // changes LOD sooner than the body: its LOD 0 alone is 840 joints and 24 k vertices.
@@ -183,6 +186,8 @@ struct Context {
 	// The drawn grooms' strands, for the hair shadows: the scalp's, and all of them; and the roots the scalp mask shows.
 	MetaHumanHairShadowImport::Strands scalp_strands;
 	MetaHumanHairShadowImport::Strands all_strands;
+	// By groom path, for the strand pass, where scalp_ribbons leaves out the mesh whose material it would copy.
+	HashMap<String, Ref<ShaderMaterial>> strand_materials;
 	LocalVector<Vector3> brow_roots;
 	// Modifiers to add under the skeleton after MetaHumanRig.
 	LocalVector<Node *> pending_modifiers;
@@ -407,12 +412,19 @@ Ref<Shader> _shader(Context &p_ctx, const String &p_kind) {
 			code = code.replace(at_end, at_end + occlusion);
 			code = code.insert(code.find("void fragment() {"), String(MetaHumanShaders::HAIR_GRID) + MetaHumanShaders::SKIN_HAIR_OCCLUSION_UNIFORMS);
 		}
-	} else if (p_kind == "hair_shell") {
+	} else if (p_kind == "hair_shell" || p_kind == "hair_shell_cast") {
 		code = "shader_type spatial;\n" + String(MetaHumanShaders::HAIR_SHELL).replace("//HAIR_BSDF", _hair_bsdf());
+		if (p_kind == "hair_shell_cast") {
+			// One mesh for the shell and its shadow (scalp_ribbons = None): the mesh is the shadow's, and is drawn in
+			// the rest of the way to the shell's outline for the camera only.
+			const String offset = "VERTEX += simulated_offset(CUSTOM0);\n";
+			ERR_FAIL_COND_V_MSG(!code.contains(offset), Ref<Shader>(), "MetaHuman: HAIR_SHELL no longer has the place its inset goes.");
+			code = code.replace(offset, offset + "\tif (!IN_SHADOW_PASS) {\n\t\tVERTEX -= NORMAL * " + String::num(SHELL_INSET - SHADOW_SHELL_INSET) + ";\n\t}\n");
+		}
 	}
 	// The hair model's shaders (the scalp's strands and the shell) march the groom's density grid towards each light.
 	if (code.contains("float hair_count_towards_light") && bool(p_ctx.option("metahuman/hair/density_shadow", true)) &&
-			(p_kind == "hair_shell" || code.contains("#define HAIR_SCALP"))) {
+			(p_kind.begins_with("hair_shell") || code.contains("#define HAIR_SCALP"))) {
 		code = code.replace("//HAIR_GRID_FRAGMENT", MetaHumanShaders::HAIR_GRID_FRAGMENT).replace("//HAIR_GRID\n", MetaHumanShaders::HAIR_GRID);
 		code = code.replace_first("shader_type spatial;\n", "shader_type spatial;\n#define HAIR_DENSITY_SHADOW\n");
 		file += "_grid";
@@ -1363,6 +1375,13 @@ enum ScalpMode {
 	SCALP_STRANDS,
 };
 
+// Which of the scalp strands' ribbon meshes are made, when the strand pass draws the hair.
+enum ScalpRibbons {
+	SCALP_RIBBONS_ALL,
+	SCALP_RIBBONS_FAR,
+	SCALP_RIBBONS_NONE,
+};
+
 enum ScalpCoverage {
 	SCALP_COVERAGE_SOLID,
 	SCALP_COVERAGE_HASHED,
@@ -1570,6 +1589,8 @@ struct GroomRepresentation {
 	float thin_from = 0.0;
 	float thin_to = 0.0;
 	float thin_keep = 1.0;
+	// Shell only: the shadow shell's mesh, drawn as well as casting (scalp_ribbons = None).
+	bool casting_shell = false;
 	// Shell only: it appears lock by lock from appear_from to appear_to.
 	float appear_from = 0.0;
 	float appear_to = 0.0;
@@ -1824,13 +1845,16 @@ void _add_groom_instance(Context &p_ctx, const GroomSource &p_source, const Meta
 		PackedVector3Array vertices = arrays[Mesh::ARRAY_VERTEX];
 		const PackedVector3Array normals = arrays[Mesh::ARRAY_NORMAL];
 		for (int i = 0; i < vertices.size(); i++) {
-			vertices.set(i, vertices[i] - normals[i] * (p_rep.shadows_only ? 0.006f : 0.008f));
+			vertices.set(i, vertices[i] - normals[i] * (p_rep.shadows_only || p_rep.casting_shell ? SHADOW_SHELL_INSET : SHELL_INSET));
 		}
 		arrays[Mesh::ARRAY_VERTEX] = vertices;
 	}
 
 	Ref<ShaderMaterial> material = _hair_material(p_ctx, p_source, p_rep.shell, max_width, MetaHumanHair::groom_color_is_color(p_groom));
-	if (p_rep.shadows_only) {
+	if (p_rep.casting_shell) {
+		material->set_shader(_shader(p_ctx, "hair_shell_cast"));
+	}
+	if (p_rep.shadows_only || p_rep.casting_shell) {
 		material->set_shader_parameter("shadow_offset", MetaHumanShaders::HAIR_SHADOW_OFFSET);
 	}
 	if (!p_rep.shell) {
@@ -1933,7 +1957,11 @@ void _add_grooms(Context &p_ctx, const Vector<GroomSource> &p_sources) {
 			case GROOM_SCALP: {
 				const int mode = p_ctx.option("metahuman/hair/scalp", (int)SCALP_STRANDS);
 				const float switch_distance = p_ctx.option("metahuman/hair/scalp_strand_distance", 6.0f);
-				if (mode == SCALP_STRANDS) {
+				// Ribbons are left out only where the strand pass draws the strands.
+				const int ribbons = mode == SCALP_STRANDS && bool(p_ctx.option("metahuman/hair/strand_pass", false))
+						? int(p_ctx.option("metahuman/hair/scalp_ribbons", (int)SCALP_RIBBONS_ALL))
+						: (int)SCALP_RIBBONS_ALL;
+				if (mode == SCALP_STRANDS && ribbons != SCALP_RIBBONS_NONE) {
 					// Fewer and wider strands with distance: the same mass of hair for fewer triangles.
 					const float fraction = p_ctx.option("metahuman/hair/scalp_strand_fraction", 0.4f);
 					const int points = p_ctx.option("metahuman/hair/scalp_strand_points", 10);
@@ -1942,7 +1970,8 @@ void _add_grooms(Context &p_ctx, const Vector<GroomSource> &p_sources) {
 					static const float tier_points[] = { 1.0f, 0.75f, 0.6f };
 					static const char *tier_suffix[] = { "", "_mid", "_far" };
 					float from = 0.0f;
-					for (int tier = 0; tier < 3 && from < switch_distance; tier++) {
+					// The far step alone stands in from the camera to the shell.
+					for (int tier = ribbons == SCALP_RIBBONS_FAR ? 2 : 0; tier < 3 && from < switch_distance; tier++) {
 						GroomRepresentation strands;
 						strands.opaque = true;
 						strands.strand_fraction = fraction * tier_share[tier];
@@ -1977,7 +2006,13 @@ void _add_grooms(Context &p_ctx, const Vector<GroomSource> &p_sources) {
 					shadow.visible_to = switch_distance;
 					add(shadow);
 				}
-				if (mode == SCALP_STRANDS || mode == SCALP_SHELL) {
+				if (ribbons == SCALP_RIBBONS_NONE) {
+					// The shell is the stand-in at every distance, and what casts the strands' shadow.
+					GroomRepresentation shell;
+					shell.shell = true;
+					shell.casting_shell = true;
+					add(shell);
+				} else if (mode == SCALP_STRANDS || mode == SCALP_SHELL) {
 					GroomRepresentation shell;
 					shell.shell = true;
 					shell.visible_from = mode == SCALP_STRANDS ? switch_distance : 0.0f;
@@ -2061,6 +2096,13 @@ void _add_grooms(Context &p_ctx, const Vector<GroomSource> &p_sources) {
 				volume.build(groom);
 				break;
 			}
+		}
+		if (source.kind == GROOM_SCALP && p_ctx.option("metahuman/hair/strand_pass", false) && int(p_ctx.option("metahuman/hair/scalp_ribbons", (int)SCALP_RIBBONS_ALL)) != SCALP_RIBBONS_ALL) {
+			// The strand pass takes its colors and widths from the near step's material, which is not made.
+			const Ref<ShaderMaterial> material = _hair_material(p_ctx, source, false, 0.0f, MetaHumanHair::groom_color_is_color(groom));
+			material->set_shader_parameter("root_darkening", 0.5);
+			material->set_shader_parameter("width_scale", 1.0);
+			p_ctx.strand_materials.insert(source.path, material);
 		}
 		GroomDynamics dynamics;
 		const bool dynamic = source.kind == GROOM_SCALP && source.simulate && p_ctx.option("metahuman/hair/dynamic", true) &&
@@ -2405,14 +2447,15 @@ void EditorSceneFormatImporterMetaHuman::get_import_options(const String &p_path
 	r_options->push_back(ResourceImporter::ImportOption(PropertyInfo(Variant::FLOAT, "metahuman/materials/skin_detail_size", PROPERTY_HINT_RANGE, "0.002,0.05,0.0005,suffix:m"), 0.012));
 	r_options->push_back(ResourceImporter::ImportOption(PropertyInfo(Variant::STRING, "metahuman/materials/wrinkle_masks", PROPERTY_HINT_DIR), "res://metahuman_wrinkle_masks"));
 	r_options->push_back(ResourceImporter::ImportOption(PropertyInfo(Variant::BOOL, "metahuman/materials/region_pores"), true));
-	r_options->push_back(ResourceImporter::ImportOption(PropertyInfo(Variant::INT, "metahuman/hair/scalp", PROPERTY_HINT_ENUM, "None,Shell,Strands"), SCALP_STRANDS));
+	r_options->push_back(ResourceImporter::ImportOption(PropertyInfo(Variant::INT, "metahuman/hair/scalp", PROPERTY_HINT_ENUM, "None,Shell,Strands", PROPERTY_USAGE_DEFAULT | PROPERTY_USAGE_UPDATE_ALL_IF_MODIFIED), SCALP_STRANDS));
 	r_options->push_back(ResourceImporter::ImportOption(PropertyInfo(Variant::FLOAT, "metahuman/hair/scalp_strand_fraction", PROPERTY_HINT_RANGE, "0.02,1,0.01"), 0.4));
 	r_options->push_back(ResourceImporter::ImportOption(PropertyInfo(Variant::INT, "metahuman/hair/scalp_strand_points", PROPERTY_HINT_RANGE, "4,64,1"), 10));
 	r_options->push_back(ResourceImporter::ImportOption(PropertyInfo(Variant::FLOAT, "metahuman/hair/scalp_strand_distance", PROPERTY_HINT_RANGE, "0.5,20,0.1,suffix:m"), 6.0));
 	r_options->push_back(ResourceImporter::ImportOption(PropertyInfo(Variant::INT, "metahuman/hair/scalp_strand_coverage", PROPERTY_HINT_ENUM, "Solid,Hashed (needs TAA)"), SCALP_COVERAGE_SOLID));
 	r_options->push_back(ResourceImporter::ImportOption(PropertyInfo(Variant::BOOL, "metahuman/hair/dynamic"), true));
 	r_options->push_back(ResourceImporter::ImportOption(PropertyInfo(Variant::INT, "metahuman/hair/guide_points", PROPERTY_HINT_RANGE, "4,64,1"), 16));
-	r_options->push_back(ResourceImporter::ImportOption(PropertyInfo(Variant::BOOL, "metahuman/hair/strand_pass"), false));
+	r_options->push_back(ResourceImporter::ImportOption(PropertyInfo(Variant::BOOL, "metahuman/hair/strand_pass", PROPERTY_HINT_NONE, "", PROPERTY_USAGE_DEFAULT | PROPERTY_USAGE_UPDATE_ALL_IF_MODIFIED), false));
+	r_options->push_back(ResourceImporter::ImportOption(PropertyInfo(Variant::INT, "metahuman/hair/scalp_ribbons", PROPERTY_HINT_ENUM, "All Steps,Far Step Only,None"), SCALP_RIBBONS_ALL));
 	r_options->push_back(ResourceImporter::ImportOption(PropertyInfo(Variant::BOOL, "metahuman/hair/density_shadow"), true));
 	r_options->push_back(ResourceImporter::ImportOption(PropertyInfo(Variant::BOOL, "metahuman/hair/skin_occlusion"), true));
 	r_options->push_back(ResourceImporter::ImportOption(PropertyInfo(Variant::FLOAT, "metahuman/hair/skin_occlusion_density", PROPERTY_HINT_RANGE, "0,10,0.1"), 3.0));
@@ -2431,6 +2474,12 @@ void EditorSceneFormatImporterMetaHuman::get_import_options(const String &p_path
 }
 
 Variant EditorSceneFormatImporterMetaHuman::get_option_visibility(const String &p_path, const String &p_scene_import_type, const String &p_option, const HashMap<StringName, Variant> &p_options) {
+	if (p_option == "metahuman/hair/scalp_ribbons") {
+		// Ribbons are left out only for strand hair that the strand pass draws.
+		const HashMap<StringName, Variant>::ConstIterator pass = p_options.find("metahuman/hair/strand_pass");
+		const HashMap<StringName, Variant>::ConstIterator scalp = p_options.find("metahuman/hair/scalp");
+		return pass && bool(pass->value) && (!scalp || int(scalp->value) == SCALP_STRANDS);
+	}
 	return true;
 }
 
@@ -2550,7 +2599,7 @@ Node *EditorSceneFormatImporterMetaHuman::import_scene(const String &p_path, uin
 							simulator = NodePath("../" + simulator_name);
 						}
 					}
-					MetaHumanStrandImport::add(ctx.skeleton, source.path, source.get_hair_width(), ctx.head_occluder, OCCLUDER_SCALE, simulator);
+					MetaHumanStrandImport::add(ctx.skeleton, source.path, source.get_hair_width(), ctx.head_occluder, OCCLUDER_SCALE, simulator, nullptr, ctx.strand_materials.has(source.path) ? ctx.strand_materials[source.path] : Ref<ShaderMaterial>());
 				}
 			}
 		}
