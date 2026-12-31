@@ -118,6 +118,7 @@
 		</member>
 		<member name="light_specular_size" type="float" setter="set_param" getter="get_param" default="0.0">
 			The size of the light, in meters, as its specular highlight sees it ([OmniLight3D] and [SpotLight3D] only). A glossy surface reflects the light as a highlight of about that size at its distance instead of a point: a key light set to a softbox's size gives a softbox-sized catchlight in a character's eyes that shrinks as the light moves away, and a near-mirror no longer shows a clipped, flickering point. Unlike [member light_size], it changes nothing else: no soft shadows (PCSS) and no wrapped diffuse lighting. [code]0[/code] is a point. Materials with per-vertex shading ignore it.
+			A spatial shader with its own [code]light()[/code] function gets it as [code]LIGHT_SPECULAR_ALPHA_WIDENING[/code] (the size divided by twice the distance), and has to apply it itself.
 		</member>
 		<member name="light_temperature" type="float" setter="set_temperature" getter="get_temperature">
 			Sets the color temperature of the light source, measured in Kelvin. This is used to calculate a correlated color temperature which tints the [member light_color].

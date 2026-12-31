@@ -452,7 +452,18 @@ void light() {
 		float coat_fresnel = mix(0.04, 1.0, pow(1.0 - l_dot_h, 5.0)) * coat;
 		float k = coat_alpha / (1.0 - coat_n_h * coat_n_h + coat_n_h * coat_n_h * coat_alpha * coat_alpha);
 		float coat_brdf = k * k / PI * min(0.25 / (l_dot_h * l_dot_h + 1e-4), 65504.0) * coat_fresnel;
-		SPECULAR_LIGHT += coat_brdf * max(dot(v_cornea_normal, LIGHT), 0.0) * LIGHT_COLOR * ATTENUATION * SPECULAR_AMOUNT;
+		float coat_lit = coat_brdf * max(dot(v_cornea_normal, LIGHT), 0.0);
+		if (LIGHT_SPECULAR_ALPHA_WIDENING > 0.0) {
+			// An omni or spot light with a specular size: the widening is also the angular radius of a light that
+			// big, so it is mirrored as a soft disc, like an area light's above, holding the light's energy. A
+			// widened lobe alone spread it into a dim haze. Sizes below the coat's own blur fade back to the lobe.
+			float radius = LIGHT_SPECULAR_ALPHA_WIDENING;
+			float edge = max(2.0 * coat_alpha, AREA_CATCH_SOFTNESS * radius);
+			float off = acos(clamp(dot(reflect(-VIEW, v_cornea_normal), LIGHT), -1.0, 1.0));
+			float disc = (1.0 - smoothstep(radius - edge, radius + edge, off)) * coat_fresnel / (PI * (radius * radius + edge * edge * 0.2));
+			coat_lit = mix(coat_lit, disc, smoothstep(0.0, 2.0 * coat_alpha, radius));
+		}
+		SPECULAR_LIGHT += coat_lit * LIGHT_COLOR * ATTENUATION * SPECULAR_AMOUNT;
 		// Burley diffuse; on the iris from its own normal, with the caustic.
 		float fd90 = 2.0 * l_dot_h * l_dot_h * ROUGHNESS - 0.5;
 		float fd_v = 1.0 + fd90 * pow(1.0 - n_dot_v, 5.0);
@@ -463,7 +474,7 @@ void light() {
 		float dielectric = 0.16 * 0.09 * v_eye.y * v_eye.y;
 		float under_coat = clamp(dielectric * (dielectric * (0.941892 - 0.263008 * dielectric) + 0.346479) - 0.0285998, 0.0, 1.0);
 		float f0 = mix(dielectric, under_coat, coat);
-		float alpha = ROUGHNESS * ROUGHNESS;
+		float alpha = min(ROUGHNESS * ROUGHNESS + LIGHT_SPECULAR_ALPHA_WIDENING, 1.0);
 		float n_h = clamp(dot(NORMAL, h), 0.0, 1.0);
 		float kd = alpha / (1.0 - n_h * n_h + n_h * n_h * alpha * alpha);
 		float visibility = 0.5 / mix(2.0 * n_dot_l * n_dot_v, n_dot_l + n_dot_v, alpha);

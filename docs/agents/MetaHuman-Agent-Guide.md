@@ -409,7 +409,9 @@ skin uploading for good.
 - **Eyes** (`eye_ball` materials): the iris is refracted under the cornea (`cornea_ior` 1.41, `iris_depth` 2.5 mm), with a
   limbal ring (`limbus_darkness`, `limbus_width`, `limbus_tint`), a dished iris normal (`iris_dish`) and the cornea's caustic
   from each light (`caustic_strength`, 0 turns it off; it follows `cornea_ior`). The white scatters light
-  (`subsurface_radius`, 1.5 mm, fading out over the limbus; import option `metahuman/materials/eye_scatter`). The eye shader has its own `light()`: a replacement material gets
+  (`subsurface_radius`, 1.5 mm, fading out over the limbus; import option `metahuman/materials/eye_scatter`). For a soft catchlight from omni and spot lights set their
+  `light_specular_size` (metres; 0.45 is about a 0.42 m softbox); at 0 the catchlight is a small point. Reimport a project
+  imported before this to get it. The eye shader has its own `light()`: a replacement material gets
   Godot's lighting and no caustic. The eyeball's vertex colors green and blue hold its axis in tangent space, and
   `uv_per_meter` is measured from the mesh at import, so keep both if you edit the mesh.
 - **Vertex colors hold baked occlusion.** Red is the share of the surroundings a vertex sees: on the face (every head LOD),
