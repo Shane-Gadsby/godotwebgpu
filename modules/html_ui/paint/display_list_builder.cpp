@@ -326,11 +326,11 @@ static void enforce_image_budget() {
 	}
 }
 
-void html_ui_images_refresh() {
+void html_ui_images_refresh(uint64_t p_now_usec) {
 	if (image_recheck_msec == UINT64_MAX) {
 		return;
 	}
-	const uint64_t now = OS::get_singleton()->get_ticks_msec();
+	const uint64_t now = p_now_usec ? p_now_usec / 1000 : OS::get_singleton()->get_ticks_msec();
 	if (now - image_sweep_at < image_recheck_msec / 4) {
 		return;
 	}

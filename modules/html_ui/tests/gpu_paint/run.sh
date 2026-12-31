@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The GPU side of painting (tasks 715, 716, 717, 720), on the pictures: each fixture page is drawn with the painter's speed-ups off
-# (GODOT_HTML_UI_ORDER=0 GODOT_HTML_UI_SHADOW_RING=0 GODOT_HTML_UI_COPY_RECT=0 GODOT_HTML_UI_ATLAS=0 GODOT_HTML_UI_QUIET_LAYERS=0 GODOT_HTML_UI_GROW=0 GODOT_HTML_UI_SHADER_CLIP=0 GODOT_HTML_UI_FOLD_FILTER=0) and on, and the two pictures must be the
+# (GODOT_HTML_UI_ORDER=0 GODOT_HTML_UI_SHADOW_RING=0 GODOT_HTML_UI_COPY_RECT=0 GODOT_HTML_UI_ATLAS=0 GODOT_HTML_UI_TEXT_TEXTURE=0 GODOT_HTML_UI_QUIET_LAYERS=0 GODOT_HTML_UI_GROW=0 GODOT_HTML_UI_SHADER_CLIP=0 GODOT_HTML_UI_FOLD_FILTER=0) and on, and the two pictures must be the
 # same (no pixel off by more than TOLERANCE, default 3, in any channel). The draw calls of the list must fall, and the pixels the render
 # target copies cover (the engine's verbose "Back buffer copies" line) too. With BASELINE=<editor binary> the pictures of the build before the
 # change (its shaders included) are compared as well. Vulkan, Forward+, under Xvfb, about 40 s.
@@ -30,7 +30,7 @@ shoot() { # <binary> <out> <log> <env...>
 		xvfb-run -a -s "-screen 0 1024x768x24" timeout 300 "$bin" --path "$here" --rendering-driver "$driver" --rendering-method "$renderer" \
 		--resolution 800x600 --disable-vsync --verbose -s res://gpu.gd -- --warmup 30 --frames 6 --shots "$out" >"$log" 2>&1
 }
-shoot "$binary" "$work/off" "$work/off.log" GODOT_HTML_UI_ORDER=0 GODOT_HTML_UI_SHADOW_RING=0 GODOT_HTML_UI_COPY_RECT=0 GODOT_HTML_UI_ATLAS=0 GODOT_HTML_UI_QUIET_LAYERS=0 GODOT_HTML_UI_GROW=0 GODOT_HTML_UI_SHADER_CLIP=0 GODOT_HTML_UI_FOLD_FILTER=0
+shoot "$binary" "$work/off" "$work/off.log" GODOT_HTML_UI_ORDER=0 GODOT_HTML_UI_SHADOW_RING=0 GODOT_HTML_UI_COPY_RECT=0 GODOT_HTML_UI_ATLAS=0 GODOT_HTML_UI_TEXT_TEXTURE=0 GODOT_HTML_UI_QUIET_LAYERS=0 GODOT_HTML_UI_GROW=0 GODOT_HTML_UI_SHADER_CLIP=0 GODOT_HTML_UI_FOLD_FILTER=0
 shoot "$binary" "$work/on" "$work/on.log" X=1
 # The view moved, turned and scaled after its page was drawn: the clips drawn by shader follow it with no replay.
 shoot_moved() { # <out> <log> <env...>

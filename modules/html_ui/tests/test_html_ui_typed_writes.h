@@ -348,4 +348,44 @@ TEST_CASE("[HtmlUI][TypedWrites] the style attribute is written when it is read,
 	memdelete(text);
 }
 
+TEST_CASE("[HtmlUI][TypedWrites] the style text stays right when only the number at its end is written, whatever else writes between") {
+	HtmlView *view = memnew(HtmlView);
+	view->set_size(Size2(300, 100));
+	view->load_html_string("<div id=\"a\" style=\"height:9px;color:red\"></div>");
+	view->update_now();
+	Ref<HtmlElement> a = view->get_element_by_id("a");
+	auto says = [&](const char *p_text) {
+		CHECK(a->get_attribute("style") == p_text);
+		view->update_now();
+		CHECK(a->get_attribute("style") == p_text);
+	};
+	a->set_style("width", "5px");
+	says("height: 9px; color: red; width: 5px;");
+	a->set_style("width", "60px");
+	says("height: 9px; color: red; width: 60px;");
+	a->set_style("width", "7.5px");
+	a->set_style("width", "123px"); // (twice before an update)
+	says("height: 9px; color: red; width: 123px;");
+	CHECK(a->get_computed_style("width") == "123px");
+	// Another property goes behind it, and is now the one at the end.
+	a->set_style("height", "20px");
+	says("color: red; width: 123px; height: 20px;");
+	a->set_style("height", "21px");
+	a->set_style("height", "4px");
+	says("color: red; width: 123px; height: 4px;");
+	// The attribute written by hand, with the same property at its end: the text is made from what it says.
+	a->set_attribute("style", "top:1px;height:4px");
+	view->update_now();
+	a->set_style("height", "33px");
+	a->set_style("height", "34px");
+	says("top: 1px; height: 34px;");
+	// A typed write in between leaves its text for later.
+	a->get_css()->set_value("height", 50.0);
+	a->set_style("height", "51px");
+	a->set_style("height", "6px");
+	says("top: 1px; height: 6px;");
+	CHECK(a->get_computed_style("height") == "6px");
+	memdelete(view);
+}
+
 } // namespace TestHtmlUITypedWrites

@@ -297,11 +297,14 @@ void HtmlView::_refresh_accessibility_settings() {
 	_update_color_vision();
 }
 
-void HtmlView::_apply_accessibility_environment(MediaEnvironment &r_env) const {
+void HtmlView::_apply_accessibility_environment(MediaEnvironment &r_env, const String &p_theme_variant) const {
 	// Colour scheme: the view's own choice, else the project's, else the operating system's (already in r_env).
 	// The theme variant the project is in (ThemeDB.theme_variant) comes between the view's choice and the project setting: `dark`
 	// and `light` say the colour scheme, `high-contrast` and `low-contrast` the contrast.
-	ThemeDB::ThemeVariantInfo variant = ThemeDB::parse_theme_variant(_get_effective_theme_variant());
+	ThemeDB::ThemeVariantInfo variant;
+	if (!p_theme_variant.is_empty()) {
+		variant = ThemeDB::parse_theme_variant(p_theme_variant);
+	}
 	if (!variant.name.is_empty() && variant.color_scheme < 0) {
 		variant.color_scheme = 0; // a variant that says no colour scheme is light, as for the Controls
 	}

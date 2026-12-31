@@ -663,7 +663,7 @@ void HtmlView::load_html_string(const String &p_html, const String &p_base_path)
 	tooltips.clear();
 	localization.apply_root_attributes(dom);
 	variant_attr_applied = false; // a new document: its own data-theme is the page's again
-	_sync_theme_variant_attribute();
+	(void)_sync_theme_variant_attribute();
 	sheets_dirty = true;
 	// Collected above, so the first update takes the sheets as they are and a sheet that is missing is told once. Not so when something
 	// since (a component's _ready) added, changed or removed a <style> or <link>: it collects them again.
@@ -692,13 +692,15 @@ Size2 HtmlView::_layout_size() const {
 	return Size2(Math::round(s.x * 1024.0f) / 1024.0f, Math::round(s.y * 1024.0f) / 1024.0f);
 }
 
-HtmlUI::MediaEnvironment HtmlView::_make_environment() const {
+HtmlUI::MediaEnvironment HtmlView::_make_environment(const String &p_theme_variant) const {
 	MediaEnvironment env;
 	env.viewport_size = _layout_size();
 	env.root_font_size = env_valid ? last_env.root_font_size : 16.0f;
 	env.input_gamepad = gamepad_connected;
 	const SystemEnvironment::Global &sys = SystemEnvironment::get_global();
-	const SystemEnvironment::WindowEnv &win = SystemEnvironment::get_window(is_inside_tree() ? get_window() : nullptr);
+	Window *in_window = is_inside_tree() ? get_window() : nullptr;
+	const Transform2D to_screen = in_window ? get_viewport()->get_final_transform() * get_global_transform_with_canvas() : Transform2D(); // the window's stretch included
+	const SystemEnvironment::WindowEnv &win = SystemEnvironment::get_window(in_window);
 	system_scale = win.scale;
 	system_env_serial = SystemEnvironment::get_serial();
 	env.device_pixel_ratio = win.scale;
@@ -715,9 +717,9 @@ HtmlUI::MediaEnvironment HtmlView::_make_environment() const {
 	}
 	// Device pixels per CSS px: the display's scale, or what the canvas scale (content scale, a zoomed parent) makes it. image-set()
 	// and (resolution) read it, and SVG is rasterised at it.
-	env.device_pixel_ratio = _raster_scale();
-	_apply_accessibility_environment(env);
-	_fill_env_vars(env);
+	env.device_pixel_ratio = _raster_scale(in_window ? &to_screen : nullptr);
+	_apply_accessibility_environment(env, p_theme_variant);
+	_fill_env_vars(env, in_window, to_screen);
 	return env;
 }
 
@@ -1073,7 +1075,7 @@ void HtmlView::_update_once(bool p_force, bool p_measure_only) {
 	if (tooling.forced.id != INVALID_NODE) {
 		_sync_forced_state(); // the pointer may have let go of what the inspector holds
 	}
-	_sync_theme_variant_attribute();
+	const String variant_in_force = _sync_theme_variant_attribute();
 	_sync_scopes();
 	_sync_device();
 	_sync_prompts();
@@ -1092,7 +1094,7 @@ void HtmlView::_update_once(bool p_force, bool p_measure_only) {
 	}
 
 	// 1. Environment: media and container queries read it.
-	MediaEnvironment env = _make_environment();
+	MediaEnvironment env = _make_environment(variant_in_force);
 	if (!env_valid || !env_equal(env, last_env)) {
 		env.env_vars = env_vars_cache.vars;
 		const bool first = !env_valid;
@@ -1130,9 +1132,8 @@ void HtmlView::_update_once(bool p_force, bool p_measure_only) {
 			fonts_dirty = true;
 			style_full = true;
 		}
+		t_sheets_done = OS::get_singleton()->get_ticks_usec(); // (not read when there were none: every view that changed would pay for it)
 	}
-
-	t_sheets_done = OS::get_singleton()->get_ticks_usec();
 
 	// Fonts, sheets, the viewport or the like changed what everything looks like: the painter keeps nothing of the last paint.
 	const bool repaint_all = style_full || layout_forced;
@@ -1815,7 +1816,7 @@ void HtmlView::_frame(double p_delta) {
 	tooltips.tick(*this, p_delta);
 	_popup_layer_frame();
 	_tick_fonts(p_delta);
-	_images_poll(false);
+	_images_poll(false, ui_sound.wall_usec);
 	if (rare.is_made() && rare->touch.inertia && !rare->touch.active) {
 		TouchScroll &touch = rare->touch;
 		// Inertial scrolling: the release velocity decays exponentially.
@@ -3495,8 +3496,8 @@ void HtmlView::_register_font_faces() {
 
 // Takes the pictures that have been decoded (the ones any view is waiting for are made into textures here, within a time budget a
 // frame), and marks what this view lays out and paints from them. p_wait: this view's own pending pictures are waited for first.
-void HtmlView::_images_poll(bool p_wait) {
-	HtmlUI::html_ui_images_refresh(); // (throttled: a file that changed on disk is forgotten here, and every view hears of it below)
+void HtmlView::_images_poll(bool p_wait, uint64_t p_now_usec) {
+	HtmlUI::html_ui_images_refresh(p_now_usec); // (throttled: a file that changed on disk is forgotten here, and every view hears of it below)
 	if (p_wait) {
 		for (const String &key : image_waits) {
 			HtmlUI::ImageDecode::wait_for(key);

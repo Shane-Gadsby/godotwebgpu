@@ -541,7 +541,7 @@ private:
 	HashSet<String> image_waits;
 	uint64_t image_serial_seen = 0;
 	uint64_t image_changed_seen = HtmlUI::ImageDecode::invalidation_serial(); // the pictures dropped from the cache since (reload_image(), a file that changed)
-	void _images_poll(bool p_wait);
+	void _images_poll(bool p_wait, uint64_t p_now_usec = 0); // p_now_usec: the clock, when the caller has just read it
 	void _images_arrived(const Vector<String> &p_keys, bool p_all = false);
 
 public:
@@ -585,9 +585,10 @@ private:
 	int iframe_depth = 0;
 	float raster_scale = 1.0f; // device pixels per CSS px SVG was last rasterised for
 	float raster_scale_override = 0.0f;
-	float _raster_scale() const;
+	// p_to_screen: the view's transform to the window's pixels, when the caller has it already.
+	float _raster_scale(const Transform2D *p_to_screen = nullptr) const;
 	// env() (view/html_view_env.cpp): the variables a game sets itself (rare->env_overrides), over the ones the display server gives.
-	void _fill_env_vars(HtmlUI::MediaEnvironment &r_env) const;
+	void _fill_env_vars(HtmlUI::MediaEnvironment &r_env, Window *p_window, const Transform2D &p_to_screen) const;
 	ColorVision color_vision = COLOR_VISION_NONE;
 	bool color_vision_correction = false;
 	Ref<ShaderMaterial> color_vision_material;
@@ -598,7 +599,7 @@ private:
 		bool color_vision_correction = false;
 	} project_a11y;
 	void _refresh_accessibility_settings();
-	void _apply_accessibility_environment(HtmlUI::MediaEnvironment &r_env) const;
+	void _apply_accessibility_environment(HtmlUI::MediaEnvironment &r_env, const String &p_theme_variant) const;
 	void _update_color_vision();
 	void _sync_canvas_item_state(); // the view's light mask and material (its own, or its parent's with use_parent_material) reach the painter's items
 	void _a11y_frame();
@@ -989,7 +990,7 @@ private:
 	bool variant_attr_applied = false;
 	bool variant_attr_had_author = false;
 	String variant_attr_author;
-	void _sync_theme_variant_attribute();
+	String _sync_theme_variant_attribute(); // the variant in force
 	// The variant this page is in: its own theme_variant, else the one of the nearest Theme up the tree that has one
 	// (Theme.stylesheet_variant, so a subtree can be in another variant), else the project's. What the page last saw is kept to
 	// restyle when a Theme above it changes only that.
@@ -998,7 +999,8 @@ private:
 	String _get_effective_theme_variant() const;
 	void _on_theme_variant_changed(const String &p_variant);
 	void _on_root_font_scale_changed(float p_scale);
-	HtmlUI::MediaEnvironment _make_environment() const;
+	HtmlUI::MediaEnvironment _make_environment() const { return _make_environment(_get_effective_theme_variant()); }
+	HtmlUI::MediaEnvironment _make_environment(const String &p_theme_variant) const; // the variant in force, which an update has just read
 	Size2 _layout_size() const;
 	String _document_path() const;
 

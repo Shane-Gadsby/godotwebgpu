@@ -284,7 +284,7 @@ void html_ui_set_glyph_outline_cache_for_test(bool p_enabled);
 // (ImageDecode::key_for()): every view that uses it lays out and paints it again, loading the file afresh.
 void html_ui_forget_image(const String &p_key);
 // Looks at a few of the files the cache holds (a throttled sweep, from the frame of each view): the changed ones are forgotten.
-void html_ui_images_refresh();
+void html_ui_images_refresh(uint64_t p_now_usec = 0); // p_now_usec: the clock, when the caller has just read it
 // Tests: the byte budget (below zero: the project setting), how often a file is looked at (msec; below zero: never), and what is cached.
 void html_ui_set_image_cache_budget(int64_t p_bytes);
 void html_ui_set_image_recheck_msec(int64_t p_msec);

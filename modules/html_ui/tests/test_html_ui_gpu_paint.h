@@ -76,6 +76,7 @@ struct Switches {
 	bool order = true;
 	bool rings = true;
 	bool copy_rects = true;
+	bool on_text = true; // boxes draw with the texture of their text
 };
 
 static HtmlView *make_view(const String &p_html, const Switches &p_switches = Switches(), Size2 p_size = Size2(400, 1800)) {
@@ -86,6 +87,7 @@ static HtmlView *make_view(const String &p_html, const Switches &p_switches = Sw
 	view->get_painter().set_record_digest(true);
 	view->get_painter().set_hot_cuts(false);
 	view->get_painter().set_order_by_texture(p_switches.order);
+	view->get_painter().set_quads_on_text(p_switches.on_text);
 	view->get_painter().set_shadow_rings(p_switches.rings);
 	view->get_painter().set_copy_rects(p_switches.copy_rects);
 	view->load_html_string(p_html);
@@ -101,6 +103,7 @@ static void check_equiv(HtmlView *p_view, const String &p_label, const Switches 
 	fresh.set_record_digest(true);
 	fresh.set_hot_cuts(false);
 	fresh.set_order_by_texture(p_switches.order);
+	fresh.set_quads_on_text(p_switches.on_text);
 	fresh.set_shadow_rings(p_switches.rings);
 	fresh.set_copy_rects(p_switches.copy_rects);
 	fresh.match_buckets(p_view->get_painter());
@@ -124,7 +127,7 @@ TEST_CASE("[HtmlUI][Paint][Order] a list of rows draws its backgrounds, its text
 	MESSAGE("texture batches in the runs: paint order ", before.run_batches, ", ordered ", after.run_batches, " (", after.created, " items)");
 	CHECK(before.run_batches == before.run_batches_paint_order); // (what the count means with the order off)
 	CHECK(after.run_batches_paint_order == before.run_batches);
-	CHECK(before.run_batches >= 150); // about three for each of the 60 rows
+	CHECK(before.run_batches >= 100); // about two for each of the 60 rows: the background and the text are one texture, the icon is another
 	CHECK(after.run_batches * 2 <= before.run_batches);
 	check_equiv(ordered, "list, ordered");
 	memdelete(paint_order);
@@ -139,13 +142,14 @@ TEST_CASE("[HtmlUI][Paint][Order] ops whose ink overlaps keep their paint order"
 		stacked += vformat("<div class='a' style='top:10px'>t%d</div><div class='b' style='top:10px;opacity:1'>u%d</div>", i, i);
 		apart += vformat("<div class='a' style='top:%dpx'>t%d</div><div class='b' style='top:%dpx'>u%d</div>", 10 + i * 24, i, 10 + i * 24 + 100, i);
 	}
-	HtmlView *over = make_view(stacked, Switches(), Size2(400, 400));
-	HtmlView *beside = make_view(apart, Switches(), Size2(400, 400));
+	const Switches two_textures{ true, true, true, false }; // (a box and its text have to be two for there to be anything to order)
+	HtmlView *over = make_view(stacked, two_textures, Size2(400, 400));
+	HtmlView *beside = make_view(apart, two_textures, Size2(400, 400));
 	// Drawn over each other, the texts and boxes alternate whatever the order is: nothing may move.
 	CHECK(over->get_painter().get_stats().run_batches == over->get_painter().get_stats().run_batches_paint_order);
 	CHECK(beside->get_painter().get_stats().run_batches < beside->get_painter().get_stats().run_batches_paint_order);
-	check_equiv(over, "stacked");
-	check_equiv(beside, "apart");
+	check_equiv(over, "stacked", two_textures);
+	check_equiv(beside, "apart", two_textures);
 	memdelete(over);
 	memdelete(beside);
 }
