@@ -90,11 +90,11 @@ after an intended change, in the same commit.
 | load: first frame ready to draw | from the start of the build to `RenderingServer.frame_pre_draw` of the first frame: build, style, layout, display list, canvas items; no present |
 | load: first frame presented | the same to `frame_post_draw` (includes the present) |
 | frame time | between the starts of two frames, median, p99 and the "1% low" (the mean of the slowest 1% of frames) |
-| CPU: update before draw | from after the harness's own per-frame reads (below) to `frame_pre_draw`: input, scripts, containers or HtmlView style, layout and paint recording, canvas item updates: the main thread's work before it draws. The harness reads `HtmlView.get_update_stats()` and `get_paint_stats()` at the top of the frame, which only the HtmlView side has, so the window starts after them and measures the engines and nothing else (the frame time still counts from the frame's start) |
+| CPU: update before draw | from after the harness's own per-frame reads (below) to `frame_pre_draw`: input, scripts, containers or HtmlView style, layout and paint recording, canvas item updates: the main thread's work before it draws. No HtmlView statistics are read in these frames (see below) |
 | CPU: of which the screen's script | the per-frame code in `step()` (setting texts and widths, sending input); it runs inside the line above |
 | CPU: render | the viewport's measured render CPU time (`viewport_get_measured_render_time_cpu`) |
 | GPU: render | the viewport's measured GPU time. Under Xvfb the card runs at low clocks, so the absolute numbers are several times too high; compare the sides only |
-| HtmlView: sheets and environment, style, layout, display list, canvas items | `HtmlView.get_update_stats()`; a frame without an update counts 0 (`get_paint_stats().updates` says whether one ran) |
+| HtmlView: sheets and environment, style, layout, display list, canvas items | `HtmlView.get_update_stats()`; a frame without an update counts 0 (`get_paint_stats().updates` says whether one ran). Read in a quarter as many frames after the timed ones: read in the timed frames they made the next update of the main menu 17 us slower, which only the HtmlView side paid (results from before 31 December 2026 carry that) |
 | canvas draw calls, objects | the viewport's canvas draw calls and drawn objects per frame |
 | canvas items alive | Control: visible CanvasItem nodes; HtmlView: items of the retained paint tree (`get_paint_stats().items`) |
 | nodes, HTML elements | engine nodes added by the build; DOM elements |

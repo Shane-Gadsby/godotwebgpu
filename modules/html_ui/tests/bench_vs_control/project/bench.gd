@@ -8,7 +8,7 @@ extends Control
 #   draw_ms      pre_draw to post_draw: recording and submitting the frame, and presenting it
 #   render_cpu_ms / render_gpu_ms   the viewport's measured render times (RenderingServer.viewport_get_measured_render_time_*)
 #   draw_calls / canvas_objects     the viewport's canvas draw calls and drawn objects (instances) in the frame
-#   sheets/style/layout/display_list/paint _ms   HtmlView.get_update_stats() of the frame's update (HtmlView only)
+#   sheets/style/layout/display_list/paint _ms   HtmlView.get_update_stats() (HtmlView only), from frames after the timed ones
 # and once per build: load_build_ms (the code that builds it), load_first_frame_ms (until the first frame is drawn),
 # memory, nodes, canvas items; then the input latency of a scripted click. Results go out as JSON ("BENCH_RESULT ...").
 # Arguments after "--": --frames=N --warmup=N --rounds=N --clicks=N --only=a,b --impls=control,html --shots=<dir> (a PNG of each
@@ -246,16 +246,19 @@ func _run_one(p_name: String, p_impl: String) -> Dictionary:
 
 func _measure_frames(p_scr, p_impl: String) -> Dictionary:
 	var rec := {}
-	var total: int = cfg.warmup + cfg.frames
+	var timed: int = cfg.warmup + cfg.frames
+	# The HtmlView's own numbers come from frames after the timed ones: reading them each frame made the HtmlView's next update
+	# slower (about 17 us on the main menu, board task 1008), and Control has nothing like them. Both sides run these frames.
+	var total: int = timed + maxi(cfg.frames / 4, 30)
 	var start_prev := 0
-	var update_prev := 0 # where update_ms starts: after the harness's own reads below, which only one side pays for
+	var update_prev := 0 # where update_ms starts: after the harness's own reads below
 	var script_prev := 0
 	var last_serial := 0
 	var prev_delta := 0.016
 	for i in total + 1:
 		await get_tree().process_frame
 		var now := Time.get_ticks_usec()
-		if i > cfg.warmup and start_prev > 0:
+		if i > cfg.warmup and i <= timed and start_prev > 0:
 			# Frame i-1 is complete: its stamps are the latest ones.
 			_add(rec, "frame_ms", (now - start_prev) / 1000.0)
 			_add(rec, "update_ms", (stamp_pre - update_prev) / 1000.0)
@@ -273,20 +276,19 @@ func _measure_frames(p_scr, p_impl: String) -> Dictionary:
 				_add(rec, "render_gpu_ms", gpu)
 			_add(rec, "draw_calls", RenderingServer.viewport_get_render_info(vp_rid, RenderingServer.VIEWPORT_RENDER_INFO_TYPE_CANVAS, RenderingServer.VIEWPORT_RENDER_INFO_DRAW_CALLS_IN_FRAME))
 			_add(rec, "canvas_objects", RenderingServer.viewport_get_render_info(vp_rid, RenderingServer.VIEWPORT_RENDER_INFO_TYPE_CANVAS, RenderingServer.VIEWPORT_RENDER_INFO_OBJECTS_IN_FRAME))
-			if p_scr.view:
-				var d: Dictionary = p_scr.view.get_update_stats()
-				var serial: int = p_scr.view.get_paint_stats().updates
-				var fresh := serial != last_serial # A frame whose update did not run keeps the last timings: count it as 0.
-				last_serial = serial
-				for k in ["sheets", "style", "layout", "display_list", "paint"]:
-					_add(rec, k + "_ms", (d[k] / 1000.0) if fresh else 0.0)
-				_add(rec, "html_updates", 1 if fresh else 0)
-		elif p_scr.view:
+		elif i > timed + 1 and p_scr.view:
+			var d: Dictionary = p_scr.view.get_update_stats()
+			var serial: int = p_scr.view.get_paint_stats().updates
+			var fresh := serial != last_serial # A frame whose update did not run keeps the last timings: count it as 0.
+			last_serial = serial
+			for k in ["sheets", "style", "layout", "display_list", "paint"]:
+				_add(rec, k + "_ms", (d[k] / 1000.0) if fresh else 0.0)
+			_add(rec, "html_updates", 1 if fresh else 0)
+		elif i == timed + 1 and p_scr.view:
 			last_serial = p_scr.view.get_paint_stats().updates
 		prev_delta = get_process_delta_time()
 		start_prev = now
-		# The HtmlView side reads get_update_stats() and get_paint_stats() above and the Control side has nothing like them, so
-		# update_ms starts here, after both sides' bookkeeping (frame_ms still counts from the frame's start).
+		# update_ms starts here, after the bookkeeping above (frame_ms still counts from the frame's start).
 		update_prev = Time.get_ticks_usec()
 		var s0 := update_prev
 		if i < total:
