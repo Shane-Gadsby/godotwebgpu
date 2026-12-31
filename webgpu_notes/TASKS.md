@@ -19452,6 +19452,58 @@ Follows 4.707. Measured on Chrome, RTX 4080, main thread, at the first use of ea
 - **`WaterSurface3D.receive_fog = false` did nothing** since the wet surfaces work (1115a69ebbd), on every platform: `no_wetness` joined the render mode, so the replaced text no longer matched. Fixed; red over blue of the far sea in red fog 0.713 on and off before, 0.713 and -0.088 after (lavapipe).
 - Tests: `webgpu_tests/runtime_shader_bake` (20 stages; 8 misses without the change, 2 allowed compute ones with it), `webgpu_tests/water_fog/run.sh`. Catch: the older test scripts prefer `bin/godot.linuxbsd.editor.dev.x86_64`, and pool trees can hold one a week old: pass the binary.
 
+### 4.710 1213: MetaHuman: scalp ribbons can be left out of strand hair imports (December 2026) *(board task 1213)*
+
+`metahuman/hair/scalp_ribbons` (All Steps, Far Step Only, None). Ava: 451 / 70 / 27 MB of vertex and index data.
+
+Trap: the strand pass copies its colours and `width_scale` from the first `<groom>_strands*` mesh's material. Leave the
+near step out and the far step's `width_scale` of 4 makes every strand four times as wide; the importer hands
+`MetaHumanStrandImport::add()` the near step's material instead. `ribbons_check.gd` checks it.
+
+With None, one mesh is shell and shadow caster: the geometry is the shadow's (6 mm in), and the `hair_shell_cast`
+shader draws it 2 mm further in for the camera only, so default imports keep their shader.
+
+### 4.711 1214: What an idle HtmlView costs to draw (December 2026) *(board task 1214)*
+
+camera-sim's page (1656x968) in Chrome, a frame: 216 KB of uploads to 18, 107 draws to 70 (the draws are 1008's), the same picture to the
+pixel. On the Raphael iGPU, busy: 1.06 ms to 0.65. `WebGPUSliceDiff` (drivers/webgpu/webgpu_slice_diff.h) leaves out the blocks of a persistent buffer that the card already has.
+It relies on every write to a slice being flushed.
+
+Traps:
+- An integrated GPU lowers its clock under a light load, so the parts of a page do not add up (1.3 ms + 1.0 ms for a page of 1.5).
+  Stack 8 copies of the page and divide: then they do.
+- The Raphael iGPU of CHI works on a hidden display with `MESA_VK_WSI_DEBUG=sw` and `--gpu-index 1`.
+- The dearest thing on the page was four frames with nothing in them: a border-only box was one quad, and the painter's shader ran for
+  every pixel of its empty middle.
+- A page kept as one texture was measured and not built: 0.33 ms against 1.08 before these changes. It would freeze a live `<canvas>`
+  picture inside the page, so it would have to be kept per panel.
+
+### 4.712 1215: A still MetaHuman costs no rig run, bone upload or shadow redraw (December 2026) *(board task 1215)*
+
+- `skeleton_updated` with a modifier fired every frame and every skin was sent every frame, changed or not. Each send marks
+  the instances as moved (`DEPENDENCY_CHANGED_SKELETON_BONES`), so cached positional shadows were redrawn.
+- A `SkinReference` now keeps what it sent. A `SkeletonModifier3D` may answer `is_modification_unchanged()`; the skeleton
+  skips the lot only when every active one does and no pose was written. A modifier that listens or keeps time must count
+  `update_delta` in `skip_modification()`.
+- The first frame of motion after stillness has no motion vectors (the server swaps buffers only when the last change was
+  within two frames).
+
+### 4.713 1216: MetaHuman: a Low strand hair tier for integrated graphics, and a tier per viewport (December 2026) *(board task 1216)*
+
+- Raphael iGPU (`--gpu-index 1`), 1280x720 close-up of Ava, hair's share of the frame: Full 100 ms, Reduced 51 ms,
+  ribbons 37 ms, Low 5.3 ms. The ribbons alone are far dearer than the Low tier there.
+- What bought the time: a third of the resolution (2 to 3 halved it), a fifth of the strands, depth from three texels
+  (about 8 ms), no front run (3.6 ms), no strand shadow (4.4 ms). One slice against two, and a cheaper resolve, bought
+  almost nothing (the resolve is about 0.5 ms at that scale), so there is no resolve variant.
+- A benchmark that hides the hair with `visible` lets the manager bring the ribbons back: move the hair and its
+  fallback meshes to render layer 0 instead.
+- For a millisecond budget: the two levers that could move without a rebuild are the strand share
+  (`LOW_STRAND_SHARE`, smooth, no popping if changed slowly) and the scale (steps, visible). GPU timestamps of the
+  pass are already there with `--gpu-profile`.
+- For a better shell: at 3 m and beyond Low and Ribbons are both dear compared with what is seen, so a shell that holds
+  up closer than it does now would let `strand_switch` hand over sooner.
+- Looks: clearly hair, no helmet, a clean face edge, but coarse: broken up at half body, brows a little paler. The crawl in motion was not judged.
+
 ## 5. References: retired docs
 
 These were consolidated into this file on **2026-10-14** and deleted. Nothing listed here is needed
