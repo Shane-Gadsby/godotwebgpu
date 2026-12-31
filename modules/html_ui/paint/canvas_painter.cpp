@@ -133,8 +133,7 @@ void vertex() {
 	v_s7 = vec4(0.0);
 //@FULL_END
 	if (UV.x >= 2.0) {
-		ivec2 sz = textureSize(ops, 0);
-		ivec2 b = ivec2(floor((UV - vec2(4.0, 0.0)) * vec2(sz) + vec2(0.5)));
+		ivec2 b = ivec2(floor((UV - vec2(4.0, 0.0)) * 4.0 + vec2(0.5))); // (4: the quad's texture, _draw_quad())
 //@FULL_BEGIN
 		int kind = int(fl(b, 60) + 0.5);
 		v_kind = float(kind);
@@ -775,8 +774,7 @@ vec4 draw_gradient(ivec2 b, float aa) {
 
 void fragment() {
 	if (v_op.x >= 2.0) {
-		ivec2 sz = textureSize(ops, 0);
-		ivec2 b = ivec2(floor((v_op - vec2(4.0, 0.0)) * vec2(sz) + vec2(0.5)));
+		ivec2 b = ivec2(floor((v_op - vec2(4.0, 0.0)) * 4.0 + vec2(0.5))); // (4: the quad's texture, _draw_quad())
 		float aa = max(0.5 * (length(dFdx(v_pos)) + length(dFdy(v_pos))), 0.0001);
 		vec4 res;
 //@FULL_BEGIN
@@ -1004,8 +1002,7 @@ float mask_alpha(ivec2 b, float aa) {
 }
 
 void fragment() {
-	ivec2 sz = textureSize(ops, 0);
-	ivec2 b = ivec2(floor((v_op - vec2(4.0, 0.0)) * vec2(sz) + vec2(0.5)));
+	ivec2 b = ivec2(floor((v_op - vec2(4.0, 0.0)) * 4.0 + vec2(0.5))); // (4: the quad's texture, _draw_quad())
 	float aa = max(0.5 * (length(dFdx(v_pos)) + length(dFdy(v_pos))), 0.0001);
 	float m = mask_alpha(b, aa);
 	vec4 c = textureLod(screen_texture, SCREEN_UV, 0.0);
@@ -1116,6 +1113,24 @@ static String shared_shader_code(SharedShader p_kind) {
 }
 
 static RID shared_shaders[PS_MAX];
+
+// What the quads of every view draw with (_draw_quad()): only its size counts, 4 x 4. Not RenderingServer::get_white_texture(), which
+// nothing frees at exit.
+static RID &quad_texture_rid() { // (in a function: an extension cannot make a RID while it is being loaded)
+	static RID texture;
+	return texture;
+}
+
+static RID get_quad_texture() {
+	RID &texture = quad_texture_rid();
+	if (!texture.is_valid()) {
+		Vector<uint8_t> white;
+		white.resize(4 * 4 * 4);
+		white.fill(255);
+		texture = RenderingServer::get_singleton()->texture_2d_create(Image::create_from_data(4, 4, false, Image::FORMAT_RGBA8, white));
+	}
+	return texture;
+}
 
 static RID get_shared_shader_rid(SharedShader p_kind) {
 	RID &shader = shared_shaders[p_kind];
@@ -1246,6 +1261,10 @@ static RID capture_shader() {
 #endif // HTML_UI_GDEXTENSION
 
 void CanvasPainter::free_shared_shader() {
+	if (quad_texture_rid().is_valid() && RenderingServer::get_singleton()) {
+		RenderingServer::get_singleton()->free_rid(quad_texture_rid());
+	}
+	quad_texture_rid() = RID();
 #ifdef HTML_UI_GDEXTENSION
 	if (capture_shader_rid().is_valid() && RenderingServer::get_singleton()) {
 		RenderingServer::get_singleton()->free_rid(capture_shader_rid());
@@ -1299,9 +1318,6 @@ void CanvasPainter::free_resources() {
 	if (material.is_valid()) {
 		rs->free_rid(material);
 	}
-	if (ops_quad_texture.is_valid()) {
-		rs->free_rid(ops_quad_texture);
-	}
 	if (ops_texture.is_valid()) {
 		rs->free_rid(ops_texture);
 	}
@@ -1319,7 +1335,6 @@ void CanvasPainter::free_resources() {
 	mask_material = RID();
 	simple_material = RID();
 	ops_texture = RID();
-	ops_quad_texture = RID();
 	tex_pages = 0;
 	tex_rows = 0;
 }
@@ -1654,7 +1669,7 @@ void CanvasPainter::_ensure_capacity(int p_rows) {
 		rows_per_page *= 2;
 	}
 	const int pages = (p_rows + rows_per_page - 1) / rows_per_page;
-	// A bigger (or first) texture: recreate it. Only called with the tree cleared, since the quads hold the texture width.
+	// A bigger (or first) texture: recreate it. Only called with the tree cleared, since the quads hold which page a row is on.
 	RenderingServer *rs = RenderingServer::get_singleton();
 	if (ops_texture.is_valid()) {
 		rs->free_rid(ops_texture);
@@ -1673,17 +1688,6 @@ void CanvasPainter::_ensure_capacity(int p_rows) {
 	rows_used_count = 0;
 	Ref<Image> img = Image::create_from_data(width, tex_rows, false, Image::FORMAT_RGBA8, ops_bytes);
 	ops_texture = rs->texture_2d_create(img);
-	// Compatibility only: GL keeps the filter on the texture object. A quad's own texture takes its canvas item's filter (linear,
-	// as a rule) and the `ops` uniform is nearest, so the two changed it back and forth between batches, and some drivers hold the
-	// GPU up at each change (board task 825). The quads draw it through a canvas texture that is nearest too.
-	if (OS::get_singleton()->get_current_rendering_method() == "gl_compatibility") {
-		if (!ops_quad_texture.is_valid()) {
-			ops_quad_texture = rs->canvas_texture_create();
-			rs->canvas_texture_set_texture_filter(ops_quad_texture, RSE::CANVAS_ITEM_TEXTURE_FILTER_NEAREST);
-			rs->canvas_texture_set_texture_repeat(ops_quad_texture, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);
-		}
-		rs->canvas_texture_set_channel(ops_quad_texture, RSE::CANVAS_TEXTURE_CHANNEL_DIFFUSE, ops_texture);
-	}
 	dirty_rows.clear();
 	if (material.is_valid()) {
 		rs->material_set_param(material, "ops", ops_texture);
@@ -1947,13 +1951,14 @@ void CanvasPainter::_draw_quad(RID p_item, const Rect2 &p_rect, int p_row) {
 	if (rows_only) {
 		return; // the quad is as it was: only the row it addresses has new numbers
 	}
-	const int width = 64 * tex_pages;
 	const int page = p_row / tex_rows;
 	const int y = p_row % tex_rows;
 	// The engine multiplies this source rectangle (pixels) by 1 / texture size to make the UV the shader reads back as the row
-	// address. Left of 4 * width means "an op": plain draws have UV in [0, 1].
-	const Rect2 src(Vector2(4.0f * width + page * 64, (float)y), Vector2());
-	RenderingServer::get_singleton()->canvas_item_add_texture_rect_region(p_item, p_rect, ops_quad_texture.is_valid() ? ops_quad_texture : ops_texture, src, Color(1, 1, 1, 1));
+	// address: from 4 on it means "an op", since plain draws have UV in [0, 1]. The texture is only there for its size. It is one all
+	// views share, a white one of 4 x 4: with its own a view cost the renderer a look at one more texture each frame
+	// (task 1008), and in GL the filter of `ops`, which is nearest, changed back and forth (task 825).
+	const Rect2 src(Vector2(4.0f * 4 + page * 64, (float)y), Vector2());
+	RenderingServer::get_singleton()->canvas_item_add_texture_rect_region(p_item, p_rect, get_quad_texture(), src, Color(1, 1, 1, 1));
 	if (record_digest) { // not the row: where the data went is the allocator's business
 		cur_digest = hbytes(cur_digest, &p_rect, sizeof(Rect2));
 	}
