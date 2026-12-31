@@ -129,6 +129,10 @@ public:
 	public:
 		ClusterBuilderRD *cluster_builder = nullptr;
 
+		// See _wait_for_first_draw_pipelines(). Kept when the buffers are configured again.
+		bool first_draw_done = false;
+		uint64_t first_draw_wait_start = 0;
+
 		struct SSEffectsData {
 			Projection ssil_last_frame_projections[RendererSceneRender::MAX_RENDER_VIEWS];
 			Transform3D ssil_last_frame_transform;
@@ -814,6 +818,7 @@ private:
 				uint32_t use_shadow_dual_paraboloid : 1;
 				uint32_t use_rr_guide : 1;
 				uint32_t use_sss_albedo : 1;
+				uint32_t use_combined_specular : 1; // A view draws opaque surfaces without separate specular while others need it.
 			};
 		};
 	};
@@ -823,6 +828,7 @@ private:
 
 	void _update_global_pipeline_data_requirements_from_project();
 	void _update_global_pipeline_data_requirements_from_light_storage();
+	void _guess_global_pipeline_data_requirements_from_shaders();
 	void _geometry_instance_add_surface_with_material(GeometryInstanceForwardClustered *ginstance, uint32_t p_surface, SceneShaderForwardClustered::MaterialData *p_material, uint32_t p_material_id, uint32_t p_shader_id, RID p_mesh);
 	void _geometry_instance_add_surface_with_material_chain(GeometryInstanceForwardClustered *ginstance, uint32_t p_surface, SceneShaderForwardClustered::MaterialData *p_material, RID p_mat_src, RID p_mesh);
 	void _geometry_instance_add_surface(GeometryInstanceForwardClustered *ginstance, uint32_t p_surface, RID p_material, RID p_mesh);
@@ -832,6 +838,7 @@ private:
 	void _mesh_generate_all_pipelines_for_surface_cache(GeometryInstanceSurfaceDataCache *p_surface_cache, const GlobalPipelineData &p_global);
 	void _update_dirty_geometry_instances();
 	void _update_dirty_geometry_pipelines();
+	bool _wait_for_first_draw_pipelines(RenderBufferDataForwardClustered *p_rb_data);
 
 	// Global data about the scene that can be used to pre-allocate resources without relying on culling.
 	struct GlobalSurfaceData {

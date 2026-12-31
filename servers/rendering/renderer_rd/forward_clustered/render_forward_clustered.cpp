@@ -38,6 +38,7 @@
 #include "servers/rendering/renderer_rd/environment/fog.h"
 #include "servers/rendering/renderer_rd/environment/weather.h"
 #include "servers/rendering/renderer_rd/framebuffer_cache_rd.h"
+#include "servers/rendering/renderer_rd/renderer_compositor_rd.h"
 #include "servers/rendering/renderer_rd/storage_rd/light_storage.h"
 #include "servers/rendering/renderer_rd/storage_rd/mesh_storage.h"
 #include "servers/rendering/renderer_rd/storage_rd/particles_storage.h"
@@ -3263,12 +3264,20 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 		global_pipeline_data_required.use_separate_specular = true;
 	}
 
+	if (!using_separate_specular && !is_reflection_probe) {
+		global_pipeline_data_required.use_combined_specular = true;
+	}
+
 	if (global_surface_data.sss_world_radius_used) {
 		global_pipeline_data_required.use_sss_albedo = true;
 	}
 
 	// Update the compiled pipelines if any of the requirements have changed.
 	_update_dirty_geometry_pipelines();
+
+	if (rb_data.is_valid() && !is_reflection_probe && _wait_for_first_draw_pipelines(rb_data.ptr())) {
+		return; // Left undrawn, as above.
+	}
 
 	RID radiance_texture;
 	bool draw_sky = false;
@@ -6012,6 +6021,23 @@ void RenderForwardClustered::_update_global_pipeline_data_requirements_from_ligh
 	global_pipeline_data_required.use_shadow_dual_paraboloid = light_storage->get_shadow_dual_paraboloid_used();
 }
 
+// Meshes are loaded, and their pipelines compiled, before the first view says what it needs. Where that work is done twice at a price
+// (a driver that compiles on the calling thread), a loaded material with subsurface scattering already says the views use separate specular.
+void RenderForwardClustered::_guess_global_pipeline_data_requirements_from_shaders() {
+	if (!scene_shader.sss_shader_loaded || !RD::get_singleton()->requires_synchronous_pipeline_compilation()) {
+		return;
+	}
+	if (ss_effects == nullptr || ss_effects->sss_get_quality() == RSE::SUB_SURFACE_SCATTERING_QUALITY_DISABLED) {
+		return;
+	}
+	if (!global_pipeline_data_required.use_separate_specular && scene_shader.enable_advanced_shader_group_when_available()) {
+		global_pipeline_data_required.use_separate_specular = true;
+	}
+	if (global_pipeline_data_required.use_separate_specular && scene_shader.sss_world_radius_shader_loaded) {
+		global_pipeline_data_required.use_sss_albedo = true;
+	}
+}
+
 void RenderForwardClustered::_geometry_instance_add_surface_with_material(GeometryInstanceForwardClustered *ginstance, uint32_t p_surface, SceneShaderForwardClustered::MaterialData *p_material, uint32_t p_material_id, uint32_t p_shader_id, RID p_mesh) {
 	RendererRD::MeshStorage *mesh_storage = RendererRD::MeshStorage::get_singleton();
 	uint32_t flags = 0;
@@ -6585,6 +6611,10 @@ void RenderForwardClustered::_mesh_compile_pipelines_for_surface(const SurfacePi
 	pipeline_key.primitive_type = mesh_storage->mesh_surface_get_primitive(p_surface.mesh_surface);
 	pipeline_key.wireframe = false;
 
+	// With separate specular, a scene usually has no view that draws its opaque surfaces without it. Where a driver compiles on the calling
+	// thread, those pipelines are left out until a view asks for them (use_combined_specular), as each delays the ones the frame needs.
+	const bool combined_specular = !p_global.use_separate_specular || p_global.use_combined_specular || !RD::get_singleton()->requires_synchronous_pipeline_compilation();
+
 	// Grab the shader and surface used for most passes.
 	const uint32_t multiview_iterations = multiview_enabled ? 2 : 1;
 	const uint32_t lightmap_iterations = p_global.use_lightmaps && p_surface.can_use_lightmap ? 2 : 1;
@@ -6616,7 +6646,9 @@ void RenderForwardClustered::_mesh_compile_pipelines_for_surface(const SurfacePi
 				// View count is assumed to be 2 as the configuration is dependent on the viewport. It's likely a safe assumption for stereo rendering.
 				uint32_t view_count = multiview ? 2 : 1;
 				pipeline_key.framebuffer_format_id = _get_color_framebuffer_format_for_pipeline(buffers_color_format, buffers_can_be_storage, RD::TextureSamples(p_global.texture_samples), false, false, false, view_count);
-				_mesh_compile_pipeline_for_surface(p_surface.shader, p_surface.mesh_surface, true, p_surface.instanced, p_source, pipeline_key, r_compilations);
+				if (alpha || combined_specular) {
+					_mesh_compile_pipeline_for_surface(p_surface.shader, p_surface.mesh_surface, true, p_surface.instanced, p_source, pipeline_key, r_compilations);
+				}
 
 				// Generate all the possible variants used during the advanced color passes.
 				const uint32_t separate_specular_iterations = p_global.use_separate_specular ? 2 : 1;
@@ -6626,6 +6658,9 @@ void RenderForwardClustered::_mesh_compile_pipelines_for_surface(const SurfacePi
 					for (uint32_t motion_vectors = 0; motion_vectors < motion_vectors_iterations; motion_vectors++) {
 						if (!separate_specular && !motion_vectors) {
 							// This case was already generated.
+							continue;
+						}
+						if (!separate_specular && !combined_specular) {
 							continue;
 						}
 
@@ -6774,6 +6809,30 @@ void RenderForwardClustered::_update_dirty_geometry_instances() {
 	_update_dirty_geometry_pipelines();
 }
 
+// Whether to leave a viewport's first 3D frame for later because its pipelines are still compiling in the background. Only for a driver
+// that compiles on the calling thread (WebGPU): drawing now would compile every one of them a second time, one after another on the
+// browser's GPU thread, and freeze the page for as long. The browser delivers finished pipelines between frames, on the main thread.
+bool RenderForwardClustered::_wait_for_first_draw_pipelines(RenderBufferDataForwardClustered *p_rb_data) {
+	constexpr uint64_t MAX_WAIT_MSEC = 30000;
+	if (p_rb_data->first_draw_done) {
+		return false;
+	}
+	if (RD::get_singleton()->requires_synchronous_pipeline_compilation() && RD::get_singleton()->get_async_render_pipeline_count() > 0 && Thread::is_main_thread()) {
+		// A viewport drawn once has no later frame, and somebody who listens for the end of the frame may be about to read it.
+		if (RendererCompositorRD::get_singleton()->get_draws_repeat() && !RenderingServer::get_singleton()->has_connections(SNAME("frame_post_draw"))) {
+			const uint64_t now = OS::get_singleton()->get_ticks_msec();
+			if (p_rb_data->first_draw_wait_start == 0) {
+				p_rb_data->first_draw_wait_start = MAX(now, uint64_t(1));
+			}
+			if (now - p_rb_data->first_draw_wait_start < MAX_WAIT_MSEC) {
+				return true;
+			}
+		}
+	}
+	p_rb_data->first_draw_done = true;
+	return false;
+}
+
 void RenderForwardClustered::_update_dirty_geometry_pipelines() {
 	if (global_pipeline_data_required.key != global_pipeline_data_compiled.key) {
 		// Go through the entire list of surfaces and compile pipelines for everything again.
@@ -6911,6 +6970,7 @@ uint32_t RenderForwardClustered::geometry_instance_get_pair_mask() {
 void RenderForwardClustered::mesh_generate_pipelines(RID p_mesh, bool p_background_compilation) {
 	RendererRD::MaterialStorage *material_storage = RendererRD::MaterialStorage::get_singleton();
 	RendererRD::MeshStorage *mesh_storage = RendererRD::MeshStorage::get_singleton();
+	_guess_global_pipeline_data_requirements_from_shaders();
 	RID shadow_mesh = mesh_storage->mesh_get_shadow_mesh(p_mesh);
 	uint32_t surface_count = 0;
 	const RID *materials = mesh_storage->mesh_get_surface_count_and_materials(p_mesh, surface_count);

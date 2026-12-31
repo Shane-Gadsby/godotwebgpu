@@ -1367,6 +1367,7 @@ public:
 	// it is enabled must not be used until render_pipeline_is_ready() returns true.
 	void set_pipeline_creation_async(bool p_enabled);
 	bool render_pipeline_is_ready(RID p_pipeline);
+	uint32_t get_async_render_pipeline_count() const; // Still compiling.
 
 	RID compute_pipeline_create(RID p_shader, const Vector<PipelineSpecializationConstant> &p_specialization_constants = Vector<PipelineSpecializationConstant>());
 	bool compute_pipeline_is_valid(RID p_pipeline);

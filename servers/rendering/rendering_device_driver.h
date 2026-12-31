@@ -764,6 +764,8 @@ public:
 	// asynchronous, always ready) are what every other driver needs.
 	virtual void pipeline_set_async_creation(bool p_enabled) {}
 	virtual bool pipeline_is_ready(PipelineID p_pipeline) { return true; }
+	// How many of them are still compiling.
+	virtual uint32_t pipeline_get_async_count() const { return 0; }
 
 	// ----- BINDING -----
 

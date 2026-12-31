@@ -365,7 +365,9 @@ for a feature's tier.
   render thread help when the CPU is the limit.
 - **Time to first frame:** keep shader baking on, keep the shader pack separate, put materials in resources, and keep the project's
   textures VRAM-compressed. The first frame uses few of the renderer's compute pipelines; the rest compile in the background, so an
-  effect switched on later can hitch once.
+  effect switched on later can hitch once. On Forward+ a viewport's first 3D frame waits (at most 30 s) for the scene's background
+  pipelines while the 2D keeps drawing, so 2D can be on screen before 3D. `UPDATE_ONCE` viewports, and frames somebody awaits with
+  `frame_post_draw`, do not wait.
 - **WebGL 2 stalls on first draw** because it cannot take precompiled shaders. For a WebGL 2 export, `Shader Warmup > Compile Shaders
   While Loading` moves them to the loading screen (off by default; it records the scenes in a small second editor window, so the
   exporting machine needs a display and OpenGL).
