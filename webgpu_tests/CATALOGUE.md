@@ -182,6 +182,11 @@ webgpu_tests/a2c_temporal/web.sh
 # KEEP=<dir> keeps the pictures:
 webgpu_tests/compat_light_features/run.sh
 
+# LIGHT_SPECULAR_ALPHA_WIDENING in a spatial shader's light() (board task 1218): 0.15 for a 0.45 m omni or spot light 1.5 m
+# away, 0 at size 0 and for directional and area lights. Forward+, Mobile and Compatibility on a hidden display, under a
+# minute with the editor built:
+webgpu_tests/light_specular_widening/run.sh
+
 # RenderingServer.bake_render_uv2() in the Compatibility renderer against Forward+ (albedo, normal, ORM and emission baked to
 # UV2; board task 966). Native GL and Vulkan on a hidden display, under a minute with the editor built; KEEP=<dir> keeps the images:
 webgpu_tests/compat_bake_uv2/run.sh
@@ -775,6 +780,10 @@ node tests/web_audio_profiling.mjs --tab <url-or-title-substring> --fn setVolume
 # box that casts no shadow map shadow, up to max_positional_lights of them, nearest first; blur leaves no dither and the
 # end of the ray no hard step, the edge softens away from the caster, and lamps show and save the settings (task 1084):
 webgpu_tests/contact_shadow_cost/run.sh
+
+# An area light's soft shadow has no dot grid in its penumbra at qualities 2 to 5, native Vulkan Forward+ and Mobile under
+# Xvfb (~15 s, task 1220):
+webgpu_tests/area_shadow_grid/run.sh [editor] [out] [WebGPU template zip]  # with a template, in Chrome too
 
 # ShaderRD survives one variant failing to compile (a DEV_ENABLED hook fails it; TAA enables a group mid-run), native
 # Vulkan Forward+ windowed under Xvfb, needs the dev_build editor (~30 s, TASKS.md 4.131):

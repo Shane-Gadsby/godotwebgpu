@@ -2374,6 +2374,10 @@ void light_compute(vec3 N, vec3 L, vec3 V, float A, vec3 light_color, bool is_di
 	vec3 normal = N;
 	vec3 light = L;
 	vec3 view = V;
+	float specular_alpha_widening = 0.0;
+#ifdef USE_LIGHT_EXTRAS
+	specular_alpha_widening = is_directional ? 0.0 : light_specular_alpha_widen;
+#endif
 	bool is_area = false;
 	vec3 area_diffuse = vec3(1.0);
 	vec3 area_specular = vec3(1.0);
@@ -2710,6 +2714,7 @@ void light_process_area(uint idx, vec3 vertex, vec3 eye_vec, vec3 normal, vec3 f
 	vec3 light = (light_center - vertex) / light_length;
 	vec3 view = eye_vec;
 
+	float specular_alpha_widening = 0.0;
 	bool is_area = true;
 	vec3 area_diffuse = vec3(ltc_diffuse);
 	vec3 area_specular = ltc_specular * fresnel_color;

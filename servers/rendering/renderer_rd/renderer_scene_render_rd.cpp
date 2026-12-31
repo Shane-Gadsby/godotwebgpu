@@ -59,6 +59,21 @@ void get_vogel_disk(float *r_kernel, int p_sample_count) {
 	}
 }
 
+// The disk an area light's blockers are looked for in, in the zw of the penumbra kernel: the same spiral with the samples
+// drawn in to the middle. The sample count is that of area_blocker_samples() in scene_forward_lights_inc.glsl.
+static void get_area_blocker_disk(float *r_kernel, int p_penumbra_sample_count) {
+	const float golden_angle = 2.4;
+	const int sample_count = p_penumbra_sample_count < 8 ? p_penumbra_sample_count : MAX(p_penumbra_sample_count, 12);
+
+	for (int i = 0; i < sample_count; i++) {
+		float r = Math::pow((float(i) + 0.5f) / float(sample_count), 2.5f);
+		float theta = float(i) * golden_angle;
+
+		r_kernel[i * 4 + 2] = Math::cos(theta) * r;
+		r_kernel[i * 4 + 3] = Math::sin(theta) * r;
+	}
+}
+
 RID RendererSceneRenderRD::sky_allocate() {
 	return sky.allocate_sky_rid();
 }
@@ -1650,6 +1665,7 @@ void RendererSceneRenderRD::positional_soft_shadow_filter_set_quality(RSE::Shado
 				break;
 		}
 		get_vogel_disk(penumbra_shadow_kernel, penumbra_shadow_samples);
+		get_area_blocker_disk(penumbra_shadow_kernel, penumbra_shadow_samples);
 		get_vogel_disk(soft_shadow_kernel, soft_shadow_samples);
 	}
 
