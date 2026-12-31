@@ -330,14 +330,14 @@ void _copy_material(const Ref<ShaderMaterial> &p_material, const Ref<MetaHumanSt
 
 } // namespace
 
-void MetaHumanStrandImport::add(Skeleton3D *p_skeleton, const String &p_groom_path, float p_hair_width, const Ref<TriangleMesh> &p_head, float p_head_scale, const NodePath &p_simulator, const FaceGroom *p_face) {
+void MetaHumanStrandImport::add(Skeleton3D *p_skeleton, const String &p_groom_path, float p_hair_width, const Ref<TriangleMesh> &p_head, float p_head_scale, const NodePath &p_simulator, const FaceGroom *p_face, const Ref<ShaderMaterial> &p_material) {
 	ERR_FAIL_COND(p_face && (!p_face->surface || p_face->surface->is_empty()));
 	ERR_FAIL_NULL(p_skeleton);
 	ERR_FAIL_COND_MSG(p_head.is_null(), "MetaHuman: no head LOD 0 to bind the strand hair to.");
 	const String basename = p_groom_path.get_file().get_basename();
 
 	TypedArray<NodePath> meshes;
-	Ref<ShaderMaterial> material;
+	Ref<ShaderMaterial> material = p_material;
 	for (int i = 0; i < p_skeleton->get_child_count(); i++) {
 		ImporterMeshInstance3D *instance = Object::cast_to<ImporterMeshInstance3D>(p_skeleton->get_child(i));
 		if (!instance) {

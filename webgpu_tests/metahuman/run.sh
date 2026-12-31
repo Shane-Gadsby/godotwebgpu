@@ -8,7 +8,8 @@
 # body rig's correctives following an elbow bend; then nan_check.gd renders the groom strands with
 # their coverage forced below zero and checks the scene color holds no NaN; cloth_check.gd reads the garments'
 # base color face on and toward the rim; strand_check.gd imports
-# a second copy with the strand hair pass on and compares it with the ribbons; normals_check.gd compares the head's normals in
+# a second copy with the strand hair pass on and compares it with the ribbons (ribbons_check.gd then imports
+# it with metahuman/hair/scalp_ribbons at Far Step Only and None); normals_check.gd compares the head's normals in
 # three expressions with the posed triangles; eye_check.gd the eyeball's caustic, limbal ring and
 # refraction; hair_check.gd the scalp hair's lighting; hair_shadow_check.gd the hair's shadows on itself and on the skin;
 # strand_shadow_check.gd the shadows on brows, lashes and
@@ -138,6 +139,17 @@ VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json xvfb-run -a \
 grep -E "^(PASS|FAIL|SKIP|DONE|strand_check)" "$WORK/strands.log" || true
 if grep -A3 -m3 -E "SHADER ERROR|SCRIPT ERROR|Error compiling" "$WORK/strands_import.log" "$WORK/strands.log"; then exit 1; fi
 grep -q "DONE failures=0" "$WORK/strands.log"
+
+# The ribbons left out (metahuman/hair/scalp_ribbons), the same copy imported again (ribbons_check.gd).
+cp "$HERE/ribbons_check.gd" "$STRANDS/"
+for ribbons in 1 2; do
+    sed -i '/^metahuman\/hair\/scalp_ribbons=/d; s#^\[params\]$#[params]\n\nmetahuman/hair/scalp_ribbons='"$ribbons"'#' "$STRANDS/MH/head.dna.import"
+    "$EDITOR" --headless --path "$STRANDS" --import >"$WORK/ribbons_import.log" 2>&1 || true
+    VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json xvfb-run -a \
+        "$EDITOR" --path "$STRANDS" --resolution 320x240 -s ribbons_check.gd -- "$ribbons" >"$WORK/ribbons.log" 2>&1 || true
+    grep -E "^(PASS|FAIL|SKIP|DONE)" "$WORK/ribbons.log" || true
+    grep -q "DONE failures=0" "$WORK/ribbons.log"
+done
 
 echo "== nan"
 # Strands whose coverage dips below zero must write no NaN (nan_check.gd). Rendered offscreen on

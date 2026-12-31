@@ -33,6 +33,7 @@
 #include "core/math/triangle_mesh.h"
 #include "core/math/vector3.h"
 #include "core/string/ustring.h"
+#include "scene/resources/material.h"
 
 class MetaHumanSkinSurface;
 class Skeleton3D;
@@ -52,7 +53,8 @@ struct FaceGroom {
 // groom's ribbon material and standing in for its ribbon and shell meshes (the children of p_skeleton named
 // after the groom). p_head is the head's LOD 0, its vertices p_head_scale times meters. p_simulator is the
 // groom's MetaHumanHairSimulator as the strand node will see it, or empty. p_hair_width widens the groom
-// (MetaHumanGroom::widen_to()).
-void add(Skeleton3D *p_skeleton, const String &p_groom_path, float p_hair_width, const Ref<TriangleMesh> &p_head, float p_head_scale, const NodePath &p_simulator, const FaceGroom *p_face = nullptr);
+// (MetaHumanGroom::widen_to()). p_material, if given, is the material to take them from, where the ribbon mesh it
+// would be on is not made (metahuman/hair/scalp_ribbons).
+void add(Skeleton3D *p_skeleton, const String &p_groom_path, float p_hair_width, const Ref<TriangleMesh> &p_head, float p_head_scale, const NodePath &p_simulator, const FaceGroom *p_face = nullptr, const Ref<ShaderMaterial> &p_material = Ref<ShaderMaterial>());
 
 } // namespace MetaHumanStrandImport
