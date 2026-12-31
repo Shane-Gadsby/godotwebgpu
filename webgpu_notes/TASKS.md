@@ -19531,6 +19531,8 @@ quality 2: 1.3 3.6 4.5 → 1.1 1.3 0.9; quality 5: 2.8 5.5 1.3 → 0.7 0.7 0.8. 
 - A smaller search disk looks better and is wrong: it misses blockers close to the light (try a box beside the lamp).
 - Left as they were: grain when a caster sits right beside a large light (about half of what it was), the stepped line where a coarse
   mesh turns away from the light, and omni and spot lights, whose search is the old one.
+- GPU time, three area lights at 1280x720, GTX 1080 (bq 4952): quality 2 2.86 → 3.14 ms (+9.7%), quality 3 3.47 → 3.53 (level),
+  quality 5 6.64 → 5.56 (-16.4%).
 - A light seen alone with the web template: Chrome and Firefox give native Vulkan's numbers. An export baked with `--headless` has no shaders
   (`run_web.mjs` exports with a display).
 
