@@ -1697,6 +1697,93 @@ bool TextServerAdvanced::_ensure_glyph(FontAdvanced *p_font_data, const Vector2i
 	return false;
 }
 
+// The bytes of a font file in one pass of two independent 64 bit chains.
+static String hash_font_bytes(const uint8_t *p_data, size_t p_size) {
+	uint64_t h1 = 0x9E3779B97F4A7C15ull ^ p_size;
+	uint64_t h2 = 0xC2B2AE3D27D4EB4Full + p_size;
+	size_t i = 0;
+	for (; i + 16 <= p_size; i += 16) {
+		uint64_t a, b;
+		memcpy(&a, p_data + i, 8);
+		memcpy(&b, p_data + i + 8, 8);
+		h1 = (h1 ^ a) * 0xFF51AFD7ED558CCDull;
+		h1 ^= h1 >> 32;
+		h2 = (h2 ^ b) * 0xC4CEB9FE1A85EC53ull;
+		h2 ^= h2 >> 29;
+	}
+	for (; i < p_size; i++) {
+		h1 = (h1 ^ p_data[i]) * 0x100000001B3ull;
+		h2 = (h2 + p_data[i]) * 0x9E3779B97F4A7C15ull;
+	}
+	h1 ^= h1 >> 33;
+	h1 *= 0xFF51AFD7ED558CCDull;
+	h1 ^= h1 >> 33;
+	h2 ^= h2 >> 31;
+	h2 *= 0xC4CEB9FE1A85EC53ull;
+	h2 ^= h2 >> 31;
+	return String::num_uint64(h1, 16) + "-" + String::num_uint64(h2, 16);
+}
+
+#ifdef MODULE_FREETYPE_ENABLED
+TextServerAdvanced::UnpackedFont::~UnpackedFont() {
+	owner->erase(key);
+}
+
+// Opens the font's face. FreeType unpacks a WOFF2 file each time it is opened (a Brotli pass over all of it and a rebuild of the glyph
+// table: 1 to 30 ms), and a font in use is opened many times: once for each variation, for synthetic bold and for the MSDF copies
+// html_ui makes. So the unpacked bytes are kept while any face uses them, and the next face of the same file is opened from those.
+// Call with ft_mutex locked.
+int TextServerAdvanced::_open_face(FontAdvanced *p_font_data) const {
+	auto open = [&](const uint8_t *p_bytes, size_t p_size) -> int {
+		memset(&p_font_data->stream, 0, sizeof(FT_StreamRec));
+		p_font_data->stream.base = (unsigned char *)p_bytes;
+		p_font_data->stream.size = p_size;
+		p_font_data->stream.pos = 0;
+
+		FT_Open_Args fargs;
+		memset(&fargs, 0, sizeof(FT_Open_Args));
+		fargs.memory_base = (unsigned char *)p_bytes;
+		fargs.memory_size = p_size;
+		fargs.flags = FT_OPEN_MEMORY;
+		fargs.stream = &p_font_data->stream;
+
+		return FT_Open_Face(ft_library, &fargs, p_font_data->face_index, &p_font_data->face);
+	};
+
+	p_font_data->unpacked.unref();
+	// (A file of several faces is unpacked for one of them only, so those are not shared.)
+	const bool packed = p_font_data->data_size > 4 && memcmp(p_font_data->data_ptr, "wOF2", 4) == 0 && (p_font_data->face_index & 0xFFFF) == 0;
+	String key;
+	if (packed) {
+		key = hash_font_bytes(p_font_data->data_ptr, p_font_data->data_size) + itos((int64_t)p_font_data->data_size);
+		if (UnpackedFont **known = unpacked_fonts.getptr(key)) {
+			p_font_data->unpacked = Ref<UnpackedFont>(*known);
+			return open((*known)->bytes.ptr(), (*known)->bytes.size());
+		}
+	}
+
+	const int error = open(p_font_data->data_ptr, p_font_data->data_size);
+	if (error || !packed || p_font_data->face->num_faces != 1) {
+		return error;
+	}
+	const FT_Stream stream = p_font_data->face->stream;
+	if (!stream || !stream->base || stream->size == 0 || stream->base == p_font_data->data_ptr) {
+		return error;
+	}
+	Ref<UnpackedFont> unpacked;
+	unpacked.instantiate();
+	unpacked->owner = &unpacked_fonts;
+	unpacked->key = key;
+	unpacked->bytes.resize(stream->size);
+	memcpy(unpacked->bytes.ptrw(), stream->base, stream->size);
+	unpacked_fonts.insert(key, unpacked.ptr());
+	FT_Done_Face(p_font_data->face);
+	p_font_data->face = nullptr;
+	p_font_data->unpacked = unpacked;
+	return open(unpacked->bytes.ptr(), unpacked->bytes.size());
+}
+#endif
+
 bool TextServerAdvanced::_ensure_cache_for_size(FontAdvanced *p_font_data, const Vector2i &p_size, FontForSizeAdvanced *&r_cache_for_size, bool p_silent, uint32_t p_oversampling) const {
 	ERR_FAIL_COND_V(p_size.x <= 0, false);
 
@@ -1742,19 +1829,7 @@ bool TextServerAdvanced::_ensure_cache_for_size(FontAdvanced *p_font_data, const
 			}
 
 			if (p_font_data->face == nullptr) {
-				memset(&p_font_data->stream, 0, sizeof(FT_StreamRec));
-				p_font_data->stream.base = (unsigned char *)p_font_data->data_ptr;
-				p_font_data->stream.size = p_font_data->data_size;
-				p_font_data->stream.pos = 0;
-
-				FT_Open_Args fargs;
-				memset(&fargs, 0, sizeof(FT_Open_Args));
-				fargs.memory_base = (unsigned char *)p_font_data->data_ptr;
-				fargs.memory_size = p_font_data->data_size;
-				fargs.flags = FT_OPEN_MEMORY;
-				fargs.stream = &p_font_data->stream;
-
-				error = FT_Open_Face(ft_library, &fargs, p_font_data->face_index, &p_font_data->face);
+				error = _open_face(p_font_data);
 				if (error) {
 					if (p_font_data->face) {
 						FT_Done_Face(p_font_data->face);
@@ -4071,33 +4146,6 @@ void TextServerAdvanced::_bind_methods() {
 #ifdef MODULE_MSDFGEN_ENABLED
 namespace {
 
-// The bytes of a font file in one pass of two independent 64 bit chains.
-String msdf_cache_hash_bytes(const uint8_t *p_data, size_t p_size) {
-	uint64_t h1 = 0x9E3779B97F4A7C15ull ^ p_size;
-	uint64_t h2 = 0xC2B2AE3D27D4EB4Full + p_size;
-	size_t i = 0;
-	for (; i + 16 <= p_size; i += 16) {
-		uint64_t a, b;
-		memcpy(&a, p_data + i, 8);
-		memcpy(&b, p_data + i + 8, 8);
-		h1 = (h1 ^ a) * 0xFF51AFD7ED558CCDull;
-		h1 ^= h1 >> 32;
-		h2 = (h2 ^ b) * 0xC4CEB9FE1A85EC53ull;
-		h2 ^= h2 >> 29;
-	}
-	for (; i < p_size; i++) {
-		h1 = (h1 ^ p_data[i]) * 0x100000001B3ull;
-		h2 = (h2 + p_data[i]) * 0x9E3779B97F4A7C15ull;
-	}
-	h1 ^= h1 >> 33;
-	h1 *= 0xFF51AFD7ED558CCDull;
-	h1 ^= h1 >> 33;
-	h2 ^= h2 >> 31;
-	h2 *= 0xC4CEB9FE1A85EC53ull;
-	h2 ^= h2 >> 31;
-	return String::num_uint64(h1, 16) + "-" + String::num_uint64(h2, 16);
-}
-
 constexpr uint32_t MSDF_CACHE_MAGIC = 0x4D534447; // "MSDG"
 constexpr uint32_t MSDF_CACHE_VERSION = 1;
 
@@ -4156,7 +4204,7 @@ String TextServerAdvanced::msdf_cache_key(const RID &p_font_rid) const {
 	String key = "msdf-glyphs-v" + itos(MSDF_CACHE_VERSION);
 	const Dictionary version = Engine::get_singleton()->get_version_info();
 	key += "|" + String(version.get("hash", String())) + "|" + String(version.get("string", String()));
-	key += "|" + msdf_cache_hash_bytes(fd->data_ptr, fd->data_size) + "|" + itos((int64_t)fd->data_size);
+	key += "|" + hash_font_bytes(fd->data_ptr, fd->data_size) + "|" + itos((int64_t)fd->data_size);
 	key += "|face" + itos(fd->face_index) + "|hint" + itos(fd->hinting) + "|auto" + itos(fd->force_autohinter) + "|aa" + itos(fd->antialiasing);
 	key += "|bitmaps" + itos(fd->disable_embedded_bitmaps) + "|range" + itos(fd->msdf_range) + "|size" + itos(fd->msdf_source_size);
 	key += "|bold" + String::num(fd->embolden, 9);

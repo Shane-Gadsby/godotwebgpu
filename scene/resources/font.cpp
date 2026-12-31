@@ -2565,6 +2565,12 @@ int FontFile::get_cache_count() const {
 	return cache.size();
 }
 
+RID FontFile::get_cache_rid(int p_cache_index) const {
+	ERR_FAIL_INDEX_V(p_cache_index, cache.size(), RID());
+	ERR_FAIL_COND_V(!_ensure_rid(p_cache_index), RID());
+	return cache[p_cache_index];
+}
+
 void FontFile::clear_cache() {
 	_clear_cache();
 	cache.clear();

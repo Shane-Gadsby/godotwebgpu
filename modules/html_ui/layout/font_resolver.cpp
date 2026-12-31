@@ -449,9 +449,6 @@ Dictionary parse_variation_settings(const String &p_settings) {
 Ref<Font> make_system_font(const String &p_name, int p_weight, bool p_italic, float p_stretch = 100.0f) {
 	Ref<SystemFont> sf;
 	sf.instantiate();
-	PackedStringArray names;
-	names.push_back(p_name);
-	sf->set_font_names(names);
 	sf->set_font_weight(p_weight);
 	sf->set_font_stretch((int)Math::round(p_stretch));
 	sf->set_font_italic(p_italic);
@@ -459,6 +456,10 @@ Ref<Font> make_system_font(const String &p_name, int p_weight, bool p_italic, fl
 	sf->set_subpixel_positioning(TextServer::SUBPIXEL_POSITIONING_ONE_QUARTER);
 	sf->set_antialiasing(TextServer::FONT_ANTIALIASING_GRAY);
 	sf->set_bitmap_scale_by_ppem(true); // Chrome's emoji size, see emoji_sized()
+	// Last: with a name, each of the setters above looks the font up and loads it again.
+	PackedStringArray names;
+	names.push_back(p_name);
+	sf->set_font_names(names);
 	return sf;
 }
 

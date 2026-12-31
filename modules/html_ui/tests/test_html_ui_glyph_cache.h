@@ -158,6 +158,26 @@ TEST_CASE("[HtmlUI][GlyphCache] kept glyphs come back as the bytes the text serv
 	DirAccess::remove_absolute(dir);
 }
 
+TEST_CASE("[HtmlUI][GlyphCache] looking for a font's kept glyphs does not open the font") {
+	if (!msdf_server()) {
+		return;
+	}
+	const String dir = fresh_dir();
+	GlyphCache::set_dir_override(dir, true);
+	Ref<FontFile> font = load_face("Inter_Regular.woff2");
+	font->set_multichannel_signed_distance_field(true);
+	const RID rid = font->get_rids()[0];
+	REQUIRE(font->get_cache_count() == 1);
+	REQUIRE(font->get_size_cache_list(0).is_empty()); // (an opened font has at least one size)
+	GlyphCache::attach(font); // the folder has nothing for it
+	CHECK(font->get_size_cache_list(0).is_empty());
+	CHECK(font->get_cache_rid(0) == rid);
+	CHECK(font->find_variation(Dictionary()) == rid); // the same font by the way that opens it
+	CHECK_FALSE(font->get_size_cache_list(0).is_empty());
+	FontResolver::clear_font_faces(true);
+	GlyphCache::set_dir_override(String(), false);
+}
+
 TEST_CASE("[HtmlUI][GlyphCache] glyphs made together are the bytes of glyphs made one at a time") {
 	TextServer *ts = msdf_server();
 	if (!ts) {
