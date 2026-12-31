@@ -30,8 +30,13 @@
 
 #include "wgsl_text_scan.h"
 
+#include "drivers/webgpu/spirv_binding_layout.h"
+
+#include <algorithm>
 #include <cstring>
+#include <iterator>
 #include <map>
+#include <string_view>
 
 namespace wgsl_text_scan {
 
@@ -1289,6 +1294,296 @@ std::vector<ReadStorageConversion> convert_read_storage_to_sampled(std::string &
 		_rewrite_texture_loads(r_wgsl, n, std::string(), true);
 	}
 	return out;
+}
+
+uint32_t count_sampled_textures(const std::vector<ResourceVar> &p_vars) {
+	uint32_t count = 0;
+	for (const ResourceVar &v : p_vars) {
+		count += v.type_name.compare(0, 8, "texture_") == 0 && v.type_name.compare(0, 16, "texture_storage_") != 0 ? 1 : 0;
+	}
+	return count;
+}
+
+uint32_t collapse_texture_arrays(std::string &r_wgsl) {
+	const std::vector<ResourceVar> vars = scan_resource_vars(r_wgsl);
+	std::map<uint32_t, std::string> kept; // Element 0's key -> the variable that has it.
+	for (const ResourceVar &v : vars) {
+		if (v.binding < spirv_binding_layout::ARRAY_ELEMENT_BINDING_BASE) {
+			kept[v.key()] = v.name;
+		}
+	}
+	std::map<std::string, std::string> renamed;
+	std::map<size_t, std::pair<size_t, std::string>> edits; // Begin -> (end, text).
+	for (const ResourceVar &v : vars) {
+		if (v.binding < spirv_binding_layout::ARRAY_ELEMENT_BINDING_BASE || count_sampled_textures({ v }) == 0) {
+			continue;
+		}
+		const uint32_t binding = (v.binding - spirv_binding_layout::ARRAY_ELEMENT_BINDING_BASE) / spirv_binding_layout::ARRAY_ELEMENT_BINDING_STRIDE * 2;
+		const size_t line = r_wgsl.rfind("@group", v.name_begin);
+		if (line == std::string::npos) {
+			continue;
+		}
+		const std::map<uint32_t, std::string>::const_iterator element0 = kept.find((v.group << 16) | binding);
+		if (element0 == kept.end()) {
+			// Element 0 is not read here, so its declaration is gone: this one takes its place.
+			kept[(v.group << 16) | binding] = v.name;
+			edits[line] = { v.name_begin, "@group(" + std::to_string(v.group) + ") @binding(" + std::to_string(binding) + ") var " };
+			continue;
+		}
+		renamed[v.name] = element0->second;
+		edits[line] = { v.decl_end + 1, "" };
+	}
+	if (renamed.empty() && edits.empty()) {
+		return 0;
+	}
+	for (size_t i = 0; i < r_wgsl.size();) {
+		const size_t end = _read_ident(r_wgsl, i);
+		if (end == i) {
+			// A number runs to its end, so that its suffix is not taken for a name.
+			do {
+				i++;
+			} while (i < r_wgsl.size() && _is_ident_char(r_wgsl[i]) && _is_ident_char(r_wgsl[i - 1]));
+			continue;
+		}
+		const std::map<std::string, std::string>::const_iterator it = renamed.find(r_wgsl.substr(i, end - i));
+		if (it != renamed.end()) {
+			const std::map<size_t, std::pair<size_t, std::string>>::const_iterator in = edits.upper_bound(i);
+			if (in == edits.begin() || std::prev(in)->second.first <= i) { // Not inside a declaration that goes.
+				edits[i] = { end, it->second };
+			}
+		}
+		i = end;
+	}
+	for (std::map<size_t, std::pair<size_t, std::string>>::reverse_iterator e = edits.rbegin(); e != edits.rend(); ++e) {
+		r_wgsl.replace(e->first, e->second.first - e->first, e->second.second);
+	}
+	return (uint32_t)renamed.size();
+}
+
+// One `@location(N) ... name : type,` member of SPIRV-Cross's stage interface struct.
+struct _InterfaceMember {
+	uint32_t location = 0;
+	std::string name;
+	size_t line_begin = 0, line_end = 0; // The whole line, its newline included.
+	size_t number_begin = 0, number_end = 0; // N.
+};
+
+// The members of `struct p_struct { ... }` that have a location, and how many of its built-ins count as inter-stage variables.
+static bool _scan_interface(const std::string &p_s, const char *p_struct, std::vector<_InterfaceMember> &r_members, uint32_t &r_builtins) {
+	r_builtins = 0;
+	const std::string head = std::string("struct ") + p_struct;
+	const size_t at = p_s.find(head);
+	if (at == std::string::npos) {
+		return false;
+	}
+	const size_t open = _skip_trivia(p_s, at + head.size());
+	if (open >= p_s.size() || p_s[open] != '{') {
+		return false;
+	}
+	const size_t close = _match_bracket(p_s, open, '{', '}');
+	if (close == std::string::npos) {
+		return false;
+	}
+	size_t line = p_s.find('\n', open);
+	while (line != std::string::npos && line + 1 < close) {
+		const size_t begin = line + 1;
+		line = p_s.find('\n', begin);
+		const size_t end = line == std::string::npos ? close : line + 1;
+		_InterfaceMember m;
+		bool has_location = false;
+		size_t i = _skip_space(p_s, begin);
+		while (i < end && p_s[i] == '@') {
+			const size_t name_end = _read_ident(p_s, i + 1);
+			const std::string attribute = p_s.substr(i + 1, name_end - i - 1);
+			i = name_end;
+			if (i < end && p_s[i] == '(') {
+				const size_t args_end = _match_bracket(p_s, i, '(', ')');
+				if (args_end == std::string::npos || args_end >= end) {
+					return false;
+				}
+				const std::string args = _trim(p_s.substr(i + 1, args_end - i - 1));
+				if (attribute == "location") {
+					if (!_parse_uint(args, m.location)) {
+						return false;
+					}
+					has_location = true;
+					m.number_begin = i + 1;
+					m.number_end = args_end;
+				} else if (attribute == "builtin" && args != "position") {
+					r_builtins++;
+				}
+				i = args_end + 1;
+			}
+			i = _skip_space(p_s, i);
+		}
+		if (!has_location) {
+			continue;
+		}
+		const size_t name_end = _read_ident(p_s, i);
+		if (name_end == i || name_end > end) {
+			return false;
+		}
+		m.name = p_s.substr(i, name_end - i);
+		m.line_begin = begin;
+		m.line_end = end;
+		r_members.push_back(m);
+	}
+	return true;
+}
+
+static size_t _count_ident(const std::string &p_s, const std::string &p_name) {
+	size_t count = 0;
+	for (size_t i = p_s.find(p_name); i != std::string::npos; i = p_s.find(p_name, i + p_name.size())) {
+		const size_t end = i + p_name.size();
+		if ((i == 0 || (!_is_ident_char(p_s[i - 1]) && p_s[i - 1] != '.')) && (end >= p_s.size() || !_is_ident_char(p_s[end]))) {
+			count++;
+		}
+	}
+	return count;
+}
+
+// The line `<target> = stage_input.NAME;` (fragment) or `stage_output.NAME = <value>;` (vertex) that copies one member.
+// False when it is not there exactly once in that form.
+static bool _find_copy_line(const std::string &p_s, bool p_vertex, const std::string &p_name, size_t &r_begin, size_t &r_end) {
+	const std::string needle = (p_vertex ? "stage_output." : "stage_input.") + p_name + (p_vertex ? " = " : ";");
+	const size_t at = p_s.find(needle);
+	if (at == std::string::npos || p_s.find(needle, at + 1) != std::string::npos) {
+		return false;
+	}
+	const size_t before = p_s.rfind('\n', at);
+	r_begin = before == std::string::npos ? 0 : before + 1;
+	const size_t after = p_s.find('\n', at);
+	r_end = after == std::string::npos ? p_s.size() : after + 1;
+	if (p_vertex) {
+		return _skip_space(p_s, r_begin) == at && p_s[_skip_space(p_s, r_end - 1) == r_end - 1 ? r_end - 1 : r_end - 2] == ';';
+	}
+	return at + needle.size() + 1 == r_end;
+}
+
+uint32_t interstage_locations_end(const char *p_vertex, size_t p_length) {
+	const std::string_view text(p_vertex, p_length);
+	const std::string_view tag = "@location(";
+	const size_t begin = text.rfind("struct SPIRV_Cross_Output");
+	if (begin == std::string_view::npos) {
+		return 0;
+	}
+	const size_t end = text.find('}', begin);
+	uint32_t top = 0;
+	for (size_t i = text.find(tag, begin); i != std::string_view::npos && i < end; i = text.find(tag, i + 1)) {
+		uint32_t location = 0;
+		for (size_t d = i + tag.size(); d < end && text[d] >= '0' && text[d] <= '9'; d++) {
+			location = location * 10 + uint32_t(text[d] - '0');
+		}
+		top = std::max(top, location + 1);
+	}
+	return top;
+}
+
+InterstagePlan plan_interstage_variables(const std::string &p_vertex, const std::string &p_fragment, uint32_t p_limit, bool p_drop_unread) {
+	InterstagePlan plan;
+	std::vector<_InterfaceMember> outputs, inputs;
+	uint32_t builtins = 0;
+	if (!_scan_interface(p_vertex, "SPIRV_Cross_Output", outputs, builtins)) {
+		return plan;
+	}
+	uint32_t top = 0;
+	for (const _InterfaceMember &m : outputs) {
+		top = std::max(top, m.location + 1);
+	}
+	builtins = 0;
+	if (!p_fragment.empty() && !_scan_interface(p_fragment, "SPIRV_Cross_Input", inputs, builtins)) {
+		// No input struct at all is a fragment stage that reads nothing; one that could not be read is left to the browser to judge.
+		if (p_fragment.find("SPIRV_Cross_Input") != std::string::npos) {
+			return plan;
+		}
+	}
+	if (top + builtins <= p_limit) {
+		return plan;
+	}
+
+	std::set<uint32_t> used;
+	std::map<std::string, std::vector<uint32_t>> targets; // The private variable each input is copied to -> its locations.
+	for (const _InterfaceMember &m : inputs) {
+		size_t begin = 0, end = 0;
+		if (!p_drop_unread || !_find_copy_line(p_fragment, false, m.name, begin, end)) {
+			used.insert(m.location);
+			continue;
+		}
+		const size_t name = _skip_space(p_fragment, begin);
+		targets[p_fragment.substr(name, _read_ident(p_fragment, name) - name)].push_back(m.location);
+	}
+	for (const std::pair<const std::string, std::vector<uint32_t>> &t : targets) {
+		// Unread: named by its declaration, its copies and (unless it is a matrix or an array) the member it is copied from alone.
+		size_t expected = t.second.size() + 1;
+		for (const _InterfaceMember &m : inputs) {
+			expected += m.name == t.first ? 1 : 0;
+		}
+		if (t.first.empty() || _count_ident(p_fragment, t.first) != expected) {
+			used.insert(t.second.begin(), t.second.end());
+		}
+	}
+	for (const _InterfaceMember &m : outputs) {
+		size_t begin = 0, end = 0;
+		if (!_find_copy_line(p_vertex, true, m.name, begin, end)) {
+			used.insert(m.location); // Its copy cannot be taken out, so it stays.
+		}
+	}
+	uint32_t next = 0;
+	for (uint32_t location : used) {
+		plan.locations[location] = next++;
+	}
+	plan.needed = next + builtins;
+	plan.active = true;
+	return plan;
+}
+
+bool apply_interstage_plan(std::string &r_wgsl, bool p_vertex, const InterstagePlan &p_plan) {
+	std::vector<_InterfaceMember> members;
+	uint32_t builtins = 0;
+	if (!p_plan.active || !_scan_interface(r_wgsl, p_vertex ? "SPIRV_Cross_Output" : "SPIRV_Cross_Input", members, builtins)) {
+		return false;
+	}
+	std::map<size_t, std::pair<size_t, std::string>> edits; // Begin -> (end, text).
+	size_t kept = 0;
+	for (const _InterfaceMember &m : members) {
+		const std::map<uint32_t, uint32_t>::const_iterator it = p_plan.locations.find(m.location);
+		if (it != p_plan.locations.end()) {
+			kept++;
+			if (it->second != m.location) {
+				edits[m.number_begin] = { m.number_end, std::to_string(it->second) };
+			}
+			continue;
+		}
+		size_t begin = 0, end = 0;
+		if (_find_copy_line(r_wgsl, p_vertex, m.name, begin, end)) {
+			edits[m.line_begin] = { m.line_end, "" };
+			edits[begin] = { end, "" };
+		} else {
+			kept++;
+		}
+	}
+	if (kept == 0 && !p_vertex && builtins == 0) {
+		// WGSL has no empty struct. The input parameter goes too, unless `position` or another member is left in it.
+		const size_t open = r_wgsl.find('{', r_wgsl.find("struct SPIRV_Cross_Input"));
+		const size_t close = _match_bracket(r_wgsl, open, '{', '}');
+		if (r_wgsl.substr(open, close - open).find("@builtin") == std::string::npos) {
+			const std::string parameter = "stage_input : SPIRV_Cross_Input";
+			const size_t at = r_wgsl.find(parameter);
+			if (at == std::string::npos) {
+				return false;
+			}
+			const size_t begin = r_wgsl.find("struct SPIRV_Cross_Input");
+			for (std::map<size_t, std::pair<size_t, std::string>>::iterator e = edits.lower_bound(begin); e != edits.end() && e->first < close;) {
+				e = edits.erase(e);
+			}
+			edits[begin] = { close + 1, "" };
+			edits[at] = { at + parameter.size(), "" };
+		}
+	}
+	for (std::map<size_t, std::pair<size_t, std::string>>::reverse_iterator e = edits.rbegin(); e != edits.rend(); ++e) {
+		r_wgsl.replace(e->first, e->second.first - e->first, e->second.second);
+	}
+	return !edits.empty();
 }
 
 } // namespace wgsl_text_scan

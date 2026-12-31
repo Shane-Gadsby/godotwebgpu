@@ -64,9 +64,13 @@ shader_type canvas_item;
 
 uniform sampler2D ops : filter_nearest, repeat_disable;
 
-varying flat vec2 v_op;
+// WebGPU promises only 16 variables between the stages, a variable is a whole vec4 whatever it holds, and the canvas shader keeps up to
+// five for itself (1225). So the small ones share: at most 11 here, counting v_s5 to v_s7.
+// v_op_ih.xy is the op's place in the texture (UV), v_pos_clip.xy the pixel in the item's space, v_pos_clip.zw the same in the space of the
+// clip the run is under (AMB only). No #define for them: this text goes straight to the rendering server, which has no preprocessor.
+varying flat vec4 v_op_ih;
+varying vec4 v_pos_clip;
 varying flat vec4 v_mod;
-varying vec2 v_pos;
 // A box's first five slots (shape, radii, border widths, colour), read once per vertex: a pixel of a box would otherwise fetch
 // 80 texels for them before any maths (task 219). Zero for anything that is not a box.
 varying flat vec4 v_b0;
@@ -74,9 +78,8 @@ varying flat vec4 v_b1;
 varying flat vec4 v_b2;
 varying flat vec4 v_b3;
 varying flat vec4 v_b4;
-// The half size of the part of a box that is its plain background: more than the largest radius and border width from every edge. A pixel
-// inside it needs no signed distances. Negative for anything that is not a box.
-varying flat vec2 v_ih;
+// v_op_ih.zw is the half size of the part of a box that is its plain background: more than the largest radius and border width from every edge. A
+// pixel inside it needs no signed distances. Never under -1 for a box (no pixel is inside a negative size); -1 - kind for any other op.
 //@AMB_BEGIN
 // What a run gets from the layer or clip it is under, when that is drawn here and not as a canvas group (task 717). A rounded clip:
 // the pixel is taken to the clip's own space (the vertex does it: the item's world transform, then the inverse of the clip's), and
@@ -94,12 +97,10 @@ uniform vec4 cm_r1;
 uniform vec4 cm_r2;
 uniform vec4 cm_o;
 uniform float cm_on;
-varying vec2 v_clip;
 //@AMB_END
 //@FULL_BEGIN
-// The op's kind, and for a shadow (kind 1) the slots of its row that the box does not use: its first five go in v_b0 to v_b4, read once
+// For a shadow (kind 1), the slots of its row that the box does not use: its first five go in v_b0 to v_b4, read once
 // per vertex too, so a shadow's pixel fetches nothing (it was 33 texels).
-varying flat float v_kind;
 varying flat vec4 v_s5;
 varying flat vec4 v_s6;
 varying flat vec4 v_s7;
@@ -115,21 +116,20 @@ vec4 f(ivec2 b, int slot) {
 }
 
 void vertex() {
-	v_op = UV;
+	v_op_ih.xy = UV;
 	v_mod = COLOR;
-	v_pos = VERTEX;
+	v_pos_clip = vec4(VERTEX, 0.0, 0.0);
 	v_b0 = vec4(0.0);
 	v_b1 = vec4(0.0);
 	v_b2 = vec4(0.0);
 	v_b3 = vec4(0.0);
 	v_b4 = vec4(0.0);
-	v_ih = vec2(-1.0);
+	v_op_ih.zw = vec2(-1.0);
 //@AMB_BEGIN
 	vec2 amb_world = (MODEL_MATRIX * vec4(VERTEX, 0.0, 1.0)).xy;
-	v_clip = clip_a * amb_world.x + clip_b * amb_world.y + clip_o;
+	v_pos_clip.zw = clip_a * amb_world.x + clip_b * amb_world.y + clip_o;
 //@AMB_END
 //@FULL_BEGIN
-	v_kind = 0.0;
 	v_s5 = vec4(0.0);
 	v_s6 = vec4(0.0);
 	v_s7 = vec4(0.0);
@@ -140,7 +140,7 @@ void vertex() {
 		ivec2 b = ivec2(floor(UV / TEXTURE_PIXEL_SIZE - vec2(65536.0, 0.0) + vec2(0.5))); // (_draw_quad())
 //@FULL_BEGIN
 		int kind = int(fl(b, 60) + 0.5);
-		v_kind = float(kind);
+		v_op_ih.zw = vec2(-1.0 - float(kind));
 		if (kind == 1) {
 			v_b0 = f(b, 0);
 			v_b1 = f(b, 1);
@@ -161,7 +161,7 @@ void vertex() {
 			v_b4 = f(b, 4);
 			float inset = max(max(max(v_b1.x, v_b1.y), max(v_b1.z, v_b1.w)), max(max(v_b2.x, v_b2.y), max(v_b2.z, v_b2.w)));
 			inset = max(inset, max(max(v_b3.x, v_b3.y), max(v_b3.z, v_b3.w)));
-			v_ih = v_b0.zw - vec2(inset);
+			v_op_ih.zw = max(v_b0.zw - vec2(inset), vec2(-1.0));
 		}
 	}
 }
@@ -501,7 +501,7 @@ float path_dash(vec4 s, vec4 r1, vec4 r2, vec4 bw, float w, bool dotted, float a
 	float e4 = max(bc - tc - c_bl.y - c_tl.y, 0.0);
 	float q4 = quarter_len(c_tl);
 	float total = e1 + q1 + e2 + q2 + e3 + q3 + e4 + q4;
-	vec2 p = v_pos;
+	vec2 p = v_pos_clip.xy;
 	float pos;
 	if (c_tl.x > 0.0 && c_tl.y > 0.0 && p.x < lc + c_tl.x && p.y < tc + c_tl.y) {
 		vec2 q = vec2((lc + c_tl.x - p.x) / c_tl.x, (tc + c_tl.y - p.y) / c_tl.y);
@@ -546,10 +546,10 @@ vec4 draw_box(ivec2 b, float aa) {
 	vec4 r2 = v_b2;
 	vec4 bw = v_b3;
 	vec4 bg = v_b4;
-	if (all(lessThan(abs(v_pos - s.xy), v_ih - vec2(aa + 0.5)))) {
+	if (all(lessThan(abs(v_pos_clip.xy - s.xy), v_op_ih.zw - vec2(aa + 0.5)))) {
 		return bg;
 	}
-	float cov_o = cov(shape_sd(v_pos, s, r1, r2), aa);
+	float cov_o = cov(shape_sd(v_pos_clip.xy, s, r1, r2), aa);
 	// The background and the border are one picture inside the outer shape, and the outer edge's coverage applies to it once (as Blink,
 	// which clips the stack, and paints the border as the ring between two shapes): a border over a background that was each
 	// covered by the edge's partial coverage held both at the rim, a quarter again as much ink as the edge has.
@@ -560,7 +560,7 @@ vec4 draw_box(ivec2 b, float aa) {
 		vec4 ir2 = max(vec4(r2.x - bw.y, r2.y - bw.z, r2.z - bw.w, r2.w - bw.z), vec4(0.0));
 		float cov_i = 0.0;
 		if (is.z > 0.0 && is.w > 0.0) {
-			cov_i = cov(shape_sd(v_pos, is, ir1, ir2), aa);
+			cov_i = cov(shape_sd(v_pos_clip.xy, is, ir1, ir2), aa);
 		}
 		// The ring between two nested shapes. Where an inner edge lies on the outer one (a side with no border) both coverages
 		// are the same partial value at a fractional position, and the old product cov_o * (1 - cov_i) left a faint line there.
@@ -568,14 +568,14 @@ vec4 draw_box(ivec2 b, float aa) {
 		if (band > 0.0) {
 			vec2 tl = s.xy - s.zw;
 			vec2 br = s.xy + s.zw;
-			float rt = bw.x > 0.0 ? (v_pos.y - tl.y) / bw.x : 1000000.0;
-			float rr = bw.y > 0.0 ? (br.x - v_pos.x) / bw.y : 1000000.0;
-			float rb = bw.z > 0.0 ? (br.y - v_pos.y) / bw.z : 1000000.0;
-			float rl = bw.w > 0.0 ? (v_pos.x - tl.x) / bw.w : 1000000.0;
+			float rt = bw.x > 0.0 ? (v_pos_clip.y - tl.y) / bw.x : 1000000.0;
+			float rr = bw.y > 0.0 ? (br.x - v_pos_clip.x) / bw.y : 1000000.0;
+			float rb = bw.z > 0.0 ? (br.y - v_pos_clip.y) / bw.z : 1000000.0;
+			float rl = bw.w > 0.0 ? (v_pos_clip.x - tl.x) / bw.w : 1000000.0;
 			int side = 0;
 			float m = rt;
 			// On the 45 degree mitre of equal widths a pixel centre lies exactly on the line: without the margin, the rounding of
-			// v_pos (which differs with the quad the pixel is in) would choose the side. A tie goes to the earlier side.
+			// v_pos_clip.xy (which differs with the quad the pixel is in) would choose the side. A tie goes to the earlier side.
 			if (rr < m - 0.001) {
 				side = 1;
 				m = rr;
@@ -590,7 +590,7 @@ vec4 draw_box(ivec2 b, float aa) {
 			}
 			float u = clamp(m, 0.0, 1.0);
 			float w = comp(bw, side);
-			float along = (side == 0 || side == 2) ? v_pos.x - tl.x : v_pos.y - tl.y;
+			float along = (side == 0 || side == 2) ? v_pos_clip.x - tl.x : v_pos_clip.y - tl.y;
 			vec4 bc = f(b, 5 + side);
 			int st = int(fl(b, 36 + side) + 0.5);
 			float sc = 1.0;
@@ -672,20 +672,20 @@ vec4 draw_shadow(float aa) {
 	vec4 q1 = v_s6;
 	vec4 q2 = v_s7;
 	float sigma = max(prm.x, aa * 0.5);
-	float d0 = shape_sd_exact(v_pos, s0, r1, r2);
+	float d0 = shape_sd_exact(v_pos_clip.xy, s0, r1, r2);
 	float g = 1.0 / (1.0 + exp(clamp(1.702 * d0 / sigma, -30.0, 30.0)));
 	if (prm.x <= 0.0) {
 		g = cov(d0, aa); // a shadow with no blur is a shape with an edge a pixel wide, as the box's own, not the logistic's tails
 	} else if (max(max(r1.x, r1.y), max(max(r1.z, r1.w), max(max(r2.x, r2.y), max(r2.z, r2.w)))) <= 0.0) {
 		// A box with square corners blurred by a Gaussian is the product of two one-dimensional blurs, exactly as Chrome makes it. The
 		// distance to the box (above) is right along a side but leaves creases along the diagonals of a big blur (task 747).
-		vec2 p = v_pos - s0.xy;
+		vec2 p = v_pos_clip.xy - s0.xy;
 		vec2 hw = max(s0.zw, vec2(0.0));
 		vec2 lo = vec2(gauss_cdf((p.x + hw.x) / sigma), gauss_cdf((p.y + hw.y) / sigma));
 		vec2 hi = vec2(gauss_cdf((p.x - hw.x) / sigma), gauss_cdf((p.y - hw.y) / sigma));
 		g = (lo.x - hi.x) * (lo.y - hi.y);
 	}
-	float m = cov(shape_sd(v_pos, s1, q1, q2), aa);
+	float m = cov(shape_sd(v_pos_clip.xy, s1, q1, q2), aa);
 	float a = prm.y > 0.5 ? (1.0 - g) * m : g * (1.0 - m);
 	return vec4(c.rgb, c.a * a);
 }
@@ -735,13 +735,13 @@ vec4 draw_gradient(ivec2 b, float aa) {
 	vec4 tile = f(b, 4);
 	vec4 prm = f(b, 5);
 	vec4 rp = f(b, 6);
-	float clip = cov(shape_sd(v_pos, s, r1, r2), aa);
+	float clip = cov(shape_sd(v_pos_clip.xy, s, r1, r2), aa);
 	// A colour under the gradient (a rounded box's background colour) shares its coverage: Blink clips the colour and the bottom layer
 	// together, once, so the colour does not show through the edge pixels a second time.
 	vec4 under = vec4(fl(b, 61), fl(b, 62), fl(b, 63), hd.w);
 	vec2 per = vec2(fl(b, 44), fl(b, 45)); // the distance between repeated tiles when it is not the tile's size (mask-repeat: space); 0 where it is
 	vec2 period = vec2(per.x > 0.0 ? per.x : tile.z, per.y > 0.0 ? per.y : tile.w);
-	vec2 lp = v_pos - tile.xy;
+	vec2 lp = v_pos_clip.xy - tile.xy;
 	if (rp.x > 0.5) {
 		lp.x = mod(lp.x, period.x);
 	}
@@ -777,12 +777,12 @@ vec4 draw_gradient(ivec2 b, float aa) {
 //@FULL_END
 
 void fragment() {
-	if (v_op.x >= 2.0) {
-		ivec2 b = ivec2(floor(v_op / TEXTURE_PIXEL_SIZE - vec2(65536.0, 0.0) + vec2(0.5))); // (_draw_quad())
-		float aa = max(0.5 * (length(dFdx(v_pos)) + length(dFdy(v_pos))), 0.0001);
+	if (v_op_ih.x >= 2.0) {
+		ivec2 b = ivec2(floor(v_op_ih.xy / TEXTURE_PIXEL_SIZE - vec2(65536.0, 0.0) + vec2(0.5))); // (_draw_quad())
+		float aa = max(0.5 * (length(dFdx(v_pos_clip.xy)) + length(dFdy(v_pos_clip.xy))), 0.0001);
 		vec4 res;
 //@FULL_BEGIN
-		int kind = int(v_kind + 0.5);
+		int kind = int(max(-1.0 - v_op_ih.z, 0.0) + 0.5);
 		if (kind == 0) {
 			res = draw_box(b, aa);
 		} else if (kind == 1) {
@@ -793,7 +793,7 @@ void fragment() {
 //@FULL_END
 //@SIMPLE_ONLY res = draw_box(b, aa);
 		COLOR = res * v_mod;
-	} else if (v_op.x <= -3.5) {
+	} else if (v_op_ih.x <= -3.5) {
 		COLOR = v_mod;
 	} else if (v_mod.a < 0.0) {
 		// An image drawn as a silhouette (a drop-shadow of an <img> without a canvas group): the picture's alpha, in the colour of the item.
@@ -805,8 +805,8 @@ void fragment() {
 		COLOR.rgb = clamp(vec3(dot(cm_r0.xyz, amb_c), dot(cm_r1.xyz, amb_c), dot(cm_r2.xyz, amb_c)) + cm_o.xyz, 0.0, 1.0);
 	}
 	if (clip_on > 0.5) {
-		float amb_aa = max(0.5 * (length(dFdx(v_clip)) + length(dFdy(v_clip))), 0.0001);
-		COLOR.a *= cov(shape_sd(v_clip, clip_s, clip_r1, clip_r2), amb_aa);
+		float amb_aa = max(0.5 * (length(dFdx(v_pos_clip.zw)) + length(dFdy(v_pos_clip.zw))), 0.0001);
+		COLOR.a *= cov(shape_sd(v_pos_clip.zw, clip_s, clip_r1, clip_r2), amb_aa);
 	}
 //@AMB_END
 }
@@ -843,7 +843,7 @@ static const char *POLYGON_SHADER_CODE = R"(
 vec4 draw_polygon(ivec2 b, float aa) {
 	vec4 h = f(b, 0);
 	int n = int(h.x + 0.5);
-	vec2 p = v_pos;
+	vec2 p = v_pos_clip.xy;
 	float d2 = 1.0e20;
 	int winding = 0;
 	int crossings = 0;
@@ -945,8 +945,8 @@ vec4 draw_mask_image(ivec2 b, float aa, int k) {
 	vec4 rp = f(b, 7);
 	vec4 per = f(b, 3);
 	vec2 period = vec2(per.x > 0.0 ? per.x : tile.z, per.y > 0.0 ? per.y : tile.w);
-	float clip = cov(shape_sd(v_pos, s, r1, r2), aa);
-	vec2 lp = v_pos - tile.xy;
+	float clip = cov(shape_sd(v_pos_clip.xy, s, r1, r2), aa);
+	vec2 lp = v_pos_clip.xy - tile.xy;
 	if (rp.x > 0.5) {
 		lp.x = mod(lp.x, period.x);
 	}
@@ -986,7 +986,7 @@ float mask_alpha(ivec2 b, float aa) {
 			} else if (kind == 3) {
 				a = draw_polygon(rb, aa).a;
 			} else {
-				a = cov(shape_sd(v_pos, f(rb, 0), f(rb, 1), f(rb, 2)), aa);
+				a = cov(shape_sd(v_pos_clip.xy, f(rb, 0), f(rb, 1), f(rb, 2)), aa);
 			}
 		}
 		if (k == n - 1) {
@@ -1008,8 +1008,8 @@ float mask_alpha(ivec2 b, float aa) {
 }
 
 void fragment() {
-	ivec2 b = ivec2(floor(v_op / TEXTURE_PIXEL_SIZE - vec2(65536.0, 0.0) + vec2(0.5))); // (_draw_quad())
-	float aa = max(0.5 * (length(dFdx(v_pos)) + length(dFdy(v_pos))), 0.0001);
+	ivec2 b = ivec2(floor(v_op_ih.xy / TEXTURE_PIXEL_SIZE - vec2(65536.0, 0.0) + vec2(0.5))); // (_draw_quad())
+	float aa = max(0.5 * (length(dFdx(v_pos_clip.xy)) + length(dFdy(v_pos_clip.xy))), 0.0001);
 	float m = mask_alpha(b, aa);
 	vec4 c = textureLod(screen_texture, SCREEN_UV, 0.0);
 	if (c.a > 0.0001) {
