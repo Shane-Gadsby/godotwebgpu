@@ -1115,8 +1115,6 @@ static String shared_shader_code(SharedShader p_kind) {
 
 static RID shared_shaders[PS_MAX];
 
-// What the quads of every view draw with (_draw_quad()): only its size counts, 4 x 4. Not RenderingServer::get_white_texture(), which
-// nothing frees at exit.
 // Where the pixels of a glyph are from the pen, by font, size and glyph (CanvasPainter::_glyph_ink()): asking the text server takes a lock
 // and two lookups. A size of -1: cannot be told.
 struct GlyphPlaceKey {
@@ -1128,6 +1126,8 @@ struct GlyphPlaceKey {
 
 static HashMap<GlyphPlaceKey, Rect2, GlyphPlaceKey> *glyph_places = nullptr; // freed in free_shared_shader()
 
+// What the quads of every view draw with (_draw_quad()): only its size counts, 4 x 4. Not RenderingServer::get_white_texture(), which
+// nothing frees at exit.
 static RID &quad_texture_rid() { // (in a function: an extension cannot make a RID while it is being loaded)
 	static RID texture;
 	return texture;
