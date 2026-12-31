@@ -132,6 +132,15 @@ TextServer *text_server() {
 	return ts && ts->has_method(SNAME("msdf_cache_key")) ? ts : nullptr;
 }
 
+// The glyphs of one variation of a font file. FontFile::get_rids() lists the first alone: synthetic bold, a synthetic slant and a variable
+// font's axes each have a set of their own (task 1222).
+RID variation_rid(const Ref<FontFile> &p_font, int p_cache) {
+	return p_font->find_variation(p_font->get_variation_coordinates(p_cache), p_font->get_face_index(p_cache), p_font->get_embolden(p_cache), p_font->get_transform(p_cache),
+			p_font->get_extra_spacing(p_cache, TextServer::SPACING_TOP), p_font->get_extra_spacing(p_cache, TextServer::SPACING_BOTTOM),
+			p_font->get_extra_spacing(p_cache, TextServer::SPACING_SPACE), p_font->get_extra_spacing(p_cache, TextServer::SPACING_GLYPH),
+			p_font->get_extra_baseline_offset(p_cache)); // (not the palette: colour glyphs are never MSDF)
+}
+
 String engine_prefix() {
 	const String hash = String(Engine::get_singleton()->get_version_info().get("hash", String()));
 	return (hash.is_empty() ? String("dev") : hash.substr(0, 10));
@@ -428,11 +437,10 @@ bool start_write() {
 			continue;
 		}
 		s.cursor++;
-		const TypedArray<RID> rids = font->get_rids();
-		if (!e.writable || e.cache >= rids.size()) {
+		if (!e.writable || e.cache >= font->get_cache_count()) {
 			continue;
 		}
-		const RID rid = rids[e.cache];
+		const RID rid = variation_rid(font, e.cache);
 		const int64_t n = ts->call(SNAME("msdf_cache_glyph_count"), rid);
 		if (n <= e.known_glyphs) {
 			continue;
@@ -589,11 +597,18 @@ void GlyphCache::attach(const Ref<FontFile> &p_font) {
 		return;
 	}
 	const uint64_t t0 = OS::get_singleton()->get_ticks_usec();
-	const TypedArray<RID> rids = p_font->get_rids();
-	for (int i = from; i < count && i < rids.size(); i++) {
-		const RID rid = rids[i];
+	for (int i = from; i < count; i++) {
+		const RID rid = variation_rid(p_font, i);
 		const String key = ts->call(SNAME("msdf_cache_key"), rid);
 		if (key.is_empty()) {
+			continue;
+		}
+		// Variations that differ in their spacing alone share their glyphs, and so a file.
+		bool shared = false;
+		for (const Entry &known : s.entries) {
+			shared = shared || (known.font == p_font->get_instance_id() && known.key == key);
+		}
+		if (shared) {
 			continue;
 		}
 		Entry e;

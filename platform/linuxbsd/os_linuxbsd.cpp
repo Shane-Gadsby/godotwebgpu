@@ -839,6 +839,21 @@ String OS_LinuxBSD::get_system_font_path(const String &p_font_name, int p_weight
 		ERR_FAIL_V_MSG(String(), "Unable to load fontconfig, system font support is disabled.");
 	}
 
+	const String key = vformat("%d,%d,%d,%s", p_weight, p_stretch, int(p_italic), p_font_name);
+	MutexLock lock(font_path_mutex);
+	if (const String *known = font_paths.getptr(key)) {
+		return *known;
+	}
+	const String path = _find_system_font_path(p_font_name, p_weight, p_stretch, p_italic);
+	font_paths.insert(key, path);
+	return path;
+#else
+	ERR_FAIL_V_MSG(String(), "Godot was compiled without fontconfig, system font support is disabled.");
+#endif
+}
+
+String OS_LinuxBSD::_find_system_font_path(const String &p_font_name, int p_weight, int p_stretch, bool p_italic) const {
+#ifdef FONTCONFIG_ENABLED
 	static const char *allowed_formats[] = { "TrueType", "CFF" };
 	for (size_t i = 0; i < sizeof(allowed_formats) / sizeof(const char *); i++) {
 		FcPattern *pattern = FcPatternCreate();
@@ -885,7 +900,7 @@ String OS_LinuxBSD::get_system_font_path(const String &p_font_name, int p_weight
 
 	return String();
 #else
-	ERR_FAIL_V_MSG(String(), "Godot was compiled without fontconfig, system font support is disabled.");
+	return String();
 #endif
 }
 
