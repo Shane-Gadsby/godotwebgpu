@@ -109,6 +109,24 @@ TEST_CASE("[WebGPU] A persistent buffer that is written the same again uploads n
 			CHECK(buffer.is_current(0, size));
 		}
 	}
+
+	SUBCASE("What was written and never flushed is no proof that the card has it") {
+		memset(buffer.advance(), 9, size);
+		for (int i = 0; i < 3; i++) {
+			memset(buffer.advance(), 9, size);
+			buffer.flush(0, size);
+			CHECK(buffer.is_current(0, size));
+		}
+	}
+}
+
+TEST_CASE("[WebGPU] A persistent buffer whose new memory already looks right is still uploaded") {
+	Buffer buffer;
+	for (int i = 0; i < 4; i++) {
+		memset(buffer.advance(), 0xAA, 10000); // What the shadow holds from the start, and the card does not.
+		CHECK(buffer.flush(0, 10000) == (i < 2 ? 10000 : 0));
+		CHECK(buffer.is_current(0, 10000));
+	}
 }
 
 TEST_CASE("[WebGPU] The card always has what was flushed of a persistent buffer") {
@@ -127,7 +145,9 @@ TEST_CASE("[WebGPU] The card always has what was flushed of a persistent buffer"
 		}
 		uint8_t *data = buffer.advance();
 		if (random.rand(50) == 0) {
-			memset(data, 3, random.rand(SLICE)); // Written and never flushed.
+			// Written and never flushed: what the next frame may well write too.
+			scene[random.rand(SLICE)] = random.rand(2);
+			memcpy(data, scene.ptr(), SLICE);
 			continue;
 		}
 		const int flushes = 1 + (random.rand(5) == 0 ? random.rand(3) : 0);
