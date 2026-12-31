@@ -21,10 +21,26 @@
 				World transform of the groom: the skeleton's, moved with the head bone.
 			</description>
 		</method>
+		<method name="get_viewport_strand_quality" qualifiers="static">
+			<return type="int" />
+			<param index="0" name="viewport" type="Viewport" />
+			<description>
+				The tier set for [param viewport] by [method set_viewport_strand_quality], or [code]-1[/code] when it follows [member ProjectSettings.rendering/hair/strand_quality].
+			</description>
+		</method>
 		<method name="is_strand_pass_active" qualifiers="const">
 			<return type="bool" />
 			<description>
 				Whether the strand pass draws this groom now, in part or in full.
+			</description>
+		</method>
+		<method name="set_viewport_strand_quality" qualifiers="static">
+			<return type="void" />
+			<param index="0" name="viewport" type="Viewport" />
+			<param index="1" name="quality" type="int" />
+			<description>
+				Sets the strand hair tier of one viewport while the game runs, with the values of [member ProjectSettings.rendering/hair/strand_quality]: [code]0[/code] ribbons, [code]3[/code] low, [code]1[/code] reduced, [code]2[/code] full, or [code]-1[/code] to follow the project setting (the default). It takes effect the next frame.
+				The ribbons are shared by all viewports, so a head is drawn with ribbons only when every viewport that sees it asks for ribbons; while another draws it with strands, a viewport asking for ribbons draws the low tier. The same goes for the sun's shadow of the strands ([member ProjectSettings.rendering/hair/strand_shadows]): it is left to the ribbons' casters only when no viewport that sees the head is above the low tier.
 			</description>
 		</method>
 	</methods>

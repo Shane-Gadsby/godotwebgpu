@@ -197,6 +197,7 @@ TEST_CASE("[MetaHuman] The hair's resolution by tier and by the largest buffer")
 	CHECK(MetaHumanStrandEffect::pixel_scale(hd, MetaHumanStrandEffect::QUALITY_FULL, 0) == 1);
 	CHECK(MetaHumanStrandEffect::pixel_scale(uhd, MetaHumanStrandEffect::QUALITY_FULL, 0) == 1);
 	CHECK(MetaHumanStrandEffect::pixel_scale(hd, MetaHumanStrandEffect::QUALITY_REDUCED, 0) == 2);
+	CHECK(MetaHumanStrandEffect::pixel_scale(hd, MetaHumanStrandEffect::QUALITY_LOW, 0) == 3);
 	// 32 bytes a pixel: 66 MB at 1080p, 118 MB at 1440p, 265 MB at 4K.
 	CHECK(MetaHumanStrandEffect::pixel_scale(hd, MetaHumanStrandEffect::QUALITY_FULL, web) == 1);
 	CHECK(MetaHumanStrandEffect::pixel_scale(Size2i(2560, 1440), MetaHumanStrandEffect::QUALITY_FULL, web) == 1);

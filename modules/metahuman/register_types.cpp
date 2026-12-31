@@ -80,9 +80,9 @@ void initialize_metahuman_module(ModuleInitializationLevel p_level) {
 		GDREGISTER_CLASS(MetaHumanStrandHair);
 		// The strand hair pass in Forward+, for the characters imported with metahuman/hair/strand_pass.
 		GLOBAL_DEF_BASIC("rendering/hair/strand_pass", false);
-		// The quality tier: ribbons, strands at half resolution with two depth slices, or every strand. Phones
+		// The quality tier: ribbons, strands at a third or half of the resolution, or every strand. Phones
 		// stay on ribbons unless a project says otherwise.
-		GLOBAL_DEF_BASIC(PropertyInfo(Variant::INT, "rendering/hair/strand_quality", PROPERTY_HINT_ENUM, "Ribbons,Reduced,Full"), 2);
+		GLOBAL_DEF_BASIC(PropertyInfo(Variant::INT, "rendering/hair/strand_quality", PROPERTY_HINT_ENUM, "Ribbons:0,Low:3,Reduced:1,Full:2"), 2);
 		GLOBAL_DEF("rendering/hair/strand_quality.mobile", 0);
 		GLOBAL_DEF("rendering/hair/strand_quality.web_android", 0);
 		GLOBAL_DEF("rendering/hair/strand_quality.web_ios", 0);

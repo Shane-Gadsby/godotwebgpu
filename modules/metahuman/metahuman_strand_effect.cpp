@@ -63,6 +63,9 @@ constexpr int RASTER_ROW_GROUPS = 1024;
 const float SLICE_ENDS[3] = { 0.002f, 0.008f, 0.025f };
 // Coverage of a pixel below which a segment's step draws nothing.
 constexpr float MINIMUM_COVERAGE = 0.0005f;
+// The share of the scalp's strands the low tier draws of those the others would at its resolution, each drawn as
+// much wider. Face hair keeps them all: it is small, and brows and lashes break up without.
+constexpr float LOW_STRAND_SHARE = 0.2f;
 
 enum RasterMode {
 	RASTER_FRONT,
@@ -106,7 +109,9 @@ struct RasterPush {
 	float depth_ab[2];
 	float slices[4];
 	uint32_t pixel_scale;
-	uint32_t pad[3];
+	uint32_t low; // The low tier: one run, see the shader.
+	float nearest_depth; // Of the instance, meters: what the low tier orders its segments from.
+	float depth_range;
 };
 
 struct UpsamplePush {
@@ -734,7 +739,7 @@ float MetaHumanStrandEffect::decimation_share(float p_pixel_size, float p_full_d
 }
 
 int MetaHumanStrandEffect::pixel_scale(const Size2i &p_size, int p_quality, uint64_t p_max_buffer_bytes) {
-	int scale = p_quality == QUALITY_REDUCED ? 2 : 1;
+	int scale = p_quality == QUALITY_LOW ? 3 : (p_quality == QUALITY_REDUCED ? 2 : 1);
 	while (p_max_buffer_bytes > 0 && scale < 8) {
 		const Size2i size = hair_size(p_size, scale);
 		if (uint64_t(size.x) * size.y * SLICES * 2 * 4 <= p_max_buffer_bytes) {
@@ -912,6 +917,7 @@ bool MetaHumanStrandEffect::draw(const RendererRD::StrandHairSource::Input &p_in
 	const Transform3D camera = p_input.camera;
 	const Projection clip_from_world = projection * Projection(camera.affine_inverse());
 	const bool reduced = current.quality == QUALITY_REDUCED;
+	const bool low = current.quality == QUALITY_LOW;
 	const int scale = pixel_scale(screen, current.quality, OS::get_singleton()->has_feature("web") ? WEB_MAX_BUFFER_BYTES : 0);
 	// Everything below up to the upsample is drawn at this size.
 	const Size2i size = hair_size(screen, scale);
@@ -983,7 +989,7 @@ bool MetaHumanStrandEffect::draw(const RendererRD::StrandHairSource::Input &p_in
 		ERR_FAIL_NULL_V(groom, false);
 		const float pixel = MAX(visible[i].distance - visible[i].radius, 0.05f) / pixels_per_meter;
 		float share = 1.0f;
-		const int count = data->get_point_count_for_share(decimation_share(pixel, decimation_pixel_size, decimation_minimum), &share);
+		const int count = data->get_point_count_for_share(decimation_share(pixel, decimation_pixel_size, decimation_minimum) * (low && !instance.face_hair ? LOW_STRAND_SHARE : 1.0f), &share);
 		if (next_id + uint32_t(count) > MAX_SEGMENT_IDS) {
 			break; // The farthest heads go without.
 		}
@@ -1052,15 +1058,23 @@ bool MetaHumanStrandEffect::draw(const RendererRD::StrandHairSource::Input &p_in
 	push.slices[2] = SLICE_ENDS[2];
 	push.slices[3] = MINIMUM_COVERAGE;
 	push.pixel_scale = scale;
+	push.low = low;
 	if (reduced) {
 		// Two slices: a front one, and everything behind it in the second.
 		push.slices[0] = SLICE_ENDS[2] * 0.4f;
 		push.slices[1] = 1000.0f;
 		push.slices[2] = 1000.0f;
+	} else if (low) {
+		push.slices[0] = 1000.0f;
+		push.slices[1] = 1000.0f;
+		push.slices[2] = 1000.0f;
 	}
 
 	static const char *mode_names[RASTER_MODE_MAX] = { "MetaHuman strands: front", "MetaHuman strands: near", "MetaHuman strands: far" };
-	for (int mode = 0; mode < (reduced ? int(RASTER_FAR) : int(RASTER_MODE_MAX)); mode++) {
+	// The low tier has the near run alone, the reduced one does without the far run.
+	const int first_mode = low ? int(RASTER_NEAR) : int(RASTER_FRONT);
+	const int end_mode = low || reduced ? int(RASTER_FAR) : int(RASTER_MODE_MAX);
+	for (int mode = first_mode; mode < end_mode; mode++) {
 		rd->capture_timestamp(mode_names[mode]);
 		if (mode == RASTER_FAR) {
 			// Every word is written, so nothing to clear.
@@ -1086,6 +1100,8 @@ bool MetaHumanStrandEffect::draw(const RendererRD::StrandHairSource::Input &p_in
 		rd->compute_list_bind_uniform_set(list, UniformSetCacheRD::get_singleton()->get_cache_vec(shared.raster_shaders[mode], 0, uniforms), 0);
 		for (uint32_t i = 0; i < instances.size(); i++) {
 			push.instance = i;
+			push.nearest_depth = visible[i].distance - visible[i].radius;
+			push.depth_range = 2.0f * visible[i].radius;
 			// The far slices' run draws half the strands (see COVERAGE_WEIGHT in the shader).
 			// Fewer strands for the front depth and, fewer still, for the far slices: a prefix of the points is
 			// spread over the head, and the far run weighs its strands up.

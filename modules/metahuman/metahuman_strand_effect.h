@@ -91,6 +91,8 @@ public:
 		QUALITY_RIBBONS, // The pass does not run.
 		QUALITY_REDUCED, // Half resolution, two depth slices, no far run.
 		QUALITY_FULL,
+		// Under QUALITY_REDUCED; added later, so it does not take its place in the numbers that projects hold.
+		QUALITY_LOW, // A third of the resolution, a fifth of the scalp's strands, one depth slice, no run before it.
 	};
 
 	struct Frame {
