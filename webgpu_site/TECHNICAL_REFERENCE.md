@@ -279,7 +279,7 @@ Implemented via SPIR-V binary patching:
 - Hit/miss counters for diagnostics
 
 **The baked shader cache and its groups.** `ShaderRD` keeps one cache file per (shader version, group), looked up in
-this order: `res://.godot/shader_cache` (the export's baked cache, from `.shaders.pck`), the shader cache extras,
+this order: `res://.godot/shader_cache` (the export's baked cache, from `.shaders.pck`, each file one Zstandard frame behind a `GDSZ` header: `ShaderRD::compress_shader_cache_bytes()`), the shader cache extras,
 then `user://`. A miss compiles the group from GLSL as an unbaked export would. The baker decides per group from
 `ShaderRD::GroupBakeRequirement` bits set where each lazily enabled group is declared: a group needing a capability
 the target lacks (FP16, VRS, image atomics, the Vulkan memory model) or XR without `xr/shaders/enabled` is not baked;

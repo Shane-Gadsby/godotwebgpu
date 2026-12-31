@@ -375,19 +375,21 @@ void ShaderBakerExportPlugin::_end_customize_resources() {
 
 	// Either the main pack (add_file), the platform's separate shader pack, or
 	// the lazily loaded extras.
+	const bool compress_files = active_platform.is_valid() && active_platform->uses_compressed_cache_files();
 	auto ship_file = [&](const String &p_path, const PackedByteArray &p_bytes, bool p_extras) {
+		const PackedByteArray bytes = compress_files ? ShaderRD::compress_shader_cache_bytes(p_bytes) : p_bytes;
 		if (p_extras) {
 			SeparatePackFile file;
 			file.path = p_path;
-			file.data = p_bytes;
+			file.data = bytes;
 			extras_pack_files.push_back(file);
 		} else if (separate_pack) {
 			SeparatePackFile file;
 			file.path = p_path;
-			file.data = p_bytes;
+			file.data = bytes;
 			separate_pack_files.push_back(file);
 		} else {
-			add_file(p_path, p_bytes, false);
+			add_file(p_path, bytes, false);
 		}
 	};
 

@@ -131,6 +131,55 @@ TEST_CASE("[Servers][ShaderRD] Stale cache groups are swept for every shader in 
 	DirAccess::remove_absolute(cache);
 }
 
+TEST_CASE("[Servers][ShaderRD] A compressed cache file reads back as it was, also from the middle of another file, and a damaged one reads as nothing") {
+	// Variants that repeat each other, as the scene shader's do.
+	LocalVector<int> variants;
+	Vector<Vector<uint8_t>> data;
+	for (int i = 0; i < 8; i++) {
+		Vector<uint8_t> text;
+		text.resize(40000);
+		uint32_t noise = 1;
+		for (int j = 0; j < text.size(); j++) {
+			noise = noise * 1664525 + 1013904223;
+			text.write[j] = noise >> 24;
+		}
+		text.write[100] = i;
+		variants.push_back(i);
+		data.push_back(text);
+	}
+	const PackedByteArray plain = ShaderRD::save_shader_cache_bytes(variants, data);
+	const PackedByteArray packed = ShaderRD::compress_shader_cache_bytes(plain);
+	CHECK_LT(packed.size() * 6, plain.size());
+	REQUIRE(memcmp(packed.ptr(), "GDSZ", 4) == 0);
+
+	const String path = TestUtils::get_temp_path("shader_rd_compressed.cache");
+	const auto read_back = [&](const PackedByteArray &p_bytes, int p_before) {
+		{
+			Ref<FileAccess> w = FileAccess::open(path, FileAccess::WRITE);
+			for (int i = 0; i < p_before; i++) {
+				w->store_8(7);
+			}
+			w->store_buffer(p_bytes);
+		}
+		Ref<FileAccess> f = FileAccess::open(path, FileAccess::READ);
+		f->seek(p_before + 4); // Past the magic, which _load_from_cache() has read by then.
+		return ShaderRD::decompress_shader_cache_file(f);
+	};
+	CHECK(read_back(packed, 0) == plain);
+	CHECK(read_back(packed, 11) == plain); // An entry of the extras archive.
+
+	CHECK(read_back(packed.slice(0, packed.size() - 20), 0).is_empty()); // Cut short.
+	PackedByteArray wrong_size = packed;
+	wrong_size.write[7] = 0x7f; // Claims about 2 GB.
+	CHECK(read_back(wrong_size, 0).is_empty());
+
+	// Nothing to gain: left as it is.
+	PackedByteArray tiny;
+	tiny.push_back(1);
+	CHECK(ShaderRD::compress_shader_cache_bytes(tiny) == tiny);
+	DirAccess::remove_absolute(path);
+}
+
 static int extras_requests = 0;
 static void count_extras_request() {
 	extras_requests++;

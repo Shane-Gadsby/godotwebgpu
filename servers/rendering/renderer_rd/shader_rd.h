@@ -429,6 +429,12 @@ public:
 
 	static Vector<RD::ShaderStageSPIRVData> compile_stages(const Vector<String> &p_stage_sources, const Vector<uint64_t> &p_dynamic_buffers, const String &p_shader_name = String());
 	static PackedByteArray save_shader_cache_bytes(const LocalVector<int> &p_variants, const Vector<Vector<uint8_t>> &p_variant_data);
+	// Wraps the bytes of a cache file in one Zstandard frame; _load_from_cache() reads either form. For containers that
+	// are not compressed themselves (WebGPU's WGSL), whose variants repeat nearly all of each other's text. Returns the
+	// input when compressing does not make it smaller.
+	static PackedByteArray compress_shader_cache_bytes(const PackedByteArray &p_bytes);
+	// Reads a compressed cache file from right after its magic. Empty when it is damaged.
+	static PackedByteArray decompress_shader_cache_file(const Ref<FileAccess> &p_file);
 
 	Vector<String> version_build_variant_stage_sources(RID p_version, int p_variant);
 	RenderingServerTypes::ShaderNativeSourceCode version_get_native_source_code(RID p_version);
