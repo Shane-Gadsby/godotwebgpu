@@ -101,6 +101,12 @@ bool _find_views(const MetaHumanStrandHair *p_hair, LocalVector<Viewport *> &r_v
 	return !r_viewports.is_empty();
 }
 
+// A viewport's own tier, kept with it, where it has one; else the project's.
+int _viewport_quality(const Viewport *p_viewport, int p_project_quality) {
+	const int own = p_viewport->get_meta(SNAME("_strand_quality"), -1);
+	return own < 0 ? p_project_quality : own;
+}
+
 // Gathers, once a frame, what each viewport's effect needs: its heads; and
 // hands the effect to the renderer for the viewport's render target.
 class StrandHairManager : public Object {
@@ -118,7 +124,8 @@ class StrandHairManager : public Object {
 	void _update() {
 		RenderingServer *rs = RenderingServer::get_singleton();
 		const int quality = GLOBAL_GET_CACHED(int, "rendering/hair/strand_quality");
-		const bool enabled = GLOBAL_GET_CACHED(bool, "rendering/hair/strand_pass") && quality != MetaHumanStrandEffect::QUALITY_RIBBONS;
+		const bool enabled = GLOBAL_GET_CACHED(bool, "rendering/hair/strand_pass");
+		bool strands_wanted = quality != MetaHumanStrandEffect::QUALITY_RIBBONS;
 		const bool face_enabled = GLOBAL_GET_CACHED(bool, "rendering/hair/strand_face_hair");
 		const bool shadows = GLOBAL_GET_CACHED(bool, "rendering/hair/strand_shadows");
 		// The heads of every viewport that may draw strands, and those it draws now.
@@ -132,13 +139,29 @@ class StrandHairManager : public Object {
 				hair->set_strand_pass_active(false);
 				continue;
 			}
+			// The ribbons are shared, so the head goes to them only when every viewport that sees it asks for them.
+			bool any_strands = false;
+			bool above_low = false;
+			for (const Viewport *view : views) {
+				const int tier = _viewport_quality(view, quality);
+				any_strands = any_strands || tier != MetaHumanStrandEffect::QUALITY_RIBBONS;
+				above_low = above_low || tier == MetaHumanStrandEffect::QUALITY_REDUCED || tier == MetaHumanStrandEffect::QUALITY_FULL;
+			}
+			if (!any_strands) {
+				hair->set_strand_pass_active(false);
+				continue;
+			}
+			strands_wanted = true;
+			// The low tier leaves the sun's shadow to the ribbons' casters. They are shared too: one viewport above
+			// it has every one of them draw the strands' shadow.
+			const bool strand_shadows = shadows && above_low && !hair->is_face_hair();
 			hair->update_switch(screen_size, hair->get_process_delta_time());
 
 			MetaHumanStrandEffect::Instance instance;
 			const float range = hair->get_range_coverage(distance);
 			const bool drawn = hair->is_strand_pass_active() && range > 0.0f;
 			// The casters that stood in for the strands leave the sun to them while they are whole.
-			hair->set_casters_skip_sun(shadows && !hair->is_face_hair() && drawn && hair->get_strand_coverage() >= 1.0f);
+			hair->set_casters_skip_sun(strand_shadows && drawn && hair->get_strand_coverage() >= 1.0f);
 			if (drawn) {
 				instance.data = hair->get_strand_data();
 				instance.transform = hair->get_strand_transform();
@@ -146,7 +169,7 @@ class StrandHairManager : public Object {
 				instance.guide_offsets = hair->get_guide_offsets(instance.guide_points, instance.previous_guide_offsets);
 				instance.fade = hair->get_strand_coverage() * range;
 				// Face grooms' ribbons cast no shadow, so there is nothing to take over.
-				instance.casts_shadow = shadows && !hair->is_face_hair();
+				instance.casts_shadow = strand_shadows;
 				instance.face_hair = hair->is_face_hair();
 			}
 			for (const Viewport *view : views) {
@@ -158,7 +181,7 @@ class StrandHairManager : public Object {
 			}
 		}
 
-		if (!enabled) {
+		if (!enabled || !strands_wanted) {
 			cache.unref(); // Turned off: nothing is kept.
 		} else if (cache.is_null()) {
 			cache.instantiate();
@@ -187,7 +210,9 @@ class StrandHairManager : public Object {
 
 			MetaHumanStrandEffect::Frame frame;
 			frame.instances = E.value;
-			frame.quality = quality;
+			const int tier = _viewport_quality(viewport, quality);
+			// One that asks for ribbons, of a head that others keep in strands: the cheapest of them.
+			frame.quality = tier == MetaHumanStrandEffect::QUALITY_RIBBONS ? int(MetaHumanStrandEffect::QUALITY_LOW) : tier;
 			state.effect->set_frame(frame);
 		}
 		// After every viewport has read them: what this frame drew is next frame's past.
@@ -462,7 +487,24 @@ void MetaHumanStrandHair::_notification(int p_what) {
 	}
 }
 
+void MetaHumanStrandHair::set_viewport_strand_quality(Viewport *p_viewport, int p_quality) {
+	ERR_FAIL_NULL(p_viewport);
+	ERR_FAIL_COND(p_quality < -1 || p_quality > MetaHumanStrandEffect::QUALITY_LOW);
+	if (p_quality < 0) {
+		p_viewport->remove_meta(SNAME("_strand_quality"));
+	} else {
+		p_viewport->set_meta(SNAME("_strand_quality"), p_quality);
+	}
+}
+
+int MetaHumanStrandHair::get_viewport_strand_quality(Viewport *p_viewport) {
+	ERR_FAIL_NULL_V(p_viewport, -1);
+	return p_viewport->get_meta(SNAME("_strand_quality"), -1);
+}
+
 void MetaHumanStrandHair::_bind_methods() {
+	ClassDB::bind_static_method("MetaHumanStrandHair", D_METHOD("set_viewport_strand_quality", "viewport", "quality"), &MetaHumanStrandHair::set_viewport_strand_quality);
+	ClassDB::bind_static_method("MetaHumanStrandHair", D_METHOD("get_viewport_strand_quality", "viewport"), &MetaHumanStrandHair::get_viewport_strand_quality);
 	ClassDB::bind_method(D_METHOD("set_strand_data", "data"), &MetaHumanStrandHair::set_strand_data);
 	ClassDB::bind_method(D_METHOD("get_strand_data"), &MetaHumanStrandHair::get_strand_data);
 	ClassDB::bind_method(D_METHOD("set_skeleton_path", "path"), &MetaHumanStrandHair::set_skeleton_path);

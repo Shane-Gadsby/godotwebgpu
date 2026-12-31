@@ -34,6 +34,8 @@
 
 #include "scene/3d/node_3d.h"
 
+class Viewport;
+
 class Skeleton3D;
 
 // Puts a MetaHumanStrandData groom on a character's head. While it is visible, the renderer is Forward+ and
@@ -139,6 +141,9 @@ public:
 
 	// Whether this renderer can run the strand pass at all.
 	static bool is_supported();
+	// rendering/hair/strand_quality for one viewport; -1 goes back to the project setting.
+	static void set_viewport_strand_quality(Viewport *p_viewport, int p_quality);
+	static int get_viewport_strand_quality(Viewport *p_viewport);
 	// Frees the shared state; module shutdown.
 	static void cleanup();
 };

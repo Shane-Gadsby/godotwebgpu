@@ -11,6 +11,7 @@
 //   MODE_NEAR   coverage and the nearest segment in the two depth slices just behind it;
 //   MODE_FAR    the same for the two deeper slices, from every fourth strand, skipping what the near ones
 //               already made solid.
+// The low tier runs MODE_NEAR alone, into one slice.
 // Close to the camera these runs are bound by their atomics, which the thinner runs cut without a visible
 // change (card 1121).
 
@@ -65,7 +66,9 @@ layout(push_constant, std430) uniform Params {
 	vec2 depth_ab; // Scene depth d to 1 / w: (d + a) / b.
 	vec4 slices; // Depth behind the front where each slice ends, meters; w: least coverage drawn.
 	uint pixel_scale; // Screen pixels to a hair pixel, along each axis.
-	uint pad[3];
+	uint low; // The low tier: no front run has been, and the depth behind comes from three texels.
+	float nearest_depth; // Of the instance, meters.
+	float depth_range;
 }
 params;
 
@@ -77,6 +80,14 @@ float depth_behind(ivec2 pix) {
 	}
 	ivec2 last = textureSize(scene_depth, 0) - 1;
 	float depth = 1.0;
+	if (params.low != 0u) {
+		// Three texels of a hair pixel's diagonal: reading them all for every strand took over a third of this run.
+		for (uint i = 0u; i < 3u; i++) {
+			ivec2 at = pix * int(params.pixel_scale) + ivec2(int(i * (params.pixel_scale - 1u) / 2u));
+			depth = min(depth, texelFetch(scene_depth, min(at, last), 0).r);
+		}
+		return depth;
+	}
 	for (uint y = 0u; y < params.pixel_scale; y++) {
 		for (uint x = 0u; x < params.pixel_scale; x++) {
 			depth = min(depth, texelFetch(scene_depth, min(pix * int(params.pixel_scale) + ivec2(x, y), last), 0).r);
@@ -217,6 +228,11 @@ void main() {
 			vec3 ends = params.slices.xyz * slice_scale;
 			int k = int(behind > ends.x) + int(behind > ends.y) + int(behind > ends.z);
 #ifdef MODE_NEAR
+			if (params.low != 0u) {
+				// No front depth: one slice, ordered from the head's near side.
+				k = 0;
+				behind = 1.0 / q - params.nearest_depth;
+			}
 			if (k >= 2) {
 				continue;
 			}
@@ -238,6 +254,9 @@ void main() {
 			// The reduced tier's second slice has no far end: order its segments over the first stretch of it.
 			if (ends.y > 100.0) {
 				to = min(to, from + 0.08);
+			}
+			if (params.low != 0u) {
+				to = params.depth_range;
 			}
 			uint nearness = uint(255.0 * (1.0 - clamp((behind - from) / (to - from), 0.0, 1.0)));
 			atomicMax(layers.data[base + 1u], (nearness << 24) | (id & 0xffffffu));
