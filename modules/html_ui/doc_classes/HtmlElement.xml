@@ -836,8 +836,17 @@
 			<return type="void" />
 			<param index="0" name="viewport" type="SubViewport" />
 			<param index="1" name="resize_to_box" type="bool" default="false" />
+			<param index="2" name="max_size" type="Vector2i" default="Vector2i(0, 0)" />
 			<description>
 				Makes a [code]&lt;canvas&gt;[/code] show what a [SubViewport] renders (a live 3D scene, a minimap). The viewport is not owned by the page: add it to the scene tree somewhere and set its [member SubViewport.render_target_update_mode] to [constant SubViewport.UPDATE_ALWAYS]. Without [code]width[/code] and [code]height[/code] attributes the canvas takes the viewport's size.
+				With [param resize_to_box], the viewport's [member SubViewport.size] follows the canvas's content box in device pixels: the box, times the scale of the view's canvas transform and of the window's stretch, rounded, and at least 1x1. It is set only when it differs: after a layout, and checked each frame for a scale that moved. CSS [code]transform[/code]s on the canvas or its ancestors are not counted, so animating one does not reallocate the viewport. [member SubViewport.size_2d_override] is not changed.
+				- The picture fills the content box, so [code]object-fit[/code] and [code]object-position[/code] do nothing.
+				- A canvas with no [code]width[/code] and [code]height[/code] keeps the size the viewport had when it was given as its natural size, so the box does not grow with the viewport.
+				- [param max_size] caps the viewport and keeps the box's shape. A component of [code]0[/code] leaves that side free.
+				- While the view is hidden or not in the tree, or the canvas has no box or an empty one, the viewport keeps its last size.
+				- If several canvases are given one viewport with [param resize_to_box], in one page or several, the one given it last sets the size, and the others show the same picture.
+				- A viewport under a [SubViewportContainer] with [member SubViewportContainer.stretch] on, or one that contains the view, is not resized.
+				- Turning [param resize_to_box] off again leaves the viewport at its current size.
 			</description>
 		</method>
 		<method name="set_current_frame" deprecated="Use [member frame] instead.">

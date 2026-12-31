@@ -66,6 +66,10 @@ class HtmlElement : public RefCounted {
 
 protected:
 	static void _bind_methods();
+#ifndef DISABLE_DEPRECATED
+	void _set_canvas_viewport_bind_compat_1219(class SubViewport *p_viewport, bool p_resize_to_box);
+	static void _bind_compatibility_methods();
+#endif // DISABLE_DEPRECATED
 	// css/<property> and style/<property>: the CSS properties as Object properties, so `tween_property(element, "css/opacity", ...)` works
 	// (view/html_css.cpp). `element.css:opacity` goes through the HtmlCss proxy.
 	bool _get(const StringName &p_name, Variant &r_ret) const;
@@ -205,7 +209,7 @@ public:
 	// video plays through a VideoStreamPlayer; an iframe is a nested HtmlView.
 	void set_canvas_texture(const Ref<class Texture2D> &p_texture);
 	Ref<class Texture2D> get_canvas_texture() const;
-	void set_canvas_viewport(class SubViewport *p_viewport, bool p_resize_to_box = false);
+	void set_canvas_viewport(class SubViewport *p_viewport, bool p_resize_to_box = false, const Vector2i &p_max_size = Vector2i());
 	Ref<class Image> get_canvas_image();
 	void update_canvas();
 	void play();
