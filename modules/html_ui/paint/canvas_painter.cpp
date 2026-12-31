@@ -3935,8 +3935,9 @@ uint64_t CanvasPainter::_hash_op_compute(const PaintOp &p_op) const {
 			}
 			// The glyphs themselves, not the shaped text's RID: a layout from scratch makes every RID new and draws the same.
 			if (frag.shaped.is_valid()) {
-				const Glyph *glyphs = TS->shaped_text_get_glyphs(frag.shaped);
-				const int64_t glyph_count = TS->shaped_text_get_glyph_count(frag.shaped);
+				TextServer *ts = TS.ptr(); // (TS counts a reference each time)
+				const Glyph *glyphs = ts->shaped_text_get_glyphs(frag.shaped);
+				const int64_t glyph_count = ts->shaped_text_get_glyph_count(frag.shaped);
 				for (int64_t g = 0; g < glyph_count; g++) {
 					const Glyph &gl = glyphs[g];
 					h = hmix(h, (uint64_t)(uint32_t)gl.index | ((uint64_t)(uint32_t)gl.count << 32));
@@ -4439,11 +4440,12 @@ bool CanvasPainter::_ink_bounds(const PaintOp &p_op, Rect2 &r_bounds) const {
 // it, which the measures of its line cannot tell (they are padded, and a font's ascent and descent are more than most letters take).
 // False when they cannot be told: an ellipsis, bitmap or colour fonts that are scaled.
 bool CanvasPainter::_glyph_ink(const TextFragment &p_frag, Rect2 &r_ink) {
-	const int count = TS->shaped_text_get_glyph_count(p_frag.shaped);
-	if (count > 64 || TS->shaped_text_get_ellipsis_pos(p_frag.shaped) >= 0 || TS->shaped_text_get_trim_pos(p_frag.shaped) >= 0) {
+	TextServer *ts = TS.ptr(); // (TS counts a reference each time)
+	const int count = ts->shaped_text_get_glyph_count(p_frag.shaped);
+	if (count > 64 || ts->shaped_text_get_ellipsis_pos(p_frag.shaped) >= 0 || ts->shaped_text_get_trim_pos(p_frag.shaped) >= 0) {
 		return false;
 	}
-	const float width = (float)TS->shaped_text_get_size(p_frag.shaped).x;
+	const float width = (float)ts->shaped_text_get_size(p_frag.shaped).x;
 	if (width <= 1.0f) {
 		return false;
 	}
@@ -4464,7 +4466,7 @@ bool CanvasPainter::_glyph_ink(const TextFragment &p_frag, Rect2 &r_ink) {
 		known.clear();
 		fonts_seen = FontResolver::get_release_serial();
 	}
-	const Glyph *glyphs = TS->shaped_text_get_glyphs(p_frag.shaped);
+	const Glyph *glyphs = ts->shaped_text_get_glyphs(p_frag.shaped);
 	const float start = p_frag.rect.position.x;
 	Vector2 pen(start, p_frag.baseline);
 	Rect2 ink;
@@ -4484,11 +4486,11 @@ bool CanvasPainter::_glyph_ink(const TextFragment &p_frag, Rect2 &r_ink) {
 		if (!place) {
 			Rect2 r;
 			if (g.index != 0) {
-				if (TS->font_get_fixed_size(g.font_rid) > 0 || TS->font_get_scale(g.font_rid, g.font_size) != 1.0) {
+				if (ts->font_get_fixed_size(g.font_rid) > 0 || ts->font_get_scale(g.font_rid, g.font_size) != 1.0) {
 					r.size = Vector2(-1, -1);
 				} else {
 					const Vector2i size(g.font_size, 0);
-					r = Rect2(TS->font_get_glyph_offset(g.font_rid, size, g.index), TS->font_get_glyph_size(g.font_rid, size, g.index));
+					r = Rect2(ts->font_get_glyph_offset(g.font_rid, size, g.index), ts->font_get_glyph_size(g.font_rid, size, g.index));
 					r = r.size.x > 2.0f && r.size.y > 2.0f ? r.grow(-1.0f) : Rect2(); // (the text server's picture has an empty pixel around)
 				}
 			}
@@ -4564,8 +4566,9 @@ bool CanvasPainter::_clip_ink(const PaintOp &p_op, Rect2 &r_ink, const Rect2 *p_
 					style->inherited_text().text_emphasis_shape != 0 || !style->inherited_text().text_emphasis_string.is_empty()) {
 				return false;
 			}
-			const float ascent = TS->shaped_text_get_ascent(frag.shaped);
-			const float descent = TS->shaped_text_get_descent(frag.shaped);
+			TextServer *ts = TS.ptr(); // (TS counts a reference each time)
+			const float ascent = ts->shaped_text_get_ascent(frag.shaped);
+			const float descent = ts->shaped_text_get_descent(frag.shaped);
 			Rect2 r = frag.rect.merge(Rect2(frag.rect.position.x, frag.baseline - ascent, frag.rect.size.x, ascent + descent));
 			const float lean = style->font_style == FONT_STYLE_NORMAL ? 0.0f : style->font_size * 0.3f;
 			const float shift = MAX(Math::abs(p_op.x().text_shift.x), Math::abs(p_op.x().text_shift.y));
@@ -4746,7 +4749,9 @@ bool CanvasPainter::_check_clips(const DisplayList &p_list, BoxId p_box, const C
 		ClipHold hold;
 		bool has = false;
 	};
-	LocalVector<HoldLevel> levels;
+	HoldLevel outermost; // the first of the levels, which is all that most chunks have
+	LocalVector<HoldLevel> levels; // the ones after it
+	uint32_t depth = 0;
 	HoldLevel cur;
 	if (p_hold) {
 		cur.hold = *p_hold;
@@ -4772,7 +4777,11 @@ bool CanvasPainter::_check_clips(const DisplayList &p_list, BoxId p_box, const C
 		for (uint32_t i = it.begin; i < it.end; i++) {
 			const PaintOp &op = c->ops[i];
 			if (op.type == PAINT_PUSH_CLIP) {
-				levels.push_back(cur);
+				if (depth++ == 0) {
+					outermost = cur;
+				} else {
+					levels.push_back(cur);
+				}
 				const int64_t k = e ? e->pushes.find(ordinal) : -1;
 				ordinal++;
 				if (k >= 0) {
@@ -4790,9 +4799,13 @@ bool CanvasPainter::_check_clips(const DisplayList &p_list, BoxId p_box, const C
 					cur.has = false;
 				}
 			} else if (op.type == PAINT_POP_CLIP) {
-				if (!levels.is_empty()) {
+				if (depth > 1) {
 					cur = levels[levels.size() - 1];
 					levels.resize(levels.size() - 1);
+					depth--;
+				} else if (depth == 1) {
+					cur = outermost;
+					depth = 0;
 				}
 			} else if (p_check && cur.has) {
 				active_tables = c->tables;
@@ -4938,8 +4951,9 @@ bool CanvasPainter::_plan_key(const PaintOp &p_op, uint64_t &r_key, Rect2 &r_ink
 			if (!frag.shaped.is_valid()) {
 				return false;
 			}
-			const Glyph *glyphs = TS->shaped_text_get_glyphs(frag.shaped);
-			const int64_t count = TS->shaped_text_get_glyph_count(frag.shaped);
+			TextServer *ts = TS.ptr(); // (TS counts a reference each time)
+			const Glyph *glyphs = ts->shaped_text_get_glyphs(frag.shaped);
+			const int64_t count = ts->shaped_text_get_glyph_count(frag.shaped);
 			if (count <= 0 || !glyphs) {
 				return false;
 			}
@@ -4950,8 +4964,8 @@ bool CanvasPainter::_plan_key(const PaintOp &p_op, uint64_t &r_key, Rect2 &r_ink
 				return true;
 			}
 			// The line box, and what the glyphs reach above and below the baseline (a small line-height lets them out of it).
-			const float ascent = (float)TS->shaped_text_get_ascent(frag.shaped);
-			const float descent = (float)TS->shaped_text_get_descent(frag.shaped);
+			const float ascent = (float)ts->shaped_text_get_ascent(frag.shaped);
+			const float descent = (float)ts->shaped_text_get_descent(frag.shaped);
 			const float side = 2.0f + 0.25f * style->font_size; // (an italic's overhang)
 			Rect2 ink = frag.rect;
 			ink = ink.merge(Rect2(frag.rect.position.x, frag.baseline - ascent, frag.rect.size.x, ascent + descent));
@@ -8561,7 +8575,27 @@ PaintReplayReason CanvasPainter::_try_replay_changed_chunks(const LayoutTree &p_
 	tree = &p_tree;
 	list = &p_list;
 	LocalVector<int32_t> dirty_buckets;
-	HashSet<int32_t> seen_buckets;
+	HashSet<int32_t> seen_buckets; // used when there are many
+	LocalVector<int32_t> few_buckets;
+	auto first_time = [&](int32_t p_bucket) {
+		if (few_buckets.size() < 16) {
+			if (few_buckets.has(p_bucket)) {
+				return false;
+			}
+			few_buckets.push_back(p_bucket);
+			if (few_buckets.size() == 16) {
+				for (int32_t b : few_buckets) {
+					seen_buckets.insert(b);
+				}
+			}
+			return true;
+		}
+		if (seen_buckets.has(p_bucket)) {
+			return false;
+		}
+		seen_buckets.insert(p_bucket);
+		return true;
+	};
 	LocalVector<int32_t> dirty_clips; // few: searched
 	int layers_patched = 0;
 	if (p_list.chunks.size() > chunk_to_bucket.size()) {
@@ -8622,8 +8656,7 @@ PaintReplayReason CanvasPainter::_try_replay_changed_chunks(const LayoutTree &p_
 			}
 			non_bucket_chunk_hash[cid] = own_ops;
 			const int32_t body = chunk_clips[own_clip].body_bucket;
-			if (body >= 0 && !seen_buckets.has(body)) {
-				seen_buckets.insert(body);
+			if (body >= 0 && first_time(body)) {
 				dirty_buckets.push_back(body);
 			}
 			if (bid < 0) {
@@ -8644,8 +8677,7 @@ PaintReplayReason CanvasPainter::_try_replay_changed_chunks(const LayoutTree &p_
 			}
 			continue;
 		}
-		if (!seen_buckets.has(bid)) {
-			seen_buckets.insert(bid);
+		if (first_time(bid)) {
 			for (int k = 0; k < MAX(chunk_buckets[bid].pieces, 1); k++) {
 				dirty_buckets.push_back(bid + k);
 			}

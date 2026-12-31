@@ -7604,14 +7604,20 @@ bool StyleEngine::is_skip_hidden_subtrees_enabled() const {
 
 // ---- Script-set inline style ----
 
-static String _declarations_to_text(const Vector<CssDeclaration> &p_decls) {
+// r_last_value: where the value of the last declaration starts.
+static String _declarations_to_text(const Vector<CssDeclaration> &p_decls, int *r_last_value = nullptr) {
 	css_work_add(g_css_work.declaration_texts);
 	String s;
 	for (const CssDeclaration &d : p_decls) {
 		if (!s.is_empty()) {
 			s += " ";
 		}
-		s += String(d.name) + ": " + css_serialize_tokens(d.value) + (d.important ? " !important" : "") + ";";
+		s += String(d.name);
+		s += ": ";
+		if (r_last_value) {
+			*r_last_value = s.length();
+		}
+		s += css_serialize_tokens(d.value) + (d.important ? " !important;" : ";");
 	}
 	return s;
 }
@@ -7669,7 +7675,13 @@ bool StyleEngine::Impl::write_number_in_place(InlineEntry &r_entry, const String
 	if (r_changed) {
 		expanded->value = toks;
 		r_entry.declarations.write[last].value = toks;
-		r_entry.source = _declarations_to_text(r_entry.declarations);
+		if (r_entry.made_value > 0 && r_entry.made.ptr() == r_entry.source.ptr()) {
+			// Only the number at the end is another (a bar that fills, frame after frame).
+			r_entry.source = r_entry.source.left(r_entry.made_value) + (css_serialize_tokens(toks) + ";");
+		} else {
+			r_entry.source = _declarations_to_text(r_entry.declarations, &r_entry.made_value);
+		}
+		r_entry.made = r_entry.source;
 		r_changed = r_entry.source != p_attribute; // (digits past what the attribute keeps)
 	}
 	return true;

@@ -63,19 +63,19 @@ String HtmlView::get_env_variable(const String &p_name) const {
 	return v ? *v : String();
 }
 
-void HtmlView::_fill_env_vars(MediaEnvironment &r_env) const {
+void HtmlView::_fill_env_vars(MediaEnvironment &r_env, Window *p_window, const Transform2D &p_to_screen) const {
 	// Where the view is on the screen, in device pixels, and how many device pixels a CSS px is.
 	// The size the page is styled for (_layout_size()): the one it is given while set_size() asks for its minimum size, not the old one.
 	const Size2 view_size = _layout_size();
 	float scale = 1.0f;
 	Rect2 on_screen(Vector2(), view_size);
 	DisplayServer *ds = DisplayServer::get_singleton();
-	Window *win = is_inside_tree() ? get_window() : nullptr;
+	Window *win = p_window;
 	bool embedded = false;
 	if (ds && win) {
-		const Transform2D xf = get_viewport()->get_final_transform() * get_global_transform_with_canvas();
-		scale = MAX(0.01f, xf.get_scale().x);
-		on_screen = Rect2(xf.get_origin(), view_size * xf.get_scale());
+		const Vector2 on_screen_scale = p_to_screen.get_scale();
+		scale = MAX(0.01f, on_screen_scale.x);
+		on_screen = Rect2(p_to_screen.get_origin(), view_size * on_screen_scale);
 		embedded = win->is_embedded();
 		if (!embedded) {
 			on_screen.position += Vector2(win->get_position());
@@ -84,12 +84,12 @@ void HtmlView::_fill_env_vars(MediaEnvironment &r_env) const {
 	const int keyboard = ds && ds->has_feature(DisplayServerEnums::FEATURE_VIRTUAL_KEYBOARD) ? ds->virtual_keyboard_get_height() : 0;
 	// What the variables are made of did not change, and the display's own answers (the screen, its safe area, the title bar) did not
 	// either (SystemEnvironment keeps them for every view): the map of the last update is the same one.
-	const SystemEnvironment::WindowEnv &sys = SystemEnvironment::get_window(win);
 	EnvVarsCache &cache = env_vars_cache;
 	if (cache.valid && cache.system_serial == SystemEnvironment::get_serial() && cache.overrides_serial == env_overrides_serial && cache.on_screen == on_screen && cache.size == view_size && cache.scale == scale && cache.embedded == embedded && cache.keyboard == keyboard) {
 		r_env.env_vars_serial = cache.serial; // _update() fills in the map when it keeps this environment: most frames only compare it
 		return;
 	}
+	const SystemEnvironment::WindowEnv &sys = SystemEnvironment::get_window(win);
 	Vector2 insets[2]; // (left, top) and (right, bottom), in CSS px
 	if (ds && win) {
 		const Rect2 &safe = sys.safe_area;
@@ -143,9 +143,11 @@ void HtmlView::_fill_env_vars(MediaEnvironment &r_env) const {
 
 // Device pixels per CSS px: what SVG is rasterised at. The larger of the display's scale and what the canvas transform (content
 // scale, window stretch) adds, so a 2x screen and a 2x content scale do not multiply.
-float HtmlView::_raster_scale() const {
+float HtmlView::_raster_scale(const Transform2D *p_to_screen) const {
 	float scale = MAX(1.0f, system_scale); // what the last update read of the display's answers (SystemEnvironment)
-	if (is_inside_tree()) {
+	if (p_to_screen) {
+		scale = MAX(scale, p_to_screen->get_scale().x);
+	} else if (is_inside_tree()) {
 		scale = MAX(scale, (get_viewport()->get_final_transform() * get_global_transform_with_canvas()).get_scale().x); // the window's stretch included
 	}
 	if (raster_scale_override > 0.0f) {

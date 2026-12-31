@@ -967,6 +967,8 @@ struct StyleEngine::Impl : public StyleTextProvider {
 	// Inline style cache.
 	struct InlineEntry {
 		String source;
+		String made; // `source` as write_number_in_place() last made it, while they are the same string: the value of the last declaration is at made_value
+		int made_value = 0;
 		DeclSet set;
 		Vector<CssDeclaration> declarations;
 		LocalVector<uint16_t> won; // longhands the attribute won in the element's last cascade, where an `!important` rule could have beaten it
