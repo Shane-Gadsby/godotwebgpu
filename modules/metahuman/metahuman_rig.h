@@ -168,6 +168,11 @@ private:
 	// What the weighted presets add, by raw control index.
 	LocalVector<Pair<int, float>> preset_sums;
 	bool preset_sums_dirty = false;
+	// The gaze of the last run, to tell whether the next would differ.
+	bool posed_look = false;
+	Vector3 posed_look_point;
+	Transform3D posed_global;
+	uint64_t run_count = 0;
 	// The raw controls the layers wrote in the last face evaluation.
 	LocalVector<int> layered_controls;
 
@@ -209,6 +214,11 @@ protected:
 	virtual void _process_modification(double p_delta) override;
 
 public:
+	virtual bool is_modification_unchanged(double p_delta) override;
+	virtual void skip_modification(double p_delta) override;
+	// How many times the rig has posed (or, unseen, passed over) its skeleton. For tests.
+	uint64_t get_run_count() const { return run_count; }
+
 	void set_body_dna(const Ref<MetaHumanDNA> &p_dna);
 	Ref<MetaHumanDNA> get_body_dna() const;
 	void set_face_dna(const Ref<MetaHumanDNA> &p_dna);

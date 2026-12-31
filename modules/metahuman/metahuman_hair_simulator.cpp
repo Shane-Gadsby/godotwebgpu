@@ -690,6 +690,7 @@ PackedFloat32Array MetaHumanHairSimulation::get_root_weights() const {
 }
 
 void MetaHumanHairSimulation::set_collider_bones(const PackedInt32Array &p_bones) {
+	revision++;
 	collider_bones = p_bones;
 }
 
@@ -698,6 +699,7 @@ PackedInt32Array MetaHumanHairSimulation::get_collider_bones() const {
 }
 
 void MetaHumanHairSimulation::set_collider_offsets(const PackedVector3Array &p_offsets) {
+	revision++;
 	collider_offsets = p_offsets;
 }
 
@@ -706,6 +708,7 @@ PackedVector3Array MetaHumanHairSimulation::get_collider_offsets() const {
 }
 
 void MetaHumanHairSimulation::set_collider_radii(const PackedFloat32Array &p_radii) {
+	revision++;
 	collider_radii = p_radii;
 }
 
@@ -714,6 +717,7 @@ PackedFloat32Array MetaHumanHairSimulation::get_collider_radii() const {
 }
 
 void MetaHumanHairSimulation::set_collider_tails(const PackedVector3Array &p_tails) {
+	revision++;
 	collider_tails = p_tails;
 }
 
@@ -722,6 +726,7 @@ PackedVector3Array MetaHumanHairSimulation::get_collider_tails() const {
 }
 
 void MetaHumanHairSimulation::set_collision_margin(float p_margin) {
+	revision++;
 	collision_margin = MAX(p_margin, 0.0f);
 }
 
@@ -1172,12 +1177,49 @@ void MetaHumanHairSimulator::rebind_materials() {
 	}
 }
 
+bool MetaHumanHairSimulator::is_modification_unchanged(double p_delta) {
+	const Skeleton3D *skeleton = get_skeleton();
+	if (!skeleton || simulation.is_null() || simulation->get_guide_count() == 0) {
+		return true;
+	}
+	if (!initialized || task != WorkerThreadPool::INVALID_TASK_ID) {
+		return false;
+	}
+	if (!simulating) {
+		return holding_groom;
+	}
+	const Vector3 center = submitted_center.origin;
+	const float radius = rest_radius * Math::pow(Math::abs((float)submitted_skeleton.basis.determinant()), 1.0f / 3.0f);
+	if (skeleton->get_global_transform() != submitted_skeleton || simulation->get_revision() != simulation_revision || teleport_pending) {
+		return false;
+	}
+	// Out of sight it stays as it is until the camera finds it again.
+	if (unseen) {
+		return !_is_seen(center, radius);
+	}
+	if (!rested || dirty || restore_pending || !_is_seen(center, radius)) {
+		return false;
+	}
+	const float screen_distance = lod_distance > 0.0f ? _screen_distance(center) : 0.0f;
+	const bool far_off = lod_distance > 0.0f && screen_distance > lod_distance * (reduced ? 0.95f : 1.05f);
+	return far_off == reduced && blend == (reduced ? 1.0f : 0.0f);
+}
+
+void MetaHumanHairSimulator::skip_modification(double p_delta) {
+	// A mesh or material swapped under the hair is bound as before.
+	if (simulation.is_valid() && simulation->get_guide_count() > 0) {
+		_update_materials();
+	}
+}
+
 void MetaHumanHairSimulator::_process_modification(double p_delta) {
 	Skeleton3D *skeleton = get_skeleton();
 	if (!skeleton || simulation.is_null() || simulation->get_guide_count() == 0) {
 		return;
 	}
 	_update_materials();
+	rested = false;
+	simulation_revision = simulation->get_revision();
 	// A run still going is left alone: the frame never waits for the hair.
 	const bool busy = task != WorkerThreadPool::INVALID_TASK_ID && !WorkerThreadPool::get_singleton()->is_task_completed(task);
 	// The level of detail is decided on what the last update saw.
@@ -1298,6 +1340,7 @@ void MetaHumanHairSimulator::_process_modification(double p_delta) {
 	// Nothing moved and the hair has come to rest: there is nothing to work out.
 	if (!moved && still_runs >= 5) {
 		accumulated = 0.0;
+		rested = true;
 		return;
 	}
 	if (moved) {

@@ -68,6 +68,8 @@ struct MetaHumanHairCapsule {
 class MetaHumanHairSimulation : public Resource {
 	GDCLASS(MetaHumanHairSimulation, Resource);
 
+	uint32_t revision = 0;
+
 	int point_count = 16;
 	PackedVector3Array rest_points;
 	PackedInt32Array root_bones; // 4 per guide.
@@ -82,6 +84,9 @@ protected:
 	static void _bind_methods();
 
 public:
+	// Counts changes to the colliders, which a resting simulator has to notice.
+	uint32_t get_revision() const { return revision; }
+
 	void set_point_count(int p_count);
 	int get_point_count() const;
 	int get_guide_count() const;
@@ -119,6 +124,9 @@ class MetaHumanHairSimulator : public SkeletonModifier3D {
 	GDCLASS(MetaHumanHairSimulator, SkeletonModifier3D);
 
 public:
+	virtual bool is_modification_unchanged(double p_delta) override;
+	virtual void skip_modification(double p_delta) override;
+
 	static constexpr int LOD_GUIDE_STRIDE = 4; // One guide in this many is simulated far off.
 	static constexpr float LOD_BLEND_TIME = 0.5; // Seconds a change of level takes.
 
@@ -201,6 +209,8 @@ private:
 	bool holding_groom = false; // Not simulating: the offsets are zero already.
 	uint64_t runs_submitted = 0;
 	int still_runs = 0;
+	bool rested = false; // The last run found nothing to work out.
+	uint32_t simulation_revision = 0;
 	float accumulated = 0.0;
 	uint64_t steps_run = 0;
 	uint64_t uploads = 0;

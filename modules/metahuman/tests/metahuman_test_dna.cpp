@@ -39,7 +39,7 @@ GODOT_GCC_WARNING_IGNORE("-Wnon-virtual-dtor")
 #include <trio/streams/MemoryStream.h>
 GODOT_GCC_WARNING_POP
 
-PackedByteArray metahuman_make_test_dna() {
+PackedByteArray metahuman_make_test_dna(int p_lods) {
 	const char *controls[] = {
 		"eyeLookUpL", "eyeLookDownL", "eyeLookLeftL", "eyeLookRightL",
 		"eyeLookUpR", "eyeLookDownR", "eyeLookLeftR", "eyeLookRightR",
@@ -57,7 +57,7 @@ PackedByteArray metahuman_make_test_dna() {
 	writer->setName("test");
 	writer->setTranslationUnit(dna::TranslationUnit::cm);
 	writer->setRotationUnit(dna::RotationUnit::degrees);
-	writer->setLODCount(1);
+	writer->setLODCount(p_lods);
 	for (uint16_t i = 0; i < control_count; i++) {
 		writer->setRawControlName(i, (String("CTRL_expressions.") + controls[i]).utf8().get_data());
 	}
@@ -69,7 +69,9 @@ PackedByteArray metahuman_make_test_dna() {
 	}
 	writer->setJointHierarchy(parents, JOINTS);
 	writer->setJointIndices(0, joint_indices, JOINTS);
-	writer->setLODJointMapping(0, 0);
+	for (int i = 0; i < p_lods; i++) {
+		writer->setLODJointMapping(i, 0);
+	}
 	writer->setNeutralJointTranslations(translations, JOINTS);
 	writer->setNeutralJointRotations(zero, JOINTS);
 
@@ -83,11 +85,11 @@ PackedByteArray metahuman_make_test_dna() {
 		{ 0, 0, 0, 0, -30, 40, 0, 0 },
 		{ 0, 0, 0, 0, 0, 0, 37, -42 },
 	};
-	const uint16_t lods[] = { 4 };
+	const uint16_t lods[] = { 4, 4 };
 	const uint16_t eye_joints[] = { 2, 3 };
 	writer->setJointRowCount(JOINTS * ATTRIBUTES);
 	writer->setJointColumnCount(control_count);
-	writer->setJointGroupLODs(0, lods, 1);
+	writer->setJointGroupLODs(0, lods, p_lods);
 	writer->setJointGroupInputIndices(0, inputs, 8);
 	writer->setJointGroupOutputIndices(0, outputs, 4);
 	writer->setJointGroupValues(0, &values[0][0], 32);

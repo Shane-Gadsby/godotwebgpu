@@ -813,6 +813,9 @@ void MetaHumanRig::_process_modification(double p_delta) {
 	if (!skeleton) {
 		return;
 	}
+	run_count++;
+	posed_look = _get_look_point(posed_look_point);
+	posed_global = posed_look ? skeleton->get_global_transform() : Transform3D();
 	const bool bind_wrinkles = face.instance && !face.bound;
 	for (Rig *rig : { &body, &face }) {
 		if (!rig->bound) {
@@ -839,6 +842,44 @@ void MetaHumanRig::_process_modification(double p_delta) {
 	_update_wrinkles(bind_wrinkles);
 }
 
+bool MetaHumanRig::is_modification_unchanged(double p_delta) {
+	Skeleton3D *skeleton = get_skeleton();
+	if (!skeleton) {
+		return true;
+	}
+	if (!body.bound || !face.bound) {
+		return false;
+	}
+	// Nothing to pose until a mesh is shown, which runs the rig again.
+	if (!skeleton->is_skin_in_use()) {
+		return true;
+	}
+	if (blink_time >= 0.0f) {
+		return false;
+	}
+	if (auto_blink && !Engine::get_singleton()->is_editor_hint() && (auto_blink_wait < 0.0f || auto_blink_wait - (float)p_delta <= 0.0f)) {
+		return false;
+	}
+	Vector3 point;
+	const bool look = _get_look_point(point);
+	if (look != posed_look || (look && (point != posed_look_point || skeleton->get_global_transform() != posed_global))) {
+		return false;
+	}
+	// The camera may have crossed a level of detail. This also keeps the meshes' ranges and thinning up to date.
+	_update_lods(skeleton);
+	for (const Rig *rig : { &body, &face }) {
+		if (rig->instance && _pick_lod(*rig) != rig->evaluated_lod) {
+			return false;
+		}
+	}
+	return true;
+}
+
+void MetaHumanRig::skip_modification(double p_delta) {
+	// Between blinks this only counts the wait down.
+	_advance_blink(p_delta);
+}
+
 void MetaHumanRig::_controls_changed() {
 	Skeleton3D *skeleton = get_skeleton();
 	if (skeleton) {
@@ -848,6 +889,7 @@ void MetaHumanRig::_controls_changed() {
 
 void MetaHumanRig::set_body_dna(const Ref<MetaHumanDNA> &p_dna) {
 	_set_rig_dna(body, p_dna);
+	_controls_changed();
 	update_configuration_warnings();
 }
 
@@ -858,6 +900,7 @@ Ref<MetaHumanDNA> MetaHumanRig::get_body_dna() const {
 void MetaHumanRig::set_face_dna(const Ref<MetaHumanDNA> &p_dna) {
 	_set_rig_dna(face, p_dna);
 	_rebuild_control_names();
+	_controls_changed();
 	update_configuration_warnings();
 }
 
@@ -877,6 +920,7 @@ MetaHumanRig::ControlMode MetaHumanRig::get_control_mode() const {
 
 void MetaHumanRig::set_lod_by_screen_size(bool p_enabled) {
 	lod_by_screen_size = p_enabled;
+	_controls_changed();
 }
 
 bool MetaHumanRig::is_lod_by_screen_size() const {
@@ -885,6 +929,7 @@ bool MetaHumanRig::is_lod_by_screen_size() const {
 
 void MetaHumanRig::set_body_lod(int p_lod) {
 	body.lod = p_lod;
+	_controls_changed();
 }
 
 int MetaHumanRig::get_body_lod() const {
@@ -893,6 +938,7 @@ int MetaHumanRig::get_body_lod() const {
 
 void MetaHumanRig::set_face_lod(int p_lod) {
 	face.lod = p_lod;
+	_controls_changed();
 }
 
 int MetaHumanRig::get_face_lod() const {
@@ -902,6 +948,7 @@ int MetaHumanRig::get_face_lod() const {
 void MetaHumanRig::set_body_lod_distances(const PackedFloat32Array &p_distances) {
 	body.lod_distances = p_distances;
 	body.lod_passed.clear();
+	_controls_changed();
 }
 
 PackedFloat32Array MetaHumanRig::get_body_lod_distances() const {
@@ -911,6 +958,7 @@ PackedFloat32Array MetaHumanRig::get_body_lod_distances() const {
 void MetaHumanRig::set_face_lod_distances(const PackedFloat32Array &p_distances) {
 	face.lod_distances = p_distances;
 	face.lod_passed.clear();
+	_controls_changed();
 }
 
 PackedFloat32Array MetaHumanRig::get_face_lod_distances() const {
@@ -1014,6 +1062,7 @@ float MetaHumanRig::get_look_weight() const {
 void MetaHumanRig::blink() {
 	if (blink_time < 0.0f) {
 		blink_time = 0.0f;
+		_controls_changed();
 	}
 }
 
@@ -1027,6 +1076,7 @@ float MetaHumanRig::get_blink_amount() const {
 
 void MetaHumanRig::set_blink_duration(float p_seconds) {
 	blink_duration = MAX(p_seconds, 0.01f);
+	_controls_changed();
 }
 
 float MetaHumanRig::get_blink_duration() const {
@@ -1042,6 +1092,7 @@ void MetaHumanRig::set_auto_blink(bool p_enabled) {
 	if (auto_blink) {
 		set_blink_seed(blink_seed);
 	}
+	_controls_changed();
 }
 
 bool MetaHumanRig::is_auto_blink() const {

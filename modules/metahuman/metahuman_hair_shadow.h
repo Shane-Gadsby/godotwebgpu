@@ -76,6 +76,10 @@ protected:
 	virtual void _process_modification(double p_delta) override;
 
 public:
+	// The head has not moved if nothing posed it: only new maps, or being switched back on, need a run.
+	virtual bool is_modification_unchanged(double p_delta) override { return !maps_dirty && !transform_dirty; }
+	virtual void skip_modification(double p_delta) override { _apply_maps(); }
+
 	void set_head_bone(const StringName &p_bone) { head_bone = p_bone; }
 	StringName get_head_bone() const { return head_bone; }
 	void set_hair_density(const Ref<MetaHumanHairDensity> &p_density);
