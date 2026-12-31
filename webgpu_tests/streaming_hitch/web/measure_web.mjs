@@ -142,7 +142,7 @@ const line = (name, set) => {
 		`  cb p50 ${pct(cb, 0.5).toFixed(2)} max ${Math.max(0, ...cb).toFixed(2)}  write ms p50 ${pct(w, 0.5).toFixed(2)} max ${Math.max(0, ...w).toFixed(2)}`);
 };
 if (UNCAPPED) {
-	console.log('uncapped: the frame intervals above and below are Chrome's queue, not stutter; compare fps and GPU ms (task 1217)');
+	console.log('uncapped: the frame intervals above and below are the queue in Chrome, not stutter; compare fps and GPU ms (task 1217)');
 }
 console.log(`query: ${QUERY}  uncapped: ${UNCAPPED}  frames: ${frames.length}  sections instanced: ${marks.length}`);
 line('all (after 2 s)', steady);

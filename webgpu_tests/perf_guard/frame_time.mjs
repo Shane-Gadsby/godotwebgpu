@@ -95,7 +95,7 @@ if (d.length < 10) {
 	const span = r.t[r.t.length - 1] - r.t[0];
 	const q = (p) => d[Math.min(d.length - 1, Math.floor(d.length * p))];
 	if (UNCAPPED) {
-		console.log('uncapped: the frame intervals above and below are Chrome's queue, not stutter; compare fps and GPU ms (task 1217)');
+		console.log('uncapped: the frame intervals above and below are the queue in Chrome, not stutter; compare fps and GPU ms (task 1217)');
 	}
 	console.log(`browser ${BROWSER}${UNCAPPED ? ' uncapped' : ''}, ${W}x${H}, settle ${SETTLE} ms, window ${WINDOW} ms`);
 	console.log(`renderer: ${banner || '(no banner seen)'} (banner ${bannerAt} ms after navigation)`);
