@@ -57,6 +57,7 @@ class SkinReference : public RefCounted {
 	bool keep_updated = false; // For the length of one forced update.
 	bool stale = false; // The server has an older pose than the skeleton.
 	uint64_t upload_count = 0;
+	Vector<float> sent; // The bones the server has.
 
 	bool _is_in_use();
 
@@ -218,6 +219,8 @@ private:
 	bool modifiers_dirty = false;
 	void _find_modifiers();
 	void _process_modifiers();
+	bool _try_skip_modifiers();
+	void _mark_unused_skins_stale();
 	void _process_changed();
 	void _make_modifiers_dirty();
 	bool modifier_updating = false; // Is modifier updating now?

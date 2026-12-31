@@ -39,6 +39,7 @@ TEST_FORCE_LINK(test_skeleton_3d)
 #include "scene/3d/bone_attachment_3d.h"
 #include "scene/3d/mesh_instance_3d.h"
 #include "scene/3d/skeleton_3d.h"
+#include "scene/3d/skeleton_modifier_3d.h"
 #include "scene/main/scene_tree.h"
 #include "scene/main/window.h"
 #include "scene/resources/3d/primitive_meshes.h"
@@ -182,6 +183,64 @@ TEST_CASE("[Skeleton3D][SceneTree] The pose is not sent to the server while ever
 	CHECK(by_hand->get_upload_count() == sent + 1);
 
 	memdelete(root);
+}
+
+// Writes one pose over and over, and says so only when asked to.
+class SamePoseModifier : public SkeletonModifier3D {
+	GDSOFTCLASS(SamePoseModifier, SkeletonModifier3D);
+
+public:
+	Vector3 position = Vector3(1, 0, 0);
+	bool unchanged = false;
+	int runs = 0;
+	int skips = 0;
+	virtual bool is_modification_unchanged(double p_delta) override { return unchanged; }
+	virtual void skip_modification(double p_delta) override { skips++; }
+
+protected:
+	virtual void _process_modification(double p_delta) override {
+		runs++;
+		get_skeleton()->set_bone_pose_position(0, position);
+	}
+};
+
+TEST_CASE("[SceneTree][Skeleton3D] Bones that have not changed are not sent again") {
+	Skeleton3D *skeleton = memnew(Skeleton3D);
+	skeleton->add_bone("root");
+	SamePoseModifier *modifier = memnew(SamePoseModifier);
+	skeleton->add_child(modifier);
+	const Ref<SkinReference> skin = skeleton->register_skin(skeleton->create_skin_from_rest_transforms());
+	SceneTree::get_singleton()->get_root()->add_child(skeleton);
+	SceneTree::get_singleton()->process(0.016);
+	const uint64_t sent = skin->get_upload_count();
+	const int runs = modifier->runs;
+
+	SceneTree::get_singleton()->process(0.016);
+	SceneTree::get_singleton()->process(0.016);
+	CHECK(modifier->runs == runs + 2);
+	CHECK(skin->get_upload_count() == sent);
+
+	modifier->position = Vector3(2, 0, 0);
+	SceneTree::get_singleton()->process(0.016);
+	CHECK(skin->get_upload_count() == sent + 1);
+
+	// A changed skin is sent whatever its bones are.
+	skin->get_skin()->emit_changed();
+	SceneTree::get_singleton()->process(0.016);
+	CHECK(skin->get_upload_count() == sent + 2);
+
+	// Told that nothing would change, the skeleton does not run it at all.
+	modifier->unchanged = true;
+	const int before = modifier->runs;
+	SceneTree::get_singleton()->process(0.016);
+	CHECK(modifier->runs == before);
+	CHECK(modifier->skips == 1);
+	// A pose written from outside still runs it.
+	skeleton->set_bone_pose_position(0, Vector3(3, 0, 0));
+	SceneTree::get_singleton()->process(0.016);
+	CHECK(modifier->runs > before);
+
+	memdelete(skeleton);
 }
 
 } // namespace TestSkeleton3D

@@ -125,6 +125,12 @@ public:
 	void set_influence(real_t p_influence);
 	real_t get_influence() const;
 
+	// Asked when nothing has posed the skeleton since its last update: true if running now would write exactly what the
+	// last run wrote. When every active modifier says so, none runs and the server keeps the bones it has; each is then
+	// told through skip_modification(), so that its timers still count the time.
+	virtual bool is_modification_unchanged(double p_delta) { return false; }
+	virtual void skip_modification(double p_delta) {}
+
 	Skeleton3D *get_skeleton() const;
 
 	void process_modification(double p_delta);

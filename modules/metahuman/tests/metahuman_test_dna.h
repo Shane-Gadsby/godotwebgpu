@@ -37,4 +37,4 @@
 // 1.6 m up, the eyes 6 cm apart, 4 cm above and 9 cm in front of it. The raw
 // controls are the eye looks, blinks, eye widens, "jawOpen" and the two mouth corner pulls. Only the eye
 // looks move joints, by the angles of an Epic face: 30 degrees up, 40 down, 42 out and 37 in.
-PackedByteArray metahuman_make_test_dna();
+PackedByteArray metahuman_make_test_dna(int p_lods = 1); // Up to 2.

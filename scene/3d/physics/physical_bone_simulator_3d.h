@@ -81,6 +81,15 @@ public:
 	bool is_compat = false;
 #endif // _DISABLE_DEPRECATED
 	bool is_simulating_physics() const;
+	// With no physical bone there is nothing to move. Every Skeleton3D has one of these for compatibility.
+	virtual bool is_modification_unchanged(double p_delta) override {
+		for (const SimulatedBone &bone : bones) {
+			if (bone.physical_bone) {
+				return false;
+			}
+		}
+		return true;
+	}
 
 	int find_bone(const String &p_name) const;
 	String get_bone_name(int p_bone) const;

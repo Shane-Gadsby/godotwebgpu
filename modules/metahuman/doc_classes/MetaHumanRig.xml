@@ -15,6 +15,7 @@
 		With no target, no blink and no preset weighted, the face gets exactly its controls.
 		The MetaHuman importer ([code].dna[/code] files) creates this node with both rigs set up.
 		While every mesh skinned to the skeleton is hidden ([member Node3D.visible], its own or an ancestor's), the rigs are not evaluated, and the face and helper joints keep their last pose. Blink timing carries on. Showing a mesh poses the character before it is drawn. A character that is only off screen, or only casts a shadow, is evaluated as usual.
+		A still character costs nothing: while no bone pose is written (by an animation or code), the controls, the gaze, the level of detail and any blink or swinging hair would give what was posed last, the skeleton does not run the rig, sends no bones to the renderer (so cached shadows stay as they are) and does not emit [signal Skeleton3D.skeleton_updated]. Connect to [signal SkeletonModifier3D.modification_processed] to have the rig run every frame.
 	</description>
 	<tutorials>
 	</tutorials>

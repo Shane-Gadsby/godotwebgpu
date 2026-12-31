@@ -432,6 +432,15 @@ void Skeleton3D::_notification(int p_what) {
 
 			updating = true;
 
+			_find_modifiers();
+			// Only the modifiers asked for this update, and none of them would change anything: the server keeps what it has.
+			if (!(update_flags & UPDATE_FLAG_POSE) && (update_flags & UPDATE_FLAG_MODIFIER) && !modifiers.is_empty() && _try_skip_modifiers()) {
+				_mark_unused_skins_stale();
+				updating = false;
+				update_flags = UPDATE_FLAG_NONE;
+				return;
+			}
+
 			Bone *bonesptr = bones.ptr();
 			int len = bones.size();
 
@@ -440,7 +449,6 @@ void Skeleton3D::_notification(int p_what) {
 			// Process modifiers.
 
 			LocalVector<BonePoseBackup> bones_backup;
-			_find_modifiers();
 			if (!modifiers.is_empty()) {
 				bones_backup.resize(bones.size());
 				// Store unmodified bone poses.
@@ -455,12 +463,7 @@ void Skeleton3D::_notification(int p_what) {
 				}
 			}
 
-			// Remember which skins nobody sees, so that showing one brings it up to date.
-			for (SkinReference *E : skin_bindings) {
-				if (!E->_is_in_use()) {
-					E->stale = true;
-				}
-			}
+			_mark_unused_skins_stale();
 
 			// Abort if pose is not changed.
 			if (!(update_flags & UPDATE_FLAG_POSE)) {
@@ -482,8 +485,9 @@ void Skeleton3D::_notification(int p_what) {
 				if (E->bind_count == bind_count && E->skeleton_version == version && !E->_is_in_use()) {
 					continue;
 				}
+				// A skin that was passed over, reallocated or rebound is sent whatever its bones are.
+				const bool must_send = E->stale || E->bind_count != bind_count || E->skeleton_version != version;
 				E->stale = false;
-				E->upload_count++;
 
 				if (E->bind_count != bind_count) {
 					RS::get_singleton()->skeleton_allocate_data(skeleton, bind_count);
@@ -561,6 +565,12 @@ void Skeleton3D::_notification(int p_what) {
 					dataptr[11] = xform.origin.z;
 				}
 
+				// Sending the same bones again would still mark every instance using them as moved.
+				if (!must_send && E->sent.size() == transforms.size() && memcmp(E->sent.ptr(), transforms.ptr(), transforms.size() * sizeof(float)) == 0) {
+					continue;
+				}
+				E->sent = transforms;
+				E->upload_count++;
 				rs->skeleton_bone_set_transforms(skeleton, transforms);
 			}
 
@@ -620,7 +630,8 @@ void Skeleton3D::_process_changed() {
 
 void Skeleton3D::_make_modifiers_dirty() {
 	modifiers_dirty = true;
-	_update_deferred(UPDATE_FLAG_MODIFIER);
+	// The pose too: what a modifier that left had written is no longer part of it.
+	_update_deferred((UpdateFlag)(UPDATE_FLAG_POSE | UPDATE_FLAG_MODIFIER));
 }
 
 void Skeleton3D::_update_bones_nested_set() const {
@@ -1350,6 +1361,41 @@ void Skeleton3D::_find_modifiers() {
 		}
 	}
 	modifiers_dirty = false;
+}
+
+void Skeleton3D::_mark_unused_skins_stale() {
+	// Remember which skins nobody sees, so that showing one brings it up to date.
+	for (SkinReference *E : skin_bindings) {
+		if (!E->_is_in_use()) {
+			E->stale = true;
+		}
+	}
+}
+
+bool Skeleton3D::_try_skip_modifiers() {
+#ifdef TOOLS_ENABLED
+	if (saving) {
+		return false;
+	}
+#endif // TOOLS_ENABLED
+	LocalVector<SkeletonModifier3D *> running;
+	for (const ObjectID &oid : modifiers) {
+		SkeletonModifier3D *mod = ObjectDB::get_instance<SkeletonModifier3D>(oid);
+		if (!mod || !mod->is_active() || !mod->is_inside_tree()) {
+			continue;
+		}
+		// Whoever listens for a modifier's run may change the pose on it.
+		if (mod->has_connections(SNAME("modification_processed")) || !mod->is_modification_unchanged(update_delta)) {
+			return false;
+		}
+		running.push_back(mod);
+	}
+	// All asked before any is told: the delta must not be counted twice by one that goes on to run.
+	for (SkeletonModifier3D *mod : running) {
+		mod->skip_modification(update_delta);
+	}
+	update_delta = 0;
+	return true;
 }
 
 void Skeleton3D::_process_modifiers() {
