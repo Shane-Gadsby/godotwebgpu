@@ -153,8 +153,8 @@ TEST_CASE("[HtmlUI][FrameCost] screens under an opaque screen that fills the sta
 	s3->set_size(Size2(400, 300));
 	HtmlView *low = push_filling(s3, screen_doc("transparent"));
 	settle(s3);
-	HtmlView *small = s3->push(screen_doc("#abcdef"));
-	small->set_size(Size2(80, 60));
+	HtmlView *small_view = s3->push(screen_doc("#abcdef"));
+	small_view->set_size(Size2(80, 60));
 	settle(s3);
 	CHECK(low->is_visible());
 	memdelete(s3);

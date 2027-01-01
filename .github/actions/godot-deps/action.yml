@@ -29,6 +29,12 @@ runs:
         python -c "import sys; print(sys.version)"
         # Python 3.14+ has `compression.zstd` in the standard library.
         python -m pip install scons==${{ inputs.scons-version }} "zstandard; python_version < '3.14'"
+        # A Mac of our own: its Python belongs to root, so pip installs into the user's folder, which is not on PATH.
+        if ! command -v scons > /dev/null; then
+          scripts=$(python -c "import sysconfig; print(sysconfig.get_path('scripts', sysconfig.get_preferred_scheme('user')))")
+          echo "$scripts" >> "$GITHUB_PATH"
+          PATH="$scripts:$PATH"
+        fi
         scons --version
 
     - name: Setup problem matchers
