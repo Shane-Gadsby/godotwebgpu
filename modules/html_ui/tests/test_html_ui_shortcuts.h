@@ -148,29 +148,36 @@ static void listen_clicks(HtmlView *p_view, Recorder &r_rec, std::initializer_li
 	}
 }
 
+// What goes with Alt for an access key: Ctrl on macOS, where Alt alone types symbols.
+#ifdef MACOS_ENABLED
+static constexpr bool ACCESS_CTRL = true;
+#else
+static constexpr bool ACCESS_CTRL = false;
+#endif
+
 TEST_CASE("[HtmlUI][Input][Shortcuts] accesskey: Alt+key focuses an element and presses it, a text field is only focused") {
 	Guard guard;
 	HtmlView *view = make_view("<button id='a' accesskey='a'>a</button><button id='b' accesskey='B'>b</button><input id='t' accesskey='t'><button id='d' accesskey='d' disabled>d</button><button id='n'>n</button>");
 	Recorder rec;
 	listen_clicks(view, rec, { "a", "b", "t", "d" });
-	view->gui_input(key(Key::B, true));
+	view->gui_input(key(Key::B, true, ACCESS_CTRL));
 	CHECK(focused_id(view) == "b");
 	CHECK(rec.joined() == "b"); // the attribute is upper case, the key is not told apart
-	view->gui_input(key(Key::T, true));
+	view->gui_input(key(Key::T, true, ACCESS_CTRL));
 	CHECK(focused_id(view) == "t");
 	CHECK(rec.joined() == "b"); // typed into: focus, no click
-	// What it must not do: a key with no Alt (it types), Ctrl+Alt (AltGr types), a disabled element, a key no element names.
+	// What it must not do: a key with no Alt (it types), Alt with the wrong Ctrl (AltGr types on Linux and Windows, Option on macOS), a disabled element, a key no element names.
 	view->get_element_by_id("n")->focus();
 	view->gui_input(key(Key::A, false));
 	CHECK(focused_id(view) == "n");
-	view->gui_input(key(Key::A, true, true));
+	view->gui_input(key(Key::A, true, !ACCESS_CTRL));
 	CHECK(focused_id(view) == "n");
-	view->gui_input(key(Key::D, true));
+	view->gui_input(key(Key::D, true, ACCESS_CTRL));
 	CHECK(focused_id(view) == "n");
-	view->gui_input(key(Key::Q, true));
+	view->gui_input(key(Key::Q, true, ACCESS_CTRL));
 	CHECK(focused_id(view) == "n");
 	CHECK(rec.joined() == "b");
-	view->gui_input(key(Key::A, true));
+	view->gui_input(key(Key::A, true, ACCESS_CTRL));
 	CHECK(focused_id(view) == "a");
 	CHECK(rec.joined() == "b,a");
 	memdelete(view);
@@ -179,15 +186,15 @@ TEST_CASE("[HtmlUI][Input][Shortcuts] accesskey: Alt+key focuses an element and 
 TEST_CASE("[HtmlUI][Input][Shortcuts] accesskey: elements that share a key take turns, and a keydown listener can prevent it") {
 	Guard guard;
 	HtmlView *view = make_view("<button id='a' accesskey='c'>a</button><button id='b' accesskey='x c'>b</button><button id='z' accesskey='z'>z</button>");
-	view->gui_input(key(Key::C, true));
+	view->gui_input(key(Key::C, true, ACCESS_CTRL));
 	CHECK(focused_id(view) == "a");
-	view->gui_input(key(Key::C, true));
+	view->gui_input(key(Key::C, true, ACCESS_CTRL));
 	CHECK(focused_id(view) == "b");
-	view->gui_input(key(Key::C, true));
+	view->gui_input(key(Key::C, true, ACCESS_CTRL));
 	CHECK(focused_id(view) == "a");
 	Recorder rec;
 	view->get_document_element()->add_event_listener("keydown", callable_mp(&rec, &Recorder::on_prevent).bind(String("keydown")));
-	view->gui_input(key(Key::Z, true));
+	view->gui_input(key(Key::Z, true, ACCESS_CTRL));
 	CHECK(focused_id(view) == "a"); // the page took the key
 	memdelete(view);
 }
