@@ -71,14 +71,12 @@ HtmlUITokensPane::HtmlUITokensPane() {
 void HtmlUITokensPane::set_sheets(const Vector<Sheet> &p_sheets) {
 	Vector<Vector<DesignToken>> all;
 	String signature;
-	int count = 0;
 	for (const Sheet &s : p_sheets) {
 		const Vector<DesignToken> tokens = DesignTokens::read(s.text);
 		all.push_back(tokens);
 		signature += "@" + s.file + "\n";
 		for (const DesignToken &t : tokens) {
 			signature += vformat("%s|%s|%d|%d\n", t.selector, t.name, int(t.kind), int(t.alias));
-			count++;
 		}
 	}
 	if (signature != structure) {
