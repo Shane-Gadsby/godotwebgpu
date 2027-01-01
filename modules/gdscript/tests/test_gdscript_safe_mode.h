@@ -1966,6 +1966,8 @@ static String _shared_array(const String &p_name, int p_levels) {
 TEST_CASE("[Modules][GDScript][SafeMode] One engine operation on containers that hold each other is cut short") {
 	_init_safe_mode_language(); // The scripts here are made by hand: without it the case fails when run on its own.
 	const String build = _shared_array("a", 23) + _shared_array("b", 23);
+	// Each takes a fraction of a second on a desktop, but GitHub's Macs needed up to 3.8 s. That it was cut short is what `is_disabled()` checks.
+	const uint64_t limit_usec = 15'000'000;
 	const char *const operations[] = {
 		"return str(a)",
 		"return \"%s\" % [a]",
@@ -1999,7 +2001,7 @@ TEST_CASE("[Modules][GDScript][SafeMode] One engine operation on containers that
 		ERR_PRINT_OFF;
 		instance->call("run");
 		ERR_PRINT_ON;
-		CHECK(OS::get_singleton()->get_ticks_usec() - start < 2'000'000);
+		CHECK(OS::get_singleton()->get_ticks_usec() - start < limit_usec);
 		CHECK(guard->is_disabled());
 	}
 	// In a loop whose instructions are not looked at, the next count of turns ends it.
@@ -2007,7 +2009,7 @@ TEST_CASE("[Modules][GDScript][SafeMode] One engine operation on containers that
 	REQUIRE(looping.error == OK);
 	const uint64_t loop_start = OS::get_singleton()->get_ticks_usec();
 	const Variant turns = looping.run();
-	CHECK(OS::get_singleton()->get_ticks_usec() - loop_start < 2'000'000);
+	CHECK(OS::get_singleton()->get_ticks_usec() - loop_start < limit_usec);
 	CHECK((turns.get_type() == Variant::NIL || int64_t(turns) < 1000000));
 	// The limit is the safe call's: nothing is left of it outside.
 	CHECK(Variant::walk_left == INT64_MAX);
