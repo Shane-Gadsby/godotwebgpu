@@ -107,7 +107,8 @@ TEST_CASE("[Skeleton3D][SceneTree] The pose is not sent to the server while ever
 	CHECK(skin->get_upload_count() == 1);
 	CHECK(skeleton->is_skin_in_use() == false);
 
-	Array no_arguments = { Array() };
+	Array no_arguments;
+	no_arguments.push_back(Array()); // Not `{ Array() }`: MSVC takes that as a copy of the empty array.
 	SIGNAL_WATCH(skeleton, "skeleton_updated");
 	skeleton->set_bone_pose_position(0, Vector3(1, 0, 0));
 	SceneTree::get_singleton()->process(0.016);
