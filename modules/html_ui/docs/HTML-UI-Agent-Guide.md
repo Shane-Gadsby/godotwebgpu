@@ -527,6 +527,9 @@ Events: the DOM's pointer, mouse, key, focus, `input`, `change`, `submit`, `scro
 `-godot-pinch`, `-godot-rotate`, `-godot-long-press`, `-godot-doubletap`. `contextmenu` covers right click, long press, the Menu key and pad Y.
 A tap is a `click` (with `mousedown`, `mouseup` and focus) as in a browser, whether or not the project emulates the mouse from touch
 (`input_devices/pointing/emulate_mouse_from_touch`); a finger that travels, scrolls, drags or pinches makes no click.
+A panel that scrolls only up and down needs `overflow-x: hidden` beside `overflow-y: auto`: `overflow-y: auto` alone makes the other axis `auto` too, as in
+CSS, and a slanted swipe then pans content that is a little too wide. A hidden axis is moved only by a script, never by a finger, its fling, a trackpad
+or the stick; `touch-action: pan-y` holds a finger and its fling to one axis.
 
 Selecting text by touch is off. A phone browser selects the word under a long press and a page of text for a reader or a log wants that; set
 `touch_text_selection = true` on the view (default: the project setting `html_ui/gestures/touch_text_selection`). A long press on text then selects
