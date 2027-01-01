@@ -560,7 +560,9 @@ BlockMargins FlowCtx::layout_block(BoxId p_box, const AvailableSpace &p_space, f
 			border_w = intrinsic_border_width(p_box, INTRINSIC_MAX);
 		} else if (w.kind == Length::FIT_CONTENT) {
 			float avail = MAX(0.0f, p_space.width - mar_w);
-			border_w = MIN(intrinsic_border_width(p_box, INTRINSIC_MAX), MAX(intrinsic_border_width(p_box, INTRINSIC_MIN), avail));
+			const float max_content = intrinsic_border_width(p_box, INTRINSIC_MAX); // (one after the other: a measurement can lay the box out)
+			const float min_content = intrinsic_border_width(p_box, INTRINSIC_MIN);
+			border_w = MIN(max_content, MAX(min_content, avail));
 		} else {
 			if (p_space.width_kind == AvailableSpace::MIN_CONTENT) {
 				border_w = intrinsic_border_width(p_box, INTRINSIC_MIN);
@@ -568,7 +570,9 @@ BlockMargins FlowCtx::layout_block(BoxId p_box, const AvailableSpace &p_space, f
 				border_w = intrinsic_border_width(p_box, INTRINSIC_MAX);
 			} else if (bx.inline_level || s.float_side != 0 || is_table_box(p_box) || bx.orthogonal) {
 				float avail = MAX(0.0f, p_space.width - mar_w);
-				border_w = MIN(intrinsic_border_width(p_box, INTRINSIC_MAX), MAX(intrinsic_border_width(p_box, INTRINSIC_MIN), avail));
+				const float max_content = intrinsic_border_width(p_box, INTRINSIC_MAX); // (one after the other: a measurement can lay the box out)
+				const float min_content = intrinsic_border_width(p_box, INTRINSIC_MIN);
+				border_w = MIN(max_content, MAX(min_content, avail));
 			} else {
 				border_w = MAX(p_space.width - mar_w, bp_w); // Fill the containing block.
 			}

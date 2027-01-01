@@ -169,6 +169,16 @@ TEST_CASE("[HtmlUI][Vertical][Incremental] random edits, floats, tables and stic
 	}
 }
 
+TEST_CASE("[HtmlUI][Vertical] a horizontal box placed against a vertical page is as high as its text") {
+	// It is measured twice before it is laid out, and each measurement turns what is inside it.
+	for (const char *cls : { "card", "card grid" }) {
+		IncPage page(vformat("<div class='%s'><div class='item' id='i' style='position:absolute;right:3px;bottom:3px'>abs</div></div>", cls), FLOW_CSS[1]);
+		const Box &item = page.tree.boxes[page.tree.node_to_box[page.id("i")]];
+		CHECK_MESSAGE(item.border_rect.size.y == doctest::Approx(25.0f), vformat("%s: %s", cls, String(item.border_rect)));
+		CHECK_MESSAGE(item.border_rect.get_end().is_equal_approx(Vector2(795, 595)), vformat("%s: %s", cls, String(item.border_rect)));
+	}
+}
+
 TEST_CASE("[HtmlUI][Vertical][Incremental] a vertical frame root inside a page, an absolutely positioned box in it, and a sibling edited") {
 	// (The cases the random edits found: a box of another flow laid out again keeps the geometry below it turned into its own frame.)
 	for (int css = 0; css < (int)(sizeof(FLOW_CSS) / sizeof(FLOW_CSS[0])); css++) {

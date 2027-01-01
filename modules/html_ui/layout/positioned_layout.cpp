@@ -237,7 +237,9 @@ void FlowCtx::layout_one_positioned(BoxId p_box, const Rect2 &p_cbr_in, bool p_f
 			right_used = cb_w - static_x;
 		}
 		float avail = MAX(0.0f, cb_w - left_used - right_used - ml - mr);
-		border_w = MIN(intrinsic_border_width(p_box, INTRINSIC_MAX), MAX(intrinsic_border_width(p_box, INTRINSIC_MIN), avail));
+		const float max_content = intrinsic_border_width(p_box, INTRINSIC_MAX); // (one after the other: a measurement can lay the box out)
+		const float min_content = intrinsic_border_width(p_box, INTRINSIC_MIN);
+		border_w = MIN(max_content, MAX(min_content, avail));
 	}
 	if (!replaced) {
 		border_w = eng.clamp_width(p_box, border_w, cb_w);
