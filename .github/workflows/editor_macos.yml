@@ -6,6 +6,16 @@ name: 🍎 macOS editor
 on:
   workflow_dispatch:
     inputs:
+      github-mac:
+        description: GitHub's Mac image (a name that does not exist tries out the fallback)
+        required: false
+        default: macos-15
+        type: string
+      wait-minutes:
+        description: How long GitHub has to start a job before our own Mac takes it
+        required: false
+        default: "15"
+        type: string
       scons-flags:
         description: Extra SCons flags, after the release editor's (e.g. "precision=double" or "dev_build=yes")
         required: false
@@ -25,11 +35,13 @@ env:
     webgpu=yes
 
 jobs:
-  # GitHub's Macs are tried first. What they do not build, because GitHub has no machine or it runs out of time, the developer's own Mac
-  # builds (.github/actions/mac-fallback says when). `steps` is one list, shared by the two jobs.
+  # GitHub's Macs are tried first. A job they have not started after 15 minutes is cancelled and built by the developer's own Mac
+  # (.github/actions/mac-fallback chooses, `give-up` cancels). `steps` is one list, shared by the two jobs.
   build:
     # macos-26 (upstream's image) had no arm64 runners to give from 2026-12-14 22:28 UTC; switch back once it does.
-    runs-on: macos-15
+    runs-on: ${{ inputs.github-mac || 'macos-15' }}
+    concurrency:
+      group: mac-${{ github.run_id }}-editor
     name: Editor (target=editor)
     timeout-minutes: 120
     steps: &steps
@@ -136,11 +148,9 @@ jobs:
           path: dist/godot-webgpu-editor-macos.zip
 
   our-mac:
-    name: Pick the jobs for our Mac
-    needs: build
-    if: ${{ !cancelled() && needs.build.result != 'success' }}
+    name: Wait for GitHub's Macs
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 60
     outputs:
       jobs: ${{ steps.pick.outputs.jobs }}
     steps:
@@ -154,13 +164,35 @@ jobs:
         with:
           platform: macOS
           jobs: '[{"name": "Editor (target=editor)"}]'
+          minutes: ${{ inputs.wait-minutes || '15' }}
           runner: ${{ vars.MAC_RUNNER }}
           heartbeat: ${{ vars.MAC_RUNNER_HEARTBEAT }}
 
-  build-ours:
-    name: Editor (target=editor), our Mac
+  # Entering the waiting job's concurrency group cancels it: GitHub has no other way to cancel one job of a run.
+  give-up:
+    name: ${{ matrix.name }}, stop waiting for GitHub
     needs: our-mac
-    if: ${{ !cancelled() && needs.our-mac.result == 'success' && needs.our-mac.outputs.jobs != '[]' }}
+    if: needs.our-mac.outputs.jobs != '[]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.our-mac.outputs.jobs) }}
+    concurrency:
+      group: mac-${{ github.run_id }}-editor
+      cancel-in-progress: true
+    steps:
+      - run: echo "GitHub's Mac did not start this in time."
+
+  build-ours:
+    name: ${{ matrix.name }}, our Mac
+    needs: [our-mac, give-up]
+    if: needs.our-mac.outputs.jobs != '[]'
     runs-on: ${{ vars.MAC_RUNNER }}
     timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.our-mac.outputs.jobs) }}
     steps: *steps

@@ -2,6 +2,17 @@ name: 🍎 macOS Builds
 on:
   workflow_call:
   workflow_dispatch:
+    inputs:
+      github-mac:
+        description: GitHub's Mac image (a name that does not exist tries out the fallback)
+        required: false
+        default: macos-15-intel
+        type: string
+      wait-minutes:
+        description: How long GitHub has to start a job before our own Mac takes it
+        required: false
+        default: "15"
+        type: string
 
 # Global Settings
 env:
@@ -10,8 +21,8 @@ env:
     module_text_server_fb_enabled=yes
 
 jobs:
-  # GitHub's Macs are tried first. What they do not build, because GitHub has no machine or it runs out of time, the developer's own Mac
-  # builds (.github/actions/mac-fallback says when). `steps` is one list, shared by the two jobs.
+  # GitHub's Macs are tried first. A job they have not started after 15 minutes is cancelled and built by the developer's own Mac
+  # (.github/actions/mac-fallback chooses, `give-up` cancels). `steps` is one list, shared by the two jobs.
   # The builds, as data: our Mac may get only some of them.
   plan:
     name: List the builds
@@ -50,7 +61,9 @@ jobs:
     # macos-26 (upstream's image) had no arm64 runners to give from 2026-12-14 22:28 UTC, and macos-15's arm64 pool refused
     # these jobs four times on 2026-12-23 ("not acquired by Runner of type hosted"), so they run on GitHub's Intel image.
     # Both architectures are cross-compiled either way. Switch back to an arm64 image (and the arm64 smoke test) once it has room.
-    runs-on: macos-15-intel
+    runs-on: ${{ inputs.github-mac || 'macos-15-intel' }}
+    concurrency:
+      group: mac-${{ github.run_id }}-${{ matrix.cache-name }}
     name: ${{ matrix.name }}
     # The Intel image builds both architectures in about three hours, so 180 minutes ran out during the unit tests
     # (run 51363143394). 330 leaves room under GitHub's 360-minute cap for a hosted job.
@@ -225,11 +238,10 @@ jobs:
           path: ${{ matrix.target == 'editor' && 'dist/godot-webgpu-editor-macos.zip' || 'bin/godot_macos*.zip' }}
 
   our-mac:
-    name: Pick the jobs for our Mac
-    needs: [plan, build-macos]
-    if: ${{ !cancelled() && needs.build-macos.result != 'success' }}
+    name: Wait for GitHub's Macs
+    needs: plan
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 60
     outputs:
       jobs: ${{ steps.pick.outputs.jobs }}
     steps:
@@ -243,13 +255,31 @@ jobs:
         with:
           platform: macOS
           jobs: ${{ needs.plan.outputs.jobs }}
+          minutes: ${{ inputs.wait-minutes || '15' }}
           runner: ${{ vars.MAC_RUNNER }}
           heartbeat: ${{ vars.MAC_RUNNER_HEARTBEAT }}
 
+  # Entering the waiting job's concurrency group cancels it: GitHub has no other way to cancel one job of a run.
+  give-up:
+    name: ${{ matrix.name }}, stop waiting for GitHub
+    needs: our-mac
+    if: needs.our-mac.outputs.jobs != '[]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.our-mac.outputs.jobs) }}
+    concurrency:
+      group: mac-${{ github.run_id }}-${{ matrix.cache-name }}
+      cancel-in-progress: true
+    steps:
+      - run: echo "GitHub's Mac did not start this in time."
+
   build-macos-ours:
     name: ${{ matrix.name }}, our Mac
-    needs: our-mac
-    if: ${{ !cancelled() && needs.our-mac.result == 'success' && needs.our-mac.outputs.jobs != '[]' }}
+    needs: [our-mac, give-up]
+    if: needs.our-mac.outputs.jobs != '[]'
     runs-on: ${{ vars.MAC_RUNNER }}
     timeout-minutes: 330
     strategy:

@@ -108,8 +108,9 @@ jobs:
       # Every build job of this run, read from the API, decides whether a release is drafted:
       # - the sanitizer jobs ship nothing and are not looked at;
       # - every other non-Apple job must be a success (or skipped, the matrix placeholders);
-      # - an Apple job (macOS, iOS) that was cancelled, because GitHub gave it no machine or its slow Intel machine ran
-      #   out of time, is built by the developer's own Mac ("..., our Mac"); if that is off or did not finish either, it leaves its files out and the release notes say so: a hardware constraint, not a build failure;
+      # - an Apple job (macOS, iOS) that GitHub gave no machine in 15 minutes was cancelled and built by the developer's own Mac ("...,
+      #   our Mac"). If that is off or did not finish, or GitHub's slow Intel machine ran out of time, the release leaves the files out
+      #   and its notes say so: a hardware constraint, not a build failure;
       # - any job that failed (a step failed) stops the draft.
       - name: Check the builds
         id: apple
