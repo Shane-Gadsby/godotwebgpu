@@ -1,0 +1,43 @@
+name: Mac fallback
+description: After GitHub's Macs were tried, says which of the run's Mac jobs the developer's own Mac should build instead.
+
+# GitHub sometimes has no macOS machine to give: the job then ends as cancelled without a step having run (the same result as a job that ran
+# out of time). Those jobs go to the Mac on the developer's PC. A job whose build or tests failed does not: it would fail there as well.
+# GitHub never gives up on an offline self-hosted runner by itself (the job would wait a day), so the PC refreshes MAC_RUNNER_HEARTBEAT (Unix
+# time) every minute while its runner is online. `vars` is captured when the run is created, so its age is measured at that moment.
+# A fork's pull request never reaches the developer's Mac.
+
+inputs:
+  platform:
+    description: macOS or iOS, as the calling workflow's name has it (both have a job called Template).
+    required: true
+  jobs:
+    description: The Mac jobs that were tried, a JSON array of objects with a `name`.
+    required: true
+  runner:
+    description: The label of the developer's Mac (vars.MAC_RUNNER).
+  heartbeat:
+    description: When it was last online (vars.MAC_RUNNER_HEARTBEAT).
+  token:
+    default: ${{ github.token }}
+
+outputs:
+  jobs:
+    description: The entries of `jobs` that the developer's Mac should build, `[]` for none.
+    value: ${{ steps.pick.outputs.jobs }}
+
+runs:
+  using: composite
+  steps:
+    - id: pick
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.token }}
+        JOBS: ${{ inputs.jobs }}
+        PLATFORM: ${{ inputs.platform }}
+        MAC_RUNNER: ${{ inputs.runner }}
+        HEARTBEAT: ${{ inputs.heartbeat }}
+        FORK: ${{ github.event.pull_request.head.repo.fork || false }}
+        RUN: repos/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        ATTEMPT: ${{ github.run_attempt }}
+      run: bash "$GITHUB_ACTION_PATH/pick.sh" >> "$GITHUB_OUTPUT"

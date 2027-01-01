@@ -109,7 +109,7 @@ jobs:
       # - the sanitizer jobs ship nothing and are not looked at;
       # - every other non-Apple job must be a success (or skipped, the matrix placeholders);
       # - an Apple job (macOS, iOS) that was cancelled, because GitHub gave it no machine or its slow Intel machine ran
-      #   out of time, leaves its files out and the release notes say so: a hardware constraint, not a build failure;
+      #   out of time, is built by the developer's own Mac ("..., our Mac"); if that is off or did not finish either, it leaves its files out and the release notes say so: a hardware constraint, not a build failure;
       # - any job that failed (a step failed) stops the draft.
       - name: Check the builds
         id: apple
@@ -131,6 +131,11 @@ jobs:
             case "$name" in
               "🍎 macOS /"*|"🍏 iOS /"*)
                 if [[ "$conclusion" == "cancelled" ]]; then
+                  if [[ "$name" == *", our Mac" ]]; then continue; fi # GitHub's job of that name is in the list as well
+                  if grep -qxF "$name, our Mac"$'\t'"success" <<< "$jobs"; then
+                    echo "$name: GitHub's Mac did not build it, ours did."
+                    continue
+                  fi
                   echo "::warning::$name was cancelled (no machine from GitHub, or its machine ran out of time); the release is drafted without it."
                   short="${name#* }"; short="${short%% (*}"  # "🍎 macOS / Editor (target=editor)" -> "macOS / Editor"
                   missing="${missing:+$missing, }${short}"

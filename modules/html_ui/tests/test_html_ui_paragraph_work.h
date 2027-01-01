@@ -159,11 +159,7 @@ TEST_CASE("[HtmlUI][TextWork][Paragraph] counters in a view are patched, not sha
 	for (int i = 0; i < 20; i++) {
 		body += vformat("<div id='t%d'>HP %03d</div>", i, i);
 	}
-	FontResolver::clear_font_faces(true);
-	HtmlView *view = memnew(HtmlView);
-	view->set_size(Size2(400, 800));
-	view->load_html_string("<style>body{margin:0;font-size:16px}</style>" + body);
-	view->update_now();
+	HtmlView *view = page("@font-face{font-family:Dig;src:url(res://thirdparty/fonts/OpenSans_SemiBold.woff2)}div{font-family:Dig}", body, 400); // (its digits are alike, which the system font's may not be: macOS's are not)
 	auto frame = [&](int p_frame) {
 		for (int i = 0; i < 20; i++) {
 			view->get_element_by_id(vformat("t%d", i))->set_text_content(vformat("HP %03d", (p_frame * 37 + i * 11) % 1000));

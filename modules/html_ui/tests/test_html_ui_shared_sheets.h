@@ -38,8 +38,6 @@
 #include "modules/html_ui/view/html_element.h"
 #include "modules/html_ui/view/html_view.h"
 
-#include <functional>
-
 // What views of one page share (task 524): a style sheet that is a file is checked and expanded once for every view that links it,
 // and a view that grows or shrinks keeps its rule index unless a media query is in it.
 
@@ -385,7 +383,7 @@ TEST_CASE("[HtmlUI][SharedSheets] a style from the shared index is the style fro
 	CHECK(shared.engine.get_font_face_rules() == own.engine.get_font_face_rules());
 
 	// What the invalidation tables decide: a class that a descendant rule reads, a state, a class a :has() reads, a sibling's removal.
-	const Vector<std::function<void(Page &)>> edits = {
+	static void (*const edits[])(Page &) = {
 		[](Page &p) { p.dom.set_attribute(p.id("d"), "class", "on"); },
 		[](Page &p) { p.dom.set_state(p.id("d"), STATE_HOVER, true); },
 		[](Page &p) { p.dom.set_attribute(p.id("s"), "class", "flag"); },
@@ -394,7 +392,7 @@ TEST_CASE("[HtmlUI][SharedSheets] a style from the shared index is the style fro
 		[](Page &p) { p.dom.set_attribute(p.id("d"), "class", ""); p.dom.set_state(p.id("d"), STATE_HOVER, false); },
 		[](Page &p) { p.dom.remove_child(p.id("r")); },
 	};
-	for (int i = 0; i < edits.size(); i++) {
+	for (size_t i = 0; i < std_size(edits); i++) {
 		edits[i](shared);
 		edits[i](own);
 		shared.update(false);

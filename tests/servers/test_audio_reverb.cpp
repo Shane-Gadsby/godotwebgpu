@@ -156,8 +156,8 @@ struct TwoRoomScene {
 	LocalVector<Rect> rects;
 
 	TwoRoomScene() {
-		const float soft[2] = { 0.3f, 0.45f };
-		const float hard[2] = { 0.06f, 0.08f };
+		const float soft[AudioReverb::BANDS] = { 0.3f, 0.3f, 0.45f };
+		const float hard[AudioReverb::BANDS] = { 0.06f, 0.06f, 0.08f };
 		auto add = [&](int p_axis, float p_value, const Vector3 &p_min, const Vector3 &p_max, const float *p_absorption, bool p_door = false) {
 			Rect rect;
 			rect.axis = p_axis;

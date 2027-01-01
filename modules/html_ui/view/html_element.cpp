@@ -75,17 +75,18 @@ HtmlView *HtmlElement::_view() const {
 }
 
 void HtmlElement::_warn_dead_write(const char *p_method) const {
+	const String method = String(p_method).get_slice("::", String(p_method).get_slice_count("::") - 1); // MSVC puts the class in front
 	const String what = vformat("the element is no longer on the page (it was removed, replaced by bind:if, bind:for or inner_html, or its view was freed), so this does nothing.");
 	const String fix = "Check is_valid() before using a handle that may be gone, or find the element again with query_selector().";
 	if (HtmlView *owner = ObjectDB::get_instance<HtmlView>(view_id)) {
-		owner->report_problem(HtmlConsole::LEVEL_WARNING, String(), 0, 0, INVALID_NODE, vformat("HtmlElement.%s()", p_method), what, fix);
+		owner->report_problem(HtmlConsole::LEVEL_WARNING, String(), 0, 0, INVALID_NODE, vformat("HtmlElement.%s()", method), what, fix);
 		return;
 	}
 	// The view is gone too: there is no console to count the repeat, so each method says it once.
 	static HashSet<String> told;
 	if (!told.has(p_method)) {
 		told.insert(p_method);
-		WARN_PRINT(vformat("HtmlElement.%s(): %s %s", p_method, what, fix));
+		WARN_PRINT(vformat("HtmlElement.%s(): %s %s", method, what, fix));
 	}
 }
 

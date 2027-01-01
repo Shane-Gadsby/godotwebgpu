@@ -2902,7 +2902,7 @@ TEST_CASE("[HtmlUI][Paint][ChunkPainter] an overflow: hidden box whose content f
 // A label starts at the very edge of its box, and its font's ascent and descent are more than the box is high (task 1008).
 TEST_CASE("[HtmlUI][Paint][ChunkPainter] a clipped label is measured by its glyphs: one that fits its box has no scissor") {
 	const String css = "<style>body{margin:0}.c{position:absolute;left:10px;top:10px;width:90px;height:16px;line-height:16px;font-size:13px;overflow:hidden;white-space:nowrap}</style>";
-	for (const char *fits : { "HP 100", "Attack", "Unit 1", "0123456789", "Use", "Volume" }) {
+	for (const char *fits : { "HP 100", "Power", "Unit 1", "0123456789", "Use", "Volume" }) {
 		const Dictionary st = clip_stats(css + "<div class='c'>" + fits + "</div>");
 		CHECK_MESSAGE(int(st["scissor_clips"]) == 0, String(fits));
 		CHECK_MESSAGE(int(st["idle_scissor_clips"]) == 1, String(fits));

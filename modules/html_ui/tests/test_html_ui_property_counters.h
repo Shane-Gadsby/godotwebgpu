@@ -942,7 +942,9 @@ TEST_CASE("[HtmlUI][Counters][Partial][Renumber] a row put in the middle of a co
 }
 
 TEST_CASE("[HtmlUI][Counters][Partial][Renumber] the rows after a row put in show their new numbers by other digits, not by shaping them again") {
-	HtmlView *v = make_view(OWN_CSS, rows_page(100, ""));
+	// (a font whose digits are alike, which the system's may not be)
+	const String css = String(OWN_CSS) + "@font-face { font-family: Dig; src: url(res://thirdparty/fonts/OpenSans_SemiBold.woff2) } body { font-family: Dig }";
+	HtmlView *v = make_view(css, rows_page(100, ""));
 	// (A first edit, so that what is shaped for the new row's text is out of the way: the rest are the ones that have another number.)
 	{
 		EDIT_OF(v, v->get_element_by_id("list")->insert_before(own_row(v, "warm"), v->get_element_by_id("r85")), warm);
@@ -956,8 +958,9 @@ TEST_CASE("[HtmlUI][Counters][Partial][Renumber] the rows after a row put in sho
 	CHECK(middle.partial);
 	CHECK_MESSAGE(copies >= 8, "texts shown by other digits: ", copies);
 	CHECK_MESSAGE(shaped <= 3, "paragraphs shaped: ", shaped);
-	CHECK(fresh_difference(v, OWN_CSS).is_empty());
+	CHECK(fresh_difference(v, css).is_empty());
 	memdelete(v);
+	FontResolver::clear_font_faces(true);
 }
 
 TEST_CASE("[HtmlUI][Counters][Partial][Renumber] the first row of an empty counted list, and a list that is emptied") {
