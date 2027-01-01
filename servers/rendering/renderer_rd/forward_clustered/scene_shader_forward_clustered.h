@@ -136,6 +136,11 @@ public:
 				uint32_t light_extras : 1; // LightStorage::get_positional_light_extras_used(): specular size, flicker per row.
 				uint32_t positional_contact_shadows : 1; // RenderDataRD::positional_contact_shadows is not empty.
 				uint32_t dithered_fade : 1; // A visibility range fade that discards instead of blending.
+				uint32_t cluster_has_omni_light : 1; // These four: RenderForwardClustered::_cluster_has_element().
+				uint32_t cluster_has_spot_light : 1;
+				uint32_t cluster_has_decal : 1;
+				uint32_t cluster_has_reflection_probe : 1;
+				uint32_t use_fog : 1; // Environment fog of either mode, not volumetric fog.
 			};
 		};
 

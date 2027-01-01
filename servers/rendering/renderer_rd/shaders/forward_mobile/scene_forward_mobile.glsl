@@ -1086,7 +1086,7 @@ hvec4 fog_process(vec3 vertex) {
 	if (sc_use_fog_sun_scatter()) {
 		vec4 sun_scatter = vec4(0.0);
 		float sun_total = 0.0;
-		vec3 view = -scene_view_vector(scene_data_block.data, vertex);
+		vec3 view = -scene_view_vector(vertex);
 
 		uint directional_lights_count = sc_directional_lights(scene_data.directional_light_count);
 		for (uint i = 0; i < directional_lights_count; i++) {

@@ -179,6 +179,28 @@ bool sc_dithered_fade() {
 	return ((sc_packed_1() >> 10) & 1U) != 0;
 }
 
+// What the view has, as sc_cluster_has_area_light() says for area lights. Constants, so a scene without one of these
+// compiles its code out: on a Mali phone that code cost time in every pixel although it never ran.
+bool sc_cluster_has_omni_light() {
+	return ((sc_packed_1() >> 11) & 1U) != 0;
+}
+
+bool sc_cluster_has_spot_light() {
+	return ((sc_packed_1() >> 12) & 1U) != 0;
+}
+
+bool sc_cluster_has_decal() {
+	return ((sc_packed_1() >> 13) & 1U) != 0;
+}
+
+bool sc_cluster_has_reflection_probe() {
+	return ((sc_packed_1() >> 14) & 1U) != 0;
+}
+
+bool sc_use_fog() {
+	return ((sc_packed_1() >> 15) & 1U) != 0;
+}
+
 float sc_luminance_multiplier() {
 	// Not used in clustered renderer but we share some code with the mobile renderer that requires this.
 	return 1.0;
@@ -356,6 +378,11 @@ layout(set = 1, binding = 0, std140) uniform SceneDataBlock {
 	SceneData prev_data;
 }
 scene_data_block;
+
+// For code after the shader's `projection_matrix` macro, which cannot name the member itself.
+vec3 scene_view_vector(vec3 p_vertex) {
+	return scene_view_vector(scene_data_block.data.projection_matrix, p_vertex, vec3(0.0));
+}
 
 struct ImplementationData {
 	uint cluster_shift;

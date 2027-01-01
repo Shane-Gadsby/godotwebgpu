@@ -228,6 +228,11 @@ uint multimesh_stride() {
 	return stride;
 }
 
+// Only motion vectors, which run this for the previous frame too, need SceneData as a parameter: see fragment_shader().
+#ifndef MOTION_VECTORS
+#define scene_data scene_data_block.data
+#endif
+
 void vertex_shader(vec3 vertex_input,
 #ifdef NORMAL_USED
 		in vec3 normal_input,
@@ -236,7 +241,11 @@ void vertex_shader(vec3 vertex_input,
 		in vec3 tangent_input,
 		in vec3 binormal_input,
 #endif
-		in uint instance_index, in uint multimesh_offset, in SceneData scene_data, in mat3x4 in_model_matrix,
+		in uint instance_index, in uint multimesh_offset,
+#ifdef MOTION_VECTORS
+		in SceneData scene_data,
+#endif
+		in mat3x4 in_model_matrix,
 #ifdef USE_DOUBLE_PRECISION
 		in vec3 model_precision,
 #endif
@@ -563,7 +572,7 @@ void vertex_shader(vec3 vertex_input,
 	uint cluster_offset = (implementation_data.cluster_width * cluster_pos.y + cluster_pos.x) * (implementation_data.max_cluster_element_count_div_32 + 32);
 	uint cluster_z = uint(clamp((-vertex_interp.z / scene_data.z_far) * 32.0, 0.0, 31.0));
 
-	{ //omni lights
+	if (sc_cluster_has_omni_light()) { //omni lights
 
 		uint cluster_omni_offset = cluster_offset;
 
@@ -598,7 +607,7 @@ void vertex_shader(vec3 vertex_input,
 		}
 	}
 
-	{ //spot lights
+	if (sc_cluster_has_spot_light()) { //spot lights
 		uint cluster_spot_offset = cluster_offset + implementation_data.cluster_type_size;
 
 		uint item_min;
@@ -863,7 +872,11 @@ void main() {
 			tangent,
 			binormal,
 #endif
-			instance_index, draw_call.multimesh_motion_vectors_current_offset, scene_data_block.data, instances.data[instance_index].transform,
+			instance_index, draw_call.multimesh_motion_vectors_current_offset,
+#ifdef MOTION_VECTORS
+			scene_data_block.data,
+#endif
+			instances.data[instance_index].transform,
 #ifdef USE_DOUBLE_PRECISION
 			instances.data[instance_index].model_precision.xyz,
 #endif
@@ -1739,7 +1752,7 @@ vec4 fog_process(vec3 vertex) {
 	if (scene_data_block.data.fog_sun_scatter > 0.001) {
 		vec4 sun_scatter = vec4(0.0);
 		float sun_total = 0.0;
-		vec3 view = -scene_view_vector(scene_data_block.data, vertex);
+		vec3 view = -scene_view_vector(vertex);
 
 		for (uint i = 0; i < scene_data_block.data.directional_light_count; i++) {
 			vec3 light_color = directional_lights.data[i].color * directional_lights.data[i].energy;
@@ -1853,7 +1866,11 @@ float cone_specular_occlusion(float p_ao, float p_roughness, vec3 p_bent_normal,
 }
 #endif
 
-void fragment_shader(in SceneData scene_data) {
+// Not a parameter: SceneData is about 3 KB with its shadow kernels, and passing it writes a copy of every member into
+// the generated shader (32 KB of WGSL for each one), which the driver then has to remove.
+#define scene_data scene_data_block.data
+
+void fragment_shader() {
 	uint instance_index = sc_multimesh() ? draw_call.instance_index : instance_index_interp;
 
 #ifdef PREMUL_ALPHA_USED
@@ -2283,7 +2300,7 @@ void fragment_shader(in SceneData scene_data) {
 	// to maximize VGPR usage
 	// Draw "fixed" fog before volumetric fog to ensure volumetric fog can appear in front of the sky.
 
-	if (bool(scene_data.flags & SCENE_DATA_FLAGS_USE_FOG)) {
+	if (sc_use_fog() && bool(scene_data.flags & SCENE_DATA_FLAGS_USE_FOG)) {
 		fog = fog_process(vertex);
 		// Premultiply by opacity and convert opacity to transmittance to match volumetric fog.
 		fog.rgb *= fog.a;
@@ -2297,7 +2314,7 @@ void fragment_shader(in SceneData scene_data) {
 		vec4 volumetric_fog = volumetric_fog_process(screen_uv, -vertex.z);
 #endif
 		vec4 res = vec4(0.0);
-		if (bool(scene_data.flags & SCENE_DATA_FLAGS_USE_FOG)) {
+		if (sc_use_fog() && bool(scene_data.flags & SCENE_DATA_FLAGS_USE_FOG)) {
 			//must use the full blending equation here to blend fogs
 			if (sc_fog_use_legacy_blending()) {
 				res.a = mix(0.0, fog.a, volumetric_fog.a);
@@ -2352,7 +2369,7 @@ void fragment_shader(in SceneData scene_data) {
 	vec3 vertex_ddx = dFdx(vertex);
 	vec3 vertex_ddy = dFdy(vertex);
 
-	{ // process decals
+	if (sc_cluster_has_decal()) { // process decals
 
 		uint cluster_decal_offset = cluster_offset + implementation_data.cluster_type_size * 3;
 
@@ -2979,7 +2996,7 @@ void fragment_shader(in SceneData scene_data) {
 		ao_light_affect = mix(ao_light_affect, max(ao_light_affect, implementation_data.ssao_light_affect), implementation_data.ssao_ao_affect);
 	}
 
-	{ // process reflections
+	if (sc_cluster_has_reflection_probe()) { // process reflections
 
 		vec4 reflection_accum = vec4(0.0, 0.0, 0.0, 0.0);
 		vec4 ambient_accum = vec4(0.0, 0.0, 0.0, 0.0);
@@ -3681,7 +3698,7 @@ void fragment_shader(in SceneData scene_data) {
 	}
 
 #ifndef USE_VERTEX_LIGHTING
-	{ //omni lights
+	if (sc_cluster_has_omni_light()) { //omni lights
 
 		uint cluster_omni_offset = cluster_offset;
 
@@ -3744,7 +3761,7 @@ void fragment_shader(in SceneData scene_data) {
 		}
 	}
 
-	{ //spot lights
+	if (sc_cluster_has_spot_light()) { //spot lights
 
 		uint cluster_spot_offset = cluster_offset + implementation_data.cluster_type_size;
 
@@ -4203,5 +4220,5 @@ void main() {
 #endif
 #endif
 
-	fragment_shader(scene_data_block.data);
+	fragment_shader();
 }
