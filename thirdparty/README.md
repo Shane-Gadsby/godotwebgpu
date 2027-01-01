@@ -1438,6 +1438,9 @@ Patches:
   unowned, a second `fPath` frees the first, and a text document's `f` and `t` keys free the string they replace.)
 - `0009-lottie-mask-end-value-freed.patch` (this fork: the old keyframe form's end value (`e`) is read into the slot after the last frame, and
   when no frame follows (a file cut short, or one whose last keyframe has an `e`) nothing owned that path: `getPathSet()` frees it now.)
+- `0010-lottie-slots-wait-for-the-loader.patch` (this fork: the loading task publishes the composition before it has applied the slot values
+  the file carries, so a slot set from the main thread in between was overwritten by them for good, by chance: a dotLottie theme that did
+  not show. `LottieLoader::gen()`, `apply()` and `del()` wait for the task now, unless the task itself calls them.)
 
 `src/loaders/sfnt` (the TrueType reader, `tvgSfntLoader`, `tvgSfntReader`, `tvgTtfReader`, no OpenType) is copied from the upstream tag
 as well, for text layers in a font held in the file; `update-thorvg.sh` copies it and `modules/svg/SCsub` builds it with the `lottie` option.

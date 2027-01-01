@@ -286,6 +286,8 @@ Paint* LottieLoader::paint()
 
 bool LottieLoader::apply(uint32_t slotcode, bool byDefault)
 {
+    if (!byDefault) done();  //the loading task applies the file's own slots after it has published the composition
+
     if (curSlot == slotcode) return true;
 
     if (!ready() || comp->slots.count == 0) return false;
@@ -316,6 +318,8 @@ bool LottieLoader::apply(uint32_t slotcode, bool byDefault)
 
 bool LottieLoader::del(uint32_t slotcode, bool byDefault)
 {
+    if (!byDefault) done();  //the loading task applies the file's own slots after it has published the composition
+
     if (comp->slots.empty() || slotcode == 0 || !ready()) return false;
 
     // Search matching value and remove
@@ -338,6 +342,8 @@ bool LottieLoader::del(uint32_t slotcode, bool byDefault)
 
 uint32_t LottieLoader::gen(const char* slots, bool byDefault)
 {
+    if (!byDefault) done();  //the loading task applies the file's own slots after it has published the composition
+
     if (!slots || !ready() || comp->slots.empty()) return 0;
 
     //parsing slot json
