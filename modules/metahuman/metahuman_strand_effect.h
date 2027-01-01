@@ -50,8 +50,10 @@ struct MetaHumanStrandShared;
 class MetaHumanStrandCache : public RefCounted {
 	GDSOFTCLASS(MetaHumanStrandCache, RefCounted);
 
+#ifdef RD_ENABLED
 	// Render thread only.
 	MetaHumanStrandShared *shared = nullptr;
+#endif
 
 public:
 #ifdef RD_ENABLED
