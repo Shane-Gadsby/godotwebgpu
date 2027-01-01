@@ -56,6 +56,9 @@ The pieces:
   prefix (`block`, `inline`, `flex`, `grid`, `pos`, `display`, `units`, `form`), exit 1 on any failure, `--json`
   for the dashboard, `--verbose` for every off box, `--tol <px>` to change the tolerance.
 - `run.sh`: ties them together.
+- `run_web.mjs`: the same fixtures in a browser, laid out by a web template (about 40 s). Run it after a change to the layout code, the
+  compiler or its flags: the native run cannot see a fault that only the wasm build has. `web_missing_fonts.txt` lists what cannot match there.
+- `parity_view.gd`: lays out one fixture, for both runs.
 
 ## Add a fixture
 

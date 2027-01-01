@@ -669,6 +669,10 @@ bin/godot.linuxbsd.editor.x86_64 --headless --test --test-case="*[HtmlUI][Scale]
 # queue on the media server (`pb proc media-bench`; webgpu_notes/pending/627.md has the job file) and --check compares it with baseline.json:
 modules/html_ui/tests/bench_vs_control/run.sh --only dialogue,deep_nesting --check
 
+# HTML UI layout in the browser: the parity fixtures laid out by a web template in Chrome and compared with the same references as the native
+# run, for faults that only the wasm build has (task 1227: every scroll container had a wrong scroll size there, and parity was 100% natively). 40 s:
+xvfb-run -a -s "-screen 0 1280x720x24" node modules/html_ui/tests/parity/run_web.mjs --template <godot.web.template_release.wasm32.nothreads.dlink.zip>
+
 # The slim build options of html_ui (task 626, webgpu_notes/guide/building.md "Slimming the HtmlView module"): a web template built with
 # html_ui_tester, html_ui_3d, html_ui_video_controls, html_ui_hyphenation or lottie off exports a page that uses every part, draws it in real-GPU
 # Chrome, and says once in the console for each part that is missing (and nothing for those that are there). --left-out names what the template lacks:
