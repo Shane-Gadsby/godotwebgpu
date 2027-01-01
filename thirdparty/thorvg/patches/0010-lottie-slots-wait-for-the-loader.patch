@@ -1,0 +1,31 @@
+diff --git a/thirdparty/thorvg/src/loaders/lottie/tvgLottieLoader.cpp b/thirdparty/thorvg/src/loaders/lottie/tvgLottieLoader.cpp
+index 4441ede59ac4523a83a030fb878ad2d0acaf0b01..14f0735c8a1d39c679033cc11e809f5c05c60461 100644
+--- a/thirdparty/thorvg/src/loaders/lottie/tvgLottieLoader.cpp
++++ b/thirdparty/thorvg/src/loaders/lottie/tvgLottieLoader.cpp
+@@ -286,6 +286,8 @@ Paint* LottieLoader::paint()
+ 
+ bool LottieLoader::apply(uint32_t slotcode, bool byDefault)
+ {
++    if (!byDefault) done();  //the loading task applies the file's own slots after it has published the composition
++
+     if (curSlot == slotcode) return true;
+ 
+     if (!ready() || comp->slots.count == 0) return false;
+@@ -316,6 +318,8 @@ bool LottieLoader::apply(uint32_t slotcode, bool byDefault)
+ 
+ bool LottieLoader::del(uint32_t slotcode, bool byDefault)
+ {
++    if (!byDefault) done();  //the loading task applies the file's own slots after it has published the composition
++
+     if (comp->slots.empty() || slotcode == 0 || !ready()) return false;
+ 
+     // Search matching value and remove
+@@ -338,6 +342,8 @@ bool LottieLoader::del(uint32_t slotcode, bool byDefault)
+ 
+ uint32_t LottieLoader::gen(const char* slots, bool byDefault)
+ {
++    if (!byDefault) done();  //the loading task applies the file's own slots after it has published the composition
++
+     if (!slots || !ready() || comp->slots.empty()) return 0;
+ 
+     //parsing slot json

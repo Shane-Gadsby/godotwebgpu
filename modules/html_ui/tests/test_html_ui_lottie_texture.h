@@ -32,12 +32,14 @@
 
 #include "core/io/file_access.h"
 #include "core/io/image.h"
+#include "core/os/os.h"
 #include "scene/resources/image_texture.h"
 #include "tests/test_macros.h"
 
 #include "modules/html_ui/view/dotlottie.h"
 #include "modules/html_ui/view/html_element.h"
 #include "modules/html_ui/view/html_view.h"
+#include "modules/html_ui/view/lottie_player.h"
 #include "modules/html_ui/view/lottie_texture.h"
 
 // Task 362: LottieTexture (a Lottie animation as a Texture2D outside any HtmlView) and what a dotLottie manifest adds: its autoplay,
@@ -258,6 +260,36 @@ TEST_CASE("[HtmlUI][Lottie][LottieTexture] the manifest's speed and loop apply, 
 	own->play();
 	own->advance(0.25); // speed 1: 7.5 frames, shown as 7
 	CHECK(own->get_frame() == 7.0);
+}
+
+TEST_CASE("[HtmlUI][Lottie] slots set while ThorVG's thread still loads the file are not lost") {
+	SKIP_WITHOUT_LOTTIE_TEXTURE();
+	// The loading thread publishes the animation before it has put in the slot values the file carries, and wrote those over any set in
+	// between. Slots nothing uses make that step long, and the delay moves over it, so some of these loads always fall inside.
+	String slots = "\"dot\":{\"p\":{\"a\":0,\"k\":[1,0,0,1]}}";
+	for (int i = 0; i < 3000; i++) {
+		slots += vformat(",\"unused_%d\":{\"p\":{\"a\":0,\"k\":[1,0,0,1]}}", i);
+	}
+	const CharString json = (R"({"v":"5.7.0","fr":30,"ip":0,"op":60,"w":20,"h":20,"assets":[],"layers":[{"ddd":0,"ind":1,"ty":4,"sr":1,)"
+							 R"("ks":{"o":{"a":0,"k":100},"r":{"a":0,"k":0},"p":{"a":0,"k":[0,0,0]},"a":{"a":0,"k":[0,0,0]},"s":{"a":0,"k":[100,100,100]}},)"
+							 R"("shapes":[{"ty":"gr","it":[{"ty":"rc","s":{"a":0,"k":[20,20]},"p":{"a":0,"k":[10,10]},"r":{"a":0,"k":0}},)"
+							 R"({"ty":"fl","c":{"a":0,"k":[1,0,0,1],"sid":"dot"},"o":{"a":0,"k":100},"r":1},)"
+							 R"({"ty":"tr","p":{"a":0,"k":[0,0]},"a":{"a":0,"k":[0,0]},"s":{"a":0,"k":[100,100]},"r":{"a":0,"k":0},"o":{"a":0,"k":100}}]}],)"
+							 R"("ip":0,"op":60,"st":0,"bm":0}],"slots":{)" +
+			slots + "}}")
+									.utf8();
+	int lost = 0;
+	for (int i = 0; i < 100; i++) {
+		HtmlUI::LottiePlayer player;
+		REQUIRE(player.load((const uint8_t *)json.get_data(), json.length()) == OK);
+		OS::get_singleton()->delay_usec(i * 20);
+		REQUIRE(player.set_slots(R"({"dot":{"p":{"a":0,"k":[0,1,0,1]}}})"));
+		REQUIRE(player.get_texture(Vector2i(20, 20)).is_valid());
+		player.render_current();
+		REQUIRE(player.get_image().is_valid());
+		lost += player.get_image()->get_pixel(10, 10).g < 0.9f;
+	}
+	CHECK(lost == 0);
 }
 
 TEST_CASE("[HtmlUI][Lottie][DotLottie] <lottie> takes autoplay, loop and speed from the manifest, and a theme from its attribute") {
