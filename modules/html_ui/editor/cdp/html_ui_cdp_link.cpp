@@ -174,8 +174,8 @@ void CdpDeviceLink::poll() {
 		p.since = now;
 		pending.push_back(p);
 	}
-	while (listener->is_connection_available()) {
-		// More than the handshakes that may be under way: dropped at once.
+	while ((int)pending.size() >= MAX_PENDING && listener->is_connection_available()) {
+		// More than the handshakes that may be under way: dropped at once. (Not one that came since the loop above: the next poll takes it.)
 		Ref<StreamPeerTCP> stream = listener->take_connection();
 		if (stream.is_valid()) {
 			stream->disconnect_from_host();

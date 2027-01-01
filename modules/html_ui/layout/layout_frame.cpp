@@ -545,8 +545,9 @@ void LayoutEngine::layout_cross(BoxId p_box, const AvailableSpace &p_space, floa
 			bx0.style = own;
 		}
 	}
-	if (cache_enabled && bx0.cross_valid && bx0.rare().cross_pf == pf && bx0.rare().cross_cf == cf) {
-		// An incremental layout: what is below was left in the parent's frame, and the cache holds it as it was in this box's own.
+	if (bx0.cross_valid && bx0.rare().cross_pf == pf && bx0.rare().cross_cf == cf) {
+		// An incremental layout, or a box measured before it is laid out: what is below was left in the parent's frame, and what is kept of
+		// it (the cache, the lines of a paragraph) is as it was in this box's own.
 		// Turn it back (the map layout_cross() applied last time, undone), so the boxes that did not change can be kept.
 		const FrameXf was_to_page = frame_to_physical(cf, bx0.rare().cross_size);
 		const FrameXf was_xf = was_to_page.then(physical_to_frame(pf, was_to_page.size(bx0.rare().cross_size)));
@@ -645,7 +646,12 @@ float FlowCtx::intrinsic_cross(BoxId p_box, IntrinsicMode p_mode) {
 	}
 	result = snap_lu(result);
 	Box &out = b(p_box);
-	(p_mode == INTRINSIC_MIN ? out.rare_mut().cached_cross_min : out.rare_mut().cached_cross_max) = result;
+	if (out.orthogonal) {
+		out.rare_mut().cached_cross_min = result; // its block size, whichever was asked for
+		out.rare_mut().cached_cross_max = result;
+	} else {
+		(p_mode == INTRINSIC_MIN ? out.rare_mut().cached_cross_min : out.rare_mut().cached_cross_max) = result;
+	}
 	return result;
 }
 

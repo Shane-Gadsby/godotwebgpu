@@ -634,7 +634,9 @@ TEST_CASE("[Resource] Saving data nested too deeply fails instead of overflowing
 
 	Array deep = { 1 };
 	for (int i = 0; i < 100000; i++) {
-		deep = Array({ deep });
+		Array outer;
+		outer.push_back(deep); // Not `Array({ deep })`: clang takes that as a copy of `deep`.
+		deep = outer;
 	}
 
 	Ref<Resource> chain = memnew(Resource);
@@ -698,7 +700,10 @@ TEST_CASE("[Resource] Saving data nested too deeply fails instead of overflowing
 TEST_CASE("[Resource] Loading binary data nested too deeply fails instead of overflowing the stack") {
 	const String path = TestUtils::get_temp_path("deep_load.res");
 	Ref<Resource> resource = memnew(Resource);
-	resource->set_meta("data", Array({ Array({ 7 }) }));
+	const Array inner = { 7 };
+	Array outer;
+	outer.push_back(inner); // Not `Array({ inner })`: clang takes that as a copy of `inner`.
+	resource->set_meta("data", outer);
 	REQUIRE(ResourceSaver::save(resource, path) == OK);
 	const Vector<uint8_t> saved = FileAccess::get_file_as_bytes(path);
 
