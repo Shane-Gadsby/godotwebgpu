@@ -931,7 +931,8 @@ static int64_t run_target(Target p_target, const uint8_t *p_data, size_t p_size)
 	for (const KeyValue<StringName, int> &kv : after) {
 		const int *b = census_before.getptr(kv.key);
 		const int d = kv.value - (b ? *b : 0);
-		if (d != 0 && !is_cache_class(kv.key)) {
+		// Fewer is not left behind: a cache let go of what an earlier test had put in it (seen with the CI runner's fonts).
+		if (d > 0 && !is_cache_class(kv.key)) {
 			left += d;
 			if (verbose) {
 				fprintf(stderr, "  %s: %+d\n", String(kv.key).utf8().get_data(), d);
