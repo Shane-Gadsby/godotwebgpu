@@ -10,45 +10,47 @@ env:
     module_text_server_fb_enabled=yes
 
 jobs:
-  # The Mac on the developer's PC if it is up, GitHub's otherwise. GitHub never falls back from an offline self-hosted runner by itself
-  # (the job would wait a day), so the PC refreshes MAC_RUNNER_HEARTBEAT (Unix time) every minute while its runner is online. `vars` is
-  # captured when the run is created, so the heartbeat's age is measured at that moment. A fork's pull request always goes to GitHub.
-  pick-mac:
-    name: Pick a Mac
+  # GitHub's Macs are tried first. What they do not build, because GitHub has no machine or it runs out of time, the developer's own Mac
+  # builds (.github/actions/mac-fallback says when). `steps` is one list, shared by the two jobs.
+  # The builds, as data: our Mac may get only some of them.
+  plan:
+    name: List the builds
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
-      runner: ${{ steps.pick.outputs.runner }}
+      jobs: ${{ steps.plan.outputs.jobs }}
     steps:
-      - id: pick
+      # webgpu=yes on the editor builds in the WebGPU shader baker (export-time WGSL baking and the shader capture toolbar toggle). The
+      # baker runs wgsl_convert_cli from the editor's own directory: generate_bundle() copies it into the .app's Contents/MacOS.
+      # LTO on the release template only: production=yes leaves it off on macOS, so lto=thin asks for it.
+      - id: plan
         env:
-          GH_TOKEN: ${{ github.token }}
-          MAC_RUNNER: ${{ vars.MAC_RUNNER }}
-          HEARTBEAT: ${{ vars.MAC_RUNNER_HEARTBEAT }}
-          FORK: ${{ github.event.pull_request.head.repo.fork || false }}
-          HOSTED: macos-15-intel
-        run: |
-          runner=$HOSTED
-          if [[ "$FORK" == true ]]; then
-            echo "A fork's pull request: GitHub's Mac."
-          elif [[ -z "$MAC_RUNNER" || ! "$HEARTBEAT" =~ ^[0-9]+$ ]]; then
-            echo "The Mac is not running: GitHub's."
-          else
-            started=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --jq .run_started_at) || started=now
-            started=$(date -d "$started" +%s)
-            age=$(( started - HEARTBEAT ))
-            if (( age <= 180 )); then runner=$MAC_RUNNER; echo "The Mac was online ${age}s before this run."
-            else echo "::warning::The Mac's last heartbeat was ${age}s before this run: GitHub's."; fi
-          fi
-          echo "runner=$runner" >> "$GITHUB_OUTPUT"
+          JOBS: >-
+            [
+              {
+                "name": "Editor (target=editor)",
+                "cache-name": "macos-editor",
+                "target": "editor",
+                "scons-flags": "webgpu=yes",
+                "wgsl-cli": true
+              },
+              {
+                "name": "Template (target=template_release + template_debug)",
+                "cache-name": "macos-template",
+                "target": "template_release",
+                "debug-target": "template_debug",
+                "scons-flags": "debug_symbols=no production=yes lto=thin"
+              }
+            ]
+        run: echo "jobs=$(jq -c . <<< "$JOBS")" >> "$GITHUB_OUTPUT"
 
   build-macos:
-    needs: pick-mac
+    needs: plan
     # From https://docs.github.com/en/actions/how-tos/write-workflows/choose-where-workflows-run/choose-the-runner-for-a-job#choosing-github-hosted-runners
     # macos-26 (upstream's image) had no arm64 runners to give from 2026-12-14 22:28 UTC, and macos-15's arm64 pool refused
     # these jobs four times on 2026-12-23 ("not acquired by Runner of type hosted"), so they run on GitHub's Intel image.
     # Both architectures are cross-compiled either way. Switch back to an arm64 image (and the arm64 smoke test) once it has room.
-    runs-on: ${{ needs.pick-mac.outputs.runner }}
+    runs-on: macos-15-intel
     name: ${{ matrix.name }}
     # The Intel image builds both architectures in about three hours, so 180 minutes ran out during the unit tests
     # (run 51363143394). 330 leaves room under GitHub's 360-minute cap for a hosted job.
@@ -56,25 +58,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - name: Editor (target=editor)
-            cache-name: macos-editor
-            target: editor
-            # webgpu=yes: builds in the WebGPU shader baker (export-time WGSL
-            # baking + the shader capture toolbar toggle); see wgsl-cli below.
-            scons-flags: webgpu=yes
-            # The baker runs wgsl_convert_cli from the editor's own directory;
-            # generate_bundle() copies it into the .app's Contents/MacOS.
-            wgsl-cli: true
-
-          - name: Template (target=template_release + template_debug)
-            cache-name: macos-template
-            target: template_release
-            debug-target: template_debug
-            # LTO on the release template only: production=yes leaves it off on macOS, so lto=thin asks for it.
-            scons-flags: debug_symbols=no production=yes lto=thin
-
-    steps:
+        include: ${{ fromJSON(needs.plan.outputs.jobs) }}
+    steps: &steps
       - name: Checkout
         uses: actions/checkout@v7
         with:
@@ -238,3 +223,37 @@ jobs:
         with:
           name: ${{ matrix.cache-name }}
           path: ${{ matrix.target == 'editor' && 'dist/godot-webgpu-editor-macos.zip' || 'bin/godot_macos*.zip' }}
+
+  our-mac:
+    name: Pick the jobs for our Mac
+    needs: [plan, build-macos]
+    if: ${{ !cancelled() && needs.build-macos.result != 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      jobs: ${{ steps.pick.outputs.jobs }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          sparse-checkout: .github
+
+      - id: pick
+        uses: ./.github/actions/mac-fallback
+        with:
+          platform: macOS
+          jobs: ${{ needs.plan.outputs.jobs }}
+          runner: ${{ vars.MAC_RUNNER }}
+          heartbeat: ${{ vars.MAC_RUNNER_HEARTBEAT }}
+
+  build-macos-ours:
+    name: ${{ matrix.name }}, our Mac
+    needs: our-mac
+    if: ${{ !cancelled() && needs.our-mac.result == 'success' && needs.our-mac.outputs.jobs != '[]' }}
+    runs-on: ${{ vars.MAC_RUNNER }}
+    timeout-minutes: 330
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.our-mac.outputs.jobs) }}
+    steps: *steps
