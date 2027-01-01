@@ -19545,6 +19545,96 @@ device pixels (checked in a stretched window at four sizes). It compares sizes o
 layer's scale sends no notification. `eye_check.gd` needs `nan_probe.gd` beside it, or its NaN check stops with a script error and still
 prints `failures=0`.
 
+### 4.717 1222: The first page of transformed text took up to 350 ms to open (December 2026) *(board task 1222, from 1221)*
+
+- Making MSDF glyphs is most of it (msdfgen's error correction alone 48% of the council page of the Library Game). `html_ui/text/glyph_cache_folder` keeps them, but `GlyphCache` used `FontFile::get_rids()`, which lists the first variation alone: a synthetic slant or bold was never kept. It now reaches every variation (`variation_rid()`). Ledger page, cache on, second start: 96 to 20 ms.
+- `OS_LinuxBSD::get_system_font_path()` keeps its answers for the run (fontconfig's list is fixed at start; a `SystemFont` asks for every property it is given): about 30 ms less on the council page.
+- A `res://` folder filled by an editor run covers the very first start: council 240 to 80 ms, ledger 20, corkboard 3 (CHI, headless).
+- With no folder set, `CanvasPainter::_make_msdf_glyphs()` collects every glyph the replay is about to draw when it meets the first one not asked for yet, and `TextServerAdvanced::msdf_make_glyphs()` makes those of all the fonts in one group task, slowest first, no font locked meanwhile. Same bytes as one at a time (tested). First open, median of 5, CHI, headless, against d12cd1a33ad: council 226 to 117 ms, ledger 249 to 132, credits 233 to 131, options 185 to 119, corkboard 97 to 61, menu 131 to 99. One batch a font gave about half of that: each batch waits for its slowest glyph (5 to 18 ms), and a page has five to seven fonts.
+- With every glyph kept or shipped, about 30 ms of each first open was opening fonts: `GlyphCache` asked `find_variation()` for a font's RID, which opens the file to read its axes, for every font of the chain, drawn or not (it came in with the slant fix above). It now takes `FontFile::get_cache_rid()`. First open, glyphs restored, median of 5, CHI, headless: council 75.5 to 44.9 ms, ledger 88.9 to 56.7, credits 96.0 to 67.9, corkboard 72.0 to 38.0.
+- FreeType unpacks a WOFF2 file at every opening, and each variation, synthetic bold and MSDF twin is an opening. `TextServerAdvanced::_open_face()` keeps the unpacked bytes while any face uses them and opens the next face from those (keyed by a hash of the file). With no glyphs kept: council 116 to 100 ms, ledger 126 to 118, corkboard no change.
+- `make_system_font()` names the font last: with a name, each setter looks it up and loads it again. No difference on the pages above, which use no bold or italic system font.
+- Trap: a profile's inclusive time says where, not why. The 42% under "unpack WOFF2" looked like the same file unpacked again, and sharing the bytes changed nothing there: they were fonts nothing else had opened. Time the fix in the case it is for.
+- Left: a single glyph is 6 ms or more of msdfgen on one thread, which is now the floor of a batch; about 20 ms of style and layout and 10% of system font look-ups in council.
+
+### 4.718 1223: Web start-up: compressed shader cache files and a first frame that waits (January 2027) *(board task 1223)*
+
+- **Shader cache files in a web export are compressed one by one** (`ShaderRD::compress_shader_cache_bytes()`, header `GDSZ`, one Zstandard
+  frame at level 9; `ShaderBakerExportPluginPlatform::uses_compressed_cache_files()`, WebGPU only). `_load_from_cache()` reads both forms,
+  also from the extras archive. The export's own bake folder keeps them plain.
+- Why per file: camera-sim's 188 MB pack holds 206 files, few alike as a whole, but 3.3 million lines of WGSL of which 0.29 million
+  differ. Measured with the zstd tool: level 3 6.5 MB, 9 4.4 MB, 19 4.0 MB (fifteen times slower), one shared prefix 2.5 MB at 19.
+- **A tool that looks for WGSL text in a `.shaders.pck` must unpack the files first.**
+
+- **A viewport's first 3D frame waits for the pipelines still compiling in the background** (`_wait_for_first_draw_pipelines()`, Forward+, only
+  a driver that compiles on the calling thread, at most 30 s). Before, frame 1 changed the scene's requirements, started every pipeline
+  asynchronously and then compiled the same ones again synchronously, one by one on the GPU process's main thread. Not for a viewport drawn
+  once, nor while something is connected to `frame_post_draw`, nor on a separate render thread (its callbacks never arrive there).
+- **Opaque pipelines without separate specular are left out once a scene uses it** (`use_combined_specular` brings them back when a view
+  draws that way), and a loaded material with subsurface scattering makes the load compile the separate ones from the start.
+- camera-sim, RTX 4080, medians of 3 pairs against the compressed pack alone: page's first frame 5.83 to 4.51 s, 3D finished 6.20 to 5.78 s, longest
+  frame 2.34 to 0.69 s. On 4 cores: 6.41 to 5.03 s, 6.42 to 6.33 s, 2.81 to 0.86 s. The wait alone made the finished 3D 0.4 s later on 4 cores,
+  because it also waited for pipelines nobody drew with.
+- **Trap: comparing two pictures of camera-sim:** the same build differs from itself by a mean of 0.7 of 255 (film grain). Take two of each.
+- Left: about 1.0 s of page CPU in `shader_create_from_container()`'s stage loop (122 MB of WGSL scanned for facts the bake could store);
+  the specialised pipelines requested in the first drawn frame compete with it; the Mobile renderer has no wait.
+
+### 4.719 1225 and 1224: Devices at WebGPU's minimum limits (January 2027) *(board tasks 1225, 1224)*
+
+- **Trap: the scene shaders leave gaps before a material's varyings** (`base_varying_index` is 15 in Forward+ and Mobile, 9 in canvas), so
+  at 16 inter-stage variables a material had one. `wgsl_text_scan::plan_interstage_variables()` closes the gaps and drops what the fragment
+  stage never reads, when a shader is created and only if it is over the limit. `LIMIT_MAX_SHADER_VARYINGS` therefore reports at least 31
+  on WebGPU, and `render_pipeline_create()` refuses what still does not fit.
+- **Trap: a module over 16 textures is converted for a device with 48** (`handle_budget()`), so its lightmap array got 16 bindings of its own
+  and the shared scene layout was invalid on a 16 texture device. `collapse_texture_arrays()` undoes that at load.
+- **Trap: a shader given straight to `RenderingServer.shader_set_code()` has no preprocessor.** A `#define` in the HtmlView painter is a compile
+  error that no headless test sees. `modules/html_ui/tests/gpu_paint/run.sh` with `BASELINE=` does.
+- **To reproduce on any card:** patch `GPUAdapter.prototype.requestDevice` to delete `maxInterStageShaderVariables` or
+  `maxSampledTexturesPerShaderStage` from `requiredLimits`; the device then has the default of 16.
+
+### 4.720 1227 and 1235: HtmlView scrolling sideways on the web (January 2027) *(board tasks 1227, 1235)*
+
+- **Every scroll container in a web build had a wrong scroll size from 12 December 2026 (29ea54dab57) to this fix.** A 100 px box with
+  nothing wide in it could scroll to 310 px. Found as camera-sim's sidebars sliding sideways under a finger; a horizontal scrollbar showed at rest.
+- Cause: `(&pad.top)[side]` in `overflow_of_box()`. Indexing past a struct member is undefined, and the wasm compiler dropped the writes to
+  the other three members. `EdgeSizes` has an `operator[]` now; the one other use, in `display_list_builder.cpp`, went too.
+- `tests/parity/run_web.mjs` runs the 719 parity fixtures in the browser (40 s). It fails on 3 with the old template and on 0 with the new.
+- 1235: a box found because one axis could scroll was then moved on both, so a slanted swipe also moved an `overflow-x: hidden` axis.
+  `HtmlView::_user_scroll_delta()` is what the user may scroll a box by.
+
+Trap:
+
+- **Native parity at 100% says nothing about the wasm build's own faults.** When something happens only on the web and no code there asks for the
+  web, suspect undefined behaviour. The quickest proof: the same pack beside a native release template (a copy of the binary and the .pck with one name).
+
+### 4.721 1232: The Forward+ colour pass on a Mali phone (January 2027) *(board task 1232)*
+
+- **Code that never runs still costs time in every pixel on Mali** (Razr 60, Mali-G615). camera-sim's near-empty room, 405x227: omni
+  light code 1.8 ms of 6.2, fog 1.0, reflection probes 0.6, found by swapping WGSL in the live page. AMD's Raphael iGPU shows almost none
+  of it (0.23 against 0.21 ms), so it cannot be found on a desktop.
+- **Omni lights, spot lights, decals, reflection probes and fog are now specialization constants** (`packed_1` bits 11 to 15,
+  `sc_cluster_has_*()`, `sc_use_fog()`), as area lights were. Set from what the cluster builder holds for the view.
+- A new set of constants is a new pipeline for every material, drawn with the ubershader until it is compiled. So
+  `_cluster_has_element()` keeps an element's code for 120 frames after the last one leaves the view.
+- `SceneData` is no longer passed by value (32 KB less WGSL in each colour shader). That was the first guess for the cost: no gain.
+- Built engine on the phone, colour pass, median: room 6.5 to 7.4 ms before, 3.0 after. Full Low scene, fresh visits 13.4 before, 8.6
+  after; repeat visits 16.2 and 4.3. Single visits of 3 or 4 rounds, and the phone changes its GPU clock: trust the direction and rough
+  size, not the digits.
+- Frame time, full Low: 24.9 to 22.0 ms on fresh visits. **On a repeat visit both builds lock to 33.3 ms** with 14 to 27 ms of GPU work.
+  Cause unknown, not from this change.
+- Not explained: cutting the GI functions saved about 1.3 ms in the room although `sc_use_forward_gi()` was already off.
+
+Traps:
+
+- **re-spirv wrote outside its buffer when `main()` has no local variable** and an inlined function has one: the native Vulkan editor
+  crashed in a worker thread with no backtrace. Taking the last local out of a shader's `main()` is enough. Fixed in
+  `thirdparty/re-spirv` with a patch file; test `[Rendering][Vulkan] re-spirv ...`. Not reported upstream.
+- **A phone A/B on two ports needs `Cache-Control: no-store`**: with a cached engine, swapping the ports measured the old build again.
+- **`/mnt/109313D2109313D2/temp` is `/tmp`** (a bind mount) and is emptied at every restart. Keep work in `godot-editors/scratch/`.
+
+Tests: `webgpu_tests/late_features/run.sh` (new), `first_draw_wait`, the rendering unit tests, and the Forward+ matrix with `--parity`
+(104 pass; `occlusion_culling` passes although marked as a known failure, also before this change).
+
 ## 5. References: retired docs
 
 These were consolidated into this file on **2026-10-14** and deleted. Nothing listed here is needed
