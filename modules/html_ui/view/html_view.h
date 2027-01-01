@@ -458,6 +458,7 @@ private:
 		bool choose = false;
 		NodeRef node;
 		Vector2 velocity; // px per second
+		uint8_t allowed = 0; // the axes touch-action let the last movement scroll (ComputedStyle::TOUCH_PAN_*): the fling keeps to them
 		bool inertia = false;
 		// The finger's last positions and times (Pointers::now()): the fling takes the speed over the last FLING_WINDOW
 		// seconds, as browsers do, not the last drag event's, which on a phone is often near zero as the finger lifts.
@@ -1177,7 +1178,9 @@ private:
 	// The scroll container under p_start that p_delta can move, or INVALID_BOX. r_contained: it stopped at one whose overscroll-behavior
 	// keeps the scroll from chaining on (the caller still consumes the input).
 	HtmlUI::BoxId _find_scroll_box(HtmlUI::NodeId p_start, const Vector2 &p_delta, bool *r_contained = nullptr) const;
-	bool _scroll_box_by(HtmlUI::BoxId p_box, const Vector2 &p_delta);
+	// The part of a delta that the user may scroll a box by: nothing on an axis that is `overflow: hidden`, which only a script scrolls.
+	Vector2 _user_scroll_delta(HtmlUI::BoxId p_box, const Vector2 &p_delta) const;
+	bool _scroll_box_by(HtmlUI::BoxId p_box, const Vector2 &p_delta); // both axes, whatever their overflow
 	Vector2 _scroll_of_ancestors(HtmlUI::BoxId p_box) const;
 
 	bool _fire_mouse(const StringName &p_type, HtmlUI::NodeId p_target, bool p_bubbles, bool p_cancelable, const Ref<InputEventMouse> &p_mouse, int p_button, HtmlUI::NodeId p_related = HtmlUI::INVALID_NODE, int p_detail = 0);

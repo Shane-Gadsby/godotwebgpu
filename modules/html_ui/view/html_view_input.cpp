@@ -1478,6 +1478,25 @@ void HtmlView::_mouse_button(const Ref<InputEventMouseButton> &p_event) {
 // ---------------------------------------------------------------------------------------------------------------------
 // Wheel, touch and scrolling
 
+Vector2 HtmlView::_user_scroll_delta(BoxId p_box, const Vector2 &p_delta) const {
+	if (p_box == INVALID_BOX || p_box >= layout_tree.boxes.size()) {
+		return Vector2();
+	}
+	bool x_allowed = false, y_allowed = false;
+	if (p_box == 0) {
+		const ComputedStyle *root_style = style_result.viewport_style(dom);
+		x_allowed = !root_style || (root_style->specified_overflow_x() != OVERFLOW_HIDDEN && root_style->specified_overflow_x() != OVERFLOW_CLIP);
+		y_allowed = !root_style || (root_style->specified_overflow_y() != OVERFLOW_HIDDEN && root_style->specified_overflow_y() != OVERFLOW_CLIP);
+	} else {
+		const Box &box = layout_tree.boxes[p_box];
+		if (box.style && !box.anonymous) {
+			x_allowed = box.style->overflow_x == OVERFLOW_AUTO || box.style->overflow_x == OVERFLOW_SCROLL;
+			y_allowed = box.style->overflow_y == OVERFLOW_AUTO || box.style->overflow_y == OVERFLOW_SCROLL;
+		}
+	}
+	return Vector2(x_allowed ? p_delta.x : 0.0f, y_allowed ? p_delta.y : 0.0f);
+}
+
 BoxId HtmlView::_find_scroll_box(NodeId p_start, const Vector2 &p_delta, bool *r_contained) const {
 	if (r_contained) {
 		*r_contained = false;
@@ -1491,17 +1510,8 @@ BoxId HtmlView::_find_scroll_box(NodeId p_start, const Vector2 &p_delta, bool *r
 		const Box &box = layout_tree.boxes[b];
 		const Vector2 max_scroll = _max_scroll(b);
 		const Vector2 cur = b == 0 ? document_scroll : box.scroll_offset;
-		bool can_y = false, can_x = false;
-		if (b == 0) {
-			const ComputedStyle *root_style = style_result.viewport_style(dom);
-			const bool y_allowed = !root_style || (root_style->specified_overflow_y() != OVERFLOW_HIDDEN && root_style->specified_overflow_y() != OVERFLOW_CLIP);
-			const bool x_allowed = !root_style || (root_style->specified_overflow_x() != OVERFLOW_HIDDEN && root_style->specified_overflow_x() != OVERFLOW_CLIP);
-			can_y = y_allowed && max_scroll.y > 0.0f;
-			can_x = x_allowed && max_scroll.x > 0.0f;
-		} else if (box.style && !box.anonymous) {
-			can_y = (box.style->overflow_y == OVERFLOW_AUTO || box.style->overflow_y == OVERFLOW_SCROLL) && max_scroll.y > 0.0f;
-			can_x = (box.style->overflow_x == OVERFLOW_AUTO || box.style->overflow_x == OVERFLOW_SCROLL) && max_scroll.x > 0.0f;
-		}
+		const Vector2 reach = _user_scroll_delta(b, max_scroll);
+		const bool can_y = reach.y > 0.0f, can_x = reach.x > 0.0f;
 		const bool y_ok = p_delta.y != 0.0f && can_y && (p_delta.y > 0.0f ? cur.y < max_scroll.y - 0.01f : cur.y > 0.01f);
 		const bool x_ok = p_delta.x != 0.0f && can_x && (p_delta.x > 0.0f ? cur.x < max_scroll.x - 0.01f : cur.x > 0.01f);
 		if (y_ok || x_ok) {
@@ -1676,6 +1686,7 @@ void HtmlView::_touch_event(const Ref<InputEvent> &p_event) {
 			touch.inertia = false;
 			touch.index = t->get_index();
 			touch.velocity = Vector2();
+			touch.allowed = allowed;
 			touch.sample_count = 0;
 			touch.add_sample(t->get_position(), pointers.now());
 			NodeId node = _node_at(t->get_position());
@@ -1698,7 +1709,13 @@ void HtmlView::_touch_event(const Ref<InputEvent> &p_event) {
 		} else if (rare.is_made() && rare->touch.active && rare->touch.index == t->get_index()) {
 			TouchScroll &touch = rare->touch;
 			touch.active = false;
-			touch.velocity = touch.release_velocity(t->get_position(), pointers.now(), touch.velocity);
+			touch.velocity = _user_scroll_delta(touch.box, touch.release_velocity(t->get_position(), pointers.now(), touch.velocity));
+			if (!(touch.allowed & ComputedStyle::TOUCH_PAN_X)) {
+				touch.velocity.x = 0.0f;
+			}
+			if (!(touch.allowed & ComputedStyle::TOUCH_PAN_Y)) {
+				touch.velocity.y = 0.0f;
+			}
 			touch.inertia = touch.box != INVALID_BOX && touch.velocity.length() > 60.0f;
 			if (touch.box != INVALID_BOX && scroller.snaps(*this, touch.box)) {
 				touch.inertia = false; // a snapping container does not coast: the fling picks the snap position it lands on
@@ -1713,10 +1730,11 @@ void HtmlView::_touch_event(const Ref<InputEvent> &p_event) {
 				touch.choose = false;
 				touch.box = _alive(touch.node) ? _find_scroll_box(touch.node.id, -move) : INVALID_BOX;
 			}
-			if (move != Vector2() && touch.box != INVALID_BOX && _scroll_box_by(touch.box, -move)) {
+			if (move != Vector2() && touch.box != INVALID_BOX && _scroll_box_by(touch.box, _user_scroll_delta(touch.box, -move))) {
 				pointers.scroll_started(*this, d->get_index()); // the page gets pointercancel
 			}
 			touch.velocity = d->get_velocity();
+			touch.allowed = allowed;
 			touch.add_sample(d->get_position(), pointers.now());
 			accept_event();
 		}

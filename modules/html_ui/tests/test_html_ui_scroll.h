@@ -1523,6 +1523,63 @@ TEST_CASE("[HtmlUI][Scroll] a trackpad pan coasts on after it stops, and a snap 
 	ProjectSettings::get_singleton()->set_setting("html_ui/scrolling/trackpad_momentum", momentum);
 }
 
+// Task 1235: a box is found for a slanted movement when either axis may scroll, and then it moved on both.
+TEST_CASE("[HtmlUI][Scroll] a slanted swipe, its fling and a trackpad pan leave an overflow-x: hidden axis alone") {
+	const Variant momentum = ProjectSettings::get_singleton()->get_setting("html_ui/scrolling/trackpad_momentum");
+	ProjectSettings::get_singleton()->set_setting("html_ui/scrolling/trackpad_momentum", true);
+	struct Case {
+		const char *style;
+		bool touch_x; // the finger and its fling scroll sideways
+		bool pan_x; // the trackpad does (touch-action is for touches only)
+	};
+	const Case cases[] = {
+		{ "overflow-x:hidden;overflow-y:auto", false, false },
+		{ "overflow-y:auto", true, true }, // the other axis becomes auto: the control, which shows that the gesture does reach x
+		{ "overflow:auto;touch-action:pan-y", false, true },
+	};
+	for (const Case &c : cases) {
+		CAPTURE(String(c.style));
+		HtmlView *view = make_view("<div id='s' style='" + String(c.style) + ";height:100px;width:200px'><div style='height:3000px;width:2000px'></div></div>");
+		Ref<HtmlElement> s = view->get_element_by_id("s");
+
+		Vector2 at = s->get_bounding_rect().get_center();
+		view->gui_input(touch(0, at, true));
+		for (int i = 0; i < 5; i++) {
+			const Vector2 move(-10, -10);
+			at += move;
+			view->gui_input(touch_drag(0, at, move, move / 0.016f));
+			view->process_frame_for_test(0.016);
+		}
+		const Vector2 dragged = s->get_scroll_position();
+		CHECK(dragged.y > 20.0f);
+		CHECK((dragged.x > 0.0f) == c.touch_x);
+		view->gui_input(touch(0, at, false));
+		run(view, 0.5);
+		const Vector2 flung = s->get_scroll_position();
+		CHECK(flung.y > dragged.y + 20.0f);
+		CHECK((flung.x > dragged.x) == c.touch_x);
+		run(view, 4.0); // at rest
+
+		const Vector2 before = s->get_scroll_position();
+		for (int i = 0; i < 6; i++) {
+			Ref<InputEventPanGesture> pan;
+			pan.instantiate();
+			pan->set_position(s->get_bounding_rect().get_center());
+			pan->set_delta(Vector2(0.5f, 0.5f));
+			view->gui_input(pan);
+			view->process_frame_for_test(0.016);
+		}
+		run(view, 1.0);
+		CHECK(s->get_scroll_position().y > before.y + 120.0f); // the six steps, and the coast
+		CHECK((s->get_scroll_position().x > before.x) == c.pan_x);
+
+		s->scroll_to(Vector2(30, 0), 1); // a script still scrolls a hidden axis
+		CHECK(s->get_scroll_position().x == doctest::Approx(30.0f));
+		memdelete(view);
+	}
+	ProjectSettings::get_singleton()->set_setting("html_ui/scrolling/trackpad_momentum", momentum);
+}
+
 // Task 287. The numbers are Chrome 159's (tests/scroll_probe holds the same pages and the probe that reads them from Chrome).
 
 // A transformed box counts in the scrollable overflow of what it is inside where the transform puts it, perspective of its parent included;

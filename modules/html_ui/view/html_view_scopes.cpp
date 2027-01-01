@@ -1676,7 +1676,7 @@ void HtmlView::_tick_scroll_comfort(double p_delta) {
 	}
 	if (box != INVALID_BOX) {
 		scroller.cancel(*this, box); // the stick takes over from an animation
-		_scroll_box_by(box, delta);
+		_scroll_box_by(box, _user_scroll_delta(box, delta));
 	}
 }
 
