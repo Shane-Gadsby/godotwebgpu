@@ -248,7 +248,7 @@ TEST_CASE("[HtmlUI][Vertical] vertical-align in vertical-lr: the over side is th
 
 TEST_CASE("[HtmlUI][Vertical] percentage padding of a box of another flow is of its containing block's inline size") {
 	// A vertical box in a horizontal one: 10% of the 300 px width, on all four sides. A horizontal box in a vertical one: 10% of its height.
-	HtmlView *view = make_view("<style>body{margin:0}.o{position:absolute;width:300px;height:200px}.v{writing-mode:vertical-rl;padding:10%}</style>"
+	HtmlView *view = make_view("<style>body{margin:0}.o{position:absolute;width:300px;height:200px;line-height:18px}.v{writing-mode:vertical-rl;padding:10%}</style>"
 							   "<div class='o' style='left:0;top:0'><div class='v' id='v'>x</div></div>"
 							   "<div class='o' style='left:320px;top:0;writing-mode:vertical-lr'><div id='h' style='padding:10%'>x</div></div>");
 	Ref<HtmlElement> v = view->get_element_by_id("v"), h = view->get_element_by_id("h");
