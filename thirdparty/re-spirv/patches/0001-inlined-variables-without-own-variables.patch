@@ -1,0 +1,53 @@
+diff --git a/thirdparty/re-spirv/re-spirv.cpp b/thirdparty/re-spirv/re-spirv.cpp
+index 17345931396..513edb80ca7 100644
+--- a/thirdparty/re-spirv/re-spirv.cpp
++++ b/thirdparty/re-spirv/re-spirv.cpp
+@@ -1595,25 +1595,8 @@ namespace respv {
+                 break;
+             }
+             case SpvOpVariable:
+-                if ((callStack.back().functionId < UINT32_MAX) && !callStack.back().functionInlined) {
+-                    // As soon as we find a variable local to the function, reserve the space to insert all
+-                    // inlined function variables that we encounter.
+-                    if (dstInlinedVariableWordIndex == UINT32_MAX) {
+-                        FunctionDefinitionIterator functionIt = std::lower_bound(functionDefinitions.begin(), functionDefinitions.end(), callStack.back().functionId);
+-                        if (functionIt == functionDefinitions.end()) {
+-                            fprintf(stderr, "Unable to find function %d.\n", callStack.back().functionId);
+-                            return false;
+-                        }
+-
+-                        dstInlinedVariableWordIndex = dstWordIndex;
+-                        dstWordIndex += functionIt->inlinedVariableWordCount;
+-                        dstInlinedVariableWordIndexMax = dstWordIndex;
+-                    }
+-                }
+-                else {
+-                    // Copy the variables into the entry point function's variables.
+-                    copyWordsToVariables = (callStack.back().functionId != UINT32_MAX);
+-                }
++                // Copy the variables of inlined functions into the space reserved in the function that isn't inlined.
++                copyWordsToVariables = (callStack.back().functionId != UINT32_MAX) && callStack.back().functionInlined;
+ 
+                 copyWords = true;
+                 break;
+@@ -1719,6 +1702,20 @@ namespace respv {
+                 copyDecorations(copyDecorationIndex, dstInlinedDecorationWordIndex);
+             }
+ 
++            if ((opCode == SpvOpLabel) && !callStack.back().functionInlined && (dstInlinedVariableWordIndex == UINT32_MAX)) {
++                // Variables must be at the start of the function's first block, so reserve the space to insert all inlined
++                // function variables right after its label. The function may not have any variables of its own.
++                FunctionDefinitionIterator functionIt = std::lower_bound(functionDefinitions.begin(), functionDefinitions.end(), callStack.back().functionId);
++                if (functionIt == functionDefinitions.end()) {
++                    fprintf(stderr, "Unable to find function %d.\n", callStack.back().functionId);
++                    return false;
++                }
++
++                dstInlinedVariableWordIndex = dstWordIndex;
++                dstWordIndex += functionIt->inlinedVariableWordCount;
++                dstInlinedVariableWordIndexMax = dstWordIndex;
++            }
++
+             if (!callStack.empty()) {
+                 callStack.back().wordIndex += wordCount;
+             }
