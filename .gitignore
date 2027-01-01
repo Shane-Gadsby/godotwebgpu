@@ -401,6 +401,8 @@ $RECYCLE.BIN/
 *.generated.props
 .chat-history/
 *.uid
+# The export check opens a project that saved its autoload by UID.
+!tests/export_script_check/project/ok/manager.gdb.uid
 tmp/
 errors-chrome.txt
 sdks/MacOSX15.5.tar.xz
