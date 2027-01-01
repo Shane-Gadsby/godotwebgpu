@@ -728,6 +728,10 @@ webgpu_tests/web_shader_extras/run.sh
 # Xvfb, ~30 s, takes "pb lock gpu"; MUTATE=1 never draws the one-shot viewport and the check must then fail:
 webgpu_tests/first_draw_wait/run.sh
 
+# Lights, decals, reflection probes and fog that appear in a scene that had none still draw, and their code goes again (board task
+# 1232). Native Vulkan and real-GPU Chrome under Xvfb, compared with each other, ~30 s, takes "pb lock gpu":
+webgpu_tests/late_features/run.sh
+
 # The shaders the engine only makes while a game runs are in a web export's bake (board task 1207): Trail3D, the weather's rain,
 # lens and spray, HtmlView's and HtmlView3D's, camera local exposure and the web's depth writing. Real-GPU Chrome under Xvfb,
 # ~1 min, takes "pb lock gpu"; an EDITOR_BIN built without the task lists the misses:

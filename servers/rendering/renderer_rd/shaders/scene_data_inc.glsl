@@ -103,8 +103,3 @@ vec3 scene_view_vector(mat4 p_projection, vec3 p_vertex, vec3 p_eye_offset) {
 #endif
 	return -normalize(p_vertex - p_eye_offset);
 }
-
-// For code after the shader's `projection_matrix` macro, which cannot name the member itself.
-vec3 scene_view_vector(SceneData p_scene_data, vec3 p_vertex) {
-	return scene_view_vector(p_scene_data.projection_matrix, p_vertex, vec3(0.0));
-}

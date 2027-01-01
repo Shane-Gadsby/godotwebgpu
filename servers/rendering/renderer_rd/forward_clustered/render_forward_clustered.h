@@ -133,6 +133,9 @@ public:
 		bool first_draw_done = false;
 		uint64_t first_draw_wait_start = 0;
 
+		// The last frame the cluster held one of each element, 0 for never. See _cluster_has_element().
+		uint64_t cluster_element_frame[ClusterBuilderRD::ELEMENT_TYPE_MAX] = {};
+
 		struct SSEffectsData {
 			Projection ssil_last_frame_projections[RendererSceneRender::MAX_RENDER_VIEWS];
 			Transform3D ssil_last_frame_transform;
@@ -839,6 +842,7 @@ private:
 	void _update_dirty_geometry_instances();
 	void _update_dirty_geometry_pipelines();
 	bool _wait_for_first_draw_pipelines(RenderBufferDataForwardClustered *p_rb_data);
+	bool _cluster_has_element(const Ref<RenderBufferDataForwardClustered> &p_rb_data, ClusterBuilderRD::ElementType p_type) const;
 
 	// Global data about the scene that can be used to pre-allocate resources without relying on culling.
 	struct GlobalSurfaceData {

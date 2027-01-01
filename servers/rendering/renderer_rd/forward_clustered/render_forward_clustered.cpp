@@ -3518,8 +3518,13 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 	// Known only now: _pre_opaque_render() fills the light buffers. The depth pre-pass above does no lighting.
 	base_specialization.light_extras = RendererRD::LightStorage::get_singleton()->get_positional_light_extras_used();
 	base_specialization.positional_contact_shadows = !p_render_data->positional_contact_shadows.is_empty();
+	base_specialization.use_fog = p_render_data->environment.is_valid() && environment_get_fog_enabled(p_render_data->environment);
 	if (current_cluster_builder) {
 		base_specialization.cluster_has_area_light = current_cluster_builder->get_cluster_count_by_type(ClusterBuilderRD::ELEMENT_TYPE_AREA_LIGHT) != 0;
+		base_specialization.cluster_has_omni_light = _cluster_has_element(rb_data, ClusterBuilderRD::ELEMENT_TYPE_OMNI_LIGHT);
+		base_specialization.cluster_has_spot_light = _cluster_has_element(rb_data, ClusterBuilderRD::ELEMENT_TYPE_SPOT_LIGHT);
+		base_specialization.cluster_has_decal = _cluster_has_element(rb_data, ClusterBuilderRD::ELEMENT_TYPE_DECAL);
+		base_specialization.cluster_has_reflection_probe = _cluster_has_element(rb_data, ClusterBuilderRD::ELEMENT_TYPE_REFLECTION_PROBE);
 	}
 
 	RENDER_TIMESTAMP("Render Opaque Pass");
@@ -6807,6 +6812,23 @@ void RenderForwardClustered::_update_dirty_geometry_instances() {
 	}
 
 	_update_dirty_geometry_pipelines();
+}
+
+// Whether the colour pass needs the code for this element, which is a specialization constant. A new set of constants
+// is a new pipeline for every material, drawn with the ubershader until it is compiled. So an element that leaves the view
+// keeps its code for a while: a camera that turns past a few lamps does not go through every combination.
+bool RenderForwardClustered::_cluster_has_element(const Ref<RenderBufferDataForwardClustered> &p_rb_data, ClusterBuilderRD::ElementType p_type) const {
+	constexpr uint64_t KEEP_FRAMES = 120;
+	const bool in_view = current_cluster_builder->get_cluster_count_by_type(p_type) != 0;
+	if (p_rb_data.is_null()) {
+		return in_view; // A reflection probe's faces.
+	}
+	const uint64_t frame = RSG::rasterizer->get_frame_number();
+	uint64_t &last_frame = p_rb_data->cluster_element_frame[p_type];
+	if (in_view) {
+		last_frame = MAX(frame, uint64_t(1));
+	}
+	return in_view || (last_frame != 0 && frame - last_frame < KEEP_FRAMES);
 }
 
 // Whether to leave a viewport's first 3D frame for later because its pipelines are still compiling in the background. Only for a driver
