@@ -163,7 +163,8 @@ static bool _has_parent_segment(const String &p_path) {
 
 // Splits an absolute file system path into its drive (or "/") and its parts; false for a relative one.
 static bool _split_absolute(const String &p_path, String &r_prefix, Vector<String> &r_parts) {
-	const String path = p_path.replace("\\", "/");
+	// Windows gives a link it cannot follow (a loop, one that leads nowhere) back with its \\?\ prefix.
+	const String path = p_path.replace("\\", "/").trim_prefix("//?/");
 	String rest;
 	if (path.length() > 1 && path[1] == ':') {
 		r_prefix = path.substr(0, 2) + "/";

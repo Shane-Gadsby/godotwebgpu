@@ -706,6 +706,7 @@ struct LinkTree {
 	}
 	void link(const String &p_name, const String &p_target) {
 		Ref<DirAccess> da = DirAccess::create(DirAccess::ACCESS_FILESYSTEM);
+		da->change_dir(fs(p_name).get_base_dir()); // Windows makes a relative target absolute, from the current folder
 		if (da->create_link(p_target, fs(p_name)) != OK) {
 			ok = false;
 		}
