@@ -221,6 +221,7 @@ private:
 
 	void _switch_runlevel(Runlevel p_runlevel);
 	bool _handle_runlevel(ThreadData *p_thread_data, MutexLock<BinaryMutex> &p_lock);
+	void _mark_busy(ThreadData *p_thread_data);
 
 #ifdef THREADS_ENABLED
 	static uint32_t _thread_enter_unlock_allowance_zone(THREADING_NAMESPACE::unique_lock<THREADING_NAMESPACE::mutex> &p_ulock);
@@ -277,6 +278,12 @@ public:
 
 	// Note: Do not use this unless you know what you are doing, and it is absolutely necessary. Main thread pool (`get_singleton()`) should be preferred instead.
 	static WorkerThreadPool *get_named_pool(const StringName &p_name);
+
+	// For a low priority task about to wait, or work at length, where the pool cannot see it: another low priority
+	// task may take its place meanwhile. Unlike waiting for a task, nothing runs on top of it. Returns whether it
+	// gave up a place, and only then must step_back() be called.
+	bool step_aside();
+	void step_back();
 
 	static WorkerThreadPool *get_singleton() { return singleton; }
 	int get_thread_index() const;

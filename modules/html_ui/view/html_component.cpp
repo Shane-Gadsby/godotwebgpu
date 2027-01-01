@@ -32,6 +32,7 @@
 
 #include "html_document.h"
 #include "html_element.h"
+#include "html_mods_sandbox.h"
 #include "html_parser_decl.h"
 #include "html_view.h"
 
@@ -105,6 +106,53 @@ void ComponentRegistry::register_path(const String &p_tag, const String &p_html_
 	entries()[StringName(tag)] = e;
 }
 
+HashMap<String, HashSet<StringName>> &ComponentRegistry::_mod_grants() {
+	static HashMap<String, HashSet<StringName>> grants;
+	return grants;
+}
+
+void ComponentRegistry::revoke_from_mod(const String &p_mod, const StringName &p_tag) {
+	if (HashSet<StringName> *tags = _mod_grants().getptr(p_mod)) {
+		tags->erase(p_tag);
+	}
+}
+
+bool ComponentRegistry::is_granted_to_mod(const String &p_mod, const StringName &p_tag) {
+	const HashSet<StringName> *tags = _mod_grants().getptr(p_mod);
+	return tags && tags->has(p_tag);
+}
+
+Vector<StringName> ComponentRegistry::get_granted_to_mod(const String &p_mod) {
+	Vector<StringName> result;
+	if (const HashSet<StringName> *tags = _mod_grants().getptr(p_mod)) {
+		for (const StringName &tag : *tags) {
+			result.push_back(tag);
+		}
+	}
+	return result;
+}
+
+void ComponentRegistry::register_mod(const String &p_tag, const String &p_html_path, const String &p_script_path, const String &p_owner, bool p_confined) {
+	const String tag = p_tag.to_lower();
+	ERR_FAIL_COND_MSG(!is_valid_tag(tag), vformat("'%s' is not a valid component tag: it needs a hyphen and lower-case letters, digits, '-', '_' or '.'.", p_tag));
+	RegistryEntry e;
+	e.def.html_path = p_html_path;
+	e.def.script_path = p_script_path;
+	e.def.no_script = p_script_path.is_empty();
+	e.def.owner_mod = p_owner;
+	e.def.confined = p_confined;
+	e.def.version = next_version++;
+	entries()[StringName(tag)] = e;
+}
+
+void ComponentRegistry::register_sandboxed_mod(const String &p_tag, const String &p_html_path, const Ref<Script> &p_script, const String &p_owner, const Ref<RefCounted> &p_grants) {
+	register_mod(p_tag, p_html_path, String(), p_owner, true);
+	RegistryEntry *e = entries().getptr(StringName(p_tag.to_lower()));
+	ERR_FAIL_NULL(e);
+	e->def.script = p_script;
+	e->def.grants = p_grants;
+}
+
 void ComponentRegistry::register_source(const String &p_tag, const String &p_html, const Ref<Script> &p_script) {
 	const String tag = p_tag.to_lower();
 	ERR_FAIL_COND_MSG(!is_valid_tag(tag), vformat("'%s' is not a valid component tag: it needs a hyphen and lower-case letters, digits, '-', '_' or '.'.", p_tag));
@@ -118,6 +166,13 @@ void ComponentRegistry::register_source(const String &p_tag, const String &p_htm
 
 void ComponentRegistry::unregister(const String &p_tag) {
 	entries().erase(StringName(p_tag.to_lower()));
+}
+
+void ComponentRegistry::clear() {
+	// Lets go of every definition, and so of the Ref<Script> a registration with a script held. Without it the static map
+	// frees them at process exit, after the script languages are gone: a C# script then locks a mutex of a deleted language.
+	entries().clear();
+	scanned = false;
 }
 
 void ComponentRegistry::_scan_folder(const String &p_folder, int p_depth) {
@@ -194,6 +249,37 @@ bool ComponentRegistry::is_empty() {
 const ComponentDefinition *ComponentRegistry::find(const StringName &p_tag) {
 	HashMap<StringName, RegistryEntry>::Iterator it = entries().find(p_tag);
 	return it ? &it->value.def : nullptr;
+}
+
+Ref<Script> ComponentRegistry::load_script(const StringName &p_tag) {
+	ensure_scanned();
+	const ComponentDefinition *def = find(p_tag);
+	if (!def) {
+		return Ref<Script>();
+	}
+	if (def->script.is_valid()) {
+		return def->script;
+	}
+	if (def->no_script) {
+		return Ref<Script>();
+	}
+	Vector<String> candidates;
+	if (!def->script_path.is_empty()) {
+		candidates.push_back(def->script_path);
+	} else if (!def->html_path.is_empty()) {
+		const String base = def->html_path.get_basename();
+		candidates.push_back(base + ".gd");
+		candidates.push_back(base + ".gdb");
+	}
+	for (const String &c : candidates) {
+		if (ResourceLoader::exists(c) || FileAccess::exists(c)) {
+			Ref<Script> s = ResourceLoader::load(c);
+			if (s.is_valid()) {
+				return s;
+			}
+		}
+	}
+	return Ref<Script>();
 }
 
 Vector<String> ComponentRegistry::get_tags() {
@@ -468,6 +554,9 @@ static String read_text_file(const String &p_path) {
 	if (p_path.is_empty()) {
 		return String();
 	}
+	if (!FileAccess::exists(p_path) && !ResourceLoader::exists(p_path)) {
+		return String(); // the caller says so, with the page and the line; not the loader's own "Failed loading resource"
+	}
 	Ref<HtmlDocument> doc = ResourceLoader::load(p_path, "HtmlDocument");
 	if (doc.is_valid()) {
 		return doc->get_source();
@@ -518,8 +607,7 @@ bool ViewComponents::_load_template(HtmlView &p_view, const StringName &p_tag, c
 	Dom &dom = p_view.get_dom();
 	const String source = p_def.from_source ? p_def.html_source : read_text_file(p_def.html_path);
 	if (!p_def.from_source && source.is_empty()) {
-		p_view.console_page_entry(HtmlConsole::LEVEL_WARNING, vformat("component <%s>: could not read '%s'.", String(p_tag), p_def.html_path), p_def.html_path);
-		WARN_PRINT(vformat("HtmlView: component <%s>: could not read '%s'.", String(p_tag), p_def.html_path));
+		_report(p_view, HtmlConsole::LEVEL_WARNING, p_tag, vformat("its template '%s' could not be read, so the element stays empty.", p_def.html_path), "Check the path the component was registered with, and that the file is in the project (an export includes .html files only if the export filter lists them).");
 		return false;
 	}
 
@@ -529,8 +617,7 @@ bool ViewComponents::_load_template(HtmlView &p_view, const StringName &p_tag, c
 	const Error err = html_parse_fragment(source, dom, context, fresh);
 	dom.destroy_subtree(context);
 	if (err != OK) {
-		p_view.console_page_entry(HtmlConsole::LEVEL_WARNING, vformat("component <%s>: could not parse its template.", String(p_tag)), p_def.html_path);
-		WARN_PRINT(vformat("HtmlView: component <%s>: could not parse its template.", String(p_tag)));
+		_report(p_view, HtmlConsole::LEVEL_WARNING, p_tag, vformat("its template '%s' could not be parsed, so the element stays empty.", p_def.html_path), "Check that the file is valid UTF-8 HTML.");
 		return false;
 	}
 
@@ -575,7 +662,10 @@ bool ViewComponents::_load_template(HtmlView &p_view, const StringName &p_tag, c
 			const String *href = dom.get_attribute(n, SNAME("href"));
 			if (rel && href && (" " + rel->to_lower() + " ").contains(" stylesheet ") && !href->contains("://") && !href->begins_with("data:")) {
 				const String path = href->begins_with("res://") || p_def.html_path.is_empty() ? *href : base_dir.path_join(*href).simplify_path();
-				css += read_text_file(path) + "\n";
+				// A confined mod's template takes no file from outside its own folder (the sandbox does not see this read).
+				if (!p_def.confined || (path.begins_with(base_dir + "/") && !path.contains(".."))) {
+					css += read_text_file(path) + "\n";
+				}
 			}
 		}
 		if (dom.is_alive(n)) {
@@ -594,6 +684,9 @@ bool ViewComponents::_load_template(HtmlView &p_view, const StringName &p_tag, c
 		Ref<CssStyleSheet> sheet;
 		sheet.instantiate();
 		sheet->set_source(scope_css(css, String(p_tag)));
+		if (p_def.confined && p_view.get_mod_page() != p_def.owner_mod) {
+			sheet->confine_tag = p_tag; // its rules apply inside the component only (task 829)
+		}
 		sheets.push_back(sheet);
 		r_template.sheet = sheet;
 		p_view.invalidate_sheets();
@@ -601,7 +694,7 @@ bool ViewComponents::_load_template(HtmlView &p_view, const StringName &p_tag, c
 
 	// The script: given directly, or named, or a .gd/.gdb of the same base name beside the .html.
 	r_template.script = p_def.script;
-	if (r_template.script.is_null()) {
+	if (r_template.script.is_null() && !p_def.no_script) {
 		Vector<String> candidates;
 		if (!p_def.script_path.is_empty()) {
 			candidates.push_back(p_def.script_path);
@@ -617,11 +710,11 @@ bool ViewComponents::_load_template(HtmlView &p_view, const StringName &p_tag, c
 					r_template.script = s;
 					break;
 				}
-				p_view.console_page_entry(HtmlConsole::LEVEL_WARNING, vformat("component <%s>: could not load the script '%s'.", String(p_tag), c), c);
-				WARN_PRINT(vformat("HtmlView: component <%s>: could not load the script '%s'.", String(p_tag), c));
+				_report(p_view, HtmlConsole::LEVEL_WARNING, p_tag, vformat("its script '%s' could not be loaded, so the component has no behaviour.", c), "Open the script in the editor: a parse error in it is the usual cause.");
 			}
 		}
 	}
+	ComponentProps::collect(r_template.script, r_template.exports);
 	return true;
 }
 
@@ -638,10 +731,10 @@ bool ViewComponents::_is_attached(const HtmlView &p_view, NodeId p_node) const {
 	return false;
 }
 
-NodeId ViewComponents::_clone(HtmlView &p_view, NodeId p_source, NodeId p_host) {
+NodeId ViewComponents::_clone(HtmlView &p_view, NodeId p_source, NodeId p_host, bool p_inert) {
 	Dom &dom = p_view.get_dom();
 	if (dom.is_full()) {
-		WARN_PRINT_ONCE(vformat("HtmlView: the page has reached %d nodes (html_ui/limits/max_dom_nodes); no more are made from templates.", dom.get_max_nodes()));
+		p_view.report_problem(HtmlConsole::LEVEL_WARNING, String(), 0, 0, INVALID_NODE, String(), vformat("the page has reached %d nodes (html_ui/limits/max_dom_nodes); no more are made from templates.", dom.get_max_nodes()), "Raise the limit, or show fewer rows at once (a bind:for over a page of items rather than all of them).");
 		return INVALID_NODE;
 	}
 	// Copies first: creating nodes can reallocate the arena and invalidate references into it.
@@ -649,6 +742,7 @@ NodeId ViewComponents::_clone(HtmlView &p_view, NodeId p_source, NodeId p_host) 
 	if (type == NODE_TEXT) {
 		const NodeId text = dom.create_text(dom.get(p_source).text);
 		dom.get_mut(text).from_template = true;
+		dom.get_mut(text).inert = p_inert;
 		scope_of[text] = p_host; // its {{ }} reads the component, like its elements' bindings
 		return text;
 	}
@@ -657,13 +751,15 @@ NodeId ViewComponents::_clone(HtmlView &p_view, NodeId p_source, NodeId p_host) 
 	}
 	const StringName tag = dom.get(p_source).tag;
 	const NodeId clone = dom.create_element(tag);
+	dom.get_mut(clone).inert = p_inert;
+	dom.materialize_style_text(p_source);
 	for (uint32_t i = 0; i < dom.get(p_source).attributes.size(); i++) {
 		const Attribute a = dom.get(p_source).attributes[i];
 		dom.set_attribute(clone, a.name, a.value);
 	}
 	scope_of[clone] = p_host;
 	for (NodeId c = dom.get(p_source).first_child; c != INVALID_NODE; c = dom.get(c).next_sibling) {
-		const NodeId child = _clone(p_view, c, p_host);
+		const NodeId child = _clone(p_view, c, p_host, p_inert);
 		if (child != INVALID_NODE) {
 			dom.append_child(clone, child);
 		}
@@ -755,7 +851,7 @@ void ViewComponents::_distribute_slots(HtmlView &p_view, NodeId p_host, Vector<N
 	}
 }
 
-void ViewComponents::_expand(HtmlView &p_view, NodeId p_host, const Template &p_template) {
+void ViewComponents::_expand(HtmlView &p_view, NodeId p_host, const Template &p_template, bool p_inert) {
 	Dom &dom = p_view.get_dom();
 	Vector<NodeId> light;
 	for (NodeId c = dom.get(p_host).first_child; c != INVALID_NODE;) {
@@ -769,7 +865,7 @@ void ViewComponents::_expand(HtmlView &p_view, NodeId p_host, const Template &p_
 		c = next;
 	}
 	for (const NodeId t : p_template.nodes) {
-		const NodeId c = _clone(p_view, t, p_host);
+		const NodeId c = _clone(p_view, t, p_host, p_inert);
 		if (c != INVALID_NODE) {
 			dom.append_child(p_host, c);
 		}
@@ -788,14 +884,20 @@ void ViewComponents::_expand(HtmlView &p_view, NodeId p_host, const Template &p_
 	}
 }
 
+// A problem with a component, told at the element that uses it (the first one, for a template: it is loaded once).
+void ViewComponents::_report(HtmlView &p_view, HtmlConsole::Level p_level, const StringName &p_tag, const String &p_what, const String &p_fix) {
+	int line = 0, column = 0;
+	p_view.source_place(use_site, StringName(), line, column);
+	p_view.report_problem(p_level, String(), line, column, use_site, vformat("<%s>", String(p_tag)), p_what, p_fix);
+}
+
 Ref<RefCounted> ViewComponents::_instantiate_script(HtmlView &p_view, const Ref<Script> &p_script, const String &p_tag) {
 	if (p_script.is_valid() && !p_script->can_instantiate() && !ScriptServer::is_scripting_enabled()) {
 		print_verbose(vformat("HtmlView: component <%s>: its script does not run here (scripting is off, as in the editor for scripts that are not @tool).", p_tag));
 		return Ref<RefCounted>();
 	}
 	if (p_script.is_null() || !p_script->can_instantiate()) {
-		p_view.console_page_entry(HtmlConsole::LEVEL_WARNING, vformat("component <%s>: its script cannot be instantiated (does it have errors?).", p_tag), p_script.is_valid() ? p_script->get_path() : String());
-		WARN_PRINT(vformat("HtmlView: component <%s>: its script cannot be instantiated (does it have errors?).", p_tag));
+		_report(p_view, HtmlConsole::LEVEL_WARNING, p_tag, vformat("its script%s cannot be instantiated, so the component has no behaviour.", p_script.is_valid() ? " '" + p_script->get_path() + "'" : String()), "Open the script in the editor: a parse error in it is the usual cause.");
 		return Ref<RefCounted>();
 	}
 	const StringName base = p_script->get_instance_base_type();
@@ -805,8 +907,7 @@ Ref<RefCounted> ViewComponents::_instantiate_script(HtmlView &p_view, const Ref<
 		if (o) {
 			memdelete(o);
 		}
-		p_view.console_page_entry(HtmlConsole::LEVEL_WARNING, vformat("component <%s>: its script must extend RefCounted or HtmlComponent, not '%s'.", p_tag, String(base)), p_script->get_path());
-		WARN_PRINT(vformat("HtmlView: component <%s>: its script must extend RefCounted or HtmlComponent, not '%s'.", p_tag, String(base)));
+		_report(p_view, HtmlConsole::LEVEL_WARNING, p_tag, vformat("its script '%s' extends %s, but a component's script must extend RefCounted or HtmlComponent.", p_script->get_path(), String(base)), "Change its first line to `extends HtmlComponent`.");
 		return Ref<RefCounted>();
 	}
 	// Referenced before the script goes on: attaching a script to a fresh RefCounted drops the engine's initial reference.
@@ -835,13 +936,13 @@ void ViewComponents::_call(HtmlView &p_view, Object *p_object, const StringName 
 	}
 	Callable::CallError ce;
 	const Variant **args_for_text = argc > 0 ? ptrs : nullptr;
+	const ModSandbox::HostCall host_call;
 	si->callp(p_method, argc > 0 ? ptrs : nullptr, argc, ce);
 	if (ce.error != Callable::CallError::CALL_OK) {
 		// Why: a wrong argument count, a wrong type, or a method the script lost. The script's own errors inside the method are
 		// printed by the engine where they happen and do not end up here.
 		const String detail = Variant::get_call_error_text(p_object, p_method, args_for_text, argc, ce);
-		p_view.console_page_entry(HtmlConsole::LEVEL_ERROR, vformat("calling the component method '%s' failed: %s", String(p_method), detail), p_view.get_base_path());
-		ERR_PRINT(vformat("HtmlView: calling the component method '%s' failed: %s", String(p_method), detail));
+		p_view.report_problem(HtmlConsole::LEVEL_ERROR, String(), 0, 0, INVALID_NODE, vformat("component method '%s'", String(p_method)), vformat("the call failed: %s", detail), "Check the method's parameters: the engine calls it with the component's host, or with no arguments.");
 	}
 }
 
@@ -874,9 +975,60 @@ void ViewComponents::expand_subtree(HtmlView &p_view, NodeId p_root) {
 		if (!def) {
 			continue;
 		}
+		// A page of a mod (HtmlMod::load_page) uses the components of its own mod and the game's, never another mod's (task 798).
+		if (!def->owner_mod.is_empty() && !p_view.get_component_scope().is_empty() && def->owner_mod != p_view.get_component_scope()) {
+			continue;
+		}
+		if (!_may_place(p_view, n, *def, dom.get(n).tag)) {
+			continue;
+		}
+		// A confined mod's template may name files the engine loads (a .tres can carry a script): only a view's sandbox refuses those.
+		if (def->confined && !p_view.get_sandbox()) {
+			if (!instances.has(n) || instances[n].generation != dom.get(n).generation) {
+				use_site = n;
+				_report(p_view, HtmlConsole::LEVEL_WARNING, tag, "belongs to a mod without the FULL policy, so it is shown only in a view with `sandbox` on.", "Turn on HtmlView.sandbox (and list what its pages may call), or give the mod the FULL policy.");
+				Instance refused;
+				refused.generation = dom.get(n).generation;
+				refused.tag = tag;
+				instances[n] = refused;
+			}
+			continue;
+		}
+		// A component in a bind:for template (on it or on an element around it) is not expanded: it is a pattern the rows are cloned from, and
+		// every row expands its own copy once it is in the page. An expanded pattern would hand each row a clone of the expanded content, whose
+		// bindings the row scan registers (and evaluates) against a host that is not the clone's before the row's own expansion replaces it (task 773).
+		static const StringName attr_bind_for("bind:for");
+		bool in_list_template = false;
+		for (NodeId a = n; a != INVALID_NODE; a = dom.get(a).parent) {
+			if (dom.get(a).type == NODE_ELEMENT && dom.has_attribute(a, attr_bind_for)) {
+				in_list_template = true;
+				break;
+			}
+		}
+		if (in_list_template) {
+			continue;
+		}
 		HashMap<NodeId, Instance>::Iterator existing = instances.find(n);
 		if (existing) {
 			if (existing->value.generation == dom.get(n).generation) {
+				if (!existing->value.detached) {
+					continue;
+				}
+				// Put back after remove(): the content is already expanded, the script starts again.
+				existing->value.detached = false;
+				const ComponentDefinition back_def = *def;
+				use_site = n;
+				Template *back = _get_template(p_view, tag, back_def);
+				const Ref<Script> back_script = back ? back->script : Ref<Script>();
+				if (back_script.is_valid()) {
+					const uint32_t generation = dom.get(n).generation;
+					const Ref<RefCounted> object = _instantiate_script(p_view, back_script, String(tag));
+					HashMap<NodeId, Instance>::Iterator again = instances.find(n);
+					if (again && again->value.generation == generation) {
+						again->value.object = object;
+						fresh.push_back({ n, generation });
+					}
+				}
 				continue;
 			}
 			instances.remove(existing); // A stale entry of a destroyed node whose index was reused.
@@ -895,20 +1047,31 @@ void ViewComponents::expand_subtree(HtmlView &p_view, NodeId p_root) {
 			}
 		}
 		if (recursive) {
-			ERR_PRINT(vformat("HtmlView: component <%s> contains itself; the inner one is not expanded.", String(tag)));
+			use_site = n;
+			_report(p_view, HtmlConsole::LEVEL_ERROR, tag, "contains itself, so the inner one is not expanded.", "Remove the <" + String(tag) + "> element from its own template.");
 			instances[n] = inst;
 			continue;
 		}
 		const ComponentDefinition def_copy = *def; // The registry may change while scripts run.
+		use_site = n; // where a problem with its template or script is told (an expansion below may have moved it)
 		Template *tmpl = _get_template(p_view, tag, def_copy);
 		if (!tmpl) {
 			instances[n] = inst;
 			continue;
 		}
-		_expand(p_view, n, *tmpl);
+		const bool mod_markup = def_copy.confined && p_view.get_mod_page() != def_copy.owner_mod;
+		_expand(p_view, n, *tmpl, mod_markup);
+		// The outermost confined host is what the mod's painting stays inside (task 829).
+		const bool mod_box = mod_markup && !dom.get(n).inert;
+		if (mod_box != dom.get(n).mod_box) {
+			dom.get_mut(n).mod_box = mod_box;
+			dom.has_mod_boxes = dom.has_mod_boxes || mod_box;
+			p_view.note_node_changed(n);
+		}
 		inst.expanded = true;
 		const Ref<Script> script = tmpl->script; // Copied: `_init` may run code that adds templates.
 		if (script.is_valid()) {
+			use_site = n;
 			inst.object = _instantiate_script(p_view, script, String(tag));
 		}
 		instances[n] = inst;
@@ -937,6 +1100,10 @@ void ViewComponents::expand_subtree(HtmlView &p_view, NodeId p_root) {
 		HtmlComponent *base = Object::cast_to<HtmlComponent>(object.ptr());
 		if (base) {
 			base->set_host(host);
+		}
+		_apply_attributes(p_view, f.node);
+		if (!dom.is_alive(f.node, f.generation)) {
+			continue;
 		}
 		const Variant args[3] = { host, Variant(), Variant() };
 		_call(p_view, object.ptr(), SNAME("_ready"), args, 1);
@@ -969,6 +1136,28 @@ void ViewComponents::subtree_removed(HtmlView &p_view, NodeId p_root) {
 	}
 }
 
+void ViewComponents::subtree_detached(HtmlView &p_view, NodeId p_root) {
+	Dom &dom = p_view.get_dom();
+	if (instances.is_empty() || !dom.is_alive(p_root)) {
+		return;
+	}
+	Vector<Ref<RefCounted>> objects;
+	for (NodeId n = p_root; n != INVALID_NODE; n = dom.next_in_tree_order(n, p_root)) {
+		HashMap<NodeId, Instance>::Iterator it = instances.find(n);
+		if (it && it->value.generation == dom.get(n).generation) {
+			if (it->value.object.is_valid() && it->value.ready) {
+				objects.push_back(it->value.object);
+			}
+			it->value.object = Ref<RefCounted>();
+			it->value.ready = false;
+			it->value.detached = true;
+		}
+	}
+	for (const Ref<RefCounted> &o : objects) {
+		_call(p_view, o.ptr(), SNAME("_removed"), nullptr, 0);
+	}
+}
+
 void ViewComponents::clear(HtmlView &p_view, bool p_notify) {
 	Vector<Ref<RefCounted>> objects;
 	if (p_notify) {
@@ -990,8 +1179,108 @@ void ViewComponents::clear(HtmlView &p_view, bool p_notify) {
 	}
 }
 
-void ViewComponents::attribute_changed(HtmlView &p_view, NodeId p_node, const String &p_name, const String &p_old, const String &p_new) {
-	if (p_old == p_new) {
+const Vector<ComponentExport> *ViewComponents::_exports_of(NodeId p_node) const {
+	HashMap<NodeId, Instance>::ConstIterator it = instances.find(p_node);
+	if (!it || it->value.object.is_null()) {
+		return nullptr;
+	}
+	HashMap<StringName, Template>::ConstIterator t = templates.find(it->value.tag);
+	return t && !t->value.exports.is_empty() ? &t->value.exports : nullptr;
+}
+
+void ViewComponents::_assign_export(HtmlView &p_view, NodeId p_node, const ComponentExport &p_export, const StringName &p_attribute, const String *p_text, const Variant *p_value) {
+	HashMap<NodeId, Instance>::Iterator it = instances.find(p_node);
+	if (!it || it->value.object.is_null()) {
+		return;
+	}
+	const Ref<RefCounted> object = it->value.object;
+	const StringName tag = it->value.tag;
+	Variant value;
+	String what, fix;
+	bool ok = true;
+	bool reset = false;
+	Variant filtered;
+	if (p_value) {
+		// What the game binds into a sandboxed mod's component reaches its script as what a granted object returns does.
+		const ComponentDefinition *def = _definition_of(p_node);
+		if (def && def->grants.is_valid()) {
+			filtered = ModSandbox::filter_value(def->grants, *p_value);
+			p_value = &filtered;
+		}
+	}
+	if (p_text) {
+		ok = ComponentProps::from_text(p_export, *p_text, value, what, fix, p_view.get_sandbox());
+	} else if (p_value && !(p_value->get_type() == Variant::NIL && p_export.type != Variant::OBJECT && !p_export.is_variant)) {
+		ok = ComponentProps::from_value(p_export, *p_value, value, what, fix, p_view.get_sandbox());
+	} else {
+		reset = true; // The attribute is gone (or a binding gave null to a variable that is not an object): the default comes back.
+		HashMap<StringName, Variant>::Iterator d = it->value.defaults.find(p_export.name);
+		if (!d) {
+			return; // Never set: it still has its default.
+		}
+		value = d->value;
+	}
+	if (!ok) {
+		String shown = p_text ? *p_text : String();
+		if (p_value) {
+			shown = String(*p_value);
+			if (shown.length() > 60) {
+				shown = shown.left(57) + "...";
+			}
+		}
+		int line = 0, column = 0;
+		p_view.source_place(p_node, p_attribute, line, column);
+		p_view.report_problem(HtmlConsole::LEVEL_WARNING, String(), line, column, p_node, vformat("<%s %s=\"%s\">", String(tag), String(p_attribute), shown), what + " It keeps its default.", fix);
+		return;
+	}
+	if (!reset && !it->value.defaults.has(p_export.name)) {
+		it->value.defaults[p_export.name] = object->get(p_export.name);
+	}
+	bool valid = false;
+	object->set(p_export.name, value, &valid); // The script's setter may run anything: the instance map is not touched after this.
+	if (!valid) {
+		int line = 0, column = 0;
+		p_view.source_place(p_node, p_attribute, line, column);
+		p_view.report_problem(HtmlConsole::LEVEL_WARNING, String(), line, column, p_node, vformat("<%s %s>", String(tag), String(p_attribute)), vformat("the script's variable '%s' did not take the value (it is %s).", String(p_export.name), ComponentProps::describe_type(p_export)), "Pass a value of the variable's type.");
+	}
+}
+
+// Every attribute of a new instance's host that names an exported variable sets it, before `_ready`.
+void ViewComponents::_apply_attributes(HtmlView &p_view, NodeId p_node) {
+	const Vector<ComponentExport> *exports = _exports_of(p_node);
+	if (!exports) {
+		return;
+	}
+	const Vector<ComponentExport> list = *exports; // Copied: a setter may change the templates.
+	Dom &dom = p_view.get_dom();
+	struct Pair {
+		StringName name;
+		String value;
+	};
+	Vector<Pair> pairs;
+	const uint32_t count = dom.get(p_node).attributes.size();
+	for (uint32_t i = 0; i < count; i++) {
+		const Attribute &a = dom.get(p_node).attributes[i];
+		if (String(a.name).contains_char(':')) {
+			continue; // bind: and on: are the page's own.
+		}
+		pairs.push_back({ a.name, a.value });
+	}
+	const NodeId node = p_node;
+	const uint32_t generation = dom.get(p_node).generation;
+	for (const Pair &pair : pairs) {
+		if (const ComponentExport *e = ComponentProps::find(list, pair.name)) {
+			if (!dom.is_alive(node, generation)) {
+				return;
+			}
+			use_site = node;
+			_assign_export(p_view, node, *e, pair.name, &pair.value, nullptr);
+		}
+	}
+}
+
+void ViewComponents::attribute_changed(HtmlView &p_view, NodeId p_node, const String &p_name, const String &p_old, const String &p_new, bool p_was_present, bool p_is_present) {
+	if (p_old == p_new && p_was_present == p_is_present) {
 		return;
 	}
 	HashMap<NodeId, Instance>::Iterator it = instances.find(p_node);
@@ -999,8 +1288,110 @@ void ViewComponents::attribute_changed(HtmlView &p_view, NodeId p_node, const St
 		return;
 	}
 	Ref<RefCounted> object = it->value.object;
+	if (!from_binding && !p_name.contains_char(':')) {
+		if (const Vector<ComponentExport> *exports = _exports_of(p_node)) {
+			if (const ComponentExport *e = ComponentProps::find(*exports, p_name)) {
+				const ComponentExport copy = *e;
+				_assign_export(p_view, p_node, copy, StringName(p_name), p_is_present ? &p_new : nullptr, nullptr);
+			}
+		}
+	}
 	const Variant args[3] = { p_name, p_old, p_new };
 	_call(p_view, object.ptr(), SNAME("_attribute_changed"), args, 3);
+}
+
+ViewComponents::BindResult ViewComponents::bind_value(HtmlView &p_view, NodeId p_node, const String &p_name, const Variant &p_value) {
+	const Vector<ComponentExport> *exports = _exports_of(p_node);
+	if (!exports) {
+		return BIND_NONE;
+	}
+	const ComponentExport *e = ComponentProps::find(*exports, p_name);
+	if (!e) {
+		return BIND_NONE;
+	}
+	const ComponentExport copy = *e;
+	_assign_export(p_view, p_node, copy, StringName("bind:" + p_name), nullptr, &p_value);
+	switch (p_value.get_type()) {
+		case Variant::ARRAY:
+		case Variant::DICTIONARY:
+		case Variant::OBJECT:
+		case Variant::CALLABLE:
+		case Variant::SIGNAL:
+		case Variant::PACKED_BYTE_ARRAY:
+		case Variant::PACKED_INT32_ARRAY:
+		case Variant::PACKED_INT64_ARRAY:
+		case Variant::PACKED_FLOAT32_ARRAY:
+		case Variant::PACKED_FLOAT64_ARRAY:
+		case Variant::PACKED_STRING_ARRAY:
+		case Variant::PACKED_VECTOR2_ARRAY:
+		case Variant::PACKED_VECTOR3_ARRAY:
+		case Variant::PACKED_COLOR_ARRAY:
+		case Variant::PACKED_VECTOR4_ARRAY: {
+			HashMap<NodeId, Instance>::Iterator it = instances.find(p_node);
+			if (it && it->value.ready && it->value.object.is_valid()) {
+				Ref<RefCounted> object = it->value.object;
+				const Variant args[3] = { p_name, String(), String() };
+				_call(p_view, object.ptr(), SNAME("_attribute_changed"), args, 3);
+			}
+			return BIND_DONE;
+		}
+		default:
+			return BIND_TEXT;
+	}
+}
+
+const ComponentDefinition *ViewComponents::_definition_of(NodeId p_host) const {
+	HashMap<NodeId, Instance>::ConstIterator it = instances.find(p_host);
+	return it ? ComponentRegistry::find(it->value.tag) : nullptr;
+}
+
+String ViewComponents::_mod_around(const HtmlView &p_view, NodeId p_node) const {
+	const Dom &dom = p_view.get_dom();
+	for (NodeId n = p_node; n != INVALID_NODE; n = dom.get(n).parent) {
+		const ComponentDefinition *def = _definition_of(n);
+		if (def && def->confined) {
+			return def->owner_mod;
+		}
+	}
+	return p_view.is_mod_page_confined() ? p_view.get_mod_page() : String();
+}
+
+bool ViewComponents::_in_game_template(NodeId p_node) const {
+	HashMap<NodeId, NodeId>::ConstIterator host = scope_of.find(p_node);
+	if (!host) {
+		return false;
+	}
+	const ComponentDefinition *def = _definition_of(host->value);
+	return def && !def->confined;
+}
+
+bool ViewComponents::_may_place(HtmlView &p_view, NodeId p_node, const ComponentDefinition &p_def, const StringName &p_tag) {
+	// A confined mod's markup places only its own components and those the game granted it (task 827). Its markup is what is
+	// inert, and, on its own page, everything that neither the game's code wrote nor a component of the game's made.
+	const bool mod_wrote = p_view.get_dom().get(p_node).inert || (p_view.is_mod_page_confined() && host_writes == 0 && !_in_game_template(p_node));
+	if (!mod_wrote) {
+		return true;
+	}
+	const String mod = _mod_around(p_view, p_node);
+	if (!mod.is_empty() && (p_def.owner_mod == mod || ComponentRegistry::is_granted_to_mod(mod, p_tag))) {
+		return true;
+	}
+	_report(p_view, HtmlConsole::LEVEL_WARNING, p_tag, vformat("the markup of the mod '%s' may not place it, so the element stays empty.", mod), vformat("If mods may use it, call grant_component(\"%s\") on the HtmlMod before its page or component is shown.", String(p_tag)));
+	return false;
+}
+
+bool ViewComponents::mod_script_may_set(const HtmlView &p_view, NodeId p_node, const String &p_name, String &r_why) const {
+	const String mod = _mod_around(p_view, p_node);
+	const ComponentDefinition *def = _definition_of(p_node);
+	if (def && def->owner_mod != mod && !ComponentRegistry::is_granted_to_mod(mod, instances.find(p_node)->value.tag)) {
+		r_why = vformat("A sandboxed mod's script may not set attributes on <%s>, a component the game has not granted it.", String(instances.find(p_node)->value.tag));
+		return false;
+	}
+	if ((p_name.begins_with("on:") || p_name.begins_with("bind:")) && _in_game_template(p_node)) {
+		r_why = vformat("A sandboxed mod's script may not set '%s' inside a component of the game's.", p_name);
+		return false;
+	}
+	return true;
 }
 
 Object *ViewComponents::find_handler_object(NodeId p_node, const StringName &p_method) const {
@@ -1017,6 +1408,18 @@ Object *ViewComponents::find_handler_object(NodeId p_node, const StringName &p_m
 	}
 	ScriptInstance *si = it->value.object->get_script_instance();
 	return si && si->has_method(p_method) ? it->value.object.ptr() : nullptr;
+}
+
+Object *ViewComponents::get_scope_object(NodeId p_node) const {
+	if (scope_of.is_empty()) {
+		return nullptr;
+	}
+	HashMap<NodeId, NodeId>::ConstIterator s = scope_of.find(p_node);
+	if (!s) {
+		return nullptr;
+	}
+	HashMap<NodeId, Instance>::ConstIterator it = instances.find(s->value);
+	return it && it->value.object.is_valid() && it->value.object->get_script_instance() ? it->value.object.ptr() : nullptr;
 }
 
 Ref<RefCounted> ViewComponents::get_component(NodeId p_node) const {

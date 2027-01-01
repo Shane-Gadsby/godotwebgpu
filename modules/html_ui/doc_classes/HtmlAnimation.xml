@@ -158,10 +158,16 @@
 		</member>
 	</members>
 	<signals>
-		<signal name="cancelled">
+		<signal name="canceled">
 			<param index="0" name="animation" type="HtmlAnimation" />
 			<description>
 				Emitted when the animation is canceled.
+			</description>
+		</signal>
+		<signal name="cancelled" deprecated="Use [signal canceled] instead.">
+			<param index="0" name="animation" type="HtmlAnimation" />
+			<description>
+				Old name of [signal canceled].
 			</description>
 		</signal>
 		<signal name="finished">

@@ -30,7 +30,10 @@
 
 // HtmlView, part two: DOM events, focus, spatial navigation, scrolling and form controls.
 
+#include "../dom/html_message.h"
+#include "../language/lang_problems.h"
 #include "../layout/transform_context.h"
+#include "html_mods_sandbox.h"
 #include "html_view.h"
 
 #include "core/input/input.h"
@@ -39,6 +42,8 @@
 #include "core/object/class_db.h"
 #include "core/object/script_language.h"
 #include "scene/main/node.h"
+
+#include "modules/html_ui/view/html_motion.h"
 
 using namespace HtmlUI;
 
@@ -143,17 +148,25 @@ bool HtmlView::_event_wanted(const StringName &p_type) {
 }
 
 Ref<HtmlEvent> HtmlView::_new_event(const String &p_type, NodeId p_target, bool p_bubbles, bool p_cancelable) const {
+	events_made++;
 	Ref<HtmlEvent> ev;
 	ev.instantiate();
 	ev->view_id = get_instance_id();
 	ev->type = p_type;
 	ev->bubbles = p_bubbles;
 	ev->cancelable = p_cancelable;
+	ev->player = active_player;
 	if (p_target != INVALID_NODE && dom.is_alive(p_target)) {
 		ev->target = p_target;
 		ev->target_generation = dom.get(p_target).generation;
 	}
 	return ev;
+}
+
+// " on button#buy" for a message about an event, or nothing when the element is gone.
+String HtmlView::_event_target_suffix(const HtmlEvent *p_event) const {
+	const String label = p_event ? _console_element_label(p_event->target, p_event->target_generation) : String();
+	return label.is_empty() ? String() : " on " + label;
 }
 
 void HtmlView::_call_listener(const Callable &p_callable, const Ref<HtmlEvent> &p_event) {
@@ -163,7 +176,7 @@ void HtmlView::_call_listener(const Callable &p_callable, const Ref<HtmlEvent> &
 		const String reason = p_callable.is_null() ? String("the listener is a null Callable.") : (object ? vformat("the listener's object (%s) has no method '%s' any more.", object->get_class(), String(p_callable.get_method())) : vformat("the listener's object (id %d) was freed, so its method '%s' cannot be called.", (int64_t)p_callable.get_object_id(), String(p_callable.get_method())));
 		if (_console_handler_failure(p_event.ptr(), HtmlConsole::Scope::LISTENER, &p_callable, HtmlConsole::LEVEL_ERROR, reason)) {
 			HtmlConsole::OwnPrint own;
-			WARN_PRINT(vformat("HtmlView: a '%s' event was not handled: %s", p_event->type, reason));
+			WARN_PRINT(html_author_message(base_path, 0, 0, vformat("listener of '%s'%s", p_event->type, _event_target_suffix(p_event.ptr())), vformat("the event was not handled: %s", reason), "Remove the listener (remove_event_listener) before freeing its object, or keep the object alive while the page is."));
 		}
 		return;
 	}
@@ -186,7 +199,12 @@ void HtmlView::_call_listener(const Callable &p_callable, const Ref<HtmlEvent> &
 		const String text = Variant::get_callable_error_text(p_callable, args, 1, ce);
 		_console_handler_failure(p_event.ptr(), HtmlConsole::Scope::LISTENER, &p_callable, HtmlConsole::LEVEL_ERROR, vformat("calling the listener failed: %s", text));
 		HtmlConsole::OwnPrint own;
-		ERR_PRINT(vformat("HtmlView: calling a '%s' listener failed: %s", p_event->type, text));
+		String file;
+		int line = 0;
+		if (Object *target = p_callable.get_object()) {
+			html_ui_script_method_location(target, p_callable.get_method(), file, line);
+		}
+		ERR_PRINT(html_author_message(file.is_empty() ? base_path : file, line, 0, vformat("listener of '%s'%s", p_event->type, _event_target_suffix(p_event.ptr())), vformat("calling %s failed: %s", String(p_callable.get_method()), text), "A listener gets the HtmlEvent as its one argument, or none: check the method's parameters."));
 	} else if (ret.get_type() == Variant::OBJECT) {
 		_console_note_returned(ret, p_event.ptr(), HtmlConsole::Scope::LISTENER, &p_callable, p_callable.get_object(), p_callable.get_method());
 	}
@@ -327,7 +345,31 @@ void HtmlUI::html_ui_parse_on_value(const String &p_text, String &r_method, Stri
 // Where an on:* method is looked for, first hit wins: the script of the component whose template the element is in, the view's
 // own script, the scene owner's (as a signal connected in the editor would reach it), then the models: the nearest model set on an
 // element around it, then HtmlView.model. The models come last so a handler that worked before keeps its target.
-Object *HtmlView::_find_on_target(NodeId p_node, const StringName &p_method, bool &r_via_model) {
+Object *HtmlView::_find_on_target(NodeId p_node, const StringName &p_method, bool &r_via_model, StringName *r_resolved) {
+	if (r_resolved) {
+		*r_resolved = p_method;
+	}
+	if (Object *found = _find_on_target_exact(p_node, p_method, r_via_model)) {
+		return found;
+	}
+	// A C# method is named in PascalCase (`SelectItem`), the page's `on:click="select_item"` is the GDScript spelling: when nothing has
+	// the name as written, the PascalCase form of it is looked for too (task 642). The name as written always wins.
+	const String written = String(p_method);
+	if (!written.is_empty() && is_ascii_lower_case(written[0])) {
+		const StringName pascal_name = StringName(written.to_pascal_case());
+		if (pascal_name != p_method) {
+			if (Object *found = _find_on_target_exact(p_node, pascal_name, r_via_model)) {
+				if (r_resolved) {
+					*r_resolved = pascal_name;
+				}
+				return found;
+			}
+		}
+	}
+	return nullptr;
+}
+
+Object *HtmlView::_find_on_target_exact(NodeId p_node, const StringName &p_method, bool &r_via_model) {
 	r_via_model = false;
 	if (Object *c = components.find_handler_object(p_node, p_method)) {
 		return c;
@@ -335,7 +377,8 @@ Object *HtmlView::_find_on_target(NodeId p_node, const StringName &p_method, boo
 	if (get_script_instance() && get_script_instance()->has_method(p_method)) {
 		return this;
 	}
-	if (Node *owner = get_owner(); owner && owner->get_script_instance() && owner->get_script_instance()->has_method(p_method)) {
+	// A confined mod's page reaches what it was handed (the view and its model), not the scene the view happens to be in.
+	if (Node *owner = get_owner(); !mod_page_confined && owner && owner->get_script_instance() && owner->get_script_instance()->has_method(p_method)) {
 		return owner;
 	}
 	if (Object *m = bindings.find_model_method(*this, p_node, p_method)) {
@@ -351,28 +394,37 @@ HtmlView::OnHandler *HtmlView::_get_on_handler(NodeId p_node, const StringName &
 	if (it && it->value.method == p_method && !it->value.via_model && it->value.callable.is_valid()) {
 		return &it->value;
 	}
-	OnHandler h;
-	if (it && it->value.method == p_method) {
-		h = it->value; // a handler found on a model, or not found yet: only the target is looked for again
-	} else {
+	// A handler found on a model, or not found yet, only has its target looked for again: that is done in place, with no copy (task 721).
+	OnHandler fresh;
+	const bool known = it && it->value.method == p_method;
+	OnHandler &h = known ? it->value : fresh;
+	if (!known) {
 		h.method = p_method;
 		h.attribute = p_attr;
 		String method_text;
 		html_ui_parse_on_value(p_method, method_text, h.receiver, h.literal_args, h.arg_expressions);
 		h.method_name = StringName(method_text);
 	}
+	OnHandler *result = known ? &it->value : nullptr;
+	const auto stored = [&]() -> OnHandler * {
+		if (result) {
+			return result;
+		}
+		per_node[p_attr] = fresh;
+		return &per_node[p_attr];
+	};
 	if (!h.receiver.is_empty()) {
 		// `gm.load_scene(...)`: the receiver is evaluated when the event fires (_call_on_handler), as what it names may come later.
 		h.callable = Callable();
 		h.object = ObjectID();
 		h.via_model = false;
-		per_node[p_attr] = h;
-		return &per_node[p_attr];
+		return stored();
 	}
 	bool via_model = false;
-	const StringName &method = h.method_name;
-	Object *target = _find_on_target(p_node, method, via_model);
+	StringName method = h.method_name;
+	Object *target = _find_on_target(p_node, method, via_model, &method);
 	if (target) {
+		h.method_name = method; // the C# spelling when that is what was found
 		h.callable = Callable(target, method);
 		h.object = target->get_instance_id();
 		h.via_model = via_model;
@@ -386,11 +438,131 @@ HtmlView::OnHandler *HtmlView::_get_on_handler(NodeId p_node, const StringName &
 		h.via_model = false;
 		if (!h.warned) {
 			h.warned = true;
-			WARN_PRINT(vformat("HtmlView: %s=\"%s\": no such method on the component's script, the view's script, its scene owner or a model.", p_attr, p_method));
+			int line = 0, column = 0;
+			source_place(p_node, p_attr, line, column);
+			// (The console has this handler already: an entry per event, from _console_no_handler(). The load check may have told it.)
+			if (!(rare.is_made() && rare->reported_handlers.has(_unresolved_handler_key(p_node, p_attr, p_method)))) {
+				String what, fix;
+				_unresolved_handler_texts(p_node, method, what, fix);
+				WARN_PRINT(html_author_message(base_path, line, column, vformat("%s=\"%s\"", String(p_attr), p_method), what, fix));
+			}
 		}
 	}
-	per_node[p_attr] = h;
-	return &per_node[p_attr];
+	return stored();
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The load check of on:* handlers (task 637)
+
+static void append_script_method_names(Object *p_object, Vector<String> &r_names) {
+	if (!p_object) {
+		return;
+	}
+	if (ScriptInstance *si = p_object->get_script_instance()) {
+		List<MethodInfo> methods;
+		si->get_method_list(&methods);
+		for (const MethodInfo &m : methods) {
+			if (!r_names.has(String(m.name))) {
+				r_names.push_back(String(m.name));
+			}
+		}
+	}
+}
+
+void HtmlView::_unresolved_handler_texts(NodeId p_node, const StringName &p_method, String &r_what, String &r_fix) {
+	r_what = vformat("no such method '%s' on the component's script, the view's script, its scene owner or a model, so this handler does nothing.", String(p_method));
+	// The methods a handler here could have named, for the nearest one.
+	Vector<String> names;
+	append_script_method_names(components.get_scope_object(p_node), names);
+	append_script_method_names(this, names);
+	append_script_method_names(get_owner(), names);
+	if (dom.is_alive(p_node)) {
+		for (NodeId n = dom.get(p_node).parent; n != INVALID_NODE; n = dom.get(n).parent) {
+			if (bindings.has_node_models()) {
+				append_script_method_names(bindings.get_node_model(n).get_validated_object(), names);
+			}
+		}
+	}
+	append_script_method_names(bindings.get_model().get_validated_object(), names);
+	const Vector<String> nearest = lang_nearest_names(String(p_method), names, 1);
+	if (nearest.is_empty()) {
+		r_fix = vformat("Add func %s(event) to the script of the view (or of the scene that owns it), or check the spelling.", String(p_method));
+	} else {
+		r_fix = vformat("Did you mean '%s'? Otherwise add func %s(event) to the script of the view (or of the scene that owns it).", nearest[0], String(p_method));
+	}
+}
+
+// What names one on:* attribute in the page's source, so that clones of it (list rows, the instances of a component) are one problem.
+String HtmlView::_unresolved_handler_key(NodeId p_node, const StringName &p_attr, const String &p_method_text) const {
+	int line = 0, column = 0;
+	source_place(p_node, p_attr, line, column);
+	return line > 0 ? vformat("%s|%s|%d:%d", String(p_attr), p_method_text, line, column) : vformat("%s|%s|%s", String(p_attr), p_method_text, dom.is_alive(p_node) ? String(dom.get(p_node).tag) : String());
+}
+
+void HtmlView::schedule_handler_check() {
+#ifdef DEBUG_ENABLED
+	if (!handlers_due && script_handlers_enabled && dom.has_seen_on_attributes()) {
+		handlers_due = true;
+		queue_update();
+	}
+#endif
+}
+
+// Every `on:<event>="method"` of the page names a method some receiver has: the component's script, the view's, the scene owner's, a model.
+// A typo is told once, here, instead of when the first player clicks. A receiver that is only given later (a model set from script, the
+// scene owner before the view is in the tree) cannot be known: with none in sight the miss is print_verbose, and the check runs again
+// when a model is set or the page is loaded again. A handler that names its receiver (`gm.go()`) is read when the event fires.
+void HtmlView::_check_handlers() {
+	handlers_due = false;
+#ifdef DEBUG_ENABLED
+	if (!script_handlers_enabled || bindings.get_preview() || !dom.has_seen_on_attributes()) {
+		return; // (the editor's preview and --html-check have no script to ask)
+	}
+	// Is there something a handler could be on, that is done being set? A page with bindings and no model yet is waiting for one.
+	Node *owner = get_owner();
+	const bool receivers = get_script_instance() || (owner && owner->get_script_instance()) || bindings.get_model().get_type() != Variant::NIL || bindings.has_node_models();
+	const bool waiting_for_model = bindings.get_model().get_type() == Variant::NIL && bindings.get_binding_count() > 0 && !bindings.has_node_models();
+	HashSet<String> told_now;
+	for (NodeId n = dom.next_in_tree_order(dom.get_document(), dom.get_document()); n != INVALID_NODE; n = dom.next_in_tree_order(n, dom.get_document())) {
+		const HtmlUI::Node &node = dom.get(n);
+		if (node.type != NODE_ELEMENT) {
+			continue;
+		}
+		for (const Attribute &a : node.attributes) {
+			if (!dom.has_seen_on_attribute(a.name) || !String(a.name).begins_with("on:") || a.value.strip_edges().is_empty()) {
+				continue;
+			}
+			String method_text, receiver;
+			Vector<Variant> args;
+			Vector<String> expressions;
+			html_ui_parse_on_value(a.value, method_text, receiver, args, expressions);
+			if (!receiver.is_empty() || method_text.is_empty()) {
+				continue;
+			}
+			const StringName method(method_text);
+			bool via_model = false;
+			if (_find_on_target(n, method, via_model)) {
+				continue;
+			}
+			const String key = _unresolved_handler_key(n, a.name, a.value);
+			if (told_now.has(key) || (rare.is_made() && rare->reported_handlers.has(key))) {
+				continue;
+			}
+			told_now.insert(key);
+			String what, fix;
+			_unresolved_handler_texts(n, method, what, fix);
+			int line = 0, column = 0;
+			source_place(n, a.name, line, column);
+			const String subject = vformat("%s=\"%s\"", String(a.name), a.value);
+			if (!(receivers || components.get_scope_object(n)) || waiting_for_model) {
+				print_verbose(html_author_message(base_path, line, column, subject, what + " (Not checked yet: nothing the handler could be on is set.)", String()));
+				continue;
+			}
+			rare.make().reported_handlers.insert(key);
+			report_problem(HtmlConsole::LEVEL_WARNING, base_path, line, column, n, subject, what, fix);
+		}
+	}
+#endif
 }
 
 // Whether the event may go into parameter p_index of the method: untyped, or typed as an object class HtmlEvent is (HtmlEvent,
@@ -432,7 +604,7 @@ static bool event_fits_parameter(const Variant &p_receiver, const StringName &p_
 Vector<Object *> HtmlView::_handler_fallback_bases() {
 	Vector<Object *> bases;
 	bases.push_back(this);
-	if (Node *owner = get_owner()) {
+	if (Node *owner = get_owner(); owner && !mod_page_confined) {
 		bases.push_back(owner);
 	}
 	return bases;
@@ -441,7 +613,7 @@ Vector<Object *> HtmlView::_handler_fallback_bases() {
 // What `gm` in `gm.load_scene()` is: `%Name` (and what follows it) is a scene-unique node of the view's scene or its owner's;
 // anything else is an expression read like a handler argument (rows, `$event`, the model, autoloads and engine singletons), then
 // on the view and its scene owner as `self` (`get_tree()`, a member of the view's script).
-bool HtmlView::_resolve_handler_receiver(const OnHandler &p_handler, const Ref<HtmlEvent> &p_event, Variant &r_receiver, String &r_error) {
+bool HtmlView::_resolve_handler_receiver(const OnHandler &p_handler, const Ref<HtmlEvent> &p_event, const Vector<Object *> &p_bases, Variant &r_receiver, String &r_error) {
 	const String &text = p_handler.receiver;
 	if (text.begins_with("%")) {
 		if (limits.sandbox) {
@@ -467,13 +639,26 @@ bool HtmlView::_resolve_handler_receiver(const OnHandler &p_handler, const Ref<H
 			r_receiver = node;
 			return true;
 		}
-		Ref<Expression> expression;
-		expression.instantiate();
-		if (expression->parse("self" + rest) != OK) {
-			r_error = expression->get_error_text();
-			return false;
+		// The text after the name is parsed once per handler (task 721); one that is running parses its own.
+		Ref<Expression> expression = p_handler.receiver_rest_busy ? Ref<Expression>() : p_handler.receiver_rest;
+		if (expression.is_null()) {
+			expression.instantiate();
+			if (expression->parse("self" + rest) != OK) {
+				r_error = expression->get_error_text();
+				return false;
+			}
+			if (!p_handler.receiver_rest_busy) {
+				p_handler.receiver_rest = expression;
+			}
+		}
+		const bool outer = !p_handler.receiver_rest_busy && expression == p_handler.receiver_rest;
+		if (outer) {
+			p_handler.receiver_rest_busy = true;
 		}
 		r_receiver = expression->execute(Array(), node, false, false);
+		if (outer) {
+			p_handler.receiver_rest_busy = false;
+		}
 		if (expression->has_execute_failed()) {
 			r_error = expression->get_error_text();
 			return false;
@@ -482,7 +667,7 @@ bool HtmlView::_resolve_handler_receiver(const OnHandler &p_handler, const Ref<H
 	}
 	bool unavailable = false;
 	const Variant event_value = p_event;
-	if (!bindings.evaluate_at(*this, p_event->current_target, text, r_receiver, r_error, unavailable, &event_value, _handler_fallback_bases())) {
+	if (!bindings.evaluate_at(*this, p_event->current_target, text, r_receiver, r_error, unavailable, &event_value, p_bases)) {
 		if (unavailable) {
 			r_error = vformat("`%s` is not a model member, an autoload (outside the running game autoloads are not there), an engine singleton, or a member of the view or its scene owner.", text);
 		}
@@ -503,10 +688,19 @@ void HtmlView::_call_on_handler(const OnHandler &p_handler, const Ref<HtmlEvent>
 			bindings.report_attribute_error(*this, p_event->current_target, p_handler.attribute, p_reason);
 		}
 	};
+	// What an expression of this handler may fall back on: made once per call, and only when the handler has an expression.
+	Vector<Object *> bases;
+	bool any_expression = !p_handler.receiver.is_empty();
+	for (int i = 0; i < p_handler.arg_expressions.size() && !any_expression; i++) {
+		any_expression = !p_handler.arg_expressions[i].is_empty();
+	}
+	if (any_expression) {
+		bases = _handler_fallback_bases();
+	}
 	Variant receiver;
 	if (!p_handler.receiver.is_empty()) {
 		String error;
-		if (!_resolve_handler_receiver(p_handler, p_event, receiver, error)) {
+		if (!_resolve_handler_receiver(p_handler, p_event, bases, receiver, error)) {
 			fail(vformat("the target `%s` failed: %s", p_handler.receiver, error), true);
 			return;
 		}
@@ -520,12 +714,13 @@ void HtmlView::_call_on_handler(const OnHandler &p_handler, const Ref<HtmlEvent>
 	}
 	bool valid = false;
 	int argc = 0;
-	if (Object *target = receiver.get_validated_object()) {
-		if (!p_handler.receiver.is_empty() && !target->has_method(p_handler.method_name)) {
-			fail(vformat("`%s` (%s) has no method '%s'.", p_handler.receiver, target->get_class(), String(p_handler.method_name)), true);
+	Object *receiver_object = receiver.get_validated_object();
+	if (receiver_object) {
+		if (!p_handler.receiver.is_empty() && !receiver_object->has_method(p_handler.method_name)) {
+			fail(vformat("`%s` (%s) has no method '%s'.", p_handler.receiver, receiver_object->get_class(), String(p_handler.method_name)), true);
 			return;
 		}
-		argc = target->get_method_argument_count(p_handler.method_name, &valid);
+		argc = receiver_object->get_method_argument_count(p_handler.method_name, &valid);
 	} else {
 		const Variant::Type type = receiver.get_type();
 		if (type == Variant::NIL || type == Variant::OBJECT || !Variant::has_builtin_method(type, p_handler.method_name)) {
@@ -538,9 +733,49 @@ void HtmlView::_call_on_handler(const OnHandler &p_handler, const Ref<HtmlEvent>
 	const int literals = p_handler.literal_args.size();
 	// The event goes after the literals when the method takes one more, and that parameter can hold it (untyped, or an object class
 	// HtmlEvent is): `gm.load_scene(scene)` leaves a typed `fade: float = 1.0` to its default.
-	const bool pass_event = valid ? argc > literals && event_fits_parameter(receiver, p_handler.method_name, literals) : literals == 0;
-	Vector<Variant> values = p_handler.literal_args;
-	for (int i = 0; i < p_handler.arg_expressions.size() && i < values.size(); i++) {
+	// Whether it can hold it comes from the method's parameter list, which costs several allocations to read; for an object it is worked out
+	// once, and again when the object, its script instance, the argument count or the attribute changes (task 721). The argument count
+	// is asked every time (it is a look-up), so a script reloaded with another count is seen at once; one reloaded with the same count
+	// and another parameter type is seen when the object's script instance is made again.
+	bool pass_event = false;
+	if (!valid) {
+		pass_event = literals == 0;
+	} else if (argc <= literals) {
+		pass_event = false;
+	} else if (receiver_object) {
+		const void *receiver_script = receiver_object->get_script_instance();
+		if (p_handler.shape_object == receiver_object->get_instance_id() && p_handler.shape_script == receiver_script && p_handler.shape_argc == argc && p_handler.shape_literals == literals) {
+			pass_event = p_handler.shape_pass_event;
+		} else {
+			pass_event = event_fits_parameter(receiver, p_handler.method_name, literals);
+			p_handler.shape_object = receiver_object->get_instance_id();
+			p_handler.shape_script = receiver_script;
+			p_handler.shape_argc = argc;
+			p_handler.shape_literals = literals;
+			p_handler.shape_pass_event = pass_event;
+		}
+	} else {
+		pass_event = event_fits_parameter(receiver, p_handler.method_name, literals);
+	}
+	// The arguments sit on the stack for the usual handler (a few arguments): nothing is allocated to call it.
+	constexpr int STACK_ARGS = 8;
+	const int total = literals + (pass_event ? 1 : 0);
+	Variant stack_values[STACK_ARGS];
+	const Variant *stack_ptrs[STACK_ARGS];
+	Vector<Variant> heap_values;
+	Vector<const Variant *> heap_ptrs;
+	Variant *values = stack_values;
+	const Variant **ptrs = stack_ptrs;
+	if (total > STACK_ARGS) {
+		heap_values.resize(total);
+		heap_ptrs.resize(total);
+		values = heap_values.ptrw();
+		ptrs = heap_ptrs.ptrw();
+	}
+	for (int i = 0; i < literals; i++) {
+		values[i] = p_handler.literal_args[i];
+	}
+	for (int i = 0; i < p_handler.arg_expressions.size() && i < literals; i++) {
 		const String &expression = p_handler.arg_expressions[i];
 		if (expression.is_empty()) {
 			continue;
@@ -549,8 +784,8 @@ void HtmlView::_call_on_handler(const OnHandler &p_handler, const Ref<HtmlEvent>
 		String error;
 		bool unavailable = false;
 		const Variant event_value = p_event;
-		if (bindings.evaluate_at(*this, p_event->current_target, expression, value, error, unavailable, &event_value, _handler_fallback_bases())) {
-			values.write[i] = value;
+		if (bindings.evaluate_at(*this, p_event->current_target, expression, value, error, unavailable, &event_value, bases)) {
+			values[i] = value;
 			continue;
 		}
 		// A bare word that is no variable here is the text itself, as handlers took it before expressions.
@@ -566,17 +801,16 @@ void HtmlView::_call_on_handler(const OnHandler &p_handler, const Ref<HtmlEvent>
 		return; // The handler is not called with an argument that has no value.
 	}
 	if (pass_event) {
-		values.push_back(p_event);
+		values[literals] = p_event;
 	}
-	Vector<const Variant *> ptrs;
-	for (int i = 0; i < values.size(); i++) {
-		ptrs.push_back(&values[i]);
+	for (int i = 0; i < total; i++) {
+		ptrs[i] = &values[i];
 	}
 	if (limits.sandbox) {
 		// The one place every on:* call is made: what a sandboxed page may call is decided here, whichever way the receiver was found.
 		String reason;
 		Object *instance = p_handler.receiver.is_empty() ? receiver.get_validated_object() : nullptr; // a bare name: the object that was found
-		if (!sandbox_allows_call(receiver, p_handler.method_name, const_cast<const Variant **>(ptrs.ptr()), ptrs.size(), instance, reason)) {
+		if (!sandbox_allows_call(receiver, p_handler.method_name, ptrs, total, instance, reason)) {
 			const String text = vformat("%s=\"%s\" was not run: %s", String(p_handler.attribute), p_handler.method.strip_edges(), reason);
 			sandbox_blocked("call:" + String(p_handler.attribute) + ":" + p_handler.method, text);
 			return;
@@ -584,20 +818,22 @@ void HtmlView::_call_on_handler(const OnHandler &p_handler, const Ref<HtmlEvent>
 	}
 	Callable::CallError ce;
 	Variant ret;
-	receiver.callp(p_handler.method_name, const_cast<const Variant **>(ptrs.ptr()), ptrs.size(), ret, ce);
+	receiver.callp(p_handler.method_name, ptrs, total, ret, ce);
 	if (ce.error != Callable::CallError::CALL_OK) {
 		Object *target = receiver.get_validated_object();
-		const String detail = target ? Variant::get_call_error_text(target, p_handler.method_name, const_cast<const Variant **>(ptrs.ptr()), ptrs.size(), ce) : Variant::get_call_error_text(p_handler.method_name, const_cast<const Variant **>(ptrs.ptr()), ptrs.size(), ce);
+		const String detail = target ? Variant::get_call_error_text(target, p_handler.method_name, ptrs, total, ce) : Variant::get_call_error_text(p_handler.method_name, ptrs, total, ce);
 		const String method = p_handler.method.strip_edges();
 		_console_handler_failure(p_event.ptr(), HtmlConsole::Scope::INLINE, &p_handler, HtmlConsole::LEVEL_ERROR, vformat("calling %s failed: %s", method, detail), target, p_handler.method_name);
 		HtmlConsole::OwnPrint own;
-		ERR_PRINT(vformat("HtmlView: calling %s for '%s' failed%s", method, p_event->type, target ? ": " + detail : String(".")));
+		int line = 0, column = 0;
+		source_place(p_event->current_target, p_handler.attribute, line, column);
+		ERR_PRINT(html_author_message(base_path, line, column, vformat("%s=\"%s\"", String(p_handler.attribute), p_handler.method.strip_edges()), vformat("calling %s for '%s' failed%s", method, p_event->type, target ? ": " + detail : String(".")), "Check the arguments the attribute passes against the method's parameters."));
 	} else if (ret.get_type() == Variant::OBJECT) {
 		_console_note_returned(ret, p_event.ptr(), HtmlConsole::Scope::INLINE, &p_handler, receiver.get_validated_object(), p_handler.method_name);
 	}
 }
 
-void HtmlView::_invoke_node_listeners(const NodeRef &p_target, const Ref<HtmlEvent> &p_event, const StringName &p_type, const StringName &p_on_attr, int p_phase) {
+void HtmlView::_invoke_node_listeners(const NodeRef &p_target, const Ref<HtmlEvent> &p_event, const StringName &p_type, const StringName &p_on_attr, int p_phase, bool p_mod_listeners_only, const NodeRef *p_mod_target) {
 	// The path was made when the event started. A handler may remove an element and make new ones: the freed slots are reused, so
 	// a slot is the same element only while its generation is the one the path saw (the removed one gets no event, the new one at its
 	// place gets none either).
@@ -618,7 +854,7 @@ void HtmlView::_invoke_node_listeners(const NodeRef &p_target, const Ref<HtmlEve
 		if (!capture_pass && p_phase == 1) {
 			continue;
 		}
-		if (!capture_pass) {
+		if (!capture_pass && !p_mod_listeners_only && !dom.get(p_node).inert) {
 			// The `on:<type>` attribute is the first non-capturing listener, as if registered when the element was parsed.
 			const String *method = script_handlers_enabled && dom.has_seen_on_attribute(p_on_attr) ? dom.get_attribute(p_node, p_on_attr) : nullptr;
 			if (method && !method->strip_edges().is_empty()) {
@@ -661,7 +897,19 @@ void HtmlView::_invoke_node_listeners(const NodeRef &p_target, const Ref<HtmlEve
 			if (!_has_listener(p_node, l)) {
 				continue;
 			}
+			if (p_mod_listeners_only && !ModSandbox::is_mod_callable(l.callable)) {
+				continue;
+			}
+			// A mod's own listener outside its markup still sees where in it the event happened.
+			const NodeId shown = p_event->target;
+			const uint32_t shown_generation = p_event->target_generation;
+			if (p_mod_target && ModSandbox::is_mod_callable(l.callable)) {
+				p_event->target = p_mod_target->id;
+				p_event->target_generation = p_mod_target->generation;
+			}
 			_call_listener(l.callable, p_event);
+			p_event->target = shown;
+			p_event->target_generation = shown_generation;
 			if (p_event->immediate_propagation_stopped) {
 				return;
 			}
@@ -713,7 +961,24 @@ NodeId HtmlView::_disabled_control_at(NodeId p_node) const {
 	return INVALID_NODE;
 }
 
+// The events that are the player's own doing: these leave a confined mod's markup (see _dispatch()).
+static bool is_user_input_event(const String &p_type) {
+	static const char *const names[] = { "click", "dblclick", "auxclick", "contextmenu", "wheel", "keydown", "keyup", "keypress", "focus", "blur", "focusin", "focusout",
+		"-godot-doubletap", "-godot-long-press", "-godot-swipe", "-godot-pan", "-godot-pinch", "-godot-rotate", "-godot-gesturestart", "-godot-gestureend", nullptr };
+	if (p_type.begins_with("pointer") || p_type.begins_with("mouse") || p_type.begins_with("touch")) {
+		return true;
+	}
+	for (int i = 0; names[i]; i++) {
+		if (p_type == names[i]) {
+			return true;
+		}
+	}
+	return false;
+}
+
 bool HtmlView::_dispatch(const Ref<HtmlEvent> &p_event, NodeId p_target, NodeId p_stop) {
+	// The listeners and handlers run as themselves, even when a mod's call (focus(), set_checked()) is what fired the event.
+	const ModSandbox::HostCall host_call;
 	ERR_FAIL_COND_V(p_event.is_null(), false);
 	ERR_FAIL_COND_V_MSG(p_target == INVALID_NODE || !dom.is_alive(p_target), false, "Cannot dispatch an event to a removed element.");
 	while (dom.get(p_target).internal && dom.get(p_target).parent != INVALID_NODE) {
@@ -739,52 +1004,99 @@ bool HtmlView::_dispatch(const Ref<HtmlEvent> &p_event, NodeId p_target, NodeId 
 	const StringName type = names.type;
 	const StringName on_attr = names.on_attr;
 
+	// An event from a confined mod's markup leaves that markup as one from a shadow tree does (task 827): the game's handlers
+	// around it get only what the player does (a pointer, a key, focus), with the mod's component as its target. A mod script's
+	// own listeners there see everything, as they did.
+	uint32_t boundary = path.size(); // The first node of the path that is outside the mod's markup.
+	NodeId outer_related = INVALID_NODE;
+	if (dom.get(p_target).inert) {
+		for (uint32_t i = 0; i < path.size(); i++) {
+			if (dom.get(path[i].id).inert) {
+				boundary = i + 1;
+			}
+		}
+	}
+	const bool leaves = boundary < path.size() && is_user_input_event(ev.type);
+	const NodeId inner_related = ev.related_target;
+	const uint32_t inner_related_generation = ev.related_target_generation;
+	if (boundary < path.size() && inner_related != INVALID_NODE && dom.is_alive(inner_related) && dom.get(inner_related).inert) {
+		for (NodeId n = inner_related; n != INVALID_NODE; n = dom.get(n).parent) {
+			if (!dom.get(n).inert) {
+				outer_related = n;
+				break;
+			}
+		}
+	}
+	const auto visit = [&](uint32_t p_index, int p_phase) {
+		const bool outside = p_index >= boundary;
+		const bool retarget = outside && leaves && dom.is_alive(path[boundary].id, path[boundary].generation);
+		ev.target = retarget ? path[boundary].id : p_target;
+		ev.target_generation = retarget ? path[boundary].generation : path[0].generation;
+		if (inner_related != INVALID_NODE) {
+			const bool other = retarget && outer_related != INVALID_NODE && dom.is_alive(outer_related);
+			ev.related_target = other ? outer_related : inner_related;
+			ev.related_target_generation = other ? dom.get(outer_related).generation : inner_related_generation;
+		}
+		_invoke_node_listeners(path[p_index], p_event, type, on_attr, p_phase, outside && !leaves, retarget ? &path[0] : nullptr);
+	};
+
 	// Capture: from the document down to the target's parent.
 	ev.event_phase = HtmlEvent::PHASE_CAPTURING;
 	for (int i = (int)path.size() - 1; i >= 1 && !ev.propagation_stopped; i--) {
-		_invoke_node_listeners(path[i], p_event, type, on_attr, 1);
+		visit(i, 1);
 	}
 	// At the target: capture listeners first, then the others.
 	if (!ev.propagation_stopped) {
 		ev.event_phase = HtmlEvent::PHASE_AT_TARGET;
-		_invoke_node_listeners(path[0], p_event, type, on_attr, 2);
+		visit(0, 2);
 	}
 	// Bubble.
 	if (ev.bubbles && !ev.propagation_stopped) {
 		ev.event_phase = HtmlEvent::PHASE_BUBBLING;
 		for (uint32_t i = 1; i < path.size() && !ev.propagation_stopped; i++) {
-			_invoke_node_listeners(path[i], p_event, type, on_attr, 3);
+			visit(i, 3);
 		}
 	}
 	const bool stopped = ev.propagation_stopped;
 	ev.event_phase = HtmlEvent::PHASE_NONE;
 	ev.current_target = INVALID_NODE;
-	if (bindings.is_active() && (ev.type == "input" || ev.type == "change") && dom.is_alive(p_target, ev.target_generation)) {
+	// The view's html_event signal is the game's too.
+	const bool keep_from_game = boundary < path.size() && !leaves;
+	ev.target = leaves && dom.is_alive(path[boundary].id, path[boundary].generation) ? path[boundary].id : p_target;
+	ev.target_generation = ev.target == p_target ? path[0].generation : path[boundary].generation;
+	if (bindings.is_active() && (ev.type == "input" || ev.type == "change") && dom.is_alive(p_target, path[0].generation)) {
 		HtmlConsole::Scope scope(get_instance_id(), p_event.ptr(), HtmlConsole::Scope::BINDING, nullptr);
 		bindings.form_event(*this, p_target); // binding: bind:value / bind:checked write the control's value into the model
 	}
-	if (!stopped && p_stop == INVALID_NODE) {
+	if (!stopped && p_stop == INVALID_NODE && !keep_from_game) {
 		HtmlConsole::Scope scope(get_instance_id(), p_event.ptr(), HtmlConsole::Scope::SIGNAL, &SNAME("html_event"));
 		emit_signal(SNAME("html_event"), p_event);
 	}
 	return !ev.default_prevented;
 }
 
-bool HtmlView::_fire(const String &p_type, NodeId p_target, bool p_bubbles, bool p_cancelable, NodeId p_related) {
+bool HtmlView::_fire(const StringName &p_type, NodeId p_target, bool p_bubbles, bool p_cancelable, NodeId p_related) {
 	if (p_target == INVALID_NODE || !dom.is_alive(p_target)) {
 		return true;
 	}
-	if (p_type == "change" || p_type == "input") {
-		forms.note_event(*this, p_type, p_target); // forms: validity follows the value
+	const bool form_value = p_type == SNAME("change") || p_type == SNAME("input");
+	if (form_value) {
+		forms.note_event(*this, String(p_type), p_target); // forms: validity follows the value
 	}
-	Ref<HtmlEvent> ev = _new_event(p_type, p_target, p_bubbles, p_cancelable);
-	if (p_related != INVALID_NODE && dom.is_alive(p_related)) {
-		ev->related_target = p_related;
-		ev->related_target_generation = dom.get(p_related).generation;
+	// Nothing listens (no listener, no on: attribute, no connection to html_event): the event would reach no one and cannot be
+	// prevented, so it is not made (task 721). An input or change of a bound control is dispatched for what the dispatch does itself:
+	// it writes the control's value into the model.
+	bool allowed = true;
+	if ((form_value && bindings.is_active()) || _event_wanted(p_type)) {
+		Ref<HtmlEvent> ev = _new_event(String(p_type), p_target, p_bubbles, p_cancelable);
+		if (p_related != INVALID_NODE && dom.is_alive(p_related)) {
+			ev->related_target = p_related;
+			ev->related_target_generation = dom.get(p_related).generation;
+		}
+		allowed = dispatch_event(ev, p_target);
 	}
-	const bool allowed = dispatch_event(ev, p_target);
-	if (p_type == "change" || p_type == "input") {
-		_sound_value_event(p_type, p_target); // UI sounds: -godot-sound-change
+	if (form_value) {
+		_sound_value_event(String(p_type), p_target); // UI sounds: -godot-sound-change
 	}
 	return allowed;
 }
@@ -878,7 +1190,26 @@ void HtmlView::_set_hover(NodeId p_new, const Ref<InputEventMouse> &p_mouse) {
 	if (hold.active && hold.mouse && !hold.completed && _alive(hold.node) && (p_new == INVALID_NODE || !dom.is_inclusive_ancestor(hold.node.id, p_new))) {
 		_hold_cancel(true); // the pointer left the element being held
 	}
-	LocalVector<NodeId> old_chain, new_chain;
+	// The two chains are kept between calls (a pointer move that changes what is hovered used to allocate both): a call made from inside
+	// one of the events below takes lists of its own.
+	LocalVector<NodeId> local_old, local_new;
+	const bool scratch_free = !hover_chains_busy;
+	LocalVector<NodeId> &old_chain = scratch_free ? hover_old_chain : local_old;
+	LocalVector<NodeId> &new_chain = scratch_free ? hover_new_chain : local_new;
+	struct ScratchGuard {
+		bool *busy;
+		LocalVector<NodeId> *a, *b;
+		~ScratchGuard() {
+			if (busy) {
+				a->clear();
+				b->clear();
+				*busy = false;
+			}
+		}
+	} guard{ scratch_free ? &hover_chains_busy : nullptr, &old_chain, &new_chain };
+	hover_chains_busy = hover_chains_busy || scratch_free;
+	old_chain.clear();
+	new_chain.clear();
 	ancestor_chain(dom, old, old_chain);
 	ancestor_chain(dom, p_new, new_chain);
 	for (NodeId n : old_chain) {
@@ -926,14 +1257,18 @@ void HtmlView::_mouse_motion(const Ref<InputEventMouseMotion> &p_event) {
 	last_mouse_pos = p_event->get_position();
 	pointer_inside = true;
 	if (display_list.uses_pointer) { // a shader reads html_pointer: its uniform follows the pointer (set in place, nothing is recorded again)
-		paint_forced = true;
+		paint_soft = true; // the builder paints again the chunks that read it, and keeps the rest (task 711)
 		queue_update();
 	}
 	if (scroller.bar_motion(*this, p_event)) { // a scrollbar thumb is being dragged
 		accept_event();
 		return;
 	}
-	if (drag_drop.mouse_motion(*this, p_event)) { // a drag has the pointer: the page gets drag events instead
+	if (rare.is_made() && rare->drag_drop.mouse_motion(*this, p_event)) { // a drag has the pointer: the page gets drag events instead
+		accept_event();
+		return;
+	}
+	if (rare.is_made() && rare->widgets.mouse_motion(*this, p_event)) { // a splitter is being dragged
 		accept_event();
 		return;
 	}
@@ -947,13 +1282,20 @@ void HtmlView::_mouse_motion(const Ref<InputEventMouseMotion> &p_event) {
 	}
 	_set_hover(node, p_event);
 	forms.popup_hover(*this, node); // forms: the option under the pointer is the highlighted one
+	forms.context_menu_hover(*this, node); // forms: so is the item of a text field's context menu
 	forms.hover_parts(*this, node, p_event->get_position()); // forms: the spin button's half under the pointer
+	if (!popovers.is_empty()) {
+		HtmlUI::Widgets::hover(*this, node); // a menu item under the pointer takes the focus, its submenu opens
+	}
 	const NodeId target = pointers.retarget(*this, 1, node); // pointer capture
 	if (!Pointers::is_emulated(p_event)) {
 		_fire_mouse(SNAME("pointermove"), target, true, false, p_event, 0);
 	}
 	_fire_mouse(SNAME("mousemove"), target, true, false, p_event, 0);
 	forms.mouse_motion(*this, p_event); // forms: drag selection, range drag
+	if (mouse_text_selection && rare.is_made()) {
+		rare->touch_selection.mouse_motion(*this, p_event); // a drag that began on page text selects it
+	}
 	video_controls.pointer_over(*this, node);
 	video_controls.mouse_motion(*this, p_event); // <video controls>: the timeline and volume are dragged
 }
@@ -999,6 +1341,14 @@ void HtmlView::_mouse_button(const Ref<InputEventMouseButton> &p_event) {
 			// that shows a menu at the new place is not undone by the release.
 			_popover_hide_all_until(_nearest_open_popover(node), false);
 		}
+		if (forms.context_menu_is_open(*this) && !forms.context_menu_owns(*this, node)) {
+			// Light dismiss, as for a picker: a press outside the menu closes it, and a left press is not the press of what is underneath.
+			forms.context_menu_close(*this);
+			if (button == 0) {
+				accept_event();
+				return;
+			}
+		}
 		if (button == 0 && forms.popup_open() && !forms.popup_owns(dom, node)) {
 			// Light dismiss: a press outside the open picker closes it and is not the press of whatever is underneath.
 			forms.close_popup(*this);
@@ -1020,7 +1370,13 @@ void HtmlView::_mouse_button(const Ref<InputEventMouseButton> &p_event) {
 			pressed_target[button] = _ref(node);
 		}
 		_set_active_chain(node, true);
-		drag_drop.mouse_press(*this, node, p_event); // a draggable element: the drag starts when the pointer moves
+		if (rare.is_made() || HtmlUI::DragDrop::draggable_for(*this, node) != INVALID_NODE) { // (a view that never had a draggable element pressed has no drag state)
+			rare.make().drag_drop.mouse_press(*this, node, p_event); // a draggable element: the drag starts when the pointer moves
+		}
+		if (ok && button == 0 && mouse_text_selection && !emulated) {
+			// Page text is selected by the mouse (opt-in, task 638) unless the page took the press: a drag, a double click for a word, a triple click for a block.
+			rare.make().touch_selection.mouse_press(*this, p_event);
+		}
 		if (ok && button == 0 && focus_on_click) {
 			if (is_inside_tree() && !has_focus() && get_focus_mode() != FOCUS_NONE) { // like any Control: FOCUS_NONE takes clicks and never focus (grab_focus() would print an error)
 				grab_focus();
@@ -1029,13 +1385,16 @@ void HtmlView::_mouse_button(const Ref<InputEventMouseButton> &p_event) {
 			if (f != INVALID_NODE) {
 				// The layout above is the one the hit test and _focusable_ancestor() used: when no listener changed the page since,
 				// the :active the press set needs no pass before the click (it is drawn by the next frame's, as before).
-				_focus_node(f, false, dom.get_content_version() != content_before);
+				// (a click on what already has the focus and shows its ring leaves it, as in Chrome)
+				const bool ringed = _alive(focused) && focused.id == f && (dom.get(f).state & STATE_FOCUS_VISIBLE);
+				_focus_node(f, ringed, dom.get_content_version() != content_before);
 			} else if (_alive(focused)) {
 				_set_focus(INVALID_NODE, false);
 			}
 		}
 		if (ok && button == 0) {
 			forms.mouse_press(*this, node, node, p_event); // forms: caret, range thumb, select popup
+			HtmlUI::Widgets::mouse_press(*this, node, p_event); // a splitter's drag starts
 			video_controls.mouse_press(*this, node, p_event); // <video controls>
 		}
 		if (ok && button == 0) {
@@ -1054,13 +1413,13 @@ void HtmlView::_mouse_button(const Ref<InputEventMouseButton> &p_event) {
 			}
 			_haptic_for(node);
 		}
-		if (button == 2) {
-			_fire_mouse(SNAME("contextmenu"), node, true, true, p_event, button);
+		if (button == 2 && _fire_mouse(SNAME("contextmenu"), node, true, true, p_event, button)) {
+			forms.context_menu_show(*this, node, p_event->get_position(), "mouse"); // the default action of a contextmenu nobody cancelled
 		}
 		press_settled_version = dom.get_version();
 		accept_event();
 	} else {
-		if (drag_drop.mouse_release(*this, p_event)) { // a drag ends: drop, dragend; no mouseup and no click
+		if (rare.is_made() && rare->drag_drop.mouse_release(*this, p_event)) { // a drag ends: drop, dragend; no mouseup and no click
 			accept_event();
 			return;
 		}
@@ -1073,6 +1432,10 @@ void HtmlView::_mouse_button(const Ref<InputEventMouseButton> &p_event) {
 			pointers.mouse_up(*this, p_event->get_button_mask().is_empty());
 		}
 		forms.mouse_release(*this, p_event); // forms
+		if (rare.is_made()) {
+			rare->touch_selection.mouse_release(*this, p_event); // the end of a drag over page text
+			rare->widgets.mouse_release(*this, p_event); // a splitter's drag ends
+		}
 		video_controls.mouse_release(*this, p_event); // <video controls>
 		if (button == 0) {
 			_popover_pointer_up(node); // light dismiss
@@ -1115,12 +1478,31 @@ void HtmlView::_mouse_button(const Ref<InputEventMouseButton> &p_event) {
 // ---------------------------------------------------------------------------------------------------------------------
 // Wheel, touch and scrolling
 
+Vector2 HtmlView::_user_scroll_delta(BoxId p_box, const Vector2 &p_delta) const {
+	if (p_box == INVALID_BOX || p_box >= layout_tree.boxes.size()) {
+		return Vector2();
+	}
+	bool x_allowed = false, y_allowed = false;
+	if (p_box == 0) {
+		const ComputedStyle *root_style = style_result.viewport_style(dom);
+		x_allowed = !root_style || (root_style->specified_overflow_x() != OVERFLOW_HIDDEN && root_style->specified_overflow_x() != OVERFLOW_CLIP);
+		y_allowed = !root_style || (root_style->specified_overflow_y() != OVERFLOW_HIDDEN && root_style->specified_overflow_y() != OVERFLOW_CLIP);
+	} else {
+		const Box &box = layout_tree.boxes[p_box];
+		if (box.style && !box.anonymous) {
+			x_allowed = box.style->overflow_x == OVERFLOW_AUTO || box.style->overflow_x == OVERFLOW_SCROLL;
+			y_allowed = box.style->overflow_y == OVERFLOW_AUTO || box.style->overflow_y == OVERFLOW_SCROLL;
+		}
+	}
+	return Vector2(x_allowed ? p_delta.x : 0.0f, y_allowed ? p_delta.y : 0.0f);
+}
+
 BoxId HtmlView::_find_scroll_box(NodeId p_start, const Vector2 &p_delta, bool *r_contained) const {
 	if (r_contained) {
 		*r_contained = false;
 	}
 	BoxId b = INVALID_BOX;
-	HashMap<NodeId, BoxId>::ConstIterator it = layout_tree.node_to_box.find(p_start);
+	NodeBoxMap::ConstIterator it = layout_tree.node_to_box.find(p_start);
 	if (it) {
 		b = it->value;
 	}
@@ -1128,17 +1510,8 @@ BoxId HtmlView::_find_scroll_box(NodeId p_start, const Vector2 &p_delta, bool *r
 		const Box &box = layout_tree.boxes[b];
 		const Vector2 max_scroll = _max_scroll(b);
 		const Vector2 cur = b == 0 ? document_scroll : box.scroll_offset;
-		bool can_y = false, can_x = false;
-		if (b == 0) {
-			const ComputedStyle *root_style = style_result.viewport_style(dom);
-			const bool y_allowed = !root_style || (root_style->specified_overflow_y() != OVERFLOW_HIDDEN && root_style->specified_overflow_y() != OVERFLOW_CLIP);
-			const bool x_allowed = !root_style || (root_style->specified_overflow_x() != OVERFLOW_HIDDEN && root_style->specified_overflow_x() != OVERFLOW_CLIP);
-			can_y = y_allowed && max_scroll.y > 0.0f;
-			can_x = x_allowed && max_scroll.x > 0.0f;
-		} else if (box.style && !box.anonymous) {
-			can_y = (box.style->overflow_y == OVERFLOW_AUTO || box.style->overflow_y == OVERFLOW_SCROLL) && max_scroll.y > 0.0f;
-			can_x = (box.style->overflow_x == OVERFLOW_AUTO || box.style->overflow_x == OVERFLOW_SCROLL) && max_scroll.x > 0.0f;
-		}
+		const Vector2 reach = _user_scroll_delta(b, max_scroll);
+		const bool can_y = reach.y > 0.0f, can_x = reach.x > 0.0f;
 		const bool y_ok = p_delta.y != 0.0f && can_y && (p_delta.y > 0.0f ? cur.y < max_scroll.y - 0.01f : cur.y > 0.01f);
 		const bool x_ok = p_delta.x != 0.0f && can_x && (p_delta.x > 0.0f ? cur.x < max_scroll.x - 0.01f : cur.x > 0.01f);
 		if (y_ok || x_ok) {
@@ -1147,7 +1520,7 @@ BoxId HtmlView::_find_scroll_box(NodeId p_start, const Vector2 &p_delta, bool *r
 		// A scroll container that can scroll along an axis the input is on, but is at its end, passes the scroll on to the one
 		// outside it unless overscroll-behavior says it does not.
 		const ComputedStyle *os = b == 0 ? _style_of(_root_element()) : box.style;
-		if (os && ((p_delta.y != 0.0f && can_y && os->overscroll_behavior[1] != 0) || (p_delta.x != 0.0f && can_x && os->overscroll_behavior[0] != 0))) {
+		if (os && ((p_delta.y != 0.0f && can_y && os->scroll_anchor().overscroll_behavior[1] != 0) || (p_delta.x != 0.0f && can_x && os->scroll_anchor().overscroll_behavior[0] != 0))) {
 			if (r_contained) {
 				*r_contained = true;
 			}
@@ -1166,7 +1539,7 @@ bool HtmlView::_scroll_box_by(BoxId p_box, const Vector2 &p_delta) {
 	if (target == cur) {
 		return false;
 	}
-	a11y.mark_dirty(); // accessibility bounds follow the scroll
+	a11y_mark_dirty(); // accessibility bounds follow the scroll
 	NodeId event_node = INVALID_NODE;
 	if (p_box == 0) {
 		document_scroll = target;
@@ -1223,10 +1596,14 @@ void HtmlView::_wheel(const Ref<InputEventMouseButton> &p_event) {
 	if (p_event->is_shift_pressed() && delta.x == 0.0f) {
 		delta = Vector2(delta.y, 0.0f); // shift + wheel scrolls sideways, as in browsers
 	}
-	Ref<HtmlEvent> ev = _new_event("wheel", node, true, true);
-	_fill_mouse(ev, p_event, 0);
-	ev->delta = delta;
-	if (dispatch_event(ev, node)) {
+	bool not_prevented = true;
+	if (_event_wanted(SNAME("wheel"))) { // nothing listens: no one can prevent it (task 721)
+		Ref<HtmlEvent> ev = _new_event("wheel", node, true, true);
+		_fill_mouse(ev, p_event, 0);
+		ev->delta = delta;
+		not_prevented = dispatch_event(ev, node);
+	}
+	if (not_prevented) {
 		if (forms.wheel(*this, node, delta)) { // forms: textarea scrolling
 			accept_event();
 			return;
@@ -1275,7 +1652,11 @@ void HtmlView::_touch_event(const Ref<InputEvent> &p_event) {
 	Ref<InputEventScreenTouch> t = p_event;
 	Ref<InputEventScreenDrag> d = p_event;
 	// A finger on a selection's handle or its copy bar belongs to the selection: the page and the scroll never see it.
-	if (touch_selection.touch_input(*this, p_event)) {
+	if (rare.is_made() && rare->touch_selection.touch_input(*this, p_event)) {
+		accept_event();
+		return;
+	}
+	if (HtmlUI::Widgets::touch_input(*this, p_event)) { // a finger on a splitter (where Godot makes no mouse events of touches)
 		accept_event();
 		return;
 	}
@@ -1300,10 +1681,12 @@ void HtmlView::_touch_event(const Ref<InputEvent> &p_event) {
 	if (t.is_valid()) {
 		if (t->is_pressed()) {
 			update_now();
+			TouchScroll &touch = rare.make().touch;
 			touch.active = true;
 			touch.inertia = false;
 			touch.index = t->get_index();
 			touch.velocity = Vector2();
+			touch.allowed = allowed;
 			touch.sample_count = 0;
 			touch.add_sample(t->get_position(), pointers.now());
 			NodeId node = _node_at(t->get_position());
@@ -1323,26 +1706,35 @@ void HtmlView::_touch_event(const Ref<InputEvent> &p_event) {
 				}
 				touch.choose = touch.box != INVALID_BOX; // until the finger moves, the container under it (a lift snaps it)
 			}
-		} else if (touch.active && touch.index == t->get_index()) {
+		} else if (rare.is_made() && rare->touch.active && rare->touch.index == t->get_index()) {
+			TouchScroll &touch = rare->touch;
 			touch.active = false;
-			touch.velocity = touch.release_velocity(t->get_position(), pointers.now(), touch.velocity);
+			touch.velocity = _user_scroll_delta(touch.box, touch.release_velocity(t->get_position(), pointers.now(), touch.velocity));
+			if (!(touch.allowed & ComputedStyle::TOUCH_PAN_X)) {
+				touch.velocity.x = 0.0f;
+			}
+			if (!(touch.allowed & ComputedStyle::TOUCH_PAN_Y)) {
+				touch.velocity.y = 0.0f;
+			}
 			touch.inertia = touch.box != INVALID_BOX && touch.velocity.length() > 60.0f;
 			if (touch.box != INVALID_BOX && scroller.snaps(*this, touch.box)) {
 				touch.inertia = false; // a snapping container does not coast: the fling picks the snap position it lands on
 				scroller.fling(*this, touch.box, touch.velocity);
 			}
 		}
-	} else if (d.is_valid() && touch.active && touch.index == d->get_index()) {
+	} else if (d.is_valid() && rare.is_made() && rare->touch.active && rare->touch.index == d->get_index()) {
+		TouchScroll &touch = rare->touch;
 		if (touch.box != INVALID_BOX) {
 			const Vector2 move = pointers.scroll_movement(*this, d->get_index(), d->get_relative(), allowed);
 			if (move != Vector2() && touch.choose) {
 				touch.choose = false;
 				touch.box = _alive(touch.node) ? _find_scroll_box(touch.node.id, -move) : INVALID_BOX;
 			}
-			if (move != Vector2() && touch.box != INVALID_BOX && _scroll_box_by(touch.box, -move)) {
+			if (move != Vector2() && touch.box != INVALID_BOX && _scroll_box_by(touch.box, _user_scroll_delta(touch.box, -move))) {
 				pointers.scroll_started(*this, d->get_index()); // the page gets pointercancel
 			}
 			touch.velocity = d->get_velocity();
+			touch.allowed = allowed;
 			touch.add_sample(d->get_position(), pointers.now());
 			accept_event();
 		}
@@ -1353,7 +1745,7 @@ void HtmlView::_touch_event(const Ref<InputEvent> &p_event) {
 bool HtmlView::_page_scroll(int p_direction) {
 	NodeId start = _alive(focused) ? focused.id : (_top_modal() != INVALID_NODE ? _top_modal() : _root_element());
 	BoxId first_scrollable = INVALID_BOX;
-	HashMap<NodeId, BoxId>::ConstIterator it = layout_tree.node_to_box.find(start);
+	NodeBoxMap::ConstIterator it = layout_tree.node_to_box.find(start);
 	for (BoxId b = it ? it->value : INVALID_BOX; b != INVALID_BOX && b < layout_tree.boxes.size(); b = layout_tree.boxes[b].parent) {
 		const Vector2 max_scroll = _max_scroll(b);
 		const bool scrollable = max_scroll.x > 0.0f || max_scroll.y > 0.0f;
@@ -1480,7 +1872,7 @@ bool HtmlView::_is_focusable(NodeId p_node) const {
 		return false;
 	}
 	// Being rendered: a box exists (display: none has none) and it is not visibility: hidden.
-	HashMap<NodeId, BoxId>::ConstIterator it = layout_tree.node_to_box.find(p_node);
+	NodeBoxMap::ConstIterator it = layout_tree.node_to_box.find(p_node);
 	if (!it) {
 		return false;
 	}
@@ -1490,7 +1882,7 @@ bool HtmlView::_is_focusable(NodeId p_node) const {
 	}
 	// Inside content-visibility: hidden (hidden=until-found): the contents are skipped, so nothing in them takes focus.
 	for (NodeId a = dom.get(p_node).parent; a != INVALID_NODE && dom.is_alive(a) && dom.get(a).type == NODE_ELEMENT; a = dom.get(a).parent) {
-		HashMap<NodeId, BoxId>::ConstIterator ai = layout_tree.node_to_box.find(a);
+		NodeBoxMap::ConstIterator ai = layout_tree.node_to_box.find(a);
 		if (ai && layout_tree.boxes[ai->value].style && layout_tree.boxes[ai->value].style->used_content_visibility() == CONTENT_VISIBILITY_HIDDEN) {
 			return false;
 		}
@@ -1511,7 +1903,7 @@ void HtmlView::_collect_focusable(bool p_tab_order_only, LocalVector<NodeId> &r_
 	LocalVector<NodeId> zero;
 	LocalVector<Pair<int, NodeId>> positive;
 	for (NodeId n = dom.next_in_tree_order(dom.get_document(), dom.get_document()); n != INVALID_NODE; n = dom.next_in_tree_order(n, dom.get_document())) {
-		if (!_is_focusable(n)) {
+		if (!_is_focusable(n) || (!player_focus.is_empty() && !_player_allows(n, active_player))) {
 			continue;
 		}
 		const int ti = _tab_index(n);
@@ -1564,7 +1956,7 @@ void HtmlView::_on_files_dropped(const Vector<String> &p_files) {
 }
 
 Rect2 HtmlView::_rect_of(NodeId p_node, bool p_apply_scroll) const {
-	HashMap<NodeId, BoxId>::ConstIterator it = layout_tree.node_to_box.find(p_node);
+	NodeBoxMap::ConstIterator it = layout_tree.node_to_box.find(p_node);
 	if (!it) {
 		return Rect2();
 	}
@@ -1577,7 +1969,7 @@ Rect2 HtmlView::_rect_of(NodeId p_node, bool p_apply_scroll) const {
 
 bool HtmlView::_visual_quad_of(NodeId p_node, bool p_apply_scroll, Vector2 *r_corners) const {
 	Vector2 pts[4];
-	HashMap<NodeId, BoxId>::ConstIterator it = layout_tree.node_to_box.find(p_node);
+	NodeBoxMap::ConstIterator it = layout_tree.node_to_box.find(p_node);
 	if (!it) {
 		return false;
 	}
@@ -1711,6 +2103,7 @@ void HtmlView::_set_focus(NodeId p_node, bool p_visible) {
 		return;
 	}
 	if (old != INVALID_NODE) {
+		HtmlUI::Widgets::focus_left(*this, old); // a splitter the pad had hold of is let go
 		forms.ime_commit(*this, old); // a composition in progress becomes text before `change` is decided (LineEdit::unedit)
 		// An input's `change` fires when it loses focus with an edited value.
 		if (_is_text_input(old)) {
@@ -1724,9 +2117,14 @@ void HtmlView::_set_focus(NodeId p_node, bool p_visible) {
 		if (hold.active && !hold.mouse && hold.node.id == old) {
 			_hold_cancel(true); // a held key does not follow the focus
 		}
-		dom.set_state(old, STATE_FOCUS | STATE_FOCUS_VISIBLE | STATE_GAMEPAD, false);
+		// (another player may have the same element, or one inside it, focused: its state stays)
+		if (!_other_players_focus_inside(old, true)) {
+			dom.set_state(old, STATE_FOCUS | STATE_FOCUS_VISIBLE | STATE_GAMEPAD, false);
+		}
 		for (NodeId n : chain) {
-			dom.set_state(n, STATE_FOCUS_WITHIN, false);
+			if (!_other_players_focus_inside(n)) {
+				dom.set_state(n, STATE_FOCUS_WITHIN, false);
+			}
 		}
 		focused = NodeRef();
 		_fire("blur", old, false, false, p_node);
@@ -1745,7 +2143,7 @@ void HtmlView::_set_focus(NodeId p_node, bool p_visible) {
 		remembered_focus = focused;
 		dom.set_state(p_node, STATE_FOCUS, true);
 		dom.set_state(p_node, STATE_FOCUS_VISIBLE, p_visible);
-		dom.set_state(p_node, STATE_GAMEPAD, p_visible && HtmlInputDevice::get_device() == HtmlInputDevice::DEVICE_GAMEPAD);
+		dom.set_state(p_node, STATE_GAMEPAD, p_visible && (active_player != 0 || HtmlInputDevice::get_device() == HtmlInputDevice::DEVICE_GAMEPAD));
 		_remember_group_focus(p_node);
 		for (NodeId n : chain) {
 			if (n != p_node) {
@@ -1762,7 +2160,28 @@ void HtmlView::_set_focus(NodeId p_node, bool p_visible) {
 		_fire("focus", p_node, false, false, old);
 		_fire("focusin", p_node, true, false, old);
 	}
-	forms.focus_changed(*this, old, p_node); // forms: IME, virtual keyboard, select-all on tab
+	if (!player_focus.is_empty()) {
+		// More than one player: the paint cache repaints the one focused chunk it knows of, so each player's element is marked itself, and
+		// the page can tell whose ring it is (data-focus-player).
+		for (const NodeId n : { old, p_node }) {
+			if (n != INVALID_NODE && dom.is_alive(n)) {
+				dom.mark_dirty(n, DIRTY_PAINT);
+				_mark_player_focus(n);
+			}
+		}
+	}
+	if (active_player == 0) {
+		forms.focus_changed(*this, old, p_node); // forms: IME, virtual keyboard, select-all on tab (a pad's player has none)
+	}
+	queue_update();
+}
+
+void HtmlView::_show_focus_ring() {
+	if (!_alive(focused) || (dom.get(focused.id).state & STATE_FOCUS_VISIBLE)) {
+		return;
+	}
+	_set_focus(focused.id, true);
+	dom.set_state(focused.id, STATE_GAMEPAD, active_player != 0 || HtmlInputDevice::get_device() == HtmlInputDevice::DEVICE_GAMEPAD);
 	queue_update();
 }
 
@@ -1781,7 +2200,7 @@ void HtmlView::_focus_node(NodeId p_node, bool p_focus_visible, bool p_update) {
 	// Like Chrome: what takes keyboard input (a text field, a select) shows its ring however it was focused; a button or a link only after a key.
 	const bool focus_visible = p_focus_visible || keyboard_modality || _is_text_input(p_node) || (dom.is_alive(p_node) && dom.get(p_node).tag == names().select);
 	_set_focus(p_node, focus_visible);
-	if (!has_focus() && is_inside_tree() && focus_on_click && get_focus_mode() != FOCUS_NONE) {
+	if (active_player == 0 && !has_focus() && is_inside_tree() && focus_on_click && get_focus_mode() != FOCUS_NONE) {
 		grab_focus();
 	}
 }
@@ -1937,14 +2356,14 @@ void HtmlView::scroll_node_into_view(NodeId p_node, bool p_align_start) {
 	update_now();
 	cv_pinned = p_node; // content-visibility: what it is in stays laid out (the view is on its way there)
 	_force_geometry(p_node);
-	HashMap<NodeId, BoxId>::Iterator it = layout_tree.node_to_box.find(p_node);
+	NodeBoxMap::ConstIterator it = layout_tree.node_to_box.find(p_node);
 	if (!it) {
 		return;
 	}
 	// `scroll-margin` grows the rectangle that has to be visible.
 	Vector4 margin; // top, right, bottom, left
 	if (const ComputedStyle *st = _style_of(p_node)) {
-		margin = Vector4(st->scroll_margin[0], st->scroll_margin[1], st->scroll_margin[2], st->scroll_margin[3]);
+		margin = Vector4(st->scroll_anchor().scroll_margin[0], st->scroll_anchor().scroll_margin[1], st->scroll_anchor().scroll_margin[2], st->scroll_anchor().scroll_margin[3]);
 	}
 	// Innermost scroll container first, then outwards to the document. After each scroll the target's on-screen rectangle
 	// is read again, because moving an inner container moves the target inside the outer ones too.
@@ -1969,10 +2388,10 @@ void HtmlView::scroll_node_into_view(NodeId p_node, bool p_align_start) {
 		const ComputedStyle *container_style = b == 0 ? _style_of(_root_element()) : layout_tree.boxes[b].style;
 		if (container_style) {
 			const float pad[4] = {
-				container_style->scroll_padding[0].kind == Length::AUTO ? 0.0f : container_style->scroll_padding[0].resolve(client.size.y),
-				container_style->scroll_padding[1].kind == Length::AUTO ? 0.0f : container_style->scroll_padding[1].resolve(client.size.x),
-				container_style->scroll_padding[2].kind == Length::AUTO ? 0.0f : container_style->scroll_padding[2].resolve(client.size.y),
-				container_style->scroll_padding[3].kind == Length::AUTO ? 0.0f : container_style->scroll_padding[3].resolve(client.size.x),
+				container_style->scroll_anchor().scroll_padding.v[0].kind == Length::AUTO ? 0.0f : container_style->scroll_anchor().scroll_padding.v[0].resolve(client.size.y),
+				container_style->scroll_anchor().scroll_padding.v[1].kind == Length::AUTO ? 0.0f : container_style->scroll_anchor().scroll_padding.v[1].resolve(client.size.x),
+				container_style->scroll_anchor().scroll_padding.v[2].kind == Length::AUTO ? 0.0f : container_style->scroll_anchor().scroll_padding.v[2].resolve(client.size.y),
+				container_style->scroll_anchor().scroll_padding.v[3].kind == Length::AUTO ? 0.0f : container_style->scroll_anchor().scroll_padding.v[3].resolve(client.size.x),
 			};
 			client.position += Vector2(pad[3], pad[0]);
 			client.size -= Vector2(pad[3] + pad[1], pad[0] + pad[2]);
@@ -2044,22 +2463,30 @@ void HtmlView::notify_subtree_removed(NodeId p_root) {
 		if (hold.active && _alive(hold.node) && hold.node.id == n) {
 			_hold_cancel(false);
 		}
-		group_memory.erase(n);
-		dialog_return_values.erase(n);
+		if (!player_focus.is_empty()) {
+			_players_node_removed(n);
+		}
+		if (rare.is_made()) {
+			rare->group_memory.erase(n);
+			rare->dialog_return_values.erase(n);
+		}
 		dialog_previous_focus.erase(n);
 		prompt_states.erase(n);
 		_drop_listeners(n);
 		HtmlConsole::detach_handlers(get_instance_id());
 		on_handlers.erase(n);
-		drag_drop.node_removed(*this, n);
+		if (rare.is_made()) {
+			rare->drag_drop.node_removed(*this, n);
+		}
 		pointers.node_removed(*this, n);
+		ElementMotions::element_removed(this, n); // follow()
 		scroll_positions.erase(n);
 		scroller.node_removed(n);
 		if (dom.get(n).tag == style_tag || dom.get(n).tag == link_tag) {
-			sheets_dirty = true;
+			sheets_dirty.note_removed();
 		}
 	}
-	queue_update();
+	queue_update_for_dom();
 }
 
 void HtmlView::_clear_interaction_state() {
@@ -2072,13 +2499,18 @@ void HtmlView::_clear_interaction_state() {
 	}
 	hidden_children.clear();
 	forms.clear(); // forms
-	drag_drop.clear(*this);
+	if (rare.is_made()) {
+		rare->drag_drop.clear(*this);
+		rare->widgets.clear();
+	}
 	pointers.clear();
 	modals.clear();
 	inert_roots.clear();
 	dialog_previous_focus.clear();
-	dialog_return_values.clear();
-	group_memory.clear();
+	if (rare.is_made()) {
+		rare->dialog_return_values.clear();
+		rare->group_memory.clear();
+	}
 	prompt_states.clear();
 	prompts_seen_version = UINT64_MAX;
 	scroller.clear();
@@ -2138,6 +2570,9 @@ void HtmlView::_default_click_action(NodeId p_node) {
 		if (dom.has_attribute(n, names().disabled) || _is_disabled_control(n)) {
 			return;
 		}
+		if (HtmlUI::Widgets::click(*this, n)) {
+			return; // a tab selects, a menu item chooses (view/html_view_widgets.cpp)
+		}
 		if (node.tag == names().button || node.tag == names().input) {
 			_popover_invoker_activate(n); // popovertarget; a button that also submits a form still does
 		}
@@ -2172,7 +2607,7 @@ void HtmlView::_default_click_action(NodeId p_node) {
 				}
 			} else if (type == "reset") {
 				const NodeId form = FormControls::find_form(dom, n);
-				if (form != INVALID_NODE) {
+				if (form != INVALID_NODE && !dom.reaches_out(n, form)) {
 					forms.reset_form(*this, form);
 				}
 			}
@@ -2193,7 +2628,7 @@ void HtmlView::_default_click_action(NodeId p_node) {
 				}
 			} else if (type_attr && type_attr->to_lower() == "reset") {
 				const NodeId form = FormControls::find_form(dom, n);
-				if (form != INVALID_NODE) {
+				if (form != INVALID_NODE && !dom.reaches_out(n, form)) {
 					forms.reset_form(*this, form);
 				}
 			}
@@ -2232,6 +2667,11 @@ void HtmlView::_default_click_action(NodeId p_node) {
 			if (href && href->begins_with("#")) {
 				// In-page link: the target element is scrolled to (and gets :target).
 				scroll_to_fragment(href->substr(1));
+			} else if (href && !node.inert && !href->strip_edges().is_empty()) {
+				// Any other link is the game's to follow (task 650): the engine never opens a page, a file or a program by itself, above all
+				// not for a link in text a player or a server wrote. The signal carries the href as written.
+				const String target = *href;
+				emit_signal(SNAME("link_clicked"), target, get_element_handle(n));
 			}
 			return;
 		}
@@ -2263,9 +2703,105 @@ void HtmlView::_activate(NodeId p_node, bool p_from_keyboard) {
 // ---------------------------------------------------------------------------------------------------------------------
 // Keyboard, gamepad and the entry point
 
+// accesskey (HTML): Alt plus the key the attribute names, as Chrome does on Linux and Windows (Ctrl+Alt on macOS, where Alt types
+// symbols). The element takes focus and, unless it is something typed into, is clicked; several with one key take turns. A page's own
+// keydown listener has seen the key first and can prevent it.
+bool HtmlView::_access_key(const Ref<InputEventKey> &p_event) {
+	if (p_event->is_echo() || !p_event->is_alt_pressed() || p_event->is_meta_pressed()) {
+		return false;
+	}
+#ifdef MACOS_ENABLED
+	if (!p_event->is_ctrl_pressed()) {
+		return false;
+	}
+#else
+	if (p_event->is_ctrl_pressed()) { // Ctrl+Alt is AltGr on many layouts: it types
+		return false;
+	}
+#endif
+	const int code = (int)p_event->get_keycode();
+	if (code < 0x21 || code > 0x7E) {
+		return false;
+	}
+	const char32_t wanted = String::char_lowercase((char32_t)code);
+	static const AttrName accesskey("accesskey");
+	LocalVector<NodeId> matches;
+	for (NodeId n = dom.next_in_tree_order(dom.get_document(), dom.get_document()); n != INVALID_NODE; n = dom.next_in_tree_order(n, dom.get_document())) {
+		if (dom.get(n).type != NODE_ELEMENT) {
+			continue;
+		}
+		const String *keys = dom.get_attribute(n, accesskey);
+		if (!keys) {
+			continue;
+		}
+		bool named = false;
+		for (const String &k : keys->split_spaces()) {
+			if (k.length() == 1 && String::char_lowercase(k[0]) == wanted) {
+				named = true;
+				break;
+			}
+		}
+		// What can be pressed: focusable, or (a label, a div with a click listener) drawn, not inert and not disabled.
+		if (named && !_is_inert(n) && !_is_disabled_control(n) && layout_tree.node_to_box.has(n)) {
+			matches.push_back(n);
+		}
+	}
+	if (matches.is_empty()) {
+		return false;
+	}
+	NodeId target = matches[0];
+	if (_alive(focused)) {
+		for (uint32_t i = 0; i < matches.size(); i++) {
+			if (matches[i] == focused.id) {
+				target = matches[(i + 1) % matches.size()];
+				break;
+			}
+		}
+	}
+	keyboard_modality = true;
+	const bool typed = _is_text_input(target) || dom.get(target).tag == names().select || (dom.get(target).tag == names().input && dom.get_attribute(target, names().type) && dom.get_attribute(target, names().type)->to_lower() == "range");
+	if (_is_focusable(target)) {
+		_focus_node(target, true, true);
+	}
+	if (!typed) {
+		_activate(target, true);
+	}
+	return true;
+}
+
+bool HtmlView::_key_shows_focus_ring(const Ref<InputEventKey> &p_event) const {
+	const Key kc = p_event->get_keycode();
+	if (p_event->is_ctrl_pressed() || p_event->is_alt_pressed() || p_event->is_meta_pressed() || kc == Key::CTRL || kc == Key::ALT || kc == Key::META) {
+		return false;
+	}
+	if (focus_visible_keys == FOCUS_VISIBLE_KEYS_ANY) {
+		return true;
+	}
+	switch (kc) { // not Space: it presses a button, but it is also the jump key of many a game
+		case Key::TAB:
+		case Key::UP:
+		case Key::DOWN:
+		case Key::LEFT:
+		case Key::RIGHT:
+		case Key::ENTER:
+		case Key::KP_ENTER:
+		case Key::ESCAPE:
+		case Key::HOME:
+		case Key::END:
+			return true;
+		default:
+			return false;
+	}
+}
+
 void HtmlView::_key_event(const Ref<InputEventKey> &p_event) {
 	_update_if_pending(); // (not update_now(): a key press is no reason to run the whole pass again)
-	keyboard_modality = true;
+	// Like Chrome: a key that is not a shortcut's (nothing held with Ctrl, Alt or Meta, nor one of them) is the keyboard in use, and what has
+	// the focus shows its ring from here on, however it got it. A Tab with nowhere to go (a page of one element) is such a key.
+	if (p_event->is_pressed() && _key_shows_focus_ring(p_event)) {
+		keyboard_modality = true;
+		_show_focus_ring();
+	}
 	NodeId target = _alive(focused) ? focused.id : dom.get_body();
 	if (target == INVALID_NODE) {
 		target = _root_element();
@@ -2287,7 +2823,12 @@ void HtmlView::_key_event(const Ref<InputEventKey> &p_event) {
 	const Key kc = p_event->get_keycode();
 	const NodeId f = _alive(focused) ? focused.id : INVALID_NODE;
 	if (p_event->is_pressed()) {
+		if (_access_key(p_event)) {
+			accept_event();
+			return;
+		}
 		if (kc == Key::TAB) {
+			HtmlUI::Widgets::tab_pressed(*this); // a menu the focus is in closes first
 			if (navigate_tab(p_event->is_shift_pressed())) {
 				accept_event();
 			}
@@ -2298,6 +2839,10 @@ void HtmlView::_key_event(const Ref<InputEventKey> &p_event) {
 			return;
 		}
 		if (f != INVALID_NODE && video_controls.key_down(*this, f, p_event)) { // <video controls>
+			accept_event();
+			return;
+		}
+		if (f != INVALID_NODE && HtmlUI::Widgets::key_down(*this, f, p_event)) { // tabs, menus and splitters (view/html_view_widgets.cpp)
 			accept_event();
 			return;
 		}
@@ -2313,6 +2858,10 @@ void HtmlView::_key_event(const Ref<InputEventKey> &p_event) {
 			}
 			return;
 		}
+		if (rare.is_made() && rare->touch_selection.copy_key(*this, p_event)) { // Ctrl+C with page text selected
+			accept_event();
+			return;
+		}
 		if ((kc == Key::ENTER || kc == Key::KP_ENTER) && f != INVALID_NODE) {
 			_activate(f, true);
 			accept_event();
@@ -2320,7 +2869,7 @@ void HtmlView::_key_event(const Ref<InputEventKey> &p_event) {
 		}
 		if (kc == Key::SPACE && f != INVALID_NODE && !p_event->is_echo()) {
 			// A button or checkbox activates on space (we do it on key down: there is no separate "key held" state to show).
-			_activate(f, true);
+			_activate(f, _key_shows_focus_ring(p_event));
 			accept_event();
 			return;
 		}
@@ -2350,6 +2899,87 @@ static bool _is_joy_accept(const Ref<InputEvent> &p_event) {
 	return jb.is_valid() && jb->is_pressed() && jb->get_button_index() == JoyButton::A;
 }
 
+static bool _is_joy_back(const Ref<InputEvent> &p_event) {
+	Ref<InputEventJoypadButton> jb = p_event;
+	return jb.is_valid() && jb->is_pressed() && !jb->is_echo() && jb->get_button_index() == JoyButton::B;
+}
+
+// The four directions a pad can hold: the action, the way the focus moves and the key a form control gets for it.
+static const struct {
+	const char *action;
+	HtmlView::Direction direction;
+	Key key;
+} NAV_DIRS[4] = {
+	{ "ui_up", HtmlView::DIR_UP, Key::UP },
+	{ "ui_down", HtmlView::DIR_DOWN, Key::DOWN },
+	{ "ui_left", HtmlView::DIR_LEFT, Key::LEFT },
+	{ "ui_right", HtmlView::DIR_RIGHT, Key::RIGHT },
+};
+
+// 0 to 3 (up, down, left, right) when the event is a D-pad button or stick tilt that presses a direction, else -1. Keys echo by themselves.
+int HtmlView::_pad_direction_of(const Ref<InputEvent> &p_event) const {
+	if (!p_event->is_class("InputEventJoypadButton") && !p_event->is_class("InputEventJoypadMotion")) {
+		return -1;
+	}
+	for (int i = 0; i < 4; i++) {
+		if (p_event->is_action_pressed(NAV_DIRS[i].action, true)) {
+			return i;
+		}
+	}
+	return -1;
+}
+
+void HtmlView::_nav_reset() {
+	nav_held = 0;
+	nav_repeat_dir = -1;
+	nav_repeat_event.unref();
+}
+
+// A pad event that lets a held direction go (the button up, or the stick back under its dead zone or across to the other side).
+void HtmlView::_nav_release(const Ref<InputEvent> &p_event) {
+	if (!nav_held) {
+		return;
+	}
+	for (int i = 0; i < 4; i++) {
+		if ((nav_held & (1 << i)) && p_event->is_action_released(NAV_DIRS[i].action)) {
+			nav_held &= ~(1 << i);
+			if (nav_repeat_dir == i) {
+				nav_repeat_dir = -1;
+				nav_repeat_event.unref();
+			}
+		}
+	}
+}
+
+// A stick sends a stream of motion events while it is held over: the step is made on the first, then repeats on a timer (the same rate
+// as a drag's, html_ui/input/pad_repeat_*), until the direction is let go. What no event reports (focus lost, the view hidden) is
+// caught by asking the input map whether the action is still down.
+void HtmlView::_nav_repeat_tick(double p_delta) {
+	if (!nav_held) {
+		return;
+	}
+	Input *input = Input::get_singleton();
+	for (int i = 0; i < 4; i++) {
+		if ((nav_held & (1 << i)) && (view_inert || !input || !input->is_action_pressed(NAV_DIRS[i].action))) {
+			nav_held &= ~(1 << i);
+			if (nav_repeat_dir == i) {
+				nav_repeat_dir = -1;
+				nav_repeat_event.unref();
+			}
+		}
+	}
+	if (nav_repeat_dir < 0 || nav_repeat_event.is_null()) {
+		return;
+	}
+	nav_repeat_wait -= p_delta;
+	if (nav_repeat_wait <= 0.0) {
+		const double interval = interaction_setting("html_ui/input/gamepad_repeat_interval", 140.0f) / 1000.0;
+		nav_repeat_wait = MAX(nav_repeat_wait + interval, 0.0);
+		const Ref<InputEvent> event = nav_repeat_event; // the step may run script that lets go
+		_nav_step(event, nav_repeat_dir);
+	}
+}
+
 bool HtmlView::_handle_nav_action(const Ref<InputEvent> &p_event, bool p_allow_key) {
 	if ((!p_allow_key && p_event->is_class("InputEventKey")) || p_event->is_class("InputEventMouse") || p_event->is_class("InputEventScreenTouch") || p_event->is_class("InputEventScreenDrag")) {
 		return false;
@@ -2358,60 +2988,97 @@ bool HtmlView::_handle_nav_action(const Ref<InputEvent> &p_event, bool p_allow_k
 	if (released.is_valid() && !released->is_pressed() && released->get_button_index() == JoyButton::A) {
 		_hold_release(false, StringName(ACTION_ACCEPT_NAME));
 	}
+	_nav_release(p_event);
 	if (!p_event->is_pressed() || !InputMap::get_singleton()) {
 		return false;
 	}
-	if (forms.popup_nav(*this, p_event)) { // forms: the open select picker owns up, down, accept and cancel
-		accept_event();
-		return true;
-	}
-	if (virtual_cursor_enabled) {
-		// The left stick moves the virtual cursor, not the focus.
-		Ref<InputEventJoypadMotion> jm = p_event;
-		if (jm.is_valid() && (jm->get_axis() == JoyAxis::LEFT_X || jm->get_axis() == JoyAxis::LEFT_Y)) {
-			accept_event();
-			return true;
-		}
-	}
 	ensure_input_actions();
-	if (p_event->is_action_pressed("html_ui_page_previous", true) || p_event->is_action_pressed("html_ui_page_next", true)) {
-		if (_page_scroll(p_event->is_action_pressed("html_ui_page_next", true) ? 1 : -1)) {
-			accept_event();
+	const int pad_dir = _pad_direction_of(p_event);
+	if (pad_dir >= 0) {
+		if (nav_held & (1 << pad_dir)) {
+			accept_event(); // the stick is still over: this is one more of its stream of motion events, not another push
 			return true;
 		}
-		return false;
-	}
-	Direction d;
-	if (p_event->is_action_pressed("ui_up", true)) {
-		d = DIR_UP;
-	} else if (p_event->is_action_pressed("ui_down", true)) {
-		d = DIR_DOWN;
-	} else if (p_event->is_action_pressed("ui_left", true)) {
-		d = DIR_LEFT;
-	} else if (p_event->is_action_pressed("ui_right", true)) {
-		d = DIR_RIGHT;
-	} else if (p_event->is_action_pressed("ui_accept") || _is_joy_accept(p_event)) {
-		if (_alive(focused)) {
-			_activate(focused.id, true);
-			accept_event();
-			return true;
+		// The left stick moves the virtual cursor, not the focus: nothing to repeat.
+		Ref<InputEventJoypadMotion> jm = p_event;
+		if (!(virtual_cursor_enabled && jm.is_valid() && (jm->get_axis() == JoyAxis::LEFT_X || jm->get_axis() == JoyAxis::LEFT_Y))) {
+			nav_held |= 1 << pad_dir;
+			nav_repeat_dir = pad_dir;
+			nav_repeat_event = p_event;
+			nav_repeat_wait = interaction_setting("html_ui/input/gamepad_repeat_delay", 400.0f) / 1000.0;
 		}
-		return false;
-	} else {
-		return false;
 	}
-	bool trapped = false;
-	if (_spatial_impl(d, trapped) || trapped) {
+	if (_nav_step(p_event, pad_dir)) {
 		accept_event();
 		return true;
 	}
 	return false; // nothing further that way: Godot's own focus navigation may move on to the next Control
 }
 
+bool HtmlView::_nav_step(const Ref<InputEvent> &p_event, int p_direction) {
+	if (forms.context_menu_nav(*this, p_event) || forms.popup_nav(*this, p_event)) { // forms: the open context menu or select picker owns up, down, accept and cancel
+		return true;
+	}
+	if (virtual_cursor_enabled) {
+		// The left stick moves the virtual cursor, not the focus.
+		Ref<InputEventJoypadMotion> jm = p_event;
+		if (jm.is_valid() && (jm->get_axis() == JoyAxis::LEFT_X || jm->get_axis() == JoyAxis::LEFT_Y)) {
+			return true;
+		}
+	}
+	if (_is_joy_back(p_event) && (HtmlUI::Widgets::pad_cancel(*this) || HtmlUI::Widgets::pad_back(*this))) {
+		return true; // B lets a grabbed splitter go, or closes a menu
+	}
+	if (p_event->is_action_pressed("html_ui_page_previous", true) || p_event->is_action_pressed("html_ui_page_next", true)) {
+		if (HtmlUI::Widgets::pad_shoulder(*this, p_event->is_action_pressed("html_ui_page_next", true))) {
+			return true; // the shoulder buttons change tab where there is a tab list
+		}
+		return _page_scroll(p_event->is_action_pressed("html_ui_page_next", true) ? 1 : -1);
+	}
+	int dir = p_direction;
+	if (dir < 0) { // a key (its own echoes repeat it)
+		for (int i = 0; i < 4 && dir < 0; i++) {
+			if (p_event->is_action_pressed(NAV_DIRS[i].action, true)) {
+				dir = i;
+			}
+		}
+	}
+	if (dir < 0) {
+		if (p_event->is_action_pressed("ui_accept") || _is_joy_accept(p_event)) {
+			if (_alive(focused)) {
+				_show_focus_ring(); // the pad's confirm says what it presses, as Enter does
+				if (HtmlUI::Widgets::pad_accept(*this, focused.id)) {
+					return true; // a splitter is grabbed, or let go
+				}
+				_activate(focused.id, true);
+				return true;
+			}
+		}
+		return false;
+	}
+	// A range slider and a drop-down select own the directions their keys use: the pad changes the value instead of leaving.
+	if (p_event->is_class("InputEventJoypadButton") || p_event->is_class("InputEventJoypadMotion")) {
+		if (_alive(focused) && (forms.pad_step(*this, focused.id, NAV_DIRS[dir].key) || HtmlUI::Widgets::pad_step(*this, focused.id, NAV_DIRS[dir].key))) {
+			return true;
+		}
+	}
+	bool trapped = false;
+	if (_spatial_impl(NAV_DIRS[dir].direction, trapped)) {
+		return true;
+	}
+	_show_focus_ring(); // nowhere to go (a page of one element): the push still shows where the focus is
+	return trapped;
+}
+
 void HtmlView::gui_input(const Ref<InputEvent> &p_event) {
 	Control::gui_input(p_event);
 	ERR_FAIL_COND(p_event.is_null());
-	note_input_event(p_event);
+	_catch_up(); // (what it starts is timed from now)
+	_rouse(); // (a press, a hold or a drag that needs ticks)
+	pool_dirty |= POOL_INPUT; // (a pointer, a key or a touch reached the page: more than a reset undoes)
+	if (device_players.is_empty() || _player_of_event(p_event) == 0) {
+		note_input_event(p_event);
+	}
 	if (tooltips.is_showing() || tooltips.get_owner() != INVALID_NODE) {
 		Ref<InputEventMouseButton> press = p_event;
 		Ref<InputEventKey> key = p_event;
@@ -2422,11 +3089,18 @@ void HtmlView::gui_input(const Ref<InputEvent> &p_event) {
 	if (view_inert) {
 		return; // a screen under another one, or a view the page made inert: no events at all
 	}
-	if (touch_selection.swallows_mouse(*this, p_event)) { // the mouse events Godot made of a touch the selection took
+	if (!device_players.is_empty() && _player_of_event(p_event) != 0) {
+		return; // a pad that belongs to another player: input() has taken it for that player (and told a recorder of it)
+	}
+	if (input_tap) {
+		input_tap(this, p_event);
+	}
+	if (rare.is_made() && rare->touch_selection.swallows_mouse(*this, p_event)) { // the mouse events Godot made of a touch the selection took
 		accept_event();
 		return;
 	}
-	if (drag_drop.nav_input(*this, p_event)) { // pick up, move, put down or cancel a drag with the keyboard or a pad
+	// (a view with no drag state has only the pick up of a focused draggable element to start one)
+	if ((rare.is_made() || (_alive(focused) && HtmlUI::DragDrop::is_pick_up_input(p_event) && HtmlUI::DragDrop::pickable_for(*this, focused.id) != INVALID_NODE)) && rare.make().drag_drop.nav_input(*this, p_event)) { // pick up, move, put down or cancel a drag with the keyboard or a pad
 		accept_event();
 		return;
 	}

@@ -35,6 +35,7 @@
 #include "../paint/canvas_painter.h"
 #include "../paint/display_list.h"
 #include "../paint/display_list_builder.h"
+#include "../paint/element_draw.h"
 #include "../paint/image_decode.h"
 #include "../paint/paint_debug.h"
 #include "../style/style_engine.h"
@@ -59,17 +60,22 @@
 #include "html_view_find.h" // find in page
 #include "html_view_interaction.h" // drag and drop, pointers, gestures
 #include "html_view_scroll.h" // scroll snapping, smooth scrolling, scrollbars
+#include "html_view_scroll_keep.h" // scroll anchoring and following the end of a container
 #include "html_view_text_fx.h" // the typewriter and text effects
 #include "html_view_tooltip.h" // the title attribute's tooltip
 #include "html_view_touch_selection.h" // selecting page text by touch
 #include "html_view_transition.h" // view transitions
+#include "html_view_widgets.h" // tabs, splitters and menus
 #include "video_controls.h" // the control bar of <video controls>
 
+#include "core/math/expression.h"
 #include "core/templates/hash_map.h"
 #include "core/templates/hash_set.h"
 #include "core/variant/typed_array.h"
 #include "scene/gui/control.h"
 #include "scene/resources/font.h"
+
+#include "modules/html_ui/view/html_deprecation.h"
 
 // The Godot-facing node: owns one Dom, StyleEngine, StyleResult, LayoutTree and DisplayList, runs them in stages
 // (style -> layout -> display list -> canvas items) once per frame when something is dirty, and turns Godot input into DOM
@@ -96,6 +102,12 @@ public:
 		SCROLLBAR_STYLE_AUTO,
 		SCROLLBAR_STYLE_OVERLAY,
 		SCROLLBAR_STYLE_CLASSIC,
+	};
+
+	// Which key presses show the :focus-visible ring of what has the focus already (focus moved by a key shows it either way).
+	enum FocusVisibleKeys {
+		FOCUS_VISIBLE_KEYS_ANY, // Chrome's rule: any key not held with Ctrl, Alt or Meta
+		FOCUS_VISIBLE_KEYS_NAVIGATION, // only Tab, the arrows, Enter, Escape, Home and End: a game's other keys leave it alone
 	};
 
 	// How a scripted scroll moves: instantly, with an animation, or as the container's scroll-behavior says.
@@ -133,9 +145,9 @@ public:
 	};
 	// Whether the incidental UI sounds (hover, focus, drag, drop, change) play; press, open, close and error always do (view/html_view_sound.cpp).
 	enum SoundPreference {
-		SOUNDS_AUTO,
-		SOUNDS_NORMAL,
-		SOUNDS_REDUCED,
+		SOUND_AUTO,
+		SOUND_NORMAL,
+		SOUND_REDUCED,
 	};
 	enum ContrastPreference {
 		CONTRAST_AUTO,
@@ -178,6 +190,7 @@ private:
 	friend class HtmlUI::ViewLocalization; // localisation: lang and dir of the root, a locale change
 	friend class HtmlUI::Tooltips; // view/html_view_tooltip.cpp
 	friend class HtmlUI::TouchSelection; // view/html_view_touch_selection.cpp
+	friend class HtmlUI::Widgets; // view/html_view_widgets.cpp
 	friend class HtmlUI::TextFx; // view/html_view_text_fx.cpp
 	friend class HtmlUI::MediaHost; // view/html_media.cpp
 	friend class HtmlUI::ElementMotions; // view/html_motion.cpp
@@ -210,13 +223,29 @@ private:
 		bool via_model = false; // the method was found on a model (no script of the view's had it): looked for again each time, as models are set later
 		mutable bool warned = false; // The engine's own warning is printed once; the console says it every time.
 		bool target_freed = false; // The object the method was found on has been freed since (the console says so).
+		// What a call works out that is the same for every event (task 721). None of it is part of what the handler is.
+		mutable Ref<Expression> receiver_rest; // `%Name.rest`: `rest` parsed once
+		mutable bool receiver_rest_busy = false; // it is running (a handler that fires the same handler): that one parses its own
+		mutable ObjectID shape_object; // the receiver object `shape_pass_event` was worked out for,
+		mutable const void *shape_script = nullptr; // its script instance,
+		mutable int shape_argc = -1; // the argument count the method had,
+		mutable int shape_literals = -1; // and the arguments written in the attribute
+		mutable bool shape_pass_event = false; // whether the event goes after them
 	};
 
 	// ---- Properties ----
 	Ref<HtmlDocument> document;
 	Vector<Ref<CssStyleSheet>> stylesheets;
+	String component_scope; // see set_component_scope
+	// The document is a mod's own page (HtmlMod::load_page), and whether that mod is confined. Any other load clears them: the
+	// "next" pair is what the load under way takes.
+	String mod_page;
+	String mod_page_next;
+	bool mod_page_confined = false;
+	bool mod_page_next_confined = false;
 	bool user_agent_stylesheet = true;
 	bool focus_on_click = true;
+	FocusVisibleKeys focus_visible_keys = FOCUS_VISIBLE_KEYS_ANY;
 	bool script_handlers_enabled = true;
 	String base_path;
 
@@ -225,9 +254,15 @@ private:
 	HtmlUI::StyleEngine style_engine;
 	HtmlUI::StyleResult style_result;
 	HtmlUI::LayoutEngine layout_engine;
-	HtmlUI::LayoutEngine measure_engine;
 	HtmlUI::LayoutTree layout_tree;
-	HtmlUI::LayoutTree measure_tree;
+	// The scratch engine and tree that measure the page's minimum size when the main layout cannot answer (a page with other flows, a height that
+	// follows the view's): made by the first such measurement (a page that never needs one carries a pointer, not 1.4 KB and a second tree).
+	struct Measure {
+		HtmlUI::LayoutEngine engine;
+		HtmlUI::LayoutTree tree;
+	};
+	Measure *measure = nullptr;
+	Measure &_measure();
 	HtmlUI::DisplayList display_list;
 	HtmlUI::CullCache cull_cache; // what the display list's culling worked out; reused by an update that only scrolled (display_list_builder.h)
 	HtmlUI::PaintCache paint_cache; // the last display list and what each small box of it was made from, for the next build (display_list_builder.h)
@@ -237,24 +272,24 @@ private:
 	HtmlUI::FormControls forms; // forms: view/form_controls.cpp
 	HtmlUI::VideoControls video_controls; // view/video_controls.cpp: the control bar of <video controls>
 	HtmlUI::ViewComponents components; // components: view/html_component.cpp
-	HtmlUI::DragDrop drag_drop; // drag and drop: view/html_view_drag.cpp
 	HtmlUI::Pointers pointers; // pointer events, capture, gestures: view/html_view_pointer.cpp, html_view_gestures.cpp
 	HtmlUI::ViewTimelines timelines; // scroll-driven animations
 	bool timelines_dirty = false; // a scroll position or the layout moved: animations on scroll and view timelines apply again
 	HtmlUI::ViewScrollbars scrollbar_support; // the room and the look of scrollbars: view/html_view_scroll.cpp
 	HtmlUI::ScrollController scroller; // smooth scrolling, snapping, scrollend, scrollbar dragging: view/html_view_scroll.cpp
 	float drag_ghost_opacity = 0.7f;
-	float drag_glide = 0.0f; // seconds
+	double drag_glide = 0.0; // seconds
 	float drag_weight = 0.0f;
 	float drag_pull = 0.0f;
 	HtmlUI::ViewBindings bindings; // binding: view/html_binding.cpp
 	HtmlUI::ViewLocalization localization; // localisation: view/html_localization.cpp
 	HtmlUI::Tooltips tooltips; // the tooltip of a title attribute: view/html_view_tooltip.cpp
-	HtmlUI::TouchSelection touch_selection; // a long press selects page text, with handles and a copy bar: view/html_view_touch_selection.cpp
-	HtmlUI::TextFx text_fx; // the typewriter and -godot-text-effect: view/html_view_text_fx.cpp
 	bool title_tooltips = true;
+	bool popups_leave_view = true; // a popup of the top layer (a picker, a menu, a tooltip, an anchored popover) may be drawn past the view (view/html_view_popup_layer.cpp, task 632)
+	bool clip_released_for_layer = false; // the view's own clip is off because the page is clipped by the paint while such a popup is open
 	bool touch_text_selection = false; // a long press on page text selects it (project setting html_ui/gestures/touch_text_selection)
-	float tooltip_delay = 0.5f; // seconds the pointer rests on an element with a title before it shows
+	bool mouse_text_selection = false; // dragging the mouse over page text selects it (project setting html_ui/gestures/mouse_text_selection)
+	double tooltip_delay = 0.5; // seconds the pointer rests on an element with a title before it shows
 	HtmlUI::ViewTransitions view_transitions; // view/html_view_transition.cpp
 	bool report_text_overflow = false;
 	uint64_t overflow_version = UINT64_MAX;
@@ -271,7 +306,11 @@ private:
 	uint64_t suspended_version = 0;
 	Size2 suspended_size;
 	bool warned_budget = false;
+	bool handlers_due = false; // the on:* handlers are looked for at the end of the next update (task 637): a page loaded, a model or a scene owner that came
 	void _limits_changed();
+	bool _sandbox_call_listed(Object *p_object, const StringName &p_method) const;
+	bool _sandbox_object_listed(Object *p_object) const;
+	bool _sandbox_object_arg_ok(const Variant &p_value, int p_depth, String &r_what) const;
 	void _suspend_update(const char *p_stage);
 	bool _update_blocked(bool p_force);
 	void _add_sheet_entry(const Ref<CssStyleSheet> &p_sheet, int &r_order, int p_import_depth, bool p_in_layer, const String &p_layer, Vector<String> &r_import_stack, const Vector<const HtmlUI::CssRule *> &p_import_rules = Vector<const HtmlUI::CssRule *>());
@@ -289,9 +328,43 @@ private:
 	uint32_t epoch = 1;
 
 	Vector<Ref<CssStyleSheet>> string_sheets; // add_stylesheet_string()
+	Vector<Ref<CssStyleSheet>> mod_page_sheets; // Of string_sheets: a mod page's own, gone at the next load.
+	Vector<Ref<CssStyleSheet>> sandbox_sheets; // Of string_sheets: a confined mod's, gone when the sandbox is turned off.
+	void _drop_sheets(Vector<Ref<CssStyleSheet>> &p_sheets);
 	Vector<Ref<CssStyleSheet>> document_sheets; // <link> and <style>, document order
 	Vector<HtmlUI::StyleSheetEntry> sheet_entries;
-	bool sheets_dirty = true;
+	// The sheets must be handed to the style engine again before the next update. Any assignment (`sheets_dirty = true`) asks for the
+	// whole job: collect the document's sheets, make the entries, restyle every element. note_edit() asks for less, and only when
+	// nothing asked for the whole job: a sheet's text changed, or a value of the theme did (task 688; _update_sheets_incrementally()).
+	struct SheetsDirty {
+		bool dirty = true;
+		bool edits_only = false;
+		bool collected = false; // load_html_string() has just collected the document's sheets: the first update takes them as they are (task 625)
+		uint32_t changes = 0; // how often the page's <style> and <link> elements, or their text, have changed (task 925)
+		SheetsDirty &operator=(bool p_dirty) {
+			dirty = p_dirty;
+			edits_only = false;
+			collected = false;
+			return *this;
+		}
+		operator bool() const { return dirty; }
+		void note_removed() { // a <style> or <link> left the page: the whole job
+			*this = true;
+			changes++;
+		}
+		void note_edit() {
+			changes++;
+			if (!dirty) {
+				dirty = true;
+				edits_only = true;
+			}
+		}
+	};
+	SheetsDirty sheets_dirty;
+	uint32_t sheet_rebuilds = 0; // how often the sheets were collected and handed to the style engine again (a restyle of the whole page follows each)
+	uint32_t sheet_edits = 0; // how often an edit of a sheet or a theme value was taken without that: only the elements the changed rules reach restyled
+	uint32_t sheet_edit_marked = 0; // the elements the last of those marked for a restyle
+	uint32_t font_faces_kept = 0; // how often the sheets were handed over again and the faces they declare were the ones registered
 
 	bool style_full = true;
 	bool layout_forced = true;
@@ -304,6 +377,9 @@ private:
 	bool paint_soft = false;
 	LocalVector<HtmlUI::BoxId> scrolled_boxes; // scroll containers whose scroll offset or scrollbar visual changed since the last build
 	void _mark_scrolled_box(HtmlUI::BoxId p_box) {
+		if (unlikely(rare.is_made() && !rare->virtual_lists.is_empty() && p_box < layout_tree.boxes.size())) {
+			bindings.virtual_scrolled(*this, layout_tree.boxes[p_box].node); // a bind:virtual list builds the rows the new offset shows
+		}
 		if (p_box != HtmlUI::INVALID_BOX && !scrolled_boxes.has(p_box)) {
 			scrolled_boxes.push_back(p_box);
 		}
@@ -314,8 +390,11 @@ private:
 	int _find_go(int p_index); // makes a match current: revealed, scrolled to, highlighted
 	bool _find_reveal(int p_index); // opens what hides the match's text (beforematch, <details>, content-visibility: auto); true when something changed
 	// HtmlElement.set_shader_parameter: uniforms of an element's -godot-material set from script; they win over the CSS ones.
-	HashMap<HtmlUI::NodeId, HashMap<StringName, Variant>> script_shader_params;
+	HashMap<HtmlUI::NodeId, HtmlUI::ScriptShaderParams> script_shader_params;
+	// HtmlElement.on_draw: what a script draws inside an element (paint/element_draw.h), by element. An entry whose element is gone is not drawn.
+	HashMap<HtmlUI::NodeId, Ref<HtmlElementDraw>> element_draws;
 	bool update_queued = false;
+	bool queued_by_dom_only = false; // everything that queued the pending update was a write to the DOM (note_node_changed())
 	bool updating = false;
 	struct UpdateTimings {
 		uint64_t sheets = 0, style = 0, layout = 0, display_list = 0, paint = 0; // Microseconds, of the last _update().
@@ -329,6 +408,7 @@ private:
 	double animation_time_scale = 1.0; // the animations' clock runs this much faster than the frames (DevTools' Animations panel slows it)
 	uint64_t seen_version = UINT64_MAX;
 	bool min_size_requested = false;
+	bool pool_measure_due = false; // a pooled view's first get_minimum_size() measures the page again, as a new view's does (html_view_pool.cpp)
 	// The size the view is about to get, while get_minimum_size() asks for the first measurement from inside set_size() (the Control still
 	// has its old size then): the page is styled for it, so a page that reads the viewport (vh, vw, @media) is styled once, not at 0 x 0 and
 	// again at the real size (task 575).
@@ -378,6 +458,7 @@ private:
 		bool choose = false;
 		NodeRef node;
 		Vector2 velocity; // px per second
+		uint8_t allowed = 0; // the axes touch-action let the last movement scroll (ComputedStyle::TOUCH_PAN_*): the fling keeps to them
 		bool inertia = false;
 		// The finger's last positions and times (Pointers::now()): the fling takes the speed over the last FLING_WINDOW
 		// seconds, as browsers do, not the last drag event's, which on a phone is often near zero as the finger lifts.
@@ -393,12 +474,15 @@ private:
 			sample_count = MIN(sample_count + 1, SAMPLES);
 		}
 		Vector2 release_velocity(const Vector2 &p_pos, double p_time, const Vector2 &p_fallback) const;
-	} touch;
+	};
 
 	// ---- Elements handed to scripts ----
 	HashMap<HtmlUI::NodeId, HtmlElement *> handles;
-	// ---- Web Animations (view/html_animation.cpp): the handles scripts hold, by the engine's animation id ----
-	HashMap<uint32_t, HtmlAnimation *> animation_handles;
+	// Elements a script holds outside the page (made by create_element(), or taken out by HtmlElement.remove()), by node and generation.
+	// Such a subtree is destroyed, deferred, once no handle names a node of it.
+	HashMap<HtmlUI::NodeId, uint32_t> detached;
+	bool detached_sweep_queued = false;
+	// ---- Web Animations (view/html_animation.cpp): the handles scripts hold, by the engine's animation id (rare->animation_handles) ----
 	bool anim_dirty = false; // an animation changed since the style last showed it: reading a computed style applies it first
 	TypedArray<HtmlAnimation> _wrap_animations(const Vector<HtmlUI::AnimationHandle> &p_handles);
 	void _deliver_animation_event(const HtmlUI::StyleEvent &p_event);
@@ -413,6 +497,9 @@ private:
 	};
 	HashMap<StringName, EventNames> event_names;
 	uint32_t mouse_events_made = 0;
+	LocalVector<HtmlUI::NodeId> hover_old_chain, hover_new_chain; // _set_hover()'s ancestor chains, kept to be reused
+	bool hover_chains_busy = false;
+	mutable uint32_t events_made = 0; // every HtmlEvent built (_new_event), whatever the path
 	const EventNames &_event_names(const StringName &p_type);
 	void _drop_listeners(HtmlUI::NodeId p_node); // the node is gone: its listeners with it
 	bool _event_wanted(const StringName &p_type); // whether anything could see an event of this type: a listener, an on: attribute, a connection to html_event
@@ -441,6 +528,11 @@ private:
 	String pending_fragment; // a #fragment in the base path of the document being loaded: navigated to once it is laid out
 	bool has_pending_fragment = false;
 	bool fonts_dirty = true;
+	uint64_t font_faces_signature = 0; // what the @font-face rules said when the faces were last registered (_font_faces_signature()); 0: never
+	uint64_t _font_faces_signature();
+	uint64_t face_list = 0; // the faces this view registered (HtmlUI::FontResolver::get_face_list()); 0 before it has
+	void _note_face_list(uint64_t p_list); // (the resolver keeps what it resolved against a list some view holds)
+	void _use_font_faces(); // the list in force is the last view's: this view's faces are put back before it lays out or draws
 	uint32_t font_release_seen = HtmlUI::FontResolver::get_release_serial(); // see _tick_fonts()
 	bool _tick_fonts(double p_delta);
 	HtmlUI::FontDisplay font_display; // font-display: view/html_font_display.cpp
@@ -450,17 +542,38 @@ private:
 	HashSet<String> image_waits;
 	uint64_t image_serial_seen = 0;
 	uint64_t image_changed_seen = HtmlUI::ImageDecode::invalidation_serial(); // the pictures dropped from the cache since (reload_image(), a file that changed)
-	void _images_poll(bool p_wait);
+	void _images_poll(bool p_wait, uint64_t p_now_usec = 0); // p_now_usec: the clock, when the caller has just read it
 	void _images_arrived(const Vector<String> &p_keys, bool p_all = false);
+
+public:
+	// The name and code of the colour vision filter's shader, for the export baker (task 1207).
+	static void get_color_vision_shader_codes(Vector<Pair<String, String>> &r_codes);
+	static uint64_t get_image_key_builds_for_test(); // cache keys built while marking what an arrived picture is used by
+private:
 	HashSet<ObjectID> warned_children;
 	void _register_font_faces();
 	void _fonts_arrived(const Vector<String> &p_families);
+	// The elements whose style read a font's own measures (ch, ex, cap, ic, lh lengths) and that are set in one of these families (all of them
+	// when p_all) are marked for a restyle, and what the engine shares between elements is let go of. True when any was marked (task 736).
+	bool _restyle_font_readers(const Vector<String> &p_families, bool p_all);
 	void _apply_autofocus();
 	bool last_press_double = false;
 	String focus_value; // an input's value when it got focus: `change` fires on blur if it differs
 
 	// ---- Accessibility ----
-	HtmlUI::Accessibility a11y{ this };
+	// Made when a screen reader asks (_a11y_frame) or a script reads the tree: a view nobody reads aloud carries a pointer, not the tree, its
+	// lookup tables and the record of what was sent. Until it is made nothing needs telling: the first build is from scratch anyway.
+	HtmlUI::LazyBox<HtmlUI::Accessibility> a11y_box;
+	HtmlUI::Accessibility &a11y_made() {
+		HtmlUI::Accessibility &a = a11y_box.make();
+		a.set_view(this);
+		return a;
+	}
+	void a11y_mark_dirty() {
+		if (a11y_box.is_made()) {
+			a11y_box->mark_dirty();
+		}
+	}
 	ColorScheme color_scheme = COLOR_SCHEME_AUTO;
 	MotionPreference reduced_motion = MOTION_AUTO;
 	ContrastPreference contrast = CONTRAST_AUTO;
@@ -473,10 +586,10 @@ private:
 	int iframe_depth = 0;
 	float raster_scale = 1.0f; // device pixels per CSS px SVG was last rasterised for
 	float raster_scale_override = 0.0f;
-	float _raster_scale() const;
-	// env() (view/html_view_env.cpp): the variables a game sets itself, over the ones the display server gives.
-	HashMap<StringName, String> env_overrides;
-	void _fill_env_vars(HtmlUI::MediaEnvironment &r_env) const;
+	// p_to_screen: the view's transform to the window's pixels, when the caller has it already.
+	float _raster_scale(const Transform2D *p_to_screen = nullptr) const;
+	// env() (view/html_view_env.cpp): the variables a game sets itself (rare->env_overrides), over the ones the display server gives.
+	void _fill_env_vars(HtmlUI::MediaEnvironment &r_env, Window *p_window, const Transform2D &p_to_screen) const;
 	ColorVision color_vision = COLOR_VISION_NONE;
 	bool color_vision_correction = false;
 	Ref<ShaderMaterial> color_vision_material;
@@ -487,8 +600,9 @@ private:
 		bool color_vision_correction = false;
 	} project_a11y;
 	void _refresh_accessibility_settings();
-	void _apply_accessibility_environment(HtmlUI::MediaEnvironment &r_env) const;
+	void _apply_accessibility_environment(HtmlUI::MediaEnvironment &r_env, const String &p_theme_variant) const;
 	void _update_color_vision();
+	void _sync_canvas_item_state(); // the view's light mask and material (its own, or its parent's with use_parent_material) reach the painter's items
 	void _a11y_frame();
 	void _a11y_notification_update();
 	static void _bind_accessibility_methods();
@@ -498,7 +612,7 @@ private:
 	StringName sound_bus;
 	bool sounds_enabled = true;
 	bool typewriter_accept = true;
-	SoundPreference reduced_sound = SOUNDS_AUTO;
+	SoundPreference reduced_sound = SOUND_AUTO;
 	struct UiSoundState {
 		// The view's own clock, in seconds of the time its frames were given (`_frame`'s delta: the engine's, so a --write-movie run,
 		// a paused tree and a time scale all keep the rate limit in step with what is shown, which the wall clock does not).
@@ -529,6 +643,7 @@ private:
 	void _sound_value_event(const String &p_type, HtmlUI::NodeId p_node);
 	static void _bind_sound_methods();
 	static void _bind_text_fx_methods(); // view/html_view_text_fx.cpp
+	static void _bind_pool_methods(); // view/html_view_pool.cpp
 	// ---- HDR UI brightness (view/html_view_hdr.cpp; DESIGN.md "World-space UI and HDR brightness") ----
 	float paper_white = 0.0f; // nits of the page's white; 0 follows the project setting, which at 0 is the window's reference white
 	float hdr_multiplier = 1.0f; // what the painter's root item is scaled by: 1 unless HDR output is on
@@ -561,14 +676,53 @@ private:
 		float duration = 0.0f;
 	};
 	Vector<ModalEntry> modals; // showModal() order, the last one is on top
+	// (rare->dialog_return_values and rare->group_memory, the -godot-focus-group's last focused descendant: see Rare)
 	HashMap<HtmlUI::NodeId, NodeRef> dialog_previous_focus; // for dialogs opened with show(): also what says one is open, to sound its close when the page closes it another way
-	HashMap<HtmlUI::NodeId, String> dialog_return_values;
 	LocalVector<NodeRef> inert_roots; // the elements the view marked STATE_INERT
 	bool view_inert = false; // HtmlView.inert: the stack of screens uses it for the screens below the top one
-	HashMap<HtmlUI::NodeId, NodeRef> group_memory; // -godot-focus-group: last focused descendant
 	Hold hold;
 	bool mouse_hold_press = false; // the pressed button went down on a hold-to-confirm element: its release is not a click
 	HashMap<StringName, bool> actions_down;
+	// ---- Per-player focus (view/html_view_players.cpp, task 658) ----
+	// Player 0 is the view's own members above (`focused`, `hold`, `actions_down`, `nav_*`): the keyboard, the mouse and every pad
+	// nobody else holds. Each player from 1 up that was given a pad (set_player_device()) has its own focused element, held
+	// directions and hold, kept here and swapped in with the members while that player's input is handled (PlayerScope), so the
+	// whole of the focus, navigation and action code runs unchanged for it.
+	struct PlayerFocus {
+		int device = -1; // the joypad this player holds, -1 for none
+		NodeRef focused;
+		NodeRef remembered_focus;
+		String focus_value;
+		HashMap<StringName, bool> actions_down;
+		Hold hold;
+		uint8_t nav_held = 0;
+		int nav_repeat_dir = -1;
+		double nav_repeat_wait = 0.0;
+		Ref<InputEvent> nav_repeat_event;
+		bool keyboard_modality = true; // (the keyboard rules do not apply to a pad: a swapped-in player always shows its ring)
+		bool virtual_cursor_enabled = false; // (and the virtual cursor is the first player's)
+	};
+	HashMap<int, PlayerFocus> player_focus; // by player (1 and up)
+	HashMap<int, int> device_players; // joypad device -> player
+	int active_player = 0; // the player whose context is swapped into the members just now
+	// Swaps player p_player in for the length of the scope (and back after).
+	struct PlayerScope {
+		HtmlView &view;
+		int player;
+		int previous;
+		PlayerScope(HtmlView &p_view, int p_player);
+		~PlayerScope();
+	};
+	void _player_swap(int p_player);
+	const NodeRef &_player_focus_ref(int p_player) const;
+	int _player_of_event(const Ref<InputEvent> &p_event) const;
+	bool _player_input(int p_player, const Ref<InputEvent> &p_event);
+	void _players_tick(double p_delta);
+	void _players_sync_scopes();
+	void _players_node_removed(HtmlUI::NodeId p_node);
+	bool _other_players_focus_inside(HtmlUI::NodeId p_node, bool p_exact = false) const;
+	void _mark_player_focus(HtmlUI::NodeId p_node);
+	bool _player_allows(HtmlUI::NodeId p_node, int p_player) const;
 	const InputEvent *cancel_handled_event = nullptr;
 	bool external_action_routing = false; // an HtmlScreenStack routes the actions, gui_input() leaves them alone
 	uint32_t device_serial_seen = 0;
@@ -588,10 +742,16 @@ private:
 	uint32_t prompts_env_seen = 0;
 	int emitted_device = -1;
 	int emitted_family = -1;
+	int preview_device = -1; // set_preview_input_device(): the editor's preview matrix shows one view as a pad or a touch screen
+	int preview_family = 0;
 	bool haptics_enabled = true;
 	bool stick_scroll_enabled = true;
 	float stick_scroll_speed = 900.0f;
 	bool virtual_cursor_enabled = false;
+	uint8_t nav_held = 0; // the directions (bit 0 up, 1 down, 2 left, 3 right) a pad has held since their first press stepped once
+	int nav_repeat_dir = -1; // the held direction that repeats, or -1
+	double nav_repeat_wait = 0.0;
+	Ref<InputEvent> nav_repeat_event; // the press that started it
 	float virtual_cursor_speed = 700.0f;
 	Vector2 cursor_pos;
 	bool cursor_pos_valid = false;
@@ -638,6 +798,8 @@ private:
 	void _fire_context_menu_from_input();
 	void _sync_scopes();
 	void _sync_device();
+	HtmlInputDevice::Device _prompt_device() const;
+	HtmlInputDevice::Family _prompt_family() const;
 	void _sync_prompts();
 	bool _prompts_stale() const;
 	uint32_t _prompt_environment() const;
@@ -651,6 +813,14 @@ private:
 	void _sound_close_behind_back(const NodeRef &p_node);
 	void _sound_close_if_open(HtmlUI::NodeId p_node);
 	const HtmlUI::ComputedStyle *_style_of(HtmlUI::NodeId p_node) const;
+
+public:
+	// Whether this view paints an opaque page over all of p_area (a rectangle in its parent's space): it is upright and not faded (whether it is shown is the caller's),
+	// and its page (html, or body when html has no background) has a solid colour that is not faded or filtered. A HtmlScreenStack hides
+	// the screens under a screen that does.
+	bool covers_opaquely(const Rect2 &p_area) const;
+
+private:
 	bool _spatial_impl(Direction p_direction, bool &r_trapped);
 	HtmlUI::NodeId _wrap_target(HtmlUI::NodeId p_container, HtmlUI::NodeId p_from, Direction p_direction) const;
 	HtmlUI::NodeId _group_of(HtmlUI::NodeId p_node) const; // nearest strict ancestor with -godot-focus-group
@@ -658,6 +828,9 @@ private:
 	HtmlUI::NodeId _entry_redirect(HtmlUI::NodeId p_from, HtmlUI::NodeId p_to) const;
 	void _remember_group_focus(HtmlUI::NodeId p_node);
 	bool _route_input_actions(const Ref<InputEvent> &p_event);
+	bool _action_can_be_shortcut(const StringName &p_action, const Ref<InputEvent> &p_event) const; // data-shortcut
+	bool _access_key(const Ref<InputEventKey> &p_event); // accesskey: Alt+key (Ctrl+Alt on macOS)
+	void _focus_on_entry(); // focus arrived from a Control: the autofocus element, else the first one
 	bool _is_typewriter_accept(const StringName &p_action) const;
 	bool _cursor_joy_click(const Ref<InputEvent> &p_event);
 	bool _on_action(const StringName &p_action, bool p_pressed, bool p_echo, float p_strength, const Ref<InputEvent> &p_event);
@@ -674,7 +847,7 @@ private:
 
 	// ---- Tooling (view/html_view_tooling.cpp) ----
 	struct SheetOrigin {
-		const HtmlUI::CssStyleSheetData *data = nullptr;
+		Ref<CssStyleSheet> sheet; // what was parsed (an edit can move its get_data())
 		String file; // the .css file, or the document for a <style> element
 		HtmlUI::NodeId style_node = HtmlUI::INVALID_NODE; // the <style> element, for a sheet made from one
 		int text_offset = -1; // where that element's text starts in html_source (-1: not known)
@@ -711,14 +884,60 @@ private:
 		String text;
 		uint64_t modified = 0;
 	};
-	HashMap<String, SheetOverride> sheet_overrides;
+
+	// ---- Views kept for a page that is made again and again (view/html_view_pool.cpp, task 625) ----
+	// A view made by from_pool() carries a PoolState (the page it was made for, its console as the load left it): it is the one kind of
+	// view release_to_pool() takes. pool_dirty is what happened to a view that a reset does not undo; each bit is a reason to refuse.
+	struct PoolState;
+	PoolState *pool = nullptr;
+	enum PoolDirty : uint8_t {
+		POOL_INPUT = 1, // gui_input() was called
+		POOL_DOM_EDIT = 2, // the page was changed from outside the bindings (a script, a component, a reload of the document)
+	};
+	uint8_t pool_dirty = 0;
+	String _pool_refusal() const;
+	bool _pool_reset();
+	void _pool_free_state();
+	static HashMap<String, LocalVector<ObjectID>> &_pool_table();
+
+	// ---- What few views use (task 742) ----
+	// A record made on first use (rare.make()), so a view that never needs any of it carries a pointer, not about 1.6 KB: HtmlView is bounded
+	// by the "a view carries what it uses" test (sizeof <= 13,500), and an empty one is counted in its heap line. A field only some views
+	// ever touch goes here, not in HtmlView: a feature that sits idle until a script, a touch or the editor uses it (the typewriter, a
+	// touch selection, a drag, a finger scrolling, the debugger's edits). The rule for a reader is the one the record is for: a code path
+	// every view runs (a frame, an update, a mouse move) asks `rare.is_made()` and reads `rare->x` only then, and never makes the record;
+	// the path that starts the feature makes it with `rare.make()`. A field read every frame by every view stays in HtmlView.
+	struct Rare {
+		HtmlUI::TextFx text_fx; // the typewriter and -godot-text-effect: view/html_view_text_fx.cpp
+		HtmlUI::TouchSelection touch_selection; // a long press selects page text, with handles and a copy bar: view/html_view_touch_selection.cpp
+		HtmlUI::DragDrop drag_drop; // drag and drop: view/html_view_drag.cpp
+		HtmlUI::ContextMenuState context_menu; // the right-click menu of a text field, and a paste it waits for: view/form_context_menu.cpp
+		HtmlUI::Widgets widgets; // a splitter being dragged or grabbed, menu type-ahead: view/html_view_widgets.cpp
+		TouchScroll touch; // the finger that scrolls a container (and the inertia after it)
+		HashMap<uint32_t, HtmlAnimation *> animation_handles;
+		HashMap<StringName, String> env_overrides;
+		HashMap<HtmlUI::NodeId, String> dialog_return_values;
+		HashMap<HtmlUI::NodeId, NodeRef> group_memory; // -godot-focus-group: last focused descendant
+		HashMap<HtmlUI::NodeId, HtmlUI::ScrollFollowState> scroll_follow; // -godot-scroll-follow: end (view/html_view_scroll_keep.cpp)
+		HashMap<HtmlUI::NodeId, uint32_t> virtual_lists; // the scroll container of a bind:virtual list -> its bind:for binding (view/html_binding.cpp, task 631)
+		HashMap<String, SheetOverride> sheet_overrides;
+		HashSet<String> warned_css; // the lint findings already reported to the debugger
+		HashSet<String> reported_handlers; // the on:* handlers the load check found no method for, by attribute, method and place (task 637): told once
+		// Test seams: stand in for what the display server answers about the IME (modules/html_ui/tests/test_html_ui_ime.h). Never set outside tests.
+		bool ime_test_override = false;
+		String ime_test_text;
+		Vector2i ime_test_selection;
+	};
+	HtmlUI::LazyBox<Rare> rare;
 	String html_source; // the text the DOM was parsed from: node and attribute spans point into it
 	void _tooling_enter_tree();
 	void _tooling_exit_tree();
 	void _tooling_free();
 	void _tooling_warn_css();
-	HashSet<String> warned_css; // the lint findings already reported to the debugger
 	bool css_warnings_quiet = false;
+	// What set_style() refused (an unknown property, a value that does not parse), newest last, one entry per property and value: get_css_warnings()
+	// lists them with the ones of the sheets (task 650). Bounded, so a script that writes a bad value every frame costs nothing more.
+	Vector<Dictionary> script_style_rejections;
 	void _tooling_after_update(uint64_t p_restyled_before, bool p_laid_out, bool p_painted);
 	void _tooling_tick(double p_delta);
 	void _sync_forced_state();
@@ -733,6 +952,8 @@ private:
 	// ---- Internals ----
 	void _on_document_changed();
 	void _on_sheet_changed();
+	uint64_t watched_stylebox_serial = UINT64_MAX; // DisplayList::watch_serial when the styleboxes were last looked for
+	uint64_t watched_shader_serial = UINT64_MAX;
 	Vector<Ref<StyleBox>> watched_styleboxes; // the -godot-stylebox resources the display list draws: a change in one repaints
 	void _watch_styleboxes();
 	void _on_stylebox_changed();
@@ -744,7 +965,11 @@ private:
 	void _connect_sheet(const Ref<CssStyleSheet> &p_sheet);
 	void _disconnect_sheet(const Ref<CssStyleSheet> &p_sheet);
 	void _collect_document_sheets();
+	void _keep_sheet_apart(const Ref<CssStyleSheet> &p_sheet);
 	void _rebuild_sheet_entries();
+	// view/html_view_sheet_edits.cpp: an edit of a sheet's text or of a theme value, without the whole page restyled.
+	bool _update_sheets_incrementally();
+	bool _refresh_document_sheets_in_place();
 	// The theme as --theme-<Type>-<item> custom properties (view/html_view_theme.cpp).
 	Ref<CssStyleSheet> theme_variables_sheet;
 	String _make_theme_variable_source();
@@ -766,7 +991,7 @@ private:
 	bool variant_attr_applied = false;
 	bool variant_attr_had_author = false;
 	String variant_attr_author;
-	void _sync_theme_variant_attribute();
+	String _sync_theme_variant_attribute(); // the variant in force
 	// The variant this page is in: its own theme_variant, else the one of the nearest Theme up the tree that has one
 	// (Theme.stylesheet_variant, so a subtree can be in another variant), else the project's. What the page last saw is kept to
 	// restyle when a Theme above it changes only that.
@@ -775,7 +1000,8 @@ private:
 	String _get_effective_theme_variant() const;
 	void _on_theme_variant_changed(const String &p_variant);
 	void _on_root_font_scale_changed(float p_scale);
-	HtmlUI::MediaEnvironment _make_environment() const;
+	HtmlUI::MediaEnvironment _make_environment() const { return _make_environment(_get_effective_theme_variant()); }
+	HtmlUI::MediaEnvironment _make_environment(const String &p_theme_variant) const; // the variant in force, which an update has just read
 	Size2 _layout_size() const;
 	String _document_path() const;
 
@@ -784,7 +1010,61 @@ private:
 	void _update_once(bool p_force, bool p_measure_only = false);
 	void _measure_min_size_only();
 	void _frame(double p_delta);
+	// Task 922: whether _frame() would do anything this frame. A view with nothing changed and nothing timed skips it (_skip_frame()).
+	bool _needs_frame() const;
+	bool _page_work_pending() const; // style, layout or paint is asked for, and there is a page to do it to
+	static void _refresh_images_once();
+	void _skip_frame(double p_delta);
+	uint64_t frames_worked = 0; // frames the view ran in the tree (tests: an idle view adds none)
+	// Task 1004: a view that had nothing to do for a few frames leaves the process list. One sweep after each frame's processing asks
+	// every such view what it asked itself (_needs_frame(), _sync_canvas_item_state()) and runs the frame of one that has something to
+	// do, in the same frame, so nothing has to remember to wake a view.
+	static constexpr int FRAMES_BEFORE_SLEEP = 8; // (a view that changes every frame or nearly stays on the list, which is not re-sorted)
+	static LocalVector<HtmlView *> sleepers;
+	static LocalVector<uint8_t> sleeper_turns; // beside sleepers: which of the MAX_SWEEP_PARTS turns each has, kept while it sleeps (a place in the list is not: it changes when others wake)
+	static uint8_t next_turn;
+	// Task 1008: with many sleepers only a part of them is asked each frame, in turn, since what costs is fetching each view's memory. What
+	// announces itself (_rouse()) or moves a counter every view reads still arrives in the same frame. A material or a light mask, which a
+	// parent may pass on, arrives within BRISK_SWEEP_PARTS frames. Nothing else is known to change unannounced: the slow round is there
+	// for what was missed.
+	static constexpr int SWEEP_ALL_UP_TO = 32; // (so few are all asked, every frame)
+	static constexpr int BRISK_SWEEP_PARTS = 4; // (a power of two, and so is every number of parts: every view has its turn within that many frames)
+	static constexpr int MAX_SWEEP_PARTS = 32;
+	static uint64_t material_seen; // CanvasItem::get_material_serial() at the last sweep
+	static int brisk_sweeps; // how many more sweeps go at BRISK_SWEEP_PARTS
+	static LocalVector<ObjectID> roused; // woken since the last sweep
+	static uint32_t sweep_turn;
+	static double sleep_time; // the frames' time while any view sleeps
+	static uint64_t shared_seen; // _shared_serials() at the last sweep
+	static uint64_t _shared_serials();
+	double slept_to = 0.0; // how far of sleep_time this view's own clocks have come
+	void _catch_up() { _catch_up_to(sleep_time); }
+	void _catch_up_to(double p_time);
+	static uint64_t sweep_asked; // views asked, for the tests
+	int sleep_index = -1; // this view's place in sleepers, -1 while it is not there
+	uint8_t idle_frames = 0;
+	static constexpr double REJOIN_AFTER = 1.0; // seconds of sleep before the canvas items a busy page was split into are joined again
+	static constexpr int REJOINS_A_FRAME = 4;
+	double rejoin_at = Math::INF; // the sleep_time at which this view's are, if it has any
+	void _process_tick(); // what NOTIFICATION_INTERNAL_PROCESS does
+	double _frame_delta() const;
+	void _sleep();
+	void _leave_sleepers();
+	void _rouse(); // back on the process list; still swept until it has run its frame
 	void _apply_scroll_offsets();
+	// Scroll anchoring and -godot-scroll-follow (view/html_view_scroll_keep.cpp, task 638).
+	void _scroll_keep_arm(); // before a layout: the box each scrolled container keeps still
+	const HtmlUI::ComputedStyle *_scroll_box_style(const HtmlUI::Box &p_box) const; // (the box's pointer may be freed then)
+	bool _scroll_keep(HtmlUI::BoxId p_box, HtmlUI::NodeId p_key, bool p_follow, bool p_anchor, Vector2 &r_pos); // after it: the offset it asks for (true: changed)
+	HtmlUI::NodeId _scroll_pick_anchor(HtmlUI::BoxId p_box, float p_top, float p_height, float &r_y) const;
+	void _scroll_keep_arm_one(HtmlUI::BoxId p_box, HtmlUI::NodeId p_key, const Vector2 &p_pos);
+	HashMap<HtmlUI::NodeId, HtmlUI::ScrollAnchor> scroll_anchors;
+	struct ScrollMoved {
+		NodeRef node;
+		bool document = false;
+	};
+	LocalVector<ScrollMoved> scroll_moved_by_layout; // containers a layout moved (the anchor or the end): `scroll` is raised once the update is over
+	void _fire_layout_scrolls();
 	// content-visibility: auto (view/html_view_content_visibility.cpp)
 	bool _cv_on_screen(HtmlUI::BoxId p_box, const Vector2 &p_margin) const;
 	bool _sync_content_visibility(bool p_only_add);
@@ -836,13 +1116,22 @@ private:
 	void _console_fill_event(HtmlUI::HtmlConsole::Entry &r_entry, const HtmlEvent *p_event, HtmlUI::HtmlConsole::Scope::Kind p_kind, const void *p_handler, Object *p_target, const StringName &p_method, HtmlUI::NodeId p_node = HtmlUI::INVALID_NODE);
 	String _console_element_label(HtmlUI::NodeId p_node, uint32_t p_generation) const;
 	int _console_attribute_line(HtmlUI::NodeId p_node, const StringName &p_attribute) const;
+	String _event_target_suffix(const HtmlEvent *p_event) const;
 	void _call_on_handler(const OnHandler &p_handler, const Ref<HtmlEvent> &p_event);
-	bool _resolve_handler_receiver(const OnHandler &p_handler, const Ref<HtmlEvent> &p_event, Variant &r_receiver, String &r_error);
+	bool _resolve_handler_receiver(const OnHandler &p_handler, const Ref<HtmlEvent> &p_event, const Vector<Object *> &p_bases, Variant &r_receiver, String &r_error);
 	Vector<Object *> _handler_fallback_bases();
-	void _invoke_node_listeners(const NodeRef &p_target, const Ref<HtmlEvent> &p_event, const StringName &p_type, const StringName &p_on_attr, int p_phase);
+	void _invoke_node_listeners(const NodeRef &p_target, const Ref<HtmlEvent> &p_event, const StringName &p_type, const StringName &p_on_attr, int p_phase, bool p_mod_listeners_only = false, const NodeRef *p_mod_target = nullptr);
 	OnHandler *_get_on_handler(HtmlUI::NodeId p_node, const StringName &p_attr, const String &p_method);
-	Object *_find_on_target(HtmlUI::NodeId p_node, const StringName &p_method, bool &r_via_model);
-	bool _fire(const String &p_type, HtmlUI::NodeId p_target, bool p_bubbles, bool p_cancelable, HtmlUI::NodeId p_related = HtmlUI::INVALID_NODE);
+	Object *_find_on_target(HtmlUI::NodeId p_node, const StringName &p_method, bool &r_via_model, StringName *r_resolved = nullptr);
+	Object *_find_on_target_exact(HtmlUI::NodeId p_node, const StringName &p_method, bool &r_via_model);
+	// A handler no receiver has (task 637): the words about it, shared by the load check and the first event; the nearest method name is the fix.
+	void _unresolved_handler_texts(HtmlUI::NodeId p_node, const StringName &p_method, String &r_what, String &r_fix);
+	String _unresolved_handler_key(HtmlUI::NodeId p_node, const StringName &p_attr, const String &p_method_text) const;
+	void _check_handlers(); // every on:* method of the page exists on a receiver it can reach (debug builds, once, and again when a receiver is set)
+public:
+	void schedule_handler_check(); // a receiver came or the page changed: look again at the end of the next update
+private:
+	bool _fire(const StringName &p_type, HtmlUI::NodeId p_target, bool p_bubbles, bool p_cancelable, HtmlUI::NodeId p_related = HtmlUI::INVALID_NODE); // built and dispatched only when something could see it (true: not prevented)
 	void _fill_mouse(const Ref<HtmlEvent> &p_event, const Ref<InputEventMouse> &p_mouse, int p_button) const;
 	void _set_hover(HtmlUI::NodeId p_new, const Ref<InputEventMouse> &p_mouse);
 	void _set_active_chain(HtmlUI::NodeId p_node, bool p_on);
@@ -851,9 +1140,18 @@ private:
 	void _wheel(const Ref<InputEventMouseButton> &p_event);
 	void _update_if_pending();
 	bool _is_settled(bool p_measure_only) const;
+	bool _sync_inputs_moved() const;
+	bool _key_shows_focus_ring(const Ref<InputEventKey> &p_event) const; // whether a press shows the ring (focus_visible_keys)
 	void _key_event(const Ref<InputEventKey> &p_event);
 	void _touch_event(const Ref<InputEvent> &p_event);
 	bool _handle_nav_action(const Ref<InputEvent> &p_event, bool p_allow_key = false);
+	// One step of a navigation action: the open picker, the virtual cursor, a page scroll, a range or select that owns the direction,
+	// else the focus. True when it was used. A held D-pad direction or stick repeats it from _nav_repeat_tick (html_view_input.cpp).
+	bool _nav_step(const Ref<InputEvent> &p_event, int p_direction);
+	int _pad_direction_of(const Ref<InputEvent> &p_event) const;
+	void _nav_release(const Ref<InputEvent> &p_event);
+	void _nav_reset();
+	void _nav_repeat_tick(double p_delta);
 	void _activate(HtmlUI::NodeId p_node, bool p_from_keyboard);
 	void _default_click_action(HtmlUI::NodeId p_node);
 	void _text_input(HtmlUI::NodeId p_node, const Ref<InputEventKey> &p_event);
@@ -880,7 +1178,9 @@ private:
 	// The scroll container under p_start that p_delta can move, or INVALID_BOX. r_contained: it stopped at one whose overscroll-behavior
 	// keeps the scroll from chaining on (the caller still consumes the input).
 	HtmlUI::BoxId _find_scroll_box(HtmlUI::NodeId p_start, const Vector2 &p_delta, bool *r_contained = nullptr) const;
-	bool _scroll_box_by(HtmlUI::BoxId p_box, const Vector2 &p_delta);
+	// The part of a delta that the user may scroll a box by: nothing on an axis that is `overflow: hidden`, which only a script scrolls.
+	Vector2 _user_scroll_delta(HtmlUI::BoxId p_box, const Vector2 &p_delta) const;
+	bool _scroll_box_by(HtmlUI::BoxId p_box, const Vector2 &p_delta); // both axes, whatever their overflow
 	Vector2 _scroll_of_ancestors(HtmlUI::BoxId p_box) const;
 
 	bool _fire_mouse(const StringName &p_type, HtmlUI::NodeId p_target, bool p_bubbles, bool p_cancelable, const Ref<InputEventMouse> &p_mouse, int p_button, HtmlUI::NodeId p_related = HtmlUI::INVALID_NODE, int p_detail = 0);
@@ -935,6 +1235,8 @@ public:
 	void set_user_agent_stylesheet(bool p_enabled);
 	bool get_user_agent_stylesheet() const { return user_agent_stylesheet; }
 	void set_focus_on_click(bool p_enabled) { focus_on_click = p_enabled; }
+	void set_focus_visible_keys(FocusVisibleKeys p_keys) { focus_visible_keys = p_keys; }
+	FocusVisibleKeys get_focus_visible_keys() const { return focus_visible_keys; }
 	void set_mouse_passthrough_empty(bool p_enabled) { mouse_passthrough_empty = p_enabled; }
 	bool get_mouse_passthrough_empty() const { return mouse_passthrough_empty; }
 	void set_content_minimum_size(bool p_enabled);
@@ -947,9 +1249,13 @@ public:
 	bool get_async_image_decode() const { return async_image_decode; }
 	// Pictures this view is still waiting for (tests).
 	int get_pending_image_count() const { return image_waits.size(); }
+	uint64_t get_frames_worked_for_test() const { return frames_worked; }
 	void reload_image(const String &p_url);
-	void set_font_load_delay(float p_seconds);
-	float get_font_load_delay() const { return font_display.get_load_delay(); }
+	void set_font_load_delay(double p_seconds);
+	double get_font_load_delay() const { return font_display.get_load_delay(); }
+	void set_font_load_delay_msec(double p_msec) { set_font_load_delay(p_msec / 1000.0); }
+	double get_font_load_delay_msec() const { return get_font_load_delay() * 1000.0; }
+	uint32_t get_font_faces_held_for_test() const { return font_display.get_held_count(); }
 	// Whether the overflow menu of a <video controls> offers Picture-in-picture (off: the view has no window to put one in).
 	void set_picture_in_picture_enabled(bool p_enabled) { picture_in_picture_enabled = p_enabled; }
 	bool is_picture_in_picture_enabled() const { return picture_in_picture_enabled; }
@@ -965,6 +1271,23 @@ public:
 	bool get_bind_poll() const { return bindings.get_poll(); }
 	void set_bind_preview(bool p_preview) { bindings.set_preview(*this, p_preview); }
 	bool get_bind_preview() const { return bindings.get_preview(); }
+
+	// Views kept for a page (view/html_view_pool.cpp, task 625).
+	static HtmlView *from_pool(const String &p_path);
+	bool release_to_pool(int p_max_idle = 16);
+	String get_pool_refusal() const { return _pool_refusal(); }
+	static int get_pool_idle_count(const String &p_path);
+	// The one look a frame at every view that sleeps (registered as a SceneTree idle callback).
+	static void _sweep_sleepers();
+	static void clear_pool();
+	// (tests) a reset step left out, to show a test fails without it: a bit of PoolStep (html_view_pool_members.inc).
+	static inline uint32_t pool_skip_for_test = 0;
+	static inline uint64_t pool_skip_rules_for_test = 0; // (tests) refusal rules left out: a bit of PoolRule
+	static Vector<String> get_pool_rules_for_test();
+	static uint64_t get_pool_rule_bit_for_test(const String &p_rule);
+	static Vector<String> get_pool_steps_for_test();
+	static uint32_t get_pool_step_bit_for_test(const String &p_step);
+	static Vector<String> get_pool_members_for_test(); // "name|CLASS|note" for every data member
 
 	// ---- Localisation (view/html_localization.cpp) ----
 	void set_auto_lang(bool p_enabled);
@@ -987,11 +1310,24 @@ public:
 	static String format_relative_time(double p_value, const String &p_unit, const String &p_style = "long", const String &p_numeric = "always", const String &p_locale = String());
 	// Text that does not fit its box (a translation that came out longer): view/html_text_overflow.cpp.
 	void set_title_tooltips(bool p_enabled);
+	void set_popups_leave_view(bool p_enabled);
+	bool get_popups_leave_view() const { return popups_leave_view; }
+	// The viewport layer (view/html_view_popup_layer.cpp): the rectangle of the viewport in the view's own coordinates, and whether there is one.
+	Rect2 _popup_layer_rect(bool &r_available) const;
+	void _popup_layer_prepare(); // before a layout: tells the layout tree the rectangle (and lays the popups out again when it moved)
+	void _popup_layer_sync(); // after a layout: whether a popup is in the layer, and with it who clips the page
+	void _popup_layer_frame(); // every frame while a popup is in the layer: the view moved, or the viewport changed size
+	Rect2 _popup_area(HtmlUI::NodeId p_part) const; // where a popup part is placed: the viewport layer's rectangle, or the view's
+	void _popup_layer_outside_press(const Ref<InputEvent> &p_event);
 	bool get_title_tooltips() const { return title_tooltips; }
-	void set_tooltip_delay(float p_seconds) { tooltip_delay = MAX(0.0f, p_seconds); }
-	float get_tooltip_delay() const { return tooltip_delay; }
+	void set_tooltip_delay(double p_seconds) { tooltip_delay = MAX(0.0, p_seconds); }
+	double get_tooltip_delay() const { return tooltip_delay; }
+	void set_tooltip_delay_msec(double p_msec) { set_tooltip_delay(p_msec / 1000.0); }
+	double get_tooltip_delay_msec() const { return tooltip_delay * 1000.0; }
 	void set_touch_text_selection(bool p_enabled);
 	bool get_touch_text_selection() const { return touch_text_selection; }
+	void set_mouse_text_selection(bool p_enabled);
+	bool get_mouse_text_selection() const { return mouse_text_selection; }
 	String get_selected_text();
 	void clear_selection();
 	void select_all_text();
@@ -999,9 +1335,22 @@ public:
 	bool get_report_text_overflow() const { return report_text_overflow; }
 	Array find_text_overflows() const;
 	void notify_changed(const String &p_path = String());
+	void notify_list_changed(const String &p_path);
 	Dictionary get_binding_stats() const;
+	// The model history (task 664, view/html_model_history.h): while it is on, each announcement of a change is an entry with the bindings
+	// it ran and the model's members before and after, and the model can be stepped back and forward.
+	void set_model_history(bool p_enabled);
+	bool is_model_history() const;
+	void set_model_history_cap(int p_cap);
+	int get_model_history_cap() const;
+	Array get_model_history(int64_t p_since = 0) const;
+	Dictionary get_model_history_state() const;
+	bool model_history_step_to(int64_t p_seq);
+	bool model_history_step(int p_delta);
+	void clear_model_history();
 	HtmlUI::ViewBindings &get_bindings() { return bindings; }
 	void bound_object_changed(uint64_t p_object); // The `changed` signal of an Object a binding reads.
+	void bound_property_changed(const Variant &p_name, uint64_t p_object); // Its `property_changed(name)` signal (task 654).
 	// Clears focus, hover and the active chain when they sit in the subtree that is about to be detached (not destroyed).
 	void drop_interaction(HtmlUI::NodeId p_root);
 
@@ -1014,12 +1363,18 @@ public:
 
 	void load_html_string(const String &p_html, const String &p_base_path = "");
 	void add_stylesheet_string(const String &p_css);
+	// A sheet of a mod's (HtmlMod). p_path is what its url()s are relative to (empty: the page). With p_confine_mod the sheet
+	// styles only what that mod wrote inside its components (p_confine_tags), except on the mod's own page.
+	void add_mod_stylesheet(const String &p_css, const String &p_path, bool p_needs_sandbox, bool p_page_only, const String &p_confine_mod = String(), const Vector<StringName> &p_confine_tags = Vector<StringName>());
 	void clear_stylesheet_strings();
 	String register_property(const String &p_name, const String &p_syntax, bool p_inherits, const Variant &p_initial_value = Variant());
 
 	Ref<HtmlElement> get_document_element();
 	Ref<HtmlElement> get_body();
 	Ref<HtmlElement> get_element_by_id(const String &p_id);
+	// C++ only: query_selector() and query_selector_all() with p_with_mods for the test tools.
+	Ref<HtmlElement> _query_first(const String &p_selectors, bool p_with_mods);
+	TypedArray<HtmlElement> _query_all(const String &p_selectors, bool p_with_mods);
 	Ref<HtmlElement> query_selector(const String &p_selectors);
 	TypedArray<HtmlElement> query_selector_all(const String &p_selectors);
 	Ref<HtmlElement> create_element(const String &p_tag);
@@ -1058,7 +1413,7 @@ public:
 	// 3 content) and the others nearly gone: the debugger tab's box model diagram under the pointer. -1 draws all four evenly.
 	void set_highlight_layer(int p_layer);
 	int get_highlight_layer() const { return tooling.highlight_layer; }
-	Ref<HtmlElement> get_element_at(const Vector2 &p_point);
+	Ref<HtmlElement> get_element_at(const Vector2 &p_point); // deprecated: the old name of get_element_at_point() (task 650)
 	HtmlUI::NodeId get_node_at(const Vector2 &p_point) const; // The topmost element a click at this point would reach.
 	// For developer tools (view/html_view_devtools.cpp), C++ only: the handlers an element has, the data bindings on it with what each
 	// reads now, and why a click at the element (at p_point, or at the centre of its box) does or does not reach it.
@@ -1116,14 +1471,16 @@ public:
 
 	// Drag and drop (view/html_view_drag.cpp). A pick-up is the keyboard and gamepad way to drag: the element is carried,
 	// focus navigation moves between the targets that accept it, put_down() drops it and cancel_drag() gives it up.
-	bool is_dragging() const { return drag_drop.is_active(); }
+	bool is_dragging() const { return rare.is_made() && rare->drag_drop.is_active(); }
 	void cancel_drag();
 	bool pick_up(const Ref<HtmlElement> &p_element);
 	bool put_down();
 	void set_drag_ghost_opacity(float p_opacity) { drag_ghost_opacity = CLAMP(p_opacity, 0.0f, 1.0f); }
 	float get_drag_ghost_opacity() const { return drag_ghost_opacity; }
-	void set_drag_glide(float p_seconds) { drag_glide = MAX(p_seconds, 0.0f); }
-	float get_drag_glide() const { return drag_glide; }
+	void set_drag_glide(double p_seconds) { drag_glide = MAX(p_seconds, 0.0); }
+	double get_drag_glide() const { return drag_glide; }
+	void set_drag_glide_msec(double p_msec) { set_drag_glide(p_msec / 1000.0); }
+	double get_drag_glide_msec() const { return drag_glide * 1000.0; }
 	void set_drag_weight(float p_weight) { drag_weight = CLAMP(p_weight, 0.0f, 1.0f); }
 	float get_drag_weight() const { return drag_weight; }
 	void set_drag_pull(float p_pull) { drag_pull = CLAMP(p_pull, 0.0f, 1.0f); }
@@ -1132,6 +1489,10 @@ public:
 	void set_inert(bool p_inert);
 	bool is_inert() const { return view_inert; }
 	void set_external_action_routing(bool p_enabled) { external_action_routing = p_enabled; }
+	// What the input recorder (HtmlUIRecorder, view/html_ui_recorder.cpp) listens with: told first of every event that reaches a view that
+	// takes input, or an HtmlScreenStack (p_source), before the page sees it. Null, and so one test per event, while nothing records.
+	typedef void (*InputTap)(::Node *p_source, const Ref<InputEvent> &p_event);
+	static InputTap input_tap;
 	void set_haptics_enabled(bool p_enabled) { haptics_enabled = p_enabled; }
 	bool get_haptics_enabled() const { return haptics_enabled; }
 	// UI sounds: HtmlSoundTheme, the bus and play_ui_sound (view/html_view_sound.cpp).
@@ -1150,15 +1511,20 @@ public:
 	SoundPreference get_reduced_sound() const { return reduced_sound; }
 	// The typewriter and text effects (view/html_view_text_fx.cpp). register_text_effect() makes `-godot-text-effect: name(args)` run the
 	// effect on every glyph; advance_typewriters() answers the player's accept: it goes on at a wait, or shows what is still being typed.
-	void register_text_effect(const StringName &p_name, const Ref<HtmlTextEffect> &p_effect) { text_fx.register_effect(p_name, p_effect); }
-	void unregister_text_effect(const StringName &p_name) { text_fx.unregister_effect(p_name); }
-	bool advance_typewriters() { return text_fx.advance_all(*this); }
+	void register_text_effect(const StringName &p_name, const Ref<HtmlTextEffect> &p_effect) { rare.make().text_fx.register_effect(p_name, p_effect); }
+	void unregister_text_effect(const StringName &p_name) {
+		if (rare.is_made()) {
+			rare->text_fx.unregister_effect(p_name);
+		}
+	}
+	bool advance_typewriters() { return rare.is_made() && rare->text_fx.advance_all(*this); }
 	// The accept action (ui_accept, a pad's bottom face button, or ui_html_typewriter_accept when the project defines it) answers a running
 	// typewriter on its own, unless the page handled the `action` event: the focused button does not also activate.
 	void set_typewriter_accept(bool p_enabled) { typewriter_accept = p_enabled; }
 	bool get_typewriter_accept() const { return typewriter_accept; }
 	bool is_sound_reduced() const; // what the preference resolves to: the view's own, else the project's html_ui/accessibility/reduced_sound
 	double get_ui_sound_clock() const { return ui_sound.clock; }
+	static uint64_t get_sweep_asked_for_test() { return sweep_asked; }
 	// The time the interaction windows run on (a double click's 600 ms, typing that is one undo step, the type-ahead buffer, how long a
 	// validation bubble stays): the wall clock, or the view's own when its clock is manual, so a test that steps the view's time
 	// gets the windows it stepped, not the ones the machine's speed happened to give.
@@ -1181,7 +1547,25 @@ public:
 	// Routes an action as if the player pressed or released it: the `action` / `actionup` event reaches the focused element (or
 	// the top modal dialog) and bubbles; what nothing handles runs the built-in behaviour (hold to confirm, dialog cancel,
 	// the virtual cursor's click). True when something handled it.
-	bool route_action(const StringName &p_action, bool p_pressed = true, float p_strength = 1.0f, bool p_echo = false);
+	bool route_action(const StringName &p_action, bool p_pressed = true, float p_strength = 1.0f, bool p_echo = false, int p_player = 0);
+	// Per-player focus for local co-op (view/html_view_players.cpp): player 0 is the keyboard, the mouse and every pad nobody holds.
+	// A player from 1 to 7 given a pad has a focused element of its own, driven by that pad only.
+	enum { MAX_PLAYERS = 8 };
+	void set_player_device(int p_player, int p_device);
+	int get_player_device(int p_player) const;
+	int get_device_player(int p_device) const;
+	PackedInt32Array get_players() const;
+	void clear_players();
+	Ref<HtmlElement> get_player_focused_element(int p_player);
+	void set_player_focus(int p_player, const Ref<HtmlElement> &p_element);
+	bool move_focus_for_player(Direction p_direction, int p_player = 0);
+	bool focus_next_for_player(bool p_backward, int p_player = 0);
+	// The player a pad event belongs to (0 for the keyboard, the mouse and a pad nobody holds); the recorder writes it with the step.
+	int get_event_player(const Ref<InputEvent> &p_event) const { return _player_of_event(p_event); }
+	// An action pressed or released as that player's pad does it: the action events, then the navigation (HtmlUITester::press_action).
+	bool press_action_for_player(const StringName &p_action, bool p_pressed, int p_player);
+	int get_active_player() const { return active_player; }
+	bool has_players() const { return !player_focus.is_empty(); }
 	// Escape / ui_cancel / the back button: the top modal dialog gets `cancel` and closes unless that is prevented; with none,
 	// the document element gets `cancel`. True when something handled it.
 	bool request_cancel();
@@ -1273,16 +1657,45 @@ public:
 #undef HTML_VIEW_LIMIT_ACCESSORS
 	void set_sandbox(bool p_sandbox);
 	bool get_sandbox() const { return limits.sandbox; }
+	// The id of the mod this view shows (HtmlMod::load_page), or empty: a view with a scope expands only that mod's components and the
+	// game's own, not another mod's (task 798). Not bound: the loader sets it.
+	void set_component_scope(const String &p_mod) { component_scope = p_mod; }
+	const String &get_component_scope() const { return component_scope; }
+	// Says that the next load_html_string() loads a page of the mod p_mod (view/html_mods.cpp).
+	void set_next_mod_page(const String &p_mod, bool p_confined) {
+		mod_page_next = p_mod;
+		mod_page_next_confined = p_confined;
+	}
+	// The mod whose page the document is, empty for any other page: its components' markup is live only there (task 823).
+	const String &get_mod_page() const { return mod_page; }
+	bool is_mod_page_confined() const { return mod_page_confined; }
 	// The sandbox's call check (DESIGN.md "Limits and sandbox"): whether a page expression or an on:* handler may call p_method on
 	// p_receiver. A sandboxed page may call methods its own view, component or model scripts define (on p_instance, the object a bare
 	// name is looked up on, or the view or its scene owner), anything on the page's own HtmlEvent and HtmlElement objects, and the methods
 	// of plain values (a String, an Array); never a method of another object (an engine singleton, an autoload, a node), and never
 	// with a Callable or Signal as argument, or on one. Always true when the view is not sandboxed.
+	// An Object an element or event is given as an argument (also inside an Array or Dictionary) must be an HtmlElement or HtmlEvent, an
+	// object with a script (the game's own: the model, a component, an item of the model), or a singleton the game lists in
+	// sandbox_allowed_calls; an engine singleton or a bare engine object is refused, so `set_model(...)` and `call('set_model', ...)`
+	// cannot aim a binding at one (task 777).
 	bool sandbox_allows_call(const Variant &p_receiver, const StringName &p_method, const Variant **p_args, int p_argc, Object *p_instance, String &r_reason) const;
+	// The same check for the global utility functions an expression can call (instance_from_id(), str_to_var(), ...): the ones that
+	// make or find an object are refused in a sandboxed page, and so are the ones that change state shared with the game (seed(),
+	// randomize()). Always true when the view is not sandboxed.
+	bool sandbox_allows_function(const StringName &p_function, String &r_reason) const;
 	// Tells the console, once per key, what a sandboxed page asked for that was refused and why.
 	void sandbox_blocked(const String &p_key, const String &p_text);
 	void set_allowed_roots(const PackedStringArray &p_roots);
 	PackedStringArray get_allowed_roots() const;
+	// The sandbox's allow lists (DESIGN.md "Limits and sandbox"): the file types a sandboxed page may load (png, css, ...) and the
+	// extra calls it may make ("GameState", "GameState.add_coins": an autoload or engine singleton, whole or one method).
+	void set_sandbox_file_types(const PackedStringArray &p_types);
+	PackedStringArray get_sandbox_file_types() const;
+	void set_sandbox_allowed_calls(const PackedStringArray &p_calls);
+	PackedStringArray get_sandbox_allowed_calls() const;
+	// Whether sandbox_allowed_calls names the autoload or engine singleton p_name (whole, or one of its methods): a sandboxed page
+	// may then read it by name. A name that is not there, or not listed, stays refused.
+	bool sandbox_lists_global(const StringName &p_name) const;
 	const HtmlUI::Limits &get_limits() const { return limits; }
 	const HtmlUI::ResourceGate &get_resource_gate() const { return gate; }
 	// The element under a point of the view (elementFromPoint), null over nothing.
@@ -1314,6 +1727,8 @@ public:
 	ForcedColors get_forced_colors() const { return forced_colors; }
 	void set_text_scale(float p_scale);
 	float get_text_scale() const { return text_scale; }
+	// Not bound: the editor's preview matrix only. p_device and p_family are HtmlInputDevice values; -1 follows the real device again.
+	void set_preview_input_device(int p_device, int p_family = 0);
 	// env(name): `safe-area-inset-top|right|bottom|left` from the display's safe area (cut-outs, rounded corners, a TV's
 	// overscan) as far as it overlaps this view, `titlebar-area-x|y|width|height` when the window extends into its title bar and
 	// `keyboard-inset-*` while the on-screen keyboard is up. set_env_variable() adds or replaces a variable (a console's
@@ -1333,12 +1748,14 @@ public:
 	Dictionary get_accessibility_tree();
 	String get_accessibility_tree_text();
 	void announce(const String &p_text, bool p_assertive = false);
-	HtmlUI::Accessibility &get_accessibility() { return a11y; }
+	HtmlUI::Accessibility &get_accessibility() { return a11y_made(); }
+	bool has_accessibility_state() const { return a11y_box.is_made(); } // tests: a view no screen reader reads never makes it
 	// What a screen reader asked an element to do (the callable behind each accessibility action).
 	void _accessibility_action(const Variant &p_data, int64_t p_node, int64_t p_generation, int p_action);
 
 	// ---- Native API (HtmlElement, tests, other packages) ----
 	HtmlUI::Dom &get_dom() { return dom; }
+	const HtmlUI::Dom &get_dom() const { return dom; }
 	const HtmlUI::LayoutTree &get_layout_tree() const { return layout_tree; }
 	const HtmlUI::DisplayList &get_display_list() const {
 		display_list.ensure_flat();
@@ -1349,13 +1766,20 @@ public:
 	const HtmlUI::CullCache &get_cull_cache() const { return cull_cache; }
 	const HtmlUI::PaintCache &get_paint_cache() const { return paint_cache; } // tests
 	HtmlUI::PaintCache &get_paint_cache_mut() { return paint_cache; } // tests
+	uint32_t get_a11y_dirty_marks_for_test() const { return a11y_box.is_made() ? a11y_box->get_dirty_marks_for_test() : 0; } // how often something asked for an accessibility rebuild
+	const HtmlUI::ViewTransitions &view_transitions_for_test() const { return view_transitions; }
+	HtmlUI::ViewTransitions &view_transitions_for_test() { return view_transitions; }
+	uint64_t get_display_list_serial_for_test() const { return display_list_serial; } // tests: how many display lists were built (a frame that builds none leaves it)
 	HtmlUI::StyleEngine &get_style_engine() { return style_engine; }
 	HtmlUI::FormControls &get_forms() { return forms; }
 	HtmlUI::ViewComponents &get_components() { return components; }
-	HtmlUI::DragDrop &get_drag_drop() { return drag_drop; }
+	HtmlUI::DragDrop &get_drag_drop() { return rare.make().drag_drop; }
+	bool has_rare_state() const { return rare.is_made(); } // whether the record of rarely used state was made (tests: a plain view must not)
+	HtmlUI::DragDrop *peek_drag_drop() { return rare.is_made() ? &rare->drag_drop : nullptr; } // for what runs for every view: it does not make the drag state
 	HtmlUI::Pointers &get_pointers() { return pointers; }
 	const HtmlUI::StyleResult &get_style_result() const { return style_result; }
 	HtmlUI::CanvasPainter &get_painter() { return painter; }
+	void sync_canvas_item_state_for_test() { _sync_canvas_item_state(); } // what the view does every frame outside a tree
 	Size2 measure_min_size_for_test() {
 		_update_min_size(false);
 		return min_size_cache;
@@ -1372,12 +1796,15 @@ public:
 	const HtmlUI::HtmlConsole &get_console() const { return console; }
 	// Adds an entry about the page itself (a binding that cannot be read, a file that is missing). p_line is 1-based, 0 when not known.
 	void console_page_entry(HtmlUI::HtmlConsole::Level p_level, const String &p_text, const String &p_file = String(), int p_line = 0, HtmlUI::NodeId p_node = HtmlUI::INVALID_NODE);
+	// Tells the author a problem of the page in the one format (dom/html_message.h: page, line, column, what, what to do): a console entry
+	// and one line in the log however often it repeats (the console counts the repeats). Level warning is a warning, error an error;
+	// a view in bind_preview mode (the page check, the editor's preview) logs verbose only. Task 646.
+	void report_problem(HtmlUI::HtmlConsole::Level p_level, const String &p_file, int p_line, int p_column, HtmlUI::NodeId p_node, const String &p_subject, const String &p_what, const String &p_fix);
+	// The 1-based line and column of an element's start tag (p_attribute empty) or of the value of one of its attributes, in the page's own
+	// text. False, and 0 and 0, when the source does not say (an element a script made, a component's template, innerHTML).
+	bool source_place(HtmlUI::NodeId p_node, const StringName &p_attribute, int &r_line, int &r_column) const;
 
-	// Test seams: stand in for what the display server answers about the IME and the virtual keyboard
-	// (modules/html_ui/tests/test_html_ui_ime.h). Never set outside tests.
-	bool ime_test_override = false;
-	String ime_test_text;
-	Vector2i ime_test_selection;
+	// Test seam: stands in for what the display server answers about the virtual keyboard (the IME ones are in Rare).
 	int vk_height_override = -1;
 
 	// p_generation == UINT32_MAX means "the node's current generation" (a fresh lookup).
@@ -1396,6 +1823,7 @@ public:
 	void remove_listener(HtmlUI::NodeId p_node, const StringName &p_type, const Callable &p_callable, bool p_capture);
 
 	void focus_node(HtmlUI::NodeId p_node, bool p_focus_visible = false);
+	void _show_focus_ring(); // :focus-visible on what has the focus already (a key or a pad push that moved nothing)
 	void _focus_node(HtmlUI::NodeId p_node, bool p_focus_visible, bool p_update); // p_update: run the pending pass first (see _mouse_button())
 	void blur_node(HtmlUI::NodeId p_node);
 	HtmlUI::NodeId get_focused_node() const { return _alive(focused) ? focused.id : HtmlUI::INVALID_NODE; }
@@ -1433,17 +1861,30 @@ public:
 	Rect2 get_node_transformed_rect(HtmlUI::NodeId p_node);
 	// Call before destroying nodes from script: drops listeners, focus, hover and scroll state that refer to the subtree.
 	void notify_subtree_removed(HtmlUI::NodeId p_root);
+	// HtmlElement.remove(): out of the page but alive, to be put back.
+	void detach_element(HtmlUI::NodeId p_node);
+	void element_attached(HtmlUI::NodeId p_node) { detached.erase(p_node); }
+	void element_handle_released(HtmlUI::NodeId p_node);
+	void free_detached_elements();
 	// Marks a style/link element change: the sheets are collected again before the next update.
 	void note_node_changed(HtmlUI::NodeId p_node);
+	void note_sheets_inserted(HtmlUI::NodeId p_root); // nodes that came into the page: a <style> or <link> anywhere in them
 	void queue_update();
+	void queue_update_for_dom(); // queue_update() for a write to the DOM (the update that follows has nothing more to find than that)
 	// Whether a mutation made through the API changed anything the sheets depend on.
 	void invalidate_sheets() {
 		sheets_dirty = true;
 		queue_update();
 	}
+	static bool sheet_edits_incremental; // (tests) false: every edit of a sheet or a theme value restyles the whole page, as it did before task 688
+	static uint64_t get_input_action_checks_for_test(); // how often a frame or an event looked the html_ui input actions up (process-wide)
+	uint32_t get_events_made_for_test() const { return events_made; } // every DOM event built so far, by any path (one nothing listens to is not)
+	uint64_t get_handler_compiles_for_test() const { return bindings.get_stats().handler_compiles; } // on: handler receivers and arguments compiled so far
 	uint32_t get_mouse_events_made_for_test() const { return mouse_events_made; } // pointer and mouse DOM events built so far (one nothing listens to is not)
 	HtmlUI::BoxId hit_box_for_test(const Vector2 &p_pos) const { return _hit_box(p_pos); } // through the memo
-	HtmlUI::TouchSelection &touch_selection_for_test() { return touch_selection; }
+	bool has_point_for_test(const Point2 &p_point) const { return has_point(p_point); } // what Godot asks first to find the Control under the mouse
+	uint64_t get_lottie_visibility_tests_for_test() const { return media.get_lottie_visibility_tests(); }
+	HtmlUI::TouchSelection &touch_selection_for_test() { return rare.make().touch_selection; }
 	void process_frame_for_test(double p_delta) {
 		pointers.advance_test_clock(p_delta);
 		_frame(p_delta);
@@ -1451,9 +1892,282 @@ public:
 
 	HtmlView();
 	~HtmlView();
+
+public:
+	// Deprecated names (html_deprecation.h).
+	void _process_frame_for_test_msec(double p_msec) { process_frame_for_test(p_msec / 1000.0); }
+
+public:
+	// Deprecated names (html_deprecation.h).
+	Ref<HtmlElement> get_focused_element_of(int p_player) { return p_player == 0 ? get_focused_element() : get_player_focused_element(p_player); }
+
+public:
+	// Deprecated names (html_deprecation.h).
+	bool _deprecated_get_user_agent_stylesheet() const {
+		HtmlUI::warn_deprecated("HtmlView.get_user_agent_stylesheet()", "is_user_agent_stylesheet()");
+		return get_user_agent_stylesheet();
+	}
+	bool _deprecated_get_script_handlers_enabled() const {
+		HtmlUI::warn_deprecated("HtmlView.get_script_handlers_enabled()", "is_script_handlers_enabled()");
+		return get_script_handlers_enabled();
+	}
+	bool _deprecated_get_focus_on_click() const {
+		HtmlUI::warn_deprecated("HtmlView.get_focus_on_click()", "is_focus_on_click()");
+		return get_focus_on_click();
+	}
+	bool _deprecated_get_mouse_passthrough_empty() const {
+		HtmlUI::warn_deprecated("HtmlView.get_mouse_passthrough_empty()", "is_mouse_passthrough_empty()");
+		return get_mouse_passthrough_empty();
+	}
+	bool _deprecated_get_title_tooltips() const {
+		HtmlUI::warn_deprecated("HtmlView.get_title_tooltips()", "is_title_tooltips()");
+		return get_title_tooltips();
+	}
+	bool _deprecated_get_popups_leave_view() const {
+		HtmlUI::warn_deprecated("HtmlView.get_popups_leave_view()", "is_popups_leave_view()");
+		return get_popups_leave_view();
+	}
+	bool _deprecated_get_touch_text_selection() const {
+		HtmlUI::warn_deprecated("HtmlView.get_touch_text_selection()", "is_touch_text_selection()");
+		return get_touch_text_selection();
+	}
+	bool _deprecated_get_mouse_text_selection() const {
+		HtmlUI::warn_deprecated("HtmlView.get_mouse_text_selection()", "is_mouse_text_selection()");
+		return get_mouse_text_selection();
+	}
+	bool _deprecated_get_report_text_overflow() const {
+		HtmlUI::warn_deprecated("HtmlView.get_report_text_overflow()", "is_report_text_overflow()");
+		return get_report_text_overflow();
+	}
+	bool _deprecated_get_auto_lang() const {
+		HtmlUI::warn_deprecated("HtmlView.get_auto_lang()", "is_auto_lang()");
+		return get_auto_lang();
+	}
+	bool _deprecated_get_auto_direction() const {
+		HtmlUI::warn_deprecated("HtmlView.get_auto_direction()", "is_auto_direction()");
+		return get_auto_direction();
+	}
+	bool _deprecated_get_async_image_decode() const {
+		HtmlUI::warn_deprecated("HtmlView.get_async_image_decode()", "is_async_image_decode()");
+		return get_async_image_decode();
+	}
+	bool _deprecated_get_bind_poll() const {
+		HtmlUI::warn_deprecated("HtmlView.get_bind_poll()", "is_bind_poll()");
+		return get_bind_poll();
+	}
+	bool _deprecated_get_bind_preview() const {
+		HtmlUI::warn_deprecated("HtmlView.get_bind_preview()", "is_bind_preview()");
+		return get_bind_preview();
+	}
+	bool _deprecated_get_haptics_enabled() const {
+		HtmlUI::warn_deprecated("HtmlView.get_haptics_enabled()", "is_haptics_enabled()");
+		return get_haptics_enabled();
+	}
+	bool _deprecated_get_stick_scroll_enabled() const {
+		HtmlUI::warn_deprecated("HtmlView.get_stick_scroll_enabled()", "is_stick_scroll_enabled()");
+		return get_stick_scroll_enabled();
+	}
+	bool _deprecated_get_virtual_cursor_enabled() const {
+		HtmlUI::warn_deprecated("HtmlView.get_virtual_cursor_enabled()", "is_virtual_cursor_enabled()");
+		return get_virtual_cursor_enabled();
+	}
+	bool _deprecated_get_sandbox() const {
+		HtmlUI::warn_deprecated("HtmlView.get_sandbox()", "is_sandbox()");
+		return get_sandbox();
+	}
+	bool _deprecated_get_color_vision_correction() const {
+		HtmlUI::warn_deprecated("HtmlView.get_color_vision_correction()", "is_color_vision_correction()");
+		return get_color_vision_correction();
+	}
+	bool _deprecated_get_sounds_enabled() const {
+		HtmlUI::warn_deprecated("HtmlView.get_sounds_enabled()", "is_sounds_enabled()");
+		return get_sounds_enabled();
+	}
+	bool _deprecated_get_typewriter_accept() const {
+		HtmlUI::warn_deprecated("HtmlView.get_typewriter_accept()", "is_typewriter_accept()");
+		return get_typewriter_accept();
+	}
+	void _deprecated_set_content_minimum_size(bool p_enabled) {
+		HtmlUI::warn_deprecated("HtmlView.set_content_minimum_size()", "set_fit_content()");
+		set_content_minimum_size(p_enabled);
+	}
+	bool _deprecated_get_content_minimum_size() const {
+		HtmlUI::warn_deprecated("HtmlView.get_content_minimum_size()", "is_fit_content()");
+		return get_content_minimum_size();
+	}
+	void _deprecated_process_frame_for_test(double p_msec) {
+		HtmlUI::warn_deprecated("HtmlView.process_frame_for_test()", "HtmlUITester.step()");
+		_process_frame_for_test_msec(p_msec);
+	}
+	void _deprecated_set_manual_clock(bool p_manual) {
+		HtmlUI::warn_deprecated("HtmlView.set_manual_clock()", "HtmlUITester");
+		set_manual_clock(p_manual);
+	}
+	bool _deprecated_is_manual_clock() const {
+		HtmlUI::warn_deprecated("HtmlView.is_manual_clock()", "HtmlUITester");
+		return is_manual_clock();
+	}
+	Dictionary _deprecated_dump_layout() {
+		HtmlUI::warn_deprecated("HtmlView.dump_layout()", "nothing (engine debugging)");
+		return dump_layout();
+	}
+	static int64_t _deprecated_get_malloc_memory_usage() {
+		HtmlUI::warn_deprecated("HtmlView.get_malloc_memory_usage()", "Performance (engine debugging only)");
+		return get_malloc_memory_usage();
+	}
+	static float _deprecated_compute_hdr_multiplier(float p_paper_white_nits, float p_reference_nits, bool p_hdr_output) {
+		HtmlUI::warn_deprecated("HtmlView.compute_hdr_multiplier()", "get_hdr_multiplier()");
+		return compute_hdr_multiplier(p_paper_white_nits, p_reference_nits, p_hdr_output);
+	}
+	Dictionary _deprecated_get_update_timings() const {
+		HtmlUI::warn_deprecated("HtmlView.get_update_timings()", "get_update_stats()");
+		return get_update_timings();
+	}
+	Ref<HtmlElement> _deprecated_get_element_at(const Vector2 &p_point) {
+		HtmlUI::warn_deprecated("HtmlView.get_element_at()", "get_element_at_point()");
+		return get_element_at(p_point);
+	}
+	Ref<HtmlElement> _deprecated_get_player_focused_element(int p_player) {
+		HtmlUI::warn_deprecated("HtmlView.get_player_focused_element()", "get_focused_element(player)");
+		return get_player_focused_element(p_player);
+	}
+
+public:
+	// Deprecated names (html_deprecation.h).
+	Error _register_property_bound(const String &p_name, const String &p_syntax, bool p_inherits, const Variant &p_initial_value) {
+		const String error = register_property(p_name, p_syntax, p_inherits, p_initial_value);
+		if (error.is_empty()) {
+			return OK;
+		}
+		ERR_PRINT(error);
+		return error.begins_with("InvalidModificationError") ? ERR_ALREADY_EXISTS : ERR_PARSE_ERROR;
+	}
+
+public:
+	// Deprecated names (html_deprecation.h).
+	Dictionary _deprecated_get_computed_styles(const Ref<HtmlElement> &p_element) {
+		HtmlUI::warn_deprecated("HtmlView.get_computed_styles()", "HtmlElement.get_computed_styles()");
+		return get_computed_styles(p_element);
+	}
+	String _deprecated_get_part_computed_style(const Ref<HtmlElement> &p_element, const String &p_part, const String &p_property) {
+		HtmlUI::warn_deprecated("HtmlView.get_part_computed_style()", "HtmlElement.get_part_computed_style()");
+		return get_part_computed_style(p_element, p_part, p_property);
+	}
+	Array _deprecated_get_matched_declarations(const Ref<HtmlElement> &p_element) {
+		HtmlUI::warn_deprecated("HtmlView.get_matched_declarations()", "HtmlElement.get_matched_declarations()");
+		return get_matched_declarations(p_element);
+	}
+	Array _deprecated_get_inherited_declarations(const Ref<HtmlElement> &p_element) {
+		HtmlUI::warn_deprecated("HtmlView.get_inherited_declarations()", "HtmlElement.get_inherited_declarations()");
+		return get_inherited_declarations(p_element);
+	}
+	PackedStringArray _deprecated_get_default_computed_properties(const Ref<HtmlElement> &p_element) {
+		HtmlUI::warn_deprecated("HtmlView.get_default_computed_properties()", "HtmlElement.get_default_computed_properties()");
+		return get_default_computed_properties(p_element);
+	}
+	String _deprecated_get_computed_style(const Ref<HtmlElement> &p_element, const String &p_property) {
+		HtmlUI::warn_deprecated("HtmlView.get_computed_style()", "HtmlElement.get_computed_style()");
+		return get_computed_style(p_element, p_property);
+	}
+
+public:
+	// Deprecated names (html_deprecation.h).
+	TypedArray<Dictionary> _get_css_warnings_typed() { return TypedArray<Dictionary>(get_css_warnings()); }
+
+public:
+	// Deprecated names (html_deprecation.h).
+	TypedArray<Dictionary> _audit_accessibility_typed() { return TypedArray<Dictionary>(audit_accessibility()); }
+
+public:
+	// Deprecated names (html_deprecation.h).
+	TypedArray<Dictionary> _find_text_overflows_typed() const { return TypedArray<Dictionary>(find_text_overflows()); }
+
+public:
+	// Deprecated names (html_deprecation.h).
+	TypedArray<Dictionary> _get_model_history_typed(int64_t p_since) const { return TypedArray<Dictionary>(get_model_history(p_since)); }
+
+public:
+	// Deprecated names (html_deprecation.h).
+	TypedArray<Dictionary> _get_sheet_list_typed() const { return TypedArray<Dictionary>(get_sheet_list()); }
+
+public:
+	// Deprecated names (html_deprecation.h).
+	static void _deprecated_set_fallback_fonts(const TypedArray<Font> &p_fonts, const String &p_language) {
+		HtmlUI::warn_deprecated("HtmlView.set_fallback_fonts()", "HtmlUI.set_fallback_fonts()");
+		set_fallback_fonts(p_fonts, p_language);
+	}
+	static void _deprecated_clear_fallback_fonts() {
+		HtmlUI::warn_deprecated("HtmlView.clear_fallback_fonts()", "HtmlUI.clear_fallback_fonts()");
+		clear_fallback_fonts();
+	}
+	static void _deprecated_set_emoji_font(const Ref<Font> &p_font) {
+		HtmlUI::warn_deprecated("HtmlView.set_emoji_font()", "HtmlUI.set_emoji_font()");
+		set_emoji_font(p_font);
+	}
+	static void _deprecated_set_system_fonts_enabled(bool p_enabled) {
+		HtmlUI::warn_deprecated("HtmlView.set_system_fonts_enabled()", "HtmlUI.set_system_fonts_enabled()");
+		set_system_fonts_enabled(p_enabled);
+	}
+	static bool _deprecated_is_system_fonts_enabled() {
+		HtmlUI::warn_deprecated("HtmlView.is_system_fonts_enabled()", "HtmlUI.is_system_fonts_enabled()");
+		return is_system_fonts_enabled();
+	}
+	static void _deprecated_set_hyphenation_dictionary(const String &p_language, const String &p_patterns) {
+		HtmlUI::warn_deprecated("HtmlView.set_hyphenation_dictionary()", "HtmlUI.set_hyphenation_dictionary()");
+		set_hyphenation_dictionary(p_language, p_patterns);
+	}
+	static void _deprecated_clear_hyphenation_dictionaries() {
+		HtmlUI::warn_deprecated("HtmlView.clear_hyphenation_dictionaries()", "HtmlUI.clear_hyphenation_dictionaries()");
+		clear_hyphenation_dictionaries();
+	}
+	static String _deprecated_format_number(double p_value, int p_decimals, const String &p_locale) {
+		HtmlUI::warn_deprecated("HtmlView.format_number()", "HtmlUI.format_number()");
+		return format_number(p_value, p_decimals, p_locale);
+	}
+	static String _deprecated_format_percent(double p_fraction, int p_decimals, const String &p_locale) {
+		HtmlUI::warn_deprecated("HtmlView.format_percent()", "HtmlUI.format_percent()");
+		return format_percent(p_fraction, p_decimals, p_locale);
+	}
+	static String _deprecated_format_date(double p_unix_time, const String &p_style, const String &p_locale) {
+		HtmlUI::warn_deprecated("HtmlView.format_date()", "HtmlUI.format_date()");
+		return format_date(p_unix_time, p_style, p_locale);
+	}
+	static String _deprecated_format_currency(double p_value, const String &p_currency, const String &p_style, const String &p_locale) {
+		HtmlUI::warn_deprecated("HtmlView.format_currency()", "HtmlUI.format_currency()");
+		return format_currency(p_value, p_currency, p_style, p_locale);
+	}
+	static String _deprecated_format_relative_time(double p_value, const String &p_unit, const String &p_style, const String &p_numeric, const String &p_locale) {
+		HtmlUI::warn_deprecated("HtmlView.format_relative_time()", "HtmlUI.format_relative_time()");
+		return format_relative_time(p_value, p_unit, p_style, p_numeric, p_locale);
+	}
+	static void _deprecated_ensure_input_actions() {
+		HtmlUI::warn_deprecated("HtmlView.ensure_input_actions()", "HtmlUI.ensure_input_actions()");
+		ensure_input_actions();
+	}
+	static String _deprecated_get_input_device() {
+		HtmlUI::warn_deprecated("HtmlView.get_input_device()", "HtmlUI.get_input_device()");
+		return get_input_device();
+	}
+	static String _deprecated_get_gamepad_family() {
+		HtmlUI::warn_deprecated("HtmlView.get_gamepad_family()", "HtmlUI.get_gamepad_family()");
+		return get_gamepad_family();
+	}
+	static void _deprecated_set_input_device(const String &p_device, const String &p_family) {
+		HtmlUI::warn_deprecated("HtmlView.set_input_device()", "HtmlUI.set_input_device()");
+		set_input_device(p_device, p_family);
+	}
+	static void _deprecated_set_input_device_locked(bool p_locked) {
+		HtmlUI::warn_deprecated("HtmlView.set_input_device_locked()", "HtmlUI.set_input_device_locked()");
+		set_input_device_locked(p_locked);
+	}
+	static bool _deprecated_is_input_device_locked() {
+		HtmlUI::warn_deprecated("HtmlView.is_input_device_locked()", "HtmlUI.is_input_device_locked()");
+		return is_input_device_locked();
+	}
 };
 
 VARIANT_ENUM_CAST(HtmlView::Direction);
+VARIANT_ENUM_CAST(HtmlView::FocusVisibleKeys);
 VARIANT_ENUM_CAST(HtmlView::TextRendering);
 VARIANT_ENUM_CAST(HtmlView::ScrollBehavior);
 VARIANT_ENUM_CAST(HtmlView::ScrollbarStyle);

@@ -6,7 +6,7 @@
 	<description>
 		Returned by [method CanvasItem.translate_to] and [method CanvasItem.play_effect], and by the methods of the same names on [HtmlElement]. Wait for it, finish it early or cancel it. You don't have to keep it: it goes on by itself.
 		[codeblock]
-		await $Coin.translate_to($Counter, { "duration": 0.6, "arc": 80 }).finished
+		await $Coin.translate_to($Counter, { "duration": 600, "arc": 80 }).finished
 		$Counter.play_effect("bounce")
 		[/codeblock]
 		A motion stands still while its node can't process, for example while the game is paused.

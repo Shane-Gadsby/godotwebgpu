@@ -519,4 +519,64 @@ TEST_CASE("[CommandQueue] Test Parameter Passing Semantics") {
 	sts.destroy_threads();
 }
 
+// Stands in for a resource that a command holds the last reference to. Freeing a resource takes a lock that another
+// thread may hold while it pushes to the queue, so this waits, as it goes, for another thread to push.
+class PushesElsewhereWhenFreed : public RefCounted {
+	GDSOFTCLASS(PushesElsewhereWhenFreed, RefCounted)
+
+public:
+	CommandQueueMT *queue = nullptr;
+	Thread *thread = nullptr;
+	SafeFlag *pushed = nullptr;
+	bool *pushed_in_time = nullptr;
+
+	struct Target {
+		// By reference, as the servers take theirs, so that the command still holds it after the call.
+		void take(const Ref<PushesElsewhereWhenFreed> &p_ref) {}
+		void nothing() {}
+		SafeFlag *pushed = nullptr;
+		CommandQueueMT *queue = nullptr;
+	};
+
+	static void push(void *p_userdata) {
+		Target *target = static_cast<Target *>(p_userdata);
+		target->queue->push(target, &Target::nothing);
+		target->pushed->set();
+	}
+
+	Target *target = nullptr;
+
+	~PushesElsewhereWhenFreed() {
+		thread->start(&PushesElsewhereWhenFreed::push, target);
+		for (int i = 0; i < 2000 && !target->pushed->is_set(); i++) {
+			OS::get_singleton()->delay_usec(1000);
+		}
+		*pushed_in_time = target->pushed->is_set();
+	}
+};
+
+TEST_CASE("[CommandQueue] A command's arguments are freed without the queue locked") {
+	CommandQueueMT queue;
+	Thread thread;
+	SafeFlag pushed;
+	bool pushed_in_time = false;
+	PushesElsewhereWhenFreed::Target target;
+	target.queue = &queue;
+	target.pushed = &pushed;
+
+	{
+		Ref<PushesElsewhereWhenFreed> ref;
+		ref.instantiate();
+		ref->thread = &thread;
+		ref->target = &target;
+		ref->pushed_in_time = &pushed_in_time;
+		queue.push(&target, &PushesElsewhereWhenFreed::Target::take, ref);
+	}
+	queue.flush_all();
+	REQUIRE(thread.is_started());
+	thread.wait_to_finish();
+	CHECK_MESSAGE(pushed_in_time, "Another thread could not push while a command's argument was being freed.");
+	queue.flush_all();
+}
+
 } // namespace TestCommandQueue

@@ -1,0 +1,266 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="HtmlDrawContext" inherits="RefCounted" api_type="core" experimental="" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../../../doc/class.xsd">
+	<brief_description>
+		The drawing calls of the callback given to [method HtmlElement.on_draw]: [CanvasItem]'s [code]draw_*[/code] methods, drawing inside an element of a page.
+	</brief_description>
+	<description>
+		A graph, a radial meter or a minimap draws with the calls of a Control's [code]_draw()[/code]. [method HtmlElement.on_draw] gives the callback one of these for the element; what it draws is part of the page. It sits where the element's background does: over the background and the [code]-godot-stylebox[/code], under the border, the text and the children, in the element's stacking context, so its [code]z-index[/code] and the elements that overlap it apply. It is clipped by the clips of the elements around it and by the element's own [code]overflow[/code] (a rounded [code]overflow: hidden[/code] too: a minimap in a pill-shaped box) and moves, fades and filters with the layers it is in. A [code]&lt;godot-slot&gt;[/code] cannot do that: its Control is drawn over the page.
+		[codeblock]
+		func _ready():
+			var meter = view.get_element_by_id("meter")
+			meter.on_draw(func(d: HtmlDrawContext):
+				var c = d.get_size() / 2.0
+				d.draw_arc(c, 40.0, 0.0, TAU * value, 48, Color.ORANGE, 6.0, true))
+
+		func set_value(v):
+			value = v
+			meter.queue_draw()
+		[/codeblock]
+		The origin is the top left corner of the element's border box, whatever the page scroll or the element's transform. The callback is called when the element's chunk of the page is painted, which is the first time, after [method HtmlElement.queue_draw], and whenever the page paints that chunk again (the element moved or resized, its style changed). It must draw the same picture for the same state, as [code]_draw()[/code] does, and must not change the page.
+		The object is valid inside the callback only. A call made on it later prints an error.
+	</description>
+	<tutorials>
+	</tutorials>
+	<methods>
+		<method name="draw_arc" experimental="">
+			<return type="void" />
+			<param index="0" name="center" type="Vector2" />
+			<param index="1" name="radius" type="float" />
+			<param index="2" name="start_angle" type="float" />
+			<param index="3" name="end_angle" type="float" />
+			<param index="4" name="point_count" type="int" />
+			<param index="5" name="color" type="Color" />
+			<param index="6" name="width" type="float" default="-1.0" />
+			<param index="7" name="antialiased" type="bool" default="false" />
+			<description>
+				Draws an unfilled arc of a circle of [param radius] around [param center], from [param start_angle] to [param end_angle] (radians, clockwise on the screen, 0 pointing right), as a polyline of [param point_count] points. A difference of more than a full turn is cut to one. A [param width] of [code]-1.0[/code] is the thinnest line. Like [method CanvasItem.draw_arc].
+			</description>
+		</method>
+		<method name="draw_circle" experimental="">
+			<return type="void" />
+			<param index="0" name="position" type="Vector2" />
+			<param index="1" name="radius" type="float" />
+			<param index="2" name="color" type="Color" />
+			<param index="3" name="filled" type="bool" default="true" />
+			<param index="4" name="width" type="float" default="-1.0" />
+			<param index="5" name="antialiased" type="bool" default="false" />
+			<description>
+				Draws a circle, filled or as an outline of [param width]. Like [method CanvasItem.draw_circle].
+			</description>
+		</method>
+		<method name="draw_colored_polygon" experimental="">
+			<return type="void" />
+			<param index="0" name="points" type="PackedVector2Array" />
+			<param index="1" name="color" type="Color" />
+			<param index="2" name="uvs" type="PackedVector2Array" default="PackedVector2Array()" />
+			<param index="3" name="texture" type="Texture2D" default="null" />
+			<description>
+				Draws a filled polygon of one colour, split into triangles for you. [param points] may be concave but must not cross itself. Like [method CanvasItem.draw_colored_polygon].
+			</description>
+		</method>
+		<method name="draw_dashed_line" experimental="">
+			<return type="void" />
+			<param index="0" name="from" type="Vector2" />
+			<param index="1" name="to" type="Vector2" />
+			<param index="2" name="color" type="Color" />
+			<param index="3" name="width" type="float" default="-1.0" />
+			<param index="4" name="dash" type="float" default="2.0" />
+			<param index="5" name="aligned" type="bool" default="true" />
+			<param index="6" name="antialiased" type="bool" default="false" />
+			<description>
+				Draws a dashed line, each dash [param dash] long. With [param aligned] the first and last dash are whole and sit on the end points. Like [method CanvasItem.draw_dashed_line].
+			</description>
+		</method>
+		<method name="draw_ellipse" experimental="">
+			<return type="void" />
+			<param index="0" name="position" type="Vector2" />
+			<param index="1" name="major" type="float" />
+			<param index="2" name="minor" type="float" />
+			<param index="3" name="color" type="Color" />
+			<param index="4" name="filled" type="bool" default="true" />
+			<param index="5" name="width" type="float" default="-1.0" />
+			<param index="6" name="antialiased" type="bool" default="false" />
+			<description>
+				Draws an ellipse with the radius [param major] along x and [param minor] along y, filled or as an outline of [param width]. Like [method CanvasItem.draw_ellipse].
+			</description>
+		</method>
+		<method name="draw_line" experimental="">
+			<return type="void" />
+			<param index="0" name="from" type="Vector2" />
+			<param index="1" name="to" type="Vector2" />
+			<param index="2" name="color" type="Color" />
+			<param index="3" name="width" type="float" default="-1.0" />
+			<param index="4" name="antialiased" type="bool" default="false" />
+			<description>
+				Draws a line from [param from] to [param to]. A [param width] of [code]-1.0[/code] is the thinnest line. Like [method CanvasItem.draw_line].
+			</description>
+		</method>
+		<method name="draw_multiline" experimental="">
+			<return type="void" />
+			<param index="0" name="points" type="PackedVector2Array" />
+			<param index="1" name="color" type="Color" />
+			<param index="2" name="width" type="float" default="-1.0" />
+			<param index="3" name="antialiased" type="bool" default="false" />
+			<description>
+				Draws many separate lines in one call: each pair of [param points] is one line. Like [method CanvasItem.draw_multiline].
+			</description>
+		</method>
+		<method name="draw_multiline_colors" experimental="">
+			<return type="void" />
+			<param index="0" name="points" type="PackedVector2Array" />
+			<param index="1" name="colors" type="PackedColorArray" />
+			<param index="2" name="width" type="float" default="-1.0" />
+			<param index="3" name="antialiased" type="bool" default="false" />
+			<description>
+				Like [method draw_multiline], with a colour for each line. Like [method CanvasItem.draw_multiline_colors].
+			</description>
+		</method>
+		<method name="draw_multiline_string" experimental="">
+			<return type="void" />
+			<param index="0" name="font" type="Font" />
+			<param index="1" name="position" type="Vector2" />
+			<param index="2" name="text" type="String" />
+			<param index="3" name="alignment" type="int" enum="HorizontalAlignment" default="0" />
+			<param index="4" name="width" type="float" default="-1.0" />
+			<param index="5" name="font_size" type="int" default="16" />
+			<param index="6" name="max_lines" type="int" default="-1" />
+			<param index="7" name="modulate" type="Color" default="Color(1, 1, 1, 1)" />
+			<param index="8" name="brk_flags" type="int" enum="TextServer.LineBreakFlag" is_bitfield="true" default="3" />
+			<param index="9" name="justification_flags" type="int" enum="TextServer.JustificationFlag" is_bitfield="true" default="3" />
+			<param index="10" name="direction" type="int" enum="TextServer.Direction" default="0" />
+			<param index="11" name="orientation" type="int" enum="TextServer.Orientation" default="0" />
+			<description>
+				Draws text wrapped to [param width], from the baseline of the first line at [param position]. A [code]null[/code] [param font] is the project's fallback font. [param alignment] is a [enum HorizontalAlignment]. Like [method CanvasItem.draw_multiline_string].
+			</description>
+		</method>
+		<method name="draw_polygon" experimental="">
+			<return type="void" />
+			<param index="0" name="points" type="PackedVector2Array" />
+			<param index="1" name="colors" type="PackedColorArray" />
+			<param index="2" name="uvs" type="PackedVector2Array" default="PackedVector2Array()" />
+			<param index="3" name="texture" type="Texture2D" default="null" />
+			<description>
+				Draws a filled polygon with a colour for each point and, optionally, a texture. Like [method CanvasItem.draw_polygon].
+			</description>
+		</method>
+		<method name="draw_polyline" experimental="">
+			<return type="void" />
+			<param index="0" name="points" type="PackedVector2Array" />
+			<param index="1" name="color" type="Color" />
+			<param index="2" name="width" type="float" default="-1.0" />
+			<param index="3" name="antialiased" type="bool" default="false" />
+			<description>
+				Draws a line through [param points], joined at each point: a graph's curve. Like [method CanvasItem.draw_polyline].
+			</description>
+		</method>
+		<method name="draw_polyline_colors" experimental="">
+			<return type="void" />
+			<param index="0" name="points" type="PackedVector2Array" />
+			<param index="1" name="colors" type="PackedColorArray" />
+			<param index="2" name="width" type="float" default="-1.0" />
+			<param index="3" name="antialiased" type="bool" default="false" />
+			<description>
+				Like [method draw_polyline], with a colour for each point. Like [method CanvasItem.draw_polyline_colors].
+			</description>
+		</method>
+		<method name="draw_primitive" experimental="">
+			<return type="void" />
+			<param index="0" name="points" type="PackedVector2Array" />
+			<param index="1" name="colors" type="PackedColorArray" />
+			<param index="2" name="uvs" type="PackedVector2Array" default="PackedVector2Array()" />
+			<param index="3" name="texture" type="Texture2D" default="null" />
+			<description>
+				Draws a point, a line or a triangle, by the number of [param points] (1 to 4). Like [method CanvasItem.draw_primitive].
+			</description>
+		</method>
+		<method name="draw_rect" experimental="">
+			<return type="void" />
+			<param index="0" name="rect" type="Rect2" />
+			<param index="1" name="color" type="Color" />
+			<param index="2" name="filled" type="bool" default="true" />
+			<param index="3" name="width" type="float" default="-1.0" />
+			<param index="4" name="antialiased" type="bool" default="false" />
+			<description>
+				Draws a rectangle, filled or as an outline of [param width]. Like [method CanvasItem.draw_rect].
+			</description>
+		</method>
+		<method name="draw_set_transform" experimental="">
+			<return type="void" />
+			<param index="0" name="position" type="Vector2" default="Vector2(0, 0)" />
+			<param index="1" name="rotation" type="float" default="0.0" />
+			<param index="2" name="scale" type="Vector2" default="Vector2(1, 1)" />
+			<description>
+				Sets the transform of what is drawn after it, from the element's corner: a rotated gauge needle, a scaled plot. Call it again with no arguments to go back. Like [method CanvasItem.draw_set_transform].
+			</description>
+		</method>
+		<method name="draw_set_transform_matrix" experimental="">
+			<return type="void" />
+			<param index="0" name="xform" type="Transform2D" />
+			<description>
+				Like [method draw_set_transform], from a [Transform2D].
+			</description>
+		</method>
+		<method name="draw_string" experimental="">
+			<return type="void" />
+			<param index="0" name="font" type="Font" />
+			<param index="1" name="position" type="Vector2" />
+			<param index="2" name="text" type="String" />
+			<param index="3" name="alignment" type="int" enum="HorizontalAlignment" default="0" />
+			<param index="4" name="width" type="float" default="-1.0" />
+			<param index="5" name="font_size" type="int" default="16" />
+			<param index="6" name="modulate" type="Color" default="Color(1, 1, 1, 1)" />
+			<param index="7" name="justification_flags" type="int" enum="TextServer.JustificationFlag" is_bitfield="true" default="3" />
+			<param index="8" name="direction" type="int" enum="TextServer.Direction" default="0" />
+			<param index="9" name="orientation" type="int" enum="TextServer.Orientation" default="0" />
+			<description>
+				Draws one line of text with its baseline at [param position]. A [code]null[/code] [param font] is the project's fallback font. [param alignment] is a [enum HorizontalAlignment]. Like [method CanvasItem.draw_string]. For text that is part of the page, use an element and CSS instead.
+			</description>
+		</method>
+		<method name="draw_style_box" experimental="">
+			<return type="void" />
+			<param index="0" name="style_box" type="StyleBox" />
+			<param index="1" name="rect" type="Rect2" />
+			<description>
+				Draws a [StyleBox] into [param rect]. Like [method CanvasItem.draw_style_box].
+			</description>
+		</method>
+		<method name="draw_texture" experimental="">
+			<return type="void" />
+			<param index="0" name="texture" type="Texture2D" />
+			<param index="1" name="position" type="Vector2" />
+			<param index="2" name="modulate" type="Color" default="Color(1, 1, 1, 1)" />
+			<description>
+				Draws a texture at its own size with its top left corner at [param position]. Like [method CanvasItem.draw_texture].
+			</description>
+		</method>
+		<method name="draw_texture_rect" experimental="">
+			<return type="void" />
+			<param index="0" name="texture" type="Texture2D" />
+			<param index="1" name="rect" type="Rect2" />
+			<param index="2" name="tile" type="bool" default="false" />
+			<param index="3" name="modulate" type="Color" default="Color(1, 1, 1, 1)" />
+			<param index="4" name="transpose" type="bool" default="false" />
+			<description>
+				Draws a texture stretched (or tiled) over [param rect]. Like [method CanvasItem.draw_texture_rect].
+			</description>
+		</method>
+		<method name="draw_texture_rect_region" experimental="">
+			<return type="void" />
+			<param index="0" name="texture" type="Texture2D" />
+			<param index="1" name="rect" type="Rect2" />
+			<param index="2" name="src_rect" type="Rect2" />
+			<param index="3" name="modulate" type="Color" default="Color(1, 1, 1, 1)" />
+			<param index="4" name="transpose" type="bool" default="false" />
+			<param index="5" name="clip_uv" type="bool" default="true" />
+			<description>
+				Draws the part [param src_rect] of a texture over [param rect]. Like [method CanvasItem.draw_texture_rect_region].
+			</description>
+		</method>
+		<method name="get_size" qualifiers="const" experimental="">
+			<return type="Vector2" />
+			<description>
+				The size of the element's border box in pixels: what a graph is scaled to. It is the size at the last layout, so a callback draws the right size after a resize without being asked.
+			</description>
+		</method>
+	</methods>
+</class>

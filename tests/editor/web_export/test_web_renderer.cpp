@@ -34,6 +34,11 @@ TEST_FORCE_LINK(test_web_renderer)
 
 #ifdef TOOLS_ENABLED
 
+#include "core/io/dir_access.h"
+#include "core/io/file_access.h"
+#include "tests/test_utils.h"
+
+#include "platform/web/export/export_plugin.h"
 #include "platform/web/export/web_renderer.h"
 
 // WebGPU fork: the Web export's `variant/renderer` option and the configuration the page receives for it.
@@ -129,6 +134,42 @@ TEST_CASE("[WebExport] Only Forward+ and Mobile projects fit a WebGPU build") {
 		CHECK_FALSE(WebRenderer::project_fits_mode(mode, ""));
 	}
 }
+
+#ifdef WEBGPU_SHADER_BAKER_ENABLED
+// A web preset that bakes WebGPU shaders must not lose a missing wgsl_convert_cli in one log line (board task 794).
+TEST_CASE("[WebExport] A missing wgsl_convert_cli is reported, naming the path it looked for") {
+	const String dir = TestUtils::get_temp_path("wgsl_converter_lookup");
+	DirAccess::make_dir_recursive_absolute(dir);
+#ifdef WINDOWS_ENABLED
+	const String tool = dir.path_join("wgsl_convert_cli.exe");
+#else
+	const String tool = dir.path_join("wgsl_convert_cli");
+#endif
+	if (FileAccess::exists(tool)) {
+		DirAccess::remove_absolute(tool);
+	}
+
+	// Absent: the text names the exact path, the way to get the tool and the fact that the game converts in the browser.
+	const String missing = EditorExportPlatformWeb::get_wgsl_converter_problem(dir);
+	CHECK_FALSE(missing.is_empty());
+	CHECK(missing.contains(tool));
+	CHECK(missing.contains("wgsl_cli/build.sh"));
+	CHECK(missing.contains("in the browser"));
+	CHECK(missing.contains("shader_baker/enabled"));
+	CHECK(missing.contains("shader_baker/allow_unbaked"));
+
+	// Present: nothing to say.
+	Ref<FileAccess> f = FileAccess::open(tool, FileAccess::WRITE);
+	REQUIRE(f.is_valid());
+	f->store_string("#!/bin/sh\n");
+	f.unref();
+	CHECK(EditorExportPlatformWeb::get_wgsl_converter_problem(dir).is_empty());
+
+	DirAccess::remove_absolute(tool);
+	CHECK_FALSE(EditorExportPlatformWeb::get_wgsl_converter_problem(dir).is_empty());
+	DirAccess::remove_absolute(dir);
+}
+#endif // WEBGPU_SHADER_BAKER_ENABLED
 
 } //namespace TestWebRenderer
 

@@ -36,6 +36,7 @@
 #include "gdscript_helper.h"
 #include "gdscript_linter.h"
 #include "gdscript_parser.h"
+#include "gdscript_safe_mode.h"
 #include "gdscript_tokenizer_buffer.h"
 #include "gdscript_warning.h"
 
@@ -179,6 +180,11 @@ GDScriptInstance *GDScript::_create_instance(const Variant **p_args, int p_argco
 		instance->script = Ref<GDScript>();
 		instance->owner->set_script_instance(nullptr);
 		ERR_FAIL_V_MSG(nullptr, "Error constructing a GDScriptInstance: " + error_text);
+	}
+
+	// After the variables' own initialisers, so `var api = null` does not undo it, and before `_init()`.
+	for (const KeyValue<StringName, Variant> &E : safe_mode_values) {
+		_apply_safe_mode_value(instance, E.key, E.value);
 	}
 
 	if (p_argcount < 0) {
@@ -501,7 +507,8 @@ bool GDScript::_update_exports(bool *r_err, bool p_recursive_call, PlaceHolderSc
 
 	bool changed = p_base_exports_changed;
 
-	if (source_changed_cache) {
+	// Never for a safe script: this runs the analyzer with no syntax check before it.
+	if (source_changed_cache && !is_safe_mode()) {
 		source_changed_cache = false;
 		changed = true;
 
@@ -728,6 +735,151 @@ void GDScript::_restore_old_static_data() {
 
 #endif
 
+void GDScript::set_safe_mode(int64_t p_budget, const Ref<GDScriptSafeGuard> &p_guard) {
+	ERR_FAIL_COND_MSG(valid || !is_root_script(), "Safe mode is set on a new script, before it is compiled.");
+	ERR_FAIL_COND(p_budget <= 0);
+	safe_mode = true;
+	safe_mode_budget = p_budget;
+	safe_mode_guard = p_guard;
+	if (safe_mode_guard.is_valid()) {
+		safe_mode_guard->add_script(this);
+	}
+}
+
+static const GDScript *_safe_mode_root(const GDScript *p_script) {
+	while (!p_script->is_root_script()) {
+		p_script = p_script->get_owner_script();
+	}
+	return p_script;
+}
+
+bool GDScript::is_safe_mode() const {
+	return _safe_mode_root(this)->safe_mode;
+}
+
+int64_t GDScript::get_safe_mode_budget() const {
+	return _safe_mode_root(this)->safe_mode_budget;
+}
+
+GDScriptSafeGuard *GDScript::get_safe_mode_guard() const {
+	return _safe_mode_root(this)->safe_mode_guard.ptr();
+}
+
+void GDScript::safe_mode_collect_values(LocalVector<const Variant *> &r_values) const {
+	for (const Variant &value : static_variables) {
+		r_values.push_back(&value);
+	}
+	{
+		MutexLock lock(GDScriptLanguage::singleton->mutex);
+		for (const SelfList<GDScriptInstance> *E = instances.first(); E; E = E->next()) {
+			for (const Variant &value : E->self()->members) {
+				r_values.push_back(&value);
+			}
+		}
+	}
+	for (const KeyValue<StringName, Ref<GDScript>> &E : subclasses) {
+		E.value->safe_mode_collect_values(r_values);
+	}
+}
+
+void GDScript::safe_mode_grant(const Object *p_object) {
+	ERR_FAIL_NULL(p_object);
+	ERR_FAIL_COND(!is_root_script());
+	safe_mode_grants.insert(p_object->get_instance_id());
+}
+
+void GDScript::safe_mode_revoke(const Object *p_object) {
+	ERR_FAIL_NULL(p_object);
+	safe_mode_grants.erase(p_object->get_instance_id());
+}
+
+void GDScript::_apply_safe_mode_value(GDScriptInstance *p_instance, const StringName &p_name, const Variant &p_value) const {
+	HashMap<StringName, MemberInfo>::ConstIterator E = member_indices.find(p_name);
+	if (!E || E->value.index >= int(p_instance->members.size())) {
+		return;
+	}
+	if (E->value.data_type.has_type() && !E->value.data_type.is_type(p_value)) {
+		WARN_PRINT(vformat(R"(Safe mode: "%s" of "%s" has a type that cannot hold a granted object; declare it without one.)", p_name, path));
+		return;
+	}
+	p_instance->members[E->value.index] = p_value;
+}
+
+void GDScript::safe_mode_set_value(const StringName &p_name, const Variant &p_value) {
+	ERR_FAIL_COND(!is_root_script());
+	const bool taking_back = p_value.get_type() == Variant::NIL;
+	Variant old;
+	if (safe_mode_values.has(p_name)) {
+		old = safe_mode_values[p_name];
+	}
+	if (taking_back) {
+		safe_mode_values.erase(p_name);
+	} else {
+		safe_mode_values[p_name] = p_value;
+	}
+
+	MutexLock lock(GDScriptLanguage::singleton->mutex);
+	for (SelfList<GDScriptInstance> *E = instances.first(); E; E = E->next()) {
+		GDScriptInstance *instance = E->self();
+		if (!taking_back) {
+			_apply_safe_mode_value(instance, p_name, p_value);
+			continue;
+		}
+		HashMap<StringName, MemberInfo>::ConstIterator member = member_indices.find(p_name);
+		// Only what was set from here: a value the script has put there since is its own.
+		if (member && member->value.index < int(instance->members.size()) && instance->members[member->value.index] == old) {
+			instance->members[member->value.index] = Variant();
+		}
+	}
+}
+
+bool GDScript::safe_mode_is_granted(const Object *p_object) const {
+	return _safe_mode_root(this)->safe_mode_grants.has(p_object->get_instance_id());
+}
+
+bool GDScript::safe_mode_class_has(const GDScript *p_class, const StringName &p_name, bool p_call, bool p_set) const {
+	if (p_call && p_name == StringName("new")) {
+		return true;
+	}
+	for (const GDScript *script = p_class; script; script = script->base.ptr()) {
+		if (p_call) {
+			HashMap<StringName, GDScriptFunction *>::ConstIterator E = script->member_functions.find(p_name);
+			if (E) {
+				return E->value->is_static();
+			}
+		} else if (script->static_variables_indices.has(p_name)) {
+			return true;
+		} else if (!p_set && (script->constants.has(p_name) || script->subclasses.has(p_name) || script->member_functions.has(p_name))) {
+			return true;
+		}
+	}
+	return false;
+}
+
+bool GDScript::safe_mode_instance_has(const GDScript *p_script, const StringName &p_name, bool p_call, bool p_set) const {
+	for (const GDScript *script = p_script; script; script = script->base.ptr()) {
+		if (p_call) {
+			if (script->member_functions.has(p_name)) {
+				return true;
+			}
+		} else if (script->member_indices.has(p_name) || script->static_variables_indices.has(p_name)) {
+			return true;
+		} else if (!p_set && (script->constants.has(p_name) || script->member_functions.has(p_name) || script->_signals.has(p_name) || script->subclasses.has(p_name))) {
+			return true;
+		}
+	}
+	return false;
+}
+
+bool GDScript::safe_mode_base_has(const StringName &p_function) const {
+	for (const GDScript *script = base.ptr(); script; script = script->base.ptr()) {
+		if (script->member_functions.has(p_function)) {
+			return true;
+		}
+	}
+	return false;
+}
+
 Error GDScript::reload(bool p_keep_state) {
 	if (reloading) {
 		return OK;
@@ -805,6 +957,21 @@ Error GDScript::reload(bool p_keep_state) {
 	valid = false;
 	GDScriptParser parser;
 	Error err;
+	if (is_safe_mode()) {
+		// Binary tokens can hold what source cannot say (literals of any type), and nothing needs them: mods ship source.
+		String refused;
+		if (!binary_tokens.is_empty()) {
+			refused = "Safe mode: compiled scripts (binary tokens, .gdc) are not loaded, only source.";
+		} else if (source.length() > GDScriptSafeMode::MAX_SOURCE_LENGTH) {
+			refused = "Safe mode: the script is too long.";
+		}
+		if (!refused.is_empty()) {
+			_err_print_error("GDScript::reload", path.is_empty() ? "built-in" : (const char *)path.utf8().get_data(), 1, ("Parse Error: " + refused).utf8().get_data(), false, ERR_HANDLER_SCRIPT);
+			reloading = false;
+			return ERR_UNAUTHORIZED;
+		}
+		parser.set_max_nesting(GDScriptSafeMode::MAX_NESTING);
+	}
 	if (!binary_tokens.is_empty()) {
 		err = parser.parse_binary(binary_tokens, path);
 	} else {
@@ -820,8 +987,38 @@ Error GDScript::reload(bool p_keep_state) {
 		return ERR_PARSE_ERROR;
 	}
 
+	if (is_safe_mode()) {
+		// Before the analyzer, which loads what a script names and evaluates its constants.
+		List<Pair<int, String>> refused;
+		if (!GDScriptSafeMode::check_syntax(parser, refused)) {
+			for (const Pair<int, String> &E : refused) {
+				_err_print_error("GDScript::reload", path.is_empty() ? "built-in" : (const char *)path.utf8().get_data(), E.first, ("Parse Error: " + E.second).utf8().get_data(), false, ERR_HANDLER_SCRIPT);
+			}
+			reloading = false;
+			return ERR_UNAUTHORIZED;
+		}
+	}
+
 	GDScriptAnalyzer analyzer(&parser);
+	if (is_safe_mode()) {
+		analyzer.set_safe_mode();
+	}
+	// The analyzer folds constants, so the walks of containers it makes are bounded like a running script's.
+	const int64_t walk_left_before = Variant::walk_left;
+	const bool walk_cut_before = Variant::walk_cut;
+	if (is_safe_mode()) {
+		Variant::walk_left = GDScriptSafeMode::WALK_LIMIT;
+		Variant::walk_cut = false;
+	}
 	err = analyzer.analyze();
+	const bool walked_too_far = is_safe_mode() && Variant::walk_cut;
+	Variant::walk_left = walk_left_before;
+	Variant::walk_cut = walk_cut_before;
+	if (walked_too_far) {
+		_err_print_error("GDScript::reload", path.is_empty() ? "built-in" : (const char *)path.utf8().get_data(), 1, "Parse Error: Safe mode: the constants are too large to compare or print.", false, ERR_HANDLER_SCRIPT);
+		reloading = false;
+		return ERR_PARSE_ERROR;
+	}
 
 #ifdef DEBUG_ENABLED
 	if (err == OK) {
@@ -1489,6 +1686,12 @@ void GDScript::clear() {
 		static_initializer = nullptr;
 	}
 
+#ifdef TOOLS_ENABLED
+	// The default of a variable typed `Array[Self]` or `Dictionary[..., Self]` is a container that holds this script.
+	member_default_values.clear();
+	member_default_values_cache.clear();
+#endif
+
 	_save_orphaned_subclasses();
 
 #ifdef TOOLS_ENABLED
@@ -2151,6 +2354,10 @@ void GDScriptLanguage::remove_named_global_constant(const StringName &p_name) {
 }
 
 void GDScriptLanguage::init() {
+	// finish() closes the cache. Started again (the script tests do), a cache left closed would still take scripts in but
+	// never remove one, so nothing loaded from then on would be released.
+	GDScriptCache::reopen();
+
 	// Populate core constants.
 	int gcc = CoreConstants::get_global_constant_count();
 	for (int i = 0; i < gcc; i++) {
@@ -2695,80 +2902,6 @@ void GDScriptLanguage::frame() {
 }
 
 /* EDITOR FUNCTIONS */
-Vector<String> GDScriptLanguage::get_reserved_words() const {
-	// Please keep alphabetical order within categories.
-	static const Vector<String> ret = {
-		// Control flow.
-		"break",
-		"continue",
-		"elif",
-		"else",
-		"for",
-		"if",
-		"match",
-		"pass",
-		"return",
-		"when",
-		"while",
-		// Declarations.
-		"class",
-		"class_name",
-		"const",
-		"enum",
-		"extends",
-		"func",
-		"namespace", // Reserved for potential future use.
-		"signal",
-		"static",
-		"trait", // Reserved for potential future use.
-		"var",
-		// Other keywords.
-		"await",
-		"breakpoint",
-		"self",
-		"super",
-		"yield", // Reserved for potential future use.
-		// Operators.
-		"and",
-		"as",
-		"in",
-		"is",
-		"not",
-		"or",
-		// Special values (tokenizer treats them as literals, not as tokens).
-		"false",
-		"null",
-		"true",
-		// Constants.
-		"INF",
-		"NAN",
-		"PI",
-		"TAU",
-		// Functions (highlighter uses global function color instead).
-		"assert",
-		"preload",
-		// Types (highlighter uses type color instead).
-		"void",
-	};
-
-	return ret;
-}
-
-bool GDScriptLanguage::is_control_flow_keyword(const String &p_keyword) const {
-	// Please keep alphabetical order.
-	return p_keyword == "break" ||
-			p_keyword == "continue" ||
-			p_keyword == "elif" ||
-			p_keyword == "else" ||
-			p_keyword == "for" ||
-			p_keyword == "if" ||
-			p_keyword == "match" ||
-			p_keyword == "pass" ||
-			p_keyword == "return" ||
-			p_keyword == "when" ||
-			p_keyword == "while";
-}
-
 bool GDScriptLanguage::handles_global_class_type(const String &p_type) const {
 	return p_type == "GDScript";
 }

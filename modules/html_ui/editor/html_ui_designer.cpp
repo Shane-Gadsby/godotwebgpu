@@ -46,10 +46,12 @@
 #include "scene/gui/flow_container.h"
 #include "scene/gui/grid_container.h"
 #include "scene/gui/label.h"
+#include "scene/gui/menu_button.h"
 #include "scene/gui/option_button.h"
 #include "scene/gui/spin_box.h"
 #include "scene/gui/tab_container.h"
 #include "scene/gui/tree.h"
+#include "scene/main/viewport.h"
 
 using namespace HtmlUI;
 
@@ -117,6 +119,11 @@ void HtmlUIDesignOverlay::_notification(int p_what) {
 		case NOTIFICATION_DRAW: {
 			designer->draw(this);
 		} break;
+		case NOTIFICATION_DRAG_BEGIN: {
+			if (is_visible_in_tree() && get_viewport()) {
+				designer->drag_begun(get_viewport()->gui_get_drag_data());
+			}
+		} break;
 		case NOTIFICATION_DRAG_END: {
 			designer->drag_ended();
 		} break;
@@ -147,8 +154,12 @@ void HtmlUIDesignOverlay::gui_input(const Ref<InputEvent> &p_event) {
 				designer->release_event(mb->get_position(), keys);
 			}
 			accept_event();
-		} else if (mb->get_button_index() == MouseButton::RIGHT && mb->is_pressed() && designer->get_gesture() != HtmlUIDesigner::G_NONE) {
-			designer->cancel_gesture();
+		} else if (mb->get_button_index() == MouseButton::RIGHT && mb->is_pressed()) {
+			if (designer->get_gesture() != HtmlUIDesigner::G_NONE) {
+				designer->cancel_gesture();
+			} else {
+				designer->open_context_menu(mb->get_position());
+			}
 			accept_event();
 		}
 		return; // The wheel goes on to the scroll container.
@@ -170,7 +181,7 @@ Control::CursorShape HtmlUIDesignOverlay::get_cursor_shape(const Point2 &p_pos) 
 }
 
 bool HtmlUIDesignOverlay::can_drop_data(const Point2 &p_point, const Variant &p_data) const {
-	return designer->is_active() && designer->can_drop(p_point, p_data);
+	return designer->can_drop(p_point, p_data);
 }
 
 void HtmlUIDesignOverlay::drop_data(const Point2 &p_point, const Variant &p_data) {
@@ -259,7 +270,7 @@ int HtmlUIDesigner::_node_at(const Point2 &p_point) const {
 	if (!hv) {
 		return -1;
 	}
-	Ref<HtmlElement> el = hv->get_element_at(p_point);
+	Ref<HtmlElement> el = hv->get_element_at_point(p_point);
 	if (el.is_null()) {
 		return -1;
 	}
@@ -1174,7 +1185,7 @@ void HtmlUIDesigner::_live(const Vector<NodeProps> &p_edits) {
 	start_target = start;
 }
 
-bool HtmlUIDesigner::_commit_properties(const Vector<NodeProps> &p_edits, const String &p_action) {
+bool HtmlUIDesigner::_commit_properties(const Vector<NodeProps> &p_edits, const String &p_action, bool p_name_unnamed) {
 	Vector<DesignerEdit> edits;
 	for (const NodeProps &np : p_edits) {
 		DesignerEdit e;
@@ -1184,7 +1195,7 @@ bool HtmlUIDesigner::_commit_properties(const Vector<NodeProps> &p_edits, const 
 	}
 	HtmlUIStyleFiles::TextSource text;
 	text.set_own(editor->path, editor->source);
-	const DesignerPlan plan = DesignerPatch::plan(_page(), edits, text);
+	const DesignerPlan plan = p_name_unnamed ? DesignerPatch::plan_named(_page(), edits, text) : DesignerPatch::plan(_page(), edits, text);
 	if (!plan.error.is_empty()) {
 		_status(plan.error, true);
 		return false;
@@ -1272,13 +1283,134 @@ void HtmlUIDesigner::test_insert_at(const Point2 &p_point, const String &p_html,
 	_insert_at(DesignerGeometry::drop_target(items, Vector<int>(), p_point), p_html, p_label);
 }
 
+// What each file of a FileSystem dock drag becomes on the page (nothing for a folder or a file the page cannot use). A file that is a
+// component's page becomes the component's element.
+Vector<DesignerFileDrop> HtmlUIDesigner::_file_drops(const Variant &p_data) const {
+	Vector<DesignerFileDrop> out;
+	if (p_data.get_type() != Variant::DICTIONARY) {
+		return out;
+	}
+	const Dictionary d = p_data;
+	const String type = d.get("type", String());
+	if ((type != "files" && type != "files_and_dirs") || !d.has("files")) {
+		return out;
+	}
+	Vector<LangComponentInfo> components;
+	if (EditorHtmlLanguage::get_singleton()) {
+		components = EditorHtmlLanguage::get_singleton()->get_snapshot()->get_components();
+	}
+	const Vector<String> files = d["files"];
+	for (const String &file : files) {
+		String tag;
+		Vector<String> props;
+		for (const LangComponentInfo &c : components) {
+			if (c.html_path == file) {
+				tag = c.tag;
+				props = c.props;
+			}
+		}
+		const DesignerFileDrop drop = DesignerPatch::file_drop(file, editor->path, tag, props);
+		if (drop.kind != DesignerFileDrop::NONE) {
+			out.push_back(drop);
+		}
+	}
+	return out;
+}
+
+bool HtmlUIDesigner::editor_path_empty() const {
+	return editor->path.is_empty();
+}
+
+void HtmlUIDesigner::drop_files_at(int p_parent, int p_before, const Variant &p_data) {
+	DesignerDrop d;
+	d.valid = true;
+	d.parent = p_parent;
+	d.before = p_before;
+	_drop_files(d, _file_drops(p_data));
+}
+
+void HtmlUIDesigner::drag_begun(const Variant &p_data) {
+	if (active || file_drag_woke_overlay || !overlay || editor->path.is_empty() || _file_drops(p_data).is_empty()) {
+		return;
+	}
+	file_drag_woke_overlay = true;
+	items_valid = false;
+	overlay->set_mouse_filter(Control::MOUSE_FILTER_PASS);
+}
+
+// Images and components land where the pointer is, as a palette element does; a style sheet is linked in the head.
+void HtmlUIDesigner::_drop_files(const DesignerDrop &p_drop, const Vector<DesignerFileDrop> &p_drops) {
+	int parent = p_drop.parent, before = p_drop.before;
+	if (!p_drop.valid || !editor->tree.is_valid_node(parent)) {
+		parent = editor->tree.get_body_container();
+		before = -1;
+	}
+	Vector<String> markups;
+	Vector<String> links;
+	String label;
+	for (const DesignerFileDrop &drop : p_drops) {
+		if (drop.kind == DesignerFileDrop::STYLESHEET) {
+			// Already linked: once is enough.
+			bool linked = false;
+			Vector<int> elements;
+			editor->tree.get_elements(elements);
+			for (int n : elements) {
+				const HtmlSourceNode &node = editor->tree.get(n);
+				const HtmlSourceNode::Attr *href = node.find_attribute("href");
+				if (node.tag == "link" && href && href->value == drop.href) {
+					linked = true;
+				}
+			}
+			if (!linked && !links.has(drop.markup)) {
+				links.push_back(drop.markup);
+			} else {
+				_status(vformat(TTR("%s is already linked in this page."), drop.href), true);
+			}
+		} else {
+			markups.push_back(drop.markup);
+		}
+		label = label.is_empty() ? drop.label : label;
+	}
+	if (markups.is_empty() && links.is_empty()) {
+		return;
+	}
+	String error;
+	Vector<SourceEdit> edits = DesignerPatch::paste(editor->source, editor->tree, markups, parent, before, &error);
+	if (error.is_empty() && !links.is_empty()) {
+		int head = editor->tree.find_element_by_tag("head");
+		int link_parent = head;
+		int link_before = -1;
+		if (head < 0) {
+			link_parent = editor->tree.get_body_container();
+			const Vector<int> &children = editor->tree.get(link_parent).children;
+			link_before = children.is_empty() ? -1 : children[0];
+		}
+		SourceText::append_edits(edits, DesignerPatch::paste(editor->source, editor->tree, links, link_parent, link_before, &error));
+	}
+	const int count = markups.size() + links.size();
+	const String what = count > 1 ? vformat(TTR("Drop %d files"), count) : vformat(TTR("Drop %s"), label);
+	Vector<int> offsets = DesignerPatch::inserted_offsets(edits);
+	const String after = SourceText::apply_edits(editor->source, edits);
+	Vector<int> kept;
+	for (int o : offsets) {
+		if (after.substr(o, 5) != "<link") {
+			kept.push_back(o);
+		}
+	}
+	editor->pending_select_offsets = kept;
+	editor->_apply_html_edits(what, edits, error);
+	editor->pending_select_offsets.clear();
+	editor->pending_select_offset = -1;
+}
+
 bool HtmlUIDesigner::can_drop(const Point2 &p_point, const Variant &p_data) {
 	if (p_data.get_type() != Variant::DICTIONARY) {
 		return false;
 	}
 	const Dictionary d = p_data;
 	const String type = d.get("type", String());
-	if (type != "html_ui_insert" && type != "html_ui_node") {
+	const bool files = type == "files" || type == "files_and_dirs";
+	if (files ? _file_drops(p_data).is_empty() || editor->path.is_empty() : (!active || (type != "html_ui_insert" && type != "html_ui_node"))) {
 		return false;
 	}
 	if (!items_valid) {
@@ -1301,6 +1433,18 @@ void HtmlUIDesigner::drop_payload(const Point2 &p_point, const Variant &p_data) 
 	const String type = d.get("type", String());
 	palette_dragging = false;
 	palette_drop = DesignerDrop();
+	if (type == "files" || type == "files_and_dirs") {
+		const Vector<DesignerFileDrop> drops = _file_drops(p_data);
+		set_active(true); // A drop on the page is the designer's work, as a palette drag is.
+		if (!items_valid) {
+			_read_items();
+		}
+		_drop_files(DesignerGeometry::drop_target(items, Vector<int>(), p_point), drops);
+		if (overlay) {
+			overlay->queue_redraw();
+		}
+		return;
+	}
 	if (!items_valid) {
 		_read_items();
 	}
@@ -1329,6 +1473,12 @@ void HtmlUIDesigner::drop_payload(const Point2 &p_point, const Variant &p_data) 
 void HtmlUIDesigner::drag_ended() {
 	palette_dragging = false;
 	palette_drop = DesignerDrop();
+	if (file_drag_woke_overlay) {
+		file_drag_woke_overlay = false;
+		if (overlay) {
+			overlay->set_mouse_filter(active ? Control::MOUSE_FILTER_PASS : Control::MOUSE_FILTER_IGNORE);
+		}
+	}
 	if (overlay) {
 		overlay->queue_redraw();
 	}
@@ -1534,52 +1684,24 @@ bool HtmlUIDesigner::_reorder_by_key(const Vector2 &p_delta, bool p_far) {
 }
 
 bool HtmlUIDesigner::key_event(const Ref<InputEvent> &p_event) {
-	Ref<InputEventKey> key = p_event;
-	if (key.is_null()) {
-		return false;
+	// The keys (Delete, the arrows, Ctrl+D, Escape) are shortcuts of the command list, so the user can change them in Editor Settings.
+	return HtmlUICommands::dispatch(editor, p_event, EditorCommand::CANVAS);
+}
+
+void HtmlUIDesigner::open_context_menu(const Point2 &p_point) {
+	if (overlay) {
+		editor->open_page_context_menu(p_point, overlay);
 	}
-	const Key k = key->get_keycode();
-	if (k == Key::ESCAPE) {
-		if (gesture != G_NONE) {
-			cancel_gesture();
-			return true;
-		}
-		if (!editor->selection.is_empty()) {
-			editor->_select_node(-1);
-			return true;
-		}
-		return false;
+}
+
+bool HtmlUIDesigner::escape() {
+	if (gesture != G_NONE) {
+		cancel_gesture();
+		return true;
 	}
-	if (editor->selection.is_empty() || gesture != G_NONE) {
-		return false;
-	}
-	const float step = 1.0f;
-	const bool big_step = key->is_shift_pressed();
-	switch (k) {
-		case Key::KEY_DELETE:
-		case Key::BACKSPACE:
-			editor->_delete_selected();
-			return true;
-		case Key::LEFT:
-			_nudge(Vector2(-step, 0), big_step);
-			return true;
-		case Key::RIGHT:
-			_nudge(Vector2(step, 0), big_step);
-			return true;
-		case Key::UP:
-			_nudge(Vector2(0, -step), big_step);
-			return true;
-		case Key::DOWN:
-			_nudge(Vector2(0, step), big_step);
-			return true;
-		case Key::D:
-			if (key->is_command_or_control_pressed()) {
-				editor->_duplicate_selected();
-				return true;
-			}
-			break;
-		default:
-			break;
+	if (!editor->selection.is_empty()) {
+		editor->_select_node(-1);
+		return true;
 	}
 	return false;
 }
@@ -1588,7 +1710,7 @@ bool HtmlUIDesigner::key_event(const Ref<InputEvent> &p_event) {
 // Drawing
 
 void HtmlUIDesigner::draw(Control *p_overlay) {
-	if (!active) {
+	if (!active && !palette_dragging) {
 		return;
 	}
 	const float px = _px();
@@ -1765,11 +1887,18 @@ void HtmlUIDesigner::draw(Control *p_overlay) {
 // Building, switching on and off
 
 void HtmlUIDesigner::build_toolbar(Container *p_bar) {
-	toggle = memnew(CheckButton);
-	toggle->set_text(TTR("Design"));
-	toggle->set_tooltip_text(TTR("Design on the canvas: click, Shift-click or drag a box to select, drag a selected element to move it (placed by offsets) or to another place in the page, drag the handles to size it, the green and orange grips for padding and margin, the pink bars for the gaps of a flex or grid container. Everything is written as CSS and HTML text. Shift keeps proportions or one axis, Alt grows from the centre or copies, Ctrl turns snapping off."));
+	toggle = memnew(Button);
+	toggle->set_name("DesignTool");
+	toggle->set_toggle_mode(true);
+	toggle->set_theme_type_variation("FlatButton");
+	toggle->set_accessibility_name(TTRC("Design"));
+	toggle->set_tooltip_text(TTR("Design on the Canvas: click, Shift-click or drag a box to select, drag a selected element to move it (placed by offsets) or to another place in the page, drag the handles to size it, the green and orange grips for padding and margin, the pink bars for the gaps of a flex or grid container. Everything is written as CSS and HTML text. Shift keeps proportions or one axis, Alt grows from the centre or copies, Ctrl turns snapping off."));
 	toggle->connect(SceneStringName(toggled), callable_mp(this, &HtmlUIDesigner::_toggled));
 	p_bar->add_child(toggle);
+}
+
+Control *HtmlUIDesigner::get_toggle() const {
+	return toggle;
 }
 
 void HtmlUIDesigner::build_overlay(Control *p_stage) {
@@ -1804,19 +1933,8 @@ void HtmlUIDesigner::_refresh_palette() {
 		}
 	}
 	if (FileAccess::exists("res://ui_kit/kit.css")) {
-		const char *const KIT[][2] = {
-			{ "Panel", "<div class=\"ui-panel\">\n\t<h2 class=\"ui-title\">Panel</h2>\n\t<p>Text</p>\n</div>" },
-			{ "Menu", "<nav class=\"ui-menu\">\n\t<button class=\"primary\">Play</button>\n\t<button>Options</button>\n\t<button class=\"danger\">Quit</button>\n</nav>" },
-			{ "Button", "<button class=\"primary\">Button</button>" },
-			{ "Danger button", "<button class=\"danger\">Delete</button>" },
-			{ "Setting row", "<label class=\"ui-row\"><span class=\"ui-row-label\">Setting</span><span class=\"ui-row-control\"><input type=\"checkbox\"></span></label>" },
-			{ "Badge", "<span class=\"ui-badge\">New</span>" },
-			{ "Title", "<h1 class=\"ui-title\">Title</h1>" },
-			{ "Subtitle", "<p class=\"ui-subtitle\">Subtitle</p>" },
-			{ "Meter", "<ui-meter label=\"Health\" kind=\"health\" value=\"80\" max=\"100\"></ui-meter>" },
-		};
-		for (const auto &k : KIT) {
-			out.push_back({ TTR("UI kit"), k[0], k[1] });
+		for (int i = 0; i < HtmlUIEditor::get_kit_palette_size(); i++) {
+			out.push_back({ TTR("UI kit"), HtmlUIEditor::get_kit_palette_label(i), HtmlUIEditor::get_kit_palette_html(i) });
 		}
 	}
 	pane->set_palette(out);
@@ -1855,7 +1973,7 @@ void HtmlUIDesigner::set_active(bool p_active) {
 			editor->pick_button->set_pressed(false);
 		}
 		if (editor->tabs && pane) {
-			editor->tabs->set_current_tab(editor->tabs->get_tab_idx_from_control(pane));
+			editor->show_tab_of(pane);
 		}
 		_refresh_cache();
 		editor->overlay->clear_selection();
@@ -1957,6 +2075,127 @@ void HtmlUIDesigner::_container_property(const String &p_name, const String &p_v
 	_commit_properties(edits, TTR("Container"));
 }
 
+void HtmlUIDesigner::layout_preset(int p_preset) {
+	if (p_preset < 0 || p_preset >= LP_COUNT) {
+		return;
+	}
+	HtmlView *hv = view_of(editor);
+	if (!hv || editor->selection.is_empty()) {
+		_status(TTR("Select an element to pin first."), true);
+		return;
+	}
+	Vector<NodeProps> edits;
+	Vector<int> parents_made_relative;
+	String form;
+	for (int n : editor->selection) {
+		if (_is_root_element(n)) {
+			continue;
+		}
+		Ref<HtmlElement> el = hv->query_selector(vformat("[data-hu-n=\"%d\"]", n));
+		if (el.is_null() || !el->is_valid()) {
+			continue;
+		}
+		Ref<HtmlElement> parent = el->get_parent();
+		const bool has_parent = parent.is_valid() && parent->is_valid();
+		const String parent_display = has_parent ? parent->get_computed_style("display") : String("block");
+		LayoutPresetContext c;
+		c.position = el->get_computed_style("position");
+		const bool out_of_flow = c.position == "absolute" || c.position == "fixed";
+		if (!out_of_flow && is_flex(parent_display)) {
+			c.kind = LayoutPresetContext::FLEX_ITEM;
+			c.column = parent->get_computed_style("flex-direction").begins_with("column");
+		} else if (!out_of_flow && is_grid(parent_display)) {
+			c.kind = LayoutPresetContext::GRID_ITEM;
+		}
+		const Array matched = hv->get_matched_declarations(el);
+		// The longhands and the margin shorthand as the cascade has them: top, right, bottom, left of the margin as a word each.
+		String margin_longhand[4], margin_shorthand;
+		static const char *const MARGINS[4] = { "margin-top", "margin-right", "margin-bottom", "margin-left" };
+		for (int i = 0; i < matched.size(); i++) {
+			const Dictionary d = matched[i];
+			if (bool(d.get("overridden", false)) || bool(d.get("disabled", false)) || bool(d.get("invalid", false))) {
+				continue;
+			}
+			const String property = d.get("property", String());
+			const String value = String(d.get("value", String())).strip_edges();
+			if (property == "inset" && String(d.get("kind", String())) != "ua") {
+				c.inset_declared = true;
+			} else if (property == "width" && c.width == "auto") {
+				c.width = value;
+			} else if (property == "height" && c.height == "auto") {
+				c.height = value;
+			} else if (property == "margin" && margin_shorthand.is_empty()) {
+				margin_shorthand = value;
+			}
+			for (int m = 0; m < 4; m++) {
+				if (property == MARGINS[m] && margin_longhand[m].is_empty()) {
+					margin_longhand[m] = value;
+				}
+			}
+		}
+		const PackedStringArray words = margin_shorthand.split(" ", false);
+		for (int m = 0; m < 4; m++) {
+			String word = margin_longhand[m];
+			if (word.is_empty() && !words.is_empty()) {
+				// One to four values, CSS's order: all; vertical horizontal; top horizontal bottom; top right bottom left.
+				static const int PICK[4][4] = { { 0, 0, 0, 0 }, { 0, 1, 0, 1 }, { 0, 1, 2, 1 }, { 0, 1, 2, 3 } };
+				word = words[PICK[MIN(words.size(), 4) - 1][m]];
+			}
+			c.margin_auto[m] = word == "auto";
+		}
+		const LayoutPresetResult r = DesignerGeometry::layout_preset(p_preset, c);
+		NodeProps np;
+		np.node = n;
+		np.properties = r.properties;
+		edits.push_back(np);
+		form = c.kind == LayoutPresetContext::POSITIONED ? TTR("position and insets") : (c.kind == LayoutPresetContext::FLEX_ITEM ? TTR("align-self and auto margins") : TTR("justify-self and align-self"));
+		if (r.needs_positioned_parent && has_parent) {
+			// What it is pinned to is the nearest positioned ancestor: the parent is made one, so it is the parent and not the page.
+			const int parent_node = editor->_node_for_element(Variant(parent));
+			if (parent_node >= 0 && !_is_root_element(parent_node) && parent->get_computed_style("position") == "static" && !parents_made_relative.has(parent_node)) {
+				parents_made_relative.push_back(parent_node);
+				NodeProps pp;
+				pp.node = parent_node;
+				pp.properties.push_back({ "position", "relative" });
+				edits.push_back(pp);
+			}
+		}
+	}
+	if (edits.is_empty()) {
+		_status(TTR("The page's root element cannot be pinned. Select an element inside it."), true);
+		return;
+	}
+	_commit_properties(edits, vformat(TTR("Layout: %s (%s)"), TTR(DesignerGeometry::layout_preset_name(p_preset)), form), true);
+}
+
+void HtmlUIDesigner::container_preset(int p_kind, int p_columns) {
+	HtmlView *hv = view_of(editor);
+	if (!hv || editor->selection.is_empty()) {
+		_status(TTR("Select an element to lay out first."), true);
+		return;
+	}
+	Vector<NodeProps> edits;
+	for (int n : editor->selection) {
+		if (_is_root_element(n)) {
+			continue;
+		}
+		Ref<HtmlElement> el = hv->query_selector(vformat("[data-hu-n=\"%d\"]", n));
+		if (el.is_null() || !el->is_valid()) {
+			continue;
+		}
+		NodeProps np;
+		np.node = n;
+		np.properties = DesignerGeometry::container_preset(ContainerPreset(p_kind), p_columns, is_grid(el->get_computed_style("display")), el->get_computed_style("flex-direction").begins_with("column"));
+		edits.push_back(np);
+	}
+	if (edits.is_empty()) {
+		_status(TTR("The page's root element cannot be laid out this way. Select an element inside it."), true);
+		return;
+	}
+	static const char *const NAMES[4] = { "Row", "Column", "Centred", "Grid" };
+	_commit_properties(edits, vformat(TTR("Container: %s"), TTR(NAMES[CLAMP(p_kind, 0, 3)])), true);
+}
+
 void HtmlUIDesigner::_container_cell(int p_x, int p_y) {
 	if (editor->selected_node < 0) {
 		return;
@@ -2013,16 +2252,27 @@ void HtmlUIDesigner::_update_pane() {
 		}
 	}
 	pane->set_container(container, display, direction, justify, justify_items, align_items, gap);
+	pane->set_layout_visible(active && count > 0);
 }
 
-void HtmlUIDesigner::insert_near_selection(const String &p_html, const String &p_label) {
+// Where something added "near the selection" goes: inside the selected element when it can hold it, else after it. Elements being pasted
+// that include the selected one go after it, not into it: a copy of an element pasted into itself would only nest.
+DesignerDrop HtmlUIDesigner::_target_near_selection(const Vector<String> &p_pasting) const {
 	DesignerDrop d;
 	d.valid = true;
 	d.parent = editor->tree.get_body_container();
 	d.before = -1;
 	const int node = editor->selected_node;
 	if (editor->tree.is_valid_node(node) && !_is_root_element(node)) {
-		if (DesignerPatch::can_contain(editor->tree.get(node).tag)) {
+		bool same = false;
+		if (!p_pasting.is_empty()) {
+			Vector<int> one;
+			one.push_back(node);
+			for (const String &m : DesignerPatch::extract(editor->source, editor->tree, one)) {
+				same = same || p_pasting.has(m);
+			}
+		}
+		if (DesignerPatch::can_contain(editor->tree.get(node).tag) && !same) {
 			d.parent = node;
 		} else {
 			d.parent = editor->tree.get(node).parent;
@@ -2031,7 +2281,30 @@ void HtmlUIDesigner::insert_near_selection(const String &p_html, const String &p
 			d.before = at >= 0 && at + 1 < siblings.size() ? siblings[at + 1] : -1;
 		}
 	}
-	_insert_at(d, p_html, p_label);
+	return d;
+}
+
+void HtmlUIDesigner::insert_near_selection(const String &p_html, const String &p_label) {
+	_insert_at(_target_near_selection(), p_html, p_label);
+}
+
+void HtmlUIDesigner::paste_near_selection(const Vector<String> &p_markups, const String &p_label) {
+	if (p_markups.is_empty()) {
+		return;
+	}
+	const DesignerDrop d = _target_near_selection(p_markups);
+	Vector<String> markups;
+	const String unit = SourceText::detect_indent_unit(editor->source);
+	for (const String &m : p_markups) {
+		markups.push_back(m.replace("\t", unit));
+	}
+	String error;
+	const Vector<SourceEdit> edits = DesignerPatch::paste(editor->source, editor->tree, markups, d.parent, d.before, &error);
+	editor->pending_select_offsets = DesignerPatch::inserted_offsets(edits);
+	editor->_apply_html_edits(p_label, edits, error);
+	editor->pending_select_offsets.clear();
+	editor->pending_select_offset = -1;
+	_show_selection_in_source(p_label);
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -2085,6 +2358,43 @@ HtmlUIDesignPane::HtmlUIDesignPane(HtmlUIDesigner *p_designer) :
 		}
 		align->add_child(b);
 	}
+
+	VBoxContainer *layout = memnew(VBoxContainer);
+	layout_box = layout;
+	add_child(layout);
+	Label *layout_title = memnew(Label);
+	layout_title->set_text(TTR("Layout presets"));
+	layout->add_child(layout_title);
+	HBoxContainer *layout_row = memnew(HBoxContainer);
+	layout->add_child(layout_row);
+	pin_menu = memnew(MenuButton);
+	pin_menu->set_text(TTR("Pin to..."));
+	pin_menu->set_flat(false);
+	pin_menu->set_tooltip_text(TTR("Pin the selection to a corner, an edge or the centre of its parent, or fill it, like Control's anchor presets. A positioned element gets position and insets; a flex or grid item gets align-self, justify-self or auto margins. Written to the element's rule in the page's sheet (a class is added when it has none)."));
+	for (int i = 0; i < LP_COUNT; i++) {
+		pin_menu->get_popup()->add_item(TTR(DesignerGeometry::layout_preset_name(i)), i);
+		if (i % 4 == 3 && i < LP_COUNT - 1) {
+			pin_menu->get_popup()->add_separator();
+		}
+	}
+	pin_menu->get_popup()->connect("id_pressed", callable_mp(this, &HtmlUIDesignPane::_pin_chosen));
+	layout_row->add_child(pin_menu);
+	container_menu = memnew(MenuButton);
+	container_menu->set_text(TTR("Make it a..."));
+	container_menu->set_flat(false);
+	container_menu->set_tooltip_text(TTR("Turn the selected element into a row, a column, a centred box or a grid: display and the properties that go with it, written to its rule."));
+	{
+		PopupMenu *popup = container_menu->get_popup();
+		popup->add_item(TTR("Row"), 0);
+		popup->add_item(TTR("Column"), 1);
+		popup->add_item(TTR("Centred box"), 2);
+		popup->add_separator();
+		popup->add_item(TTR("Grid of 2 columns"), 3);
+		popup->add_item(TTR("Grid of 3 columns"), 4);
+		popup->add_item(TTR("Grid of 4 columns"), 5);
+		popup->connect("id_pressed", callable_mp(this, &HtmlUIDesignPane::_container_chosen));
+	}
+	layout_row->add_child(container_menu);
 
 	VBoxContainer *box = memnew(VBoxContainer);
 	container_box = box;
@@ -2196,6 +2506,22 @@ void HtmlUIDesignPane::set_container(bool p_visible, const String &p_display, co
 		cell_buttons[i]->set_disabled(!flex && !grid);
 	}
 	updating = false;
+}
+
+void HtmlUIDesignPane::set_layout_visible(bool p_visible) {
+	layout_box->set_visible(p_visible);
+}
+
+void HtmlUIDesignPane::_pin_chosen(int p_id) {
+	designer->layout_preset(p_id);
+}
+
+void HtmlUIDesignPane::_container_chosen(int p_id) {
+	if (p_id < 3) {
+		designer->container_preset(p_id, 0);
+	} else {
+		designer->container_preset(CP_GRID, p_id - 1);
+	}
 }
 
 void HtmlUIDesignPane::set_palette(const Vector<PaletteItem> &p_items) {

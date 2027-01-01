@@ -123,8 +123,8 @@ struct Walk {
 		}
 		for (const BoxId top : it->value) {
 			const ComputedStyle *cs = top < tree.boxes.size() ? tree.boxes[top].style : nullptr;
-			const bool nested = cs && cs->typewriter_interval > 0.0f && root_node != INVALID_NODE;
-			const bool effect = cs && cs->typewriter_interval <= 0.0f && cs->text_effect.is_valid() && root_node != INVALID_NODE && nested_depth == 0;
+			const bool nested = cs && cs->game().typewriter_interval > 0.0f && root_node != INVALID_NODE;
+			const bool effect = cs && cs->game().typewriter_interval <= 0.0f && cs->game().text_effect.is_valid() && root_node != INVALID_NODE && nested_depth == 0;
 			const int start = chars;
 			if (nested) {
 				nested_depth++;
@@ -240,7 +240,7 @@ struct Walk {
 		link.base_char = chars;
 		link.base_word = words;
 		info->links.push_back(link);
-		const float speed = b.style ? MAX(b.style->typewriter_speed, 0.01f) : 1.0f;
+		const float speed = b.style ? MAX(b.style->inherited_ui().typewriter_speed, 0.01f) : 1.0f;
 		const int text_base = text.length();
 		const int box_ordinal = box_order.size();
 		for (int k = 0; k < g; k++) {
@@ -284,7 +284,7 @@ struct Walk {
 				continue;
 			}
 			if (cn.type == NODE_TEXT) {
-				HashMap<NodeId, BoxId>::ConstIterator it = tree.node_to_box.find(c);
+				NodeBoxMap::ConstIterator it = tree.node_to_box.find(c);
 				if (it && it->value < tree.boxes.size()) {
 					const Box &b = tree.boxes[it->value];
 					if (b.type == BOX_TEXT && b.node == c && b.pseudo == PSEUDO_ELEMENT_NONE && !b.text.is_empty()) {
@@ -293,10 +293,10 @@ struct Walk {
 				}
 			} else if (cn.type == NODE_ELEMENT) {
 				// An element with a typewriter of its own is typed by it, when this one gets to it.
-				HashMap<NodeId, BoxId>::ConstIterator cb = tree.node_to_box.find(c);
+				NodeBoxMap::ConstIterator cb = tree.node_to_box.find(c);
 				const ComputedStyle *cs = cb && cb->value < tree.boxes.size() ? tree.boxes[cb->value].style : nullptr;
-				const bool nested = cs && cs->typewriter_interval > 0.0f && root_node != INVALID_NODE;
-				const bool effect = cs && cs->typewriter_interval <= 0.0f && cs->text_effect.is_valid() && root_node != INVALID_NODE && nested_depth == 0;
+				const bool nested = cs && cs->game().typewriter_interval > 0.0f && root_node != INVALID_NODE;
+				const bool effect = cs && cs->game().typewriter_interval <= 0.0f && cs->game().text_effect.is_valid() && root_node != INVALID_NODE && nested_depth == 0;
 				const int start = chars;
 				if (nested) {
 					nested_depth++;
@@ -340,13 +340,24 @@ void TextFx::_read_style(HtmlView &p_view, NodeId p_node, Root &r_root, bool &r_
 	}
 	const bool was_typewriter = r_root.typewriter;
 	const String old_source = r_root.program.is_valid() ? r_root.program->source : String();
-	const String new_source = st->text_effect.is_valid() ? st->text_effect->source : String();
-	const bool changed = old_source != new_source || r_root.interval != st->typewriter_interval || r_root.unit != st->typewriter_unit || !(r_root.pauses == st->typewriter_pauses);
-	r_root.program = st->text_effect;
-	r_root.interval = st->typewriter_interval;
-	r_root.unit = st->typewriter_unit;
-	r_root.pauses = st->typewriter_pauses;
-	r_root.typewriter = st->typewriter_interval > 0.0f;
+	const String new_source = st->game().text_effect.is_valid() ? st->game().text_effect->source : String();
+	const bool changed = old_source != new_source || r_root.interval != st->game().typewriter_interval || r_root.unit != st->game().typewriter_unit || !(r_root.pauses == st->game().typewriter_pauses);
+	r_root.program = st->game().text_effect;
+	r_root.interval = st->game().typewriter_interval;
+	r_root.unit = st->game().typewriter_unit;
+	r_root.pauses = st->game().typewriter_pauses;
+	r_root.typewriter = st->game().typewriter_interval > 0.0f;
+	if (changed && r_root.program.is_valid()) {
+		// A script effect nothing registered: the page and the line of the element that asks for it, and how to register it (task 646).
+		for (const TextFxEffect &e : r_root.program->effects) {
+			if (e.is_script() && !script_effects.has(e.script) && !warned_missing.has(e.script)) {
+				warned_missing.insert(e.script);
+				int line = 0, column = 0;
+				p_view.source_place(p_node, StringName(), line, column);
+				p_view.report_problem(HtmlConsole::LEVEL_WARNING, String(), line, column, p_node, vformat("text effect '%s'", String(e.script)), vformat("'%s' is not a text effect this view knows, so the text is drawn without it.", String(e.script)), vformat("Register it before the page loads with HtmlView.register_text_effect(\"%s\", effect), or check the spelling in the CSS.", String(e.script)));
+			}
+		}
+	}
 	if (changed) {
 		r_changed = true;
 		if (r_root.typewriter && !was_typewriter) {
@@ -651,7 +662,7 @@ const TextFxFrame *TextFx::sync(HtmlView &p_view, bool p_laid_out, bool p_change
 		if (b.node == INVALID_NODE || b.type == BOX_TEXT || !b.style) {
 			continue;
 		}
-		if (!b.style->text_effect.is_valid() && b.style->typewriter_interval <= 0.0f) {
+		if (!b.style->game().text_effect.is_valid() && b.style->game().typewriter_interval <= 0.0f) {
 			continue;
 		}
 		if (!p_view.dom.is_alive(b.node) || p_view.dom.get(b.node).type != NODE_ELEMENT) {
@@ -669,7 +680,7 @@ const TextFxFrame *TextFx::sync(HtmlView &p_view, bool p_laid_out, bool p_change
 		if (b.pseudo != PSEUDO_ELEMENT_NONE) {
 			continue;
 		}
-		HashMap<NodeId, BoxId>::ConstIterator it = t.node_to_box.find(b.node);
+		NodeBoxMap::ConstIterator it = t.node_to_box.find(b.node);
 		if (!it || it->value != i) {
 			continue;
 		}
@@ -999,8 +1010,8 @@ void TextFx::flush_events(HtmlView &p_view) {
 	Vector<PendingEvent> events = pending;
 	pending.clear();
 	for (const PendingEvent &e : events) {
-		if (!p_view.dom.is_alive(e.node, e.generation)) {
-			continue;
+		if (!p_view.dom.is_alive(e.node, e.generation) || !p_view._event_wanted(StringName(e.type))) {
+			continue; // gone, or nothing listens to this type (task 721)
 		}
 		Ref<HtmlEvent> ev = p_view._new_event(e.type, e.node, true, false);
 		ev->key = e.key;
@@ -1151,8 +1162,8 @@ bool TextFx::apply_script_effect(const StringName &p_name, const Vector<double> 
 	HashMap<StringName, Ref<HtmlTextEffect>>::Iterator it = script_effects.find(p_name);
 	if (!it || it->value.is_null()) {
 		if (!warned_missing.has(p_name)) {
-			warned_missing.insert(p_name);
-			WARN_PRINT(vformat("HtmlView: -godot-text-effect names '%s', which is not a text effect this view knows (HtmlView.register_text_effect()).", String(p_name)));
+			warned_missing.insert(p_name); // _read_style() has told the author, with the page and the line; this is for an effect it did not see
+			print_verbose(vformat("HtmlView: -godot-text-effect names '%s', which is not a text effect this view knows (HtmlView.register_text_effect()).", String(p_name)));
 		}
 		return false;
 	}
@@ -1214,8 +1225,8 @@ void HtmlView::_bind_text_fx_methods() {
 	ClassDB::bind_method(D_METHOD("unregister_text_effect", "name"), &HtmlView::unregister_text_effect);
 	ClassDB::bind_method(D_METHOD("advance_typewriters"), &HtmlView::advance_typewriters);
 	ClassDB::bind_method(D_METHOD("set_typewriter_accept", "enabled"), &HtmlView::set_typewriter_accept);
-	ClassDB::bind_method(D_METHOD("get_typewriter_accept"), &HtmlView::get_typewriter_accept);
-	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "typewriter_accept"), "set_typewriter_accept", "get_typewriter_accept");
+	ClassDB::bind_method(D_METHOD("is_typewriter_accept"), &HtmlView::get_typewriter_accept);
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "typewriter_accept"), "set_typewriter_accept", "is_typewriter_accept");
 }
 
 void HtmlElement::_bind_text_fx_methods() {
@@ -1231,40 +1242,56 @@ void HtmlElement::_bind_text_fx_methods() {
 
 bool HtmlElement::typewriter_restart() {
 	HtmlView *v = _view();
-	return v && v->text_fx.restart(*v, node);
+	if (!v) {
+		return false;
+	}
+	v->update_now(); // makes the state when the page has a typewriter or an effect
+	return v->rare.is_made() && v->rare->text_fx.restart(*v, node);
 }
 
 bool HtmlElement::typewriter_skip() {
 	HtmlView *v = _view();
-	return v && v->text_fx.skip(*v, node);
+	if (!v) {
+		return false;
+	}
+	v->update_now(); // makes the state when the page has a typewriter or an effect
+	return v->rare.is_made() && v->rare->text_fx.skip(*v, node);
 }
 
 bool HtmlElement::typewriter_continue() {
 	HtmlView *v = _view();
-	return v && v->text_fx.continue_reveal(*v, node);
+	if (!v) {
+		return false;
+	}
+	v->update_now(); // makes the state when the page has a typewriter or an effect
+	return v->rare.is_made() && v->rare->text_fx.continue_reveal(*v, node);
 }
 
 bool HtmlElement::typewriter_advance() {
 	HtmlView *v = _view();
-	return v && v->text_fx.advance(*v, node);
+	if (!v) {
+		return false;
+	}
+	v->update_now(); // makes the state when the page has a typewriter or an effect
+	return v->rare.is_made() && v->rare->text_fx.advance(*v, node);
 }
 
 bool HtmlElement::is_typewriter_running() const {
 	HtmlView *v = _view();
-	return v && v->text_fx.is_running(*v, node);
+	return v && v->rare.is_made() && v->rare->text_fx.is_running(*v, node);
 }
 
 bool HtmlElement::is_typewriter_waiting() const {
 	HtmlView *v = _view();
-	return v && v->text_fx.is_waiting(*v, node);
+	return v && v->rare.is_made() && v->rare->text_fx.is_waiting(*v, node);
 }
 
 int HtmlElement::get_typewriter_revealed() const {
 	HtmlView *v = _view();
-	return v ? v->text_fx.get_revealed(*v, node) : 0;
+	return v && v->rare.is_made() ? v->rare->text_fx.get_revealed(*v, node) : 0;
 }
 
 int HtmlElement::get_typewriter_count() const {
 	HtmlView *v = _view();
-	return v ? v->text_fx.get_count(*v, node) : 0;
+	return v && v->rare.is_made() ? v->rare->text_fx.get_count(*v, node) : 0;
 }

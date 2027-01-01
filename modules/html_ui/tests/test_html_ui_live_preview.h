@@ -240,60 +240,6 @@ TEST_CASE("[HtmlUI][EditorTools][LivePreview] pages that use a style sheet or a 
 	CHECK_EQ(PreviewMap::resolve_path("res://ui/menu.html", "a/../b.css"), String("res://ui/b.css"));
 }
 
-TEST_CASE("[HtmlUI][EditorTools][LivePreview] the layout keeps the preview and the source a usable size with the Styles pane open") {
-	const float min_source = PreviewLayout::MIN_SOURCE;
-	// Wide: everything fits, the source beside the preview.
-	PreviewLayout wide = PreviewLayout::compute(2000, true, true, true);
-	CHECK(wide.source_beside);
-	CHECK(wide.show_dom);
-	CHECK(wide.panels_beside);
-	CHECK_GE(wide.preview_width, PreviewLayout::MIN_PREVIEW_BESIDE);
-	CHECK_GE(wide.source_width, min_source);
-	// Narrower: the element list goes first, the source stays beside the preview at its minimum...
-	PreviewLayout list_hidden = PreviewLayout::compute(1500, true, true, true);
-	CHECK(list_hidden.source_beside);
-	CHECK_FALSE(list_hidden.show_dom);
-	CHECK_EQ(list_hidden.panels_width, PreviewLayout::MIN_PANELS);
-	// ... then the Styles pane narrows (a width where only that makes the source fit) ...
-	PreviewLayout narrowed = PreviewLayout::compute(1330, true, true, true);
-	CHECK(narrowed.source_beside);
-	CHECK_FALSE(narrowed.show_dom);
-	CHECK_EQ(narrowed.panels_width, PreviewLayout::MIN_PANELS_NARROW);
-	// ... and only then is the source put under the preview, never squeezed.
-	PreviewLayout below = PreviewLayout::compute(1300, true, true, true);
-	CHECK_FALSE(below.source_beside);
-	CHECK(below.show_dom);
-	CHECK_GE(below.preview_width, PreviewLayout::MIN_PREVIEW);
-	CHECK_GE(below.source_width, min_source); // The column under the preview is as wide as the source needs.
-	CHECK_EQ(below.source_width, 1300.0f - 300 - PreviewLayout::MIN_DOM);
-	PreviewLayout narrow = PreviewLayout::compute(1000, true, true, true);
-	CHECK_FALSE(narrow.show_dom);
-	CHECK(narrow.panels_beside);
-	CHECK_GE(narrow.source_width, min_source);
-	PreviewLayout tiny = PreviewLayout::compute(700, true, true, true);
-	CHECK_FALSE(tiny.show_dom);
-	CHECK_FALSE(tiny.panels_beside);
-	CHECK_GE(tiny.preview_width, PreviewLayout::MIN_PREVIEW);
-	// The user's choice stands when it fits, and a hidden source takes no room.
-	CHECK_FALSE(PreviewLayout::compute(2000, false, true, true).source_beside);
-	CHECK(PreviewLayout::compute(1000, true, false, true).show_dom);
-	// A wider minimum (bigger font) moves the source under the preview sooner, never below its minimum beside it.
-	CHECK_FALSE(PreviewLayout::compute(1500, true, true, true, true, 800).source_beside);
-	// Every width from 360 up: the preview has its minimum, and a source beside it has its columns, never less.
-	for (float source_min : { 500.0f, 600.0f, 800.0f }) {
-		for (int w = 360; w <= 2800; w += 20) {
-			const PreviewLayout l = PreviewLayout::compute(w, true, true, true, true, source_min);
-			CHECK_GE(l.preview_width, l.source_beside ? PreviewLayout::MIN_PREVIEW_BESIDE : PreviewLayout::MIN_PREVIEW);
-			CHECK_LE(l.preview_width, (float)w);
-			if (l.source_beside) {
-				CHECK_GE(l.source_width, source_min);
-			} else if (w >= source_min + PreviewLayout::MIN_DOM + PreviewLayout::MIN_PANELS) {
-				CHECK_GE(l.source_width, source_min); // Under the preview it has its columns too whenever the window is wide enough.
-			}
-		}
-	}
-}
-
 // ---- The screen ----
 
 static const char *SHEET =
@@ -329,6 +275,7 @@ static void settle(HtmlUIEditor *p_editor) {
 static HtmlUIEditor *open_screen(const String &p_class, const String &p_path) {
 	HtmlUIEditor *editor = memnew(HtmlUIEditor);
 	SceneTree::get_singleton()->get_root()->add_child(editor);
+	editor->test_attach_docks(); // Source is a dock of the bottom panel (task 733): in the tree, its code editor is active, as when its tab shows.
 	editor->set_size(Size2(1200, 800));
 	Ref<Resource> doc = Ref<Resource>(Object::cast_to<Resource>(ClassDB::instantiate(p_class)));
 	REQUIRE(doc.is_valid());
@@ -340,6 +287,7 @@ static HtmlUIEditor *open_screen(const String &p_class, const String &p_path) {
 static void close_screen(HtmlUIEditor *p_editor) {
 	p_editor->clear_document();
 	SceneTree::get_singleton()->get_root()->remove_child(p_editor);
+	p_editor->test_detach_docks();
 	memdelete(p_editor);
 }
 
@@ -498,6 +446,7 @@ TEST_CASE("[SceneTree][HtmlUI][EditorTools][LivePreview] a style sheet is edited
 	write_text("user://html_ui_live/live.css", SHEET);
 	HtmlUIEditor *editor = memnew(HtmlUIEditor);
 	SceneTree::get_singleton()->get_root()->add_child(editor);
+	editor->test_attach_docks();
 	editor->set_size(Size2(1200, 800));
 	Vector<String> pages;
 	pages.push_back(page);

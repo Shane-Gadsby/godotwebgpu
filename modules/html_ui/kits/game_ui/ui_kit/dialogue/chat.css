@@ -1,0 +1,60 @@
+/*
+ * Template 6, a chat log (a messenger): the conversation so far in a scrolling list, the other side on the left and the player's replies on
+ * the right, three dots while the next message is being "typed", and the replies as buttons under the list. Lines arrive by themselves;
+ * the list scrolls to the newest one unless the player has scrolled up to read (then a "New messages" button waits).
+ * Parts: .dlg-window (.dlg-chat-head, .dlg-log > .dlg-msg (data-side, data-kind) > .dlg-avatar .dlg-bubble-text, .dlg-typing, #more,
+ * .dlg-replies > .dlg-choices).
+ * Its own variables: --dlg-chat-width, --dlg-chat-height, --dlg-chat-me-bg, --dlg-chat-me-fg, --dlg-chat-them-bg, --dlg-chat-them-fg,
+ * --dlg-chat-radius (a message's corners), --dlg-avatar-size.
+ */
+.dlg-chat { justify-content: center; align-items: center; }
+.dlg-chat .dlg-window {
+	display: flex;
+	flex-direction: column;
+	box-sizing: border-box;
+	width: min(var(--dlg-chat-width, 30rem), 100%);
+	height: min(var(--dlg-chat-height, 40rem), calc(100vh - 4rem));
+	overflow: hidden;
+	border: var(--dlg-border-width, var(--ui-panel-border-width)) solid var(--dlg-border, var(--ui-border-strong));
+	border-radius: var(--dlg-radius, var(--ui-radius-large));
+	background: var(--dlg-bg, var(--ui-panel-background));
+	box-shadow: var(--dlg-shadow, var(--ui-shadow));
+}
+.dlg-chat .dlg-chat-head { flex: 0 0 auto; padding: 0.7rem 1.1rem; border-bottom: 1px solid var(--dlg-border, var(--ui-border)); }
+.dlg-chat .dlg-chat-head .dlg-name { margin: 0; font-size: 1.05rem; }
+.dlg-chat .dlg-log { position: relative; flex: 1 1 0; min-height: 0; margin: 0; padding: 0.8rem 1rem; overflow-y: auto; -godot-scroll-follow: end; list-style: none; display: flex; flex-direction: column; gap: 0.5rem; }
+.dlg-chat .dlg-msg { display: flex; align-items: flex-end; gap: 0.5rem; max-width: 100%; }
+.dlg-chat .dlg-msg[data-side="right"] { flex-direction: row-reverse; }
+.dlg-chat .dlg-avatar { flex: 0 0 var(--dlg-avatar-size, 2.2rem); width: var(--dlg-avatar-size, 2.2rem); height: var(--dlg-avatar-size, 2.2rem); }
+.dlg-chat .dlg-avatar.dlg-portrait { border-width: 1px; border-radius: 50%; font-size: 1rem; }
+.dlg-chat .dlg-bubble-text {
+	box-sizing: border-box;
+	max-width: 78%;
+	padding: 0.5rem 0.85rem;
+	border-radius: var(--dlg-chat-radius, 1.1rem);
+	background: var(--dlg-chat-them-bg, var(--ui-surface-raised));
+	color: var(--dlg-chat-them-fg, var(--dlg-fg, var(--ui-text)));
+	font-size: var(--dlg-text-size, 1.05rem);
+	line-height: 1.4;
+}
+.dlg-chat .dlg-msg[data-side="left"] .dlg-bubble-text { border-bottom-left-radius: 0.25rem; }
+.dlg-chat .dlg-msg[data-side="right"] .dlg-bubble-text { border-bottom-right-radius: 0.25rem; background: var(--dlg-chat-me-bg, var(--dlg-accent, var(--ui-accent))); color: var(--dlg-chat-me-fg, var(--ui-text-on-accent)); }
+.dlg-chat .dlg-bubble-text .dlg-name { margin: 0 0 0.1rem; font-size: 0.72rem; letter-spacing: 0.08em; }
+@starting-style { .dlg-chat .dlg-msg { opacity: 0; translate: 0 0.6rem; } }
+.dlg-chat .dlg-msg { transition: opacity var(--dlg-speed, 0.2s), translate var(--dlg-speed, 0.2s); }
+
+.dlg-chat .dlg-typing { display: flex; align-items: center; gap: 0.3rem; flex: 0 0 auto; margin: 0 1rem 0.5rem; padding: 0.55rem 0.8rem; width: fit-content; border-radius: var(--dlg-chat-radius, 1.1rem); background: var(--dlg-chat-them-bg, var(--ui-surface-raised)); }
+.dlg-chat .dlg-typing i { width: 0.45rem; height: 0.45rem; border-radius: 50%; background: var(--dlg-muted, var(--ui-text-muted)); animation: dlg-dot 1s ease-in-out infinite; }
+.dlg-chat .dlg-typing i:nth-child(2) { animation-delay: 0.15s; }
+.dlg-chat .dlg-typing i:nth-child(3) { animation-delay: 0.3s; }
+@keyframes dlg-dot { 0%, 60%, 100% { translate: 0 0; opacity: 0.45; } 30% { translate: 0 -0.3rem; opacity: 1; } }
+
+.dlg-chat #more { position: absolute; left: 50%; bottom: 8.5rem; translate: -50% 0; z-index: 2; }
+.dlg-chat .dlg-replies { flex: 0 0 auto; padding: 0.7rem 1rem 0.9rem; border-top: 1px solid var(--dlg-border, var(--ui-border)); }
+.dlg-chat .dlg-replies .dlg-choice { border-radius: 1.2rem; }
+.dlg-chat .dlg-replies .dlg-reason { margin-left: 0; }
+.dlg-chat .dlg-replies-empty { padding: 0.7rem 1rem 0.9rem; color: var(--dlg-muted, var(--ui-text-muted)); font-size: 0.85rem; }
+
+@media (max-width: 820px), (orientation: portrait) {
+	.dlg-chat .dlg-window { width: 100%; height: calc(100vh - 1.6rem); }
+}

@@ -138,6 +138,7 @@
 			<return type="ConcavePolygonShape3D" />
 			<description>
 				Calculate a [ConcavePolygonShape3D] from the mesh.
+				[b]Note:[/b] On the web (WebGPU), call this in the frame the mesh is built from arrays, or the next. For other meshes the first call has to read the mesh back from the GPU and returns [code]null[/code]; a later call returns the shape. See [method surface_get_arrays].
 			</description>
 		</method>
 		<method name="generate_triangle_mesh" qualifiers="const">
@@ -170,7 +171,7 @@
 			<param index="0" name="surf_idx" type="int" />
 			<description>
 				Returns the arrays for the vertices, normals, UVs, etc. that make up the requested surface (see [method ArrayMesh.add_surface_from_arrays]).
-				[b]Note:[/b] On the web (WebGPU), an [ArrayMesh] or [ImmediateMesh] reads its arrays back from the GPU asynchronously: a first call for a surface returns an empty array until the data has arrived, a frame or more later. A [PrimitiveMesh] builds its arrays on the CPU and returns them at once.
+				[b]Note:[/b] On the web (WebGPU), an [ArrayMesh] or [ImmediateMesh] reads its arrays back from the GPU asynchronously: a first call for a surface returns an empty array until the data has arrived, a frame or more later. A [PrimitiveMesh] builds its arrays on the CPU and returns them at once, and so does an [ArrayMesh] surface built from arrays while the game runs ([method ArrayMesh.add_surface_from_arrays], [SurfaceTool]), in the frame it is made and the next, unless it has been updated since.
 			</description>
 		</method>
 		<method name="surface_get_blend_shape_arrays" qualifiers="const">
@@ -373,6 +374,9 @@
 		</constant>
 		<constant name="ARRAY_FLAG_USE_STORAGE_BUFFER" value="1073741824" enum="ArrayFormat" is_bitfield="true">
 			Flag used to mark that the surface's vertex, attribute, skin, and index buffers must be created with the storage-buffer usage bit so they can be bound as storage buffers in compute shaders. This is required to write into them from a compute pipeline through the [RID]s returned by [method RenderingServer.mesh_surface_get_vertex_buffer_rd_rid] and the matching methods for the attribute, skin, and index buffers. Has no effect on the OpenGL backend, which does not expose [RenderingDevice] [RID]s.
+		</constant>
+		<constant name="ARRAY_FLAG_RECOMPUTE_SKINNED_NORMALS" value="2147483648" enum="ArrayFormat" is_bitfield="true">
+			Set on a skinned or blend shaped triangle surface to turn its normals and tangents, after skinning, by as much as the posed triangles around each vertex turned. Use it where bones or blend shapes move vertices without turning them, as on a face: a skinned normal only turns with its bones. Normals are unchanged in the rest pose, and vertices at the same position (split along UV seams) turn alike. A normal authored far from the rest triangles around it (in the crease of a closed fold) is replaced by the posed triangles' own as they turn. The normals stored in blend shapes are not used. Costs a second skinning pass each time the surface is re-skinned, and about 36 bytes of video memory per vertex (60 above 65536 vertices) once per mesh, however many instances it has. In the Compatibility renderer that pass is transform feedback, not compute: the skinned vertices are first copied to a texture, shared by all meshes and as large as the largest such surface.
 		</constant>
 		<constant name="BLEND_SHAPE_MODE_NORMALIZED" value="0" enum="BlendShapeMode">
 			Blend shapes are normalized.

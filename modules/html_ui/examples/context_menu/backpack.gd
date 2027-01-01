@@ -43,18 +43,6 @@ func _on_choose(what: String) -> void:
 		_slot.focus()
 
 
-## The right arrow (or the D-pad) on "Move to": the same as clicking it, with the keyboard's focus following into the submenu.
-func _open_submenu(event: HtmlEvent) -> void:
-	event.stop_propagation()
-	get_element_by_id("submenu").show_popover(get_element_by_id("move"))
-
-
-## The left arrow inside the submenu: back to the item that opened it.
-func _close_submenu(event: HtmlEvent) -> void:
-	event.stop_propagation()
-	get_element_by_id("submenu").hide_popover()
-
-
 ## The pointer moved onto something: a tooltip for the item it is over, none over the rest of the page.
 func _on_over(event: HtmlEvent) -> void:
 	_show_tip(event.target.closest(".slot"))

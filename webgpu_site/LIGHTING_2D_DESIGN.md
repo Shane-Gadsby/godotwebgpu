@@ -371,15 +371,16 @@ to the canvas items of its quadrants). Checked against the code on 2026-12-22, t
 | desktop, Forward+ or Mobile renderer | off | runs | Half, 5, Medium (project settings) |
 | web, desktop browser, WebGPU | off | runs; same cost as native | same |
 | phone: the `mobile` feature, or a web export with `web_android` or `web_ios` | off | nothing unless `rendering/2d/gi/allow_on_mobile` | the same defaults; the opt-in user sets Eighth |
-| Compatibility, web without WebGPU | off | nothing, one warning | none |
+| Compatibility, web without WebGPU | off | runs as fragment passes (task 919); without float colour buffers nothing, one warning | same |
 
 Differences from what this section planned: GI is off by default **everywhere**, not only on mobile (it is a feature a project turns
 on); there is no per-tier default resolution (Half on every tier, Eighth is advice for the phone opt-in, since the phone tier is
 unmeasured below the probe's quarter); cascade count and quality are independent settings (no "Low tier = 4 cascades"); the
 mobile gate is `allow_on_mobile`, read where the passes are decided (`CanvasGI2D::is_allowed_on_this_device()`), so a
-`LightingEnvironment2D.gi_enabled` does nothing on a phone either. `LightOccluder2D` does not feed the capture (it is not rasterized
-as an occluder), and `Light2D.gi_contribute` is not built: both are open limits, with the workaround of an Emitter sprite under the
-light, and the canvas shader change `gi_contribute` needs waits for the tiled light work in the same file (task 588).
+`LightingEnvironment2D.gi_enabled` does nothing on a phone either. Task 592 built both: `Light2D.gi_contribute`
+draws each such light into the capture through the lit canvas path, as a compact source at its middle, and every
+`LightOccluder2D` with a mask bit is drawn over it with `gi_color` (`canvas_gi_occluder.glsl`; open polygons as a band two GI
+pixels wide). Cull mode is ignored.
 
 **Cost as built (phase 10, task 545).** Build queue job 52, GTX 1080 (steadied clocks, 5 pairs), 1280 x 720, a scene of 12 emitters and 40
 occluders, 5 cascades, GPU ms of the viewport added over the same scene with GI off (0.017 ms):
@@ -396,8 +397,9 @@ The consume step in the item shader costs 0.003 ms in this scene, below anything
 is about 4 times slower than the RTX 4080 SUPER of the probe (0.35 ms at half and 1080p, which is 0.16 ms at 720p by pixel count against
 0.76 ms here), so a 1080p viewport on a GTX 1080 costs about 1.7 ms at half: inside the budget of §7 for a desktop floor card, with
 Full out of it on that card (3.8 ms at 720p). Web, Chrome on the RTX 4080 SUPER: the probe's sphere traced rows are 0.16 ms (quarter, 4
-cascades), 0.40 ms (half), 0.70 ms (half, bilinear fix) and 1.62 ms (full, 6 cascades); the engine's own run in Chrome is queued as job
-56 (`bench_web_job.json`, CHI) and was still queued when this was written (CHI busy with builds), so its lines are not in this file yet. Phone, Razr 60 (Mali-G615, Chrome WebGPU, `run_bench_phone.mjs`, 1280 x 720, `mobile=1`, GPU ms of the viewport, mean of 300 frames): eighth 4.67 ms, quarter 7.56 ms (quality Low 7.55), half 20.9 ms. The `off` baseline page never finished on the phone in two tries (cause not found), so these are totals, not differences; the scene without GI is well under 1 ms. Even Eighth is 28 % of a 16.7 ms frame, above the 2 to 3 ms aim: the phone stays an off-by-default opt-in, and Eighth is the only setting worth offering.
+cascades), 0.40 ms (half), 0.70 ms (half, bilinear fix) and 1.62 ms (full, 6 cascades); the engine's own passes in Chrome on WebGPU (job 56, CHI, RTX 4080 SUPER, 1280 x 720, 5 pairs, GPU ms of the viewport, mean of the non-zero
+samples) took 0.103 ms at quarter, 0.219 ms at half, 0.417 ms at half High and 0.688 ms at full, with GI off at 0.008 ms and half with no
+item taking the light at 0.219 ms. Phone, Razr 60 (Mali-G615, Chrome WebGPU, `run_bench_phone.mjs`, 1280 x 720, `mobile=1`, GPU ms of the viewport, mean of 300 frames): eighth 4.67 ms, quarter 7.56 ms (quality Low 7.55), half 20.9 ms. The `off` baseline page never finished on the phone in two tries (cause not found), so these are totals, not differences; the scene without GI is well under 1 ms. Even Eighth is 28 % of a 16.7 ms frame, above the 2 to 3 ms aim: the phone stays an off-by-default opt-in, and Eighth is the only setting worth offering.
 
 **Failure modes and their fixes** (from §3.1): ringing (linear accumulation, short base interval), leaking through thin
 walls (clamped UVs, bilinear fix on High, GI resolution not above occluder thickness), camera-motion shimmer (probe grid
@@ -405,8 +407,8 @@ snapped to world, the same trick as `texture_sdf`'s oversize), and a one-frame l
 transforms (it does not: same frame, same item list).
 
 **Compatibility**: the passes are fragment passes on `RGBA16F`, which WebGL2 supports with `EXT_color_buffer_half_float`;
-the port is real work (a GLES3 version of the capture variant and the cascade shader) and is **cut from v1**: `gi_enabled`
-warns and does nothing on `gl_compatibility`.
+the port is real work (a GLES3 version of the capture variant and the cascade shader), was cut from v1 and was built for task
+919: a pass-for-pass copy of the compute passes (`drivers/gles3/effects/canvas_gi.cpp`), the same numbers as Forward+.
 
 ### 6.6 Tiled lights (phase 11, optional)
 
@@ -565,6 +567,8 @@ cost in §7 is an estimate from tap counts and published numbers.
 | 2026-12-22 | Phase 8 (task 545): GI traces a capture target with a jump flood and sphere tracing; five cascades, `rendering/2d/gi/*`; GTX 1080 cost measured (job 51: 0.76 ms at half, 720p). |
 | 2026-12-22 | Phase 9 (task 545): items take GI in `canvas.glsl` (`sc_use_gi`, binding 10); `gi_mode` on `CanvasItem`; user approved the look "a glowing sprite lights the walls and floor". `Light2D.gi_contribute` not built: it needs a capture-only item in the canvas shader, which task 588 is changing. |
 | 2026-12-22 | Phase 10 (task 545): GI is off by default on every tier, and a phone needs `allow_on_mobile` (checked against the code); no per-tier default resolution; a `TileMapLayer` passes `gi_mode` to its tile items (found by writing the authoring guide: a tile map set to Occluder blocked nothing); the manual gets its own page, `tutorials/2d/2d_global_illumination.rst`. Phone run taken (4.7 ms at eighth: still opt-in only). Open: `gi_contribute`, `LightOccluder2D` as a GI occluder, more than one canvas. |
+| 2026-12-25 | Task 592: `gi_contribute` and occluders in GI built; occluders block by default (`gi_color.a` opts out). Open: more than one canvas. |
+| 2026-12-27 | Task 919: GI on Compatibility and WebGL 2, as fragment passes (not a probe grid, so the look matches). |
 
 
 ## 14. References

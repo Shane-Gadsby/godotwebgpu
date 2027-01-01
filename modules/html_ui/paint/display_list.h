@@ -30,6 +30,7 @@
 
 #pragma once
 
+#include "../dom/html_fixed_work.h"
 #include "../layout/layout_tree.h"
 
 #include "scene/resources/material.h"
@@ -84,6 +85,84 @@ enum PaintOpType : uint8_t {
 	PAINT_BACKDROP_FILTER, // backdrop-filter: what is behind shape (a rounded rect) is replaced by its filtered self: DisplayList::filters[filter_index]
 };
 
+// The fields of a display item that only some kinds use (task 714): a layer's, a stroked or moved text's, a box-shadow's. A plain box, text or
+// image op does not carry them (they were 130 of the item's 360 bytes): PaintOp::x() reads them (the defaults when the op has none) and
+// PaintOp::xw() makes them for the write.
+struct PaintOpExt {
+	Shadow shadow; // PAINT_SHADOW
+	float opacity = 1.0f; // PAINT_PUSH_LAYER
+	Transform2D transform; // PAINT_PUSH_LAYER
+	int filter_index = -1; // PAINT_PUSH_LAYER: into DisplayList::filters, a `filter` on the layer's element (or -1). PAINT_BACKDROP_FILTER: its backdrop-filter.
+	float ancestor_alpha = 1.0f; // PAINT_PUSH_LAYER: the opacity of the plain opacity layers around it, which a canvas group of its own must not apply twice
+	int viewport_index = -1; // PAINT_PUSH_LAYER: into DisplayList::viewports: the layer is drawn into a viewport of its own (see ViewportSpec).
+	int polygon_index = -1; // PAINT_PUSH_CLIP: into DisplayList::polygons: the clip is that polygon (shape.rect is its bounds), not a rounded rectangle.
+	int mask_index = -1; // PAINT_PUSH_LAYER: into DisplayList::masks: the layer is a canvas group that a mask shader composites (see MaskSpec).
+	float stroke_width = 0.0f; // PAINT_TEXT: -webkit-text-stroke-width (centred on the glyph outlines), 0 for none
+	Color stroke_color; // PAINT_TEXT
+	Vector2 text_shift; // PAINT_TEXT with text_part 3: where the glyphs are moved to
+	int glyph_from = 0; // PAINT_TEXT with text_part 1: only the glyphs from this index of the shaped text (the stroke group of one glyph, or of a run of glyphs whose strokes do not touch)
+	int glyph_to = -1; // PAINT_TEXT with text_part 1: up to (not including) this glyph; -1 to the end, the ellipsis too
+	int fx_begin = -1; // PAINT_TEXT: the fragment's glyphs have each a GlyphFx, fx_count of them from here in DisplayList::glyph_fx (a typewriter or -godot-text-effect, paint/text_fx_frame.h)
+	int fx_count = 0;
+};
+
+inline const PaintOpExt PAINT_OP_EXT_DEFAULT{};
+
+// Owns a PaintOpExt, or none. A copy of it is a copy of what it holds.
+class PaintOpExtRef {
+	PaintOpExt *ptr = nullptr;
+
+public:
+	PaintOpExtRef() {}
+	PaintOpExtRef(const PaintOpExtRef &p_other) {
+		if (p_other.ptr) {
+			ptr = memnew(PaintOpExt(*p_other.ptr));
+		}
+	}
+	PaintOpExtRef(PaintOpExtRef &&p_other) noexcept :
+			ptr(p_other.ptr) {
+		p_other.ptr = nullptr;
+	}
+	PaintOpExtRef &operator=(const PaintOpExtRef &p_other) {
+		if (this != &p_other) {
+			if (p_other.ptr) {
+				if (ptr) {
+					*ptr = *p_other.ptr;
+				} else {
+					ptr = memnew(PaintOpExt(*p_other.ptr));
+				}
+			} else if (ptr) {
+				memdelete(ptr);
+				ptr = nullptr;
+			}
+		}
+		return *this;
+	}
+	PaintOpExtRef &operator=(PaintOpExtRef &&p_other) noexcept {
+		if (this != &p_other) {
+			if (ptr) {
+				memdelete(ptr);
+			}
+			ptr = p_other.ptr;
+			p_other.ptr = nullptr;
+		}
+		return *this;
+	}
+	~PaintOpExtRef() {
+		if (ptr) {
+			memdelete(ptr);
+		}
+	}
+	bool is_set() const { return ptr != nullptr; }
+	const PaintOpExt &get() const { return ptr ? *ptr : PAINT_OP_EXT_DEFAULT; }
+	PaintOpExt &edit() {
+		if (!ptr) {
+			ptr = memnew(PaintOpExt);
+		}
+		return *ptr;
+	}
+};
+
 struct PaintOp {
 	PaintOpType type = PAINT_BOX;
 	BoxId box = INVALID_BOX;
@@ -92,7 +171,6 @@ struct PaintOp {
 	float border_widths[4] = {};
 	Color border_colors[4];
 	BorderStyle border_styles[4] = {};
-	Shadow shadow;
 	int gradient_index = -1; // into DisplayList::gradients
 	RID texture; // PAINT_IMAGE
 	Rect2 src_rect; // PAINT_IMAGE: the texture region in px. PAINT_GRADIENT: the gradient box (one tile), view space.
@@ -102,27 +180,17 @@ struct PaintOp {
 	bool nearest = false; // PAINT_IMAGE: sample with nearest filtering (image-rendering: pixelated | crisp-edges)
 	bool silhouette = false; // PAINT_IMAGE: draw the picture's alpha in `color` (rgb and alpha), the picture's own colours left out: one drop-shadow of an <img> (task 548)
 	int text_fragment = -1; // PAINT_TEXT: index into the box's text_fragments
-	float stroke_width = 0.0f; // PAINT_TEXT: -webkit-text-stroke-width (centred on the glyph outlines), 0 for none
-	Color stroke_color; // PAINT_TEXT
 	bool stroke_first = false; // PAINT_TEXT: paint-order puts the stroke under the fill
 	uint8_t text_part = 0; // PAINT_TEXT: 0 everything; 1 only the stroke (in a canvas group that fades it once, its colour opaque, so that the wedges of its miter joins and the overlaps of its outline do not blend twice); 2 everything but the stroke; 3 only the glyphs, in `color`, moved by text_shift: one drop-shadow of a filtered text box (task 560)
-	Vector2 text_shift; // PAINT_TEXT with text_part 3: where the glyphs are moved to
-	int glyph_from = 0; // PAINT_TEXT with text_part 1: only the glyphs from this index of the shaped text (the stroke group of one glyph, or of a run of glyphs whose strokes do not touch)
-	int glyph_to = -1; // PAINT_TEXT with text_part 1: up to (not including) this glyph; -1 to the end, the ellipsis too
 	bool text_msdf = false; // PAINT_TEXT: draw the glyphs from the MSDF twin of their fonts (paint/text_rendering.h)
-	int fx_begin = -1; // PAINT_TEXT: the fragment's glyphs have each a GlyphFx, fx_count of them from here in DisplayList::glyph_fx (a typewriter or -godot-text-effect, paint/text_fx_frame.h)
-	int fx_count = 0;
-	float opacity = 1.0f; // PAINT_PUSH_LAYER
-	Transform2D transform; // PAINT_PUSH_LAYER
-	int filter_index = -1; // PAINT_PUSH_LAYER: into DisplayList::filters, a `filter` on the layer's element (or -1). PAINT_BACKDROP_FILTER: its backdrop-filter.
-	float ancestor_alpha = 1.0f; // PAINT_PUSH_LAYER: the opacity of the plain opacity layers around it, which a canvas group of its own must not apply twice
-	int viewport_index = -1; // PAINT_PUSH_LAYER: into DisplayList::viewports: the layer is drawn into a viewport of its own (see ViewportSpec).
-	int polygon_index = -1; // PAINT_PUSH_CLIP: into DisplayList::polygons: the clip is that polygon (shape.rect is its bounds), not a rounded rectangle.
 	bool force_mask = false; // PAINT_PUSH_CLIP: clip with the mask shader even when the shape is a plain rectangle (a scissor cannot follow a rotation).
-	int mask_index = -1; // PAINT_PUSH_LAYER: into DisplayList::masks: the layer is a canvas group that a mask shader composites (see MaskSpec).
 	mutable uint64_t paint_hash = 0; // what the painter's key of the op was (CanvasPainter::_hash_op()), kept with it so that an op the display list takes from the last build is not hashed again; 0: not worked out
 	mutable uint32_t paint_hot = 0; // the painter's replay number at which this op's content last differed from what its box drew before (CanvasPainter::_track_ops()); carried with the op, like paint_hash. 0: not seen to change
 	bool group_opacity = false; // PAINT_PUSH_LAYER, opacity < 1 only: the layer is a canvas group drawn once through `opacity` (overlapping items composite before they fade), not a modulate its items inherit.
+	PaintOpExtRef ext; // the fields few kinds use (PaintOpExt)
+
+	const PaintOpExt &x() const { return ext.get(); }
+	PaintOpExt &xw() { return ext.edit(); }
 };
 
 // A -godot-material on an element: its layer (PAINT_PUSH_LAYER with resource_index) is drawn into a canvas group and the shader
@@ -318,6 +386,176 @@ struct ChunkEnv {
 	}
 };
 
+// The ops one box emitted into a chunk, in one phase of the painting order (task 713). A chunk keeps them so that a paint change to a box of it can
+// emit the ops of that box again and set them in place, without emitting the other boxes of the chunk again.
+struct BoxOpsRange {
+	enum Kind : uint8_t {
+		OWN, // walk_blocks(): the box's own background, borders, shadows and replaced content
+		TEXT, // walk_inline(): the glyphs of a text box
+		DECOR, // walk_inline(): the backgrounds and borders of an inline box, line by line
+		FIRST_LINE, // walk_inline(): the background of a block's ::first-line
+	};
+	BoxId box = INVALID_BOX;
+	Kind kind = OWN;
+	bool outline = false; // the call put an outline in the list that the end of the layer emits: not for setting in place
+	uint32_t begin = 0; // first index in DisplayChunk::ops
+	uint32_t end = 0; // exclusive
+	uint32_t next_of_box = 0xFFFFFFFFu; // the next range of the same box (the index is built when the first patch needs it)
+};
+
+// What the builder knew where a chunk's content begins, to set the ops of a box of it again as it would have made them (task 713).
+struct ChunkInner {
+	Transform2D layer_transform;
+	Rect2 visible_rect;
+	bool visible_valid = false;
+	float inherited_alpha = 1.0f;
+	int group_depth = 0;
+	int real_depth = 0;
+};
+
+// What a chunk keeps for setting things in it in place: the ops of a box, or the scroll layer and scrollbars of its own box (task 713).
+struct ChunkPatchData {
+	LocalVector<BoxOpsRange> ranges;
+	HashMap<BoxId, uint32_t> first_range; // box -> its first range (built when needed; empty until then)
+	bool index_built = false;
+	bool ranges_bad = false; // the same box was painted twice into the chunk, or by a path ranges do not describe
+	bool ranges_ok = false; // the chunk has ranges that a patch can use
+	bool has_inner = false;
+	ChunkInner inner; // before the scroll layer (and where the content begins when there is none)
+	int scroll_op = -1; // the index of the scroll layer's PUSH_LAYER in DisplayChunk::ops, or -1
+	uint32_t bars_begin = 0; // the scrollbars the chunk's box emitted: [bars_begin, bars_end) of DisplayChunk::ops
+	uint32_t bars_end = 0;
+};
+
+// A vector of trivially copyable items that keeps its first N in the object (task 714): a chunk's items are most often one run of ops, which
+// then needs no heap block of its own.
+template <class T, uint32_t N>
+class InlineVec {
+	T inline_data[N];
+	T *heap = nullptr;
+	uint32_t count = 0;
+	uint32_t capacity = N;
+
+	T *data() { return heap ? heap : inline_data; }
+	const T *data() const { return heap ? heap : inline_data; }
+
+public:
+	InlineVec() {}
+	InlineVec(const InlineVec &p_other) { *this = p_other; }
+	InlineVec &operator=(const InlineVec &p_other) {
+		if (this != &p_other) {
+			count = 0;
+			reserve(p_other.count);
+			for (uint32_t i = 0; i < p_other.count; i++) {
+				data()[i] = p_other.data()[i];
+			}
+			count = p_other.count;
+		}
+		return *this;
+	}
+	~InlineVec() {
+		if (heap) {
+			memfree(heap);
+		}
+	}
+	uint32_t size() const { return count; }
+	bool is_empty() const { return count == 0; }
+	T *ptr() { return data(); }
+	const T *ptr() const { return data(); }
+	T *ptrw() { return data(); }
+	T &operator[](uint32_t p_index) {
+		DEV_ASSERT(p_index < count);
+		return data()[p_index];
+	}
+	const T &operator[](uint32_t p_index) const {
+		DEV_ASSERT(p_index < count);
+		return data()[p_index];
+	}
+	T *begin() { return data(); }
+	T *end() { return data() + count; }
+	const T *begin() const { return data(); }
+	const T *end() const { return data() + count; }
+	T &back() { return data()[count - 1]; }
+	const T &back() const { return data()[count - 1]; }
+	void clear() { count = 0; }
+	void reserve(uint32_t p_size) {
+		if (p_size <= capacity) {
+			return;
+		}
+		uint32_t wanted = MAX(p_size, capacity + capacity / 2 + 1);
+		T *grown = (T *)memalloc(wanted * sizeof(T));
+		for (uint32_t i = 0; i < count; i++) {
+			grown[i] = data()[i];
+		}
+		if (heap) {
+			memfree(heap);
+		}
+		heap = grown;
+		capacity = wanted;
+	}
+	void push_back(const T &p_item) {
+		const T copy = p_item;
+		if (count == capacity) {
+			reserve(count + 1);
+		}
+		data()[count++] = copy;
+	}
+	void resize(uint32_t p_size) {
+		reserve(p_size);
+		for (uint32_t i = count; i < p_size; i++) {
+			data()[i] = T();
+		}
+		count = p_size;
+	}
+	void remove_at(uint32_t p_index) {
+		ERR_FAIL_UNSIGNED_INDEX(p_index, count);
+		for (uint32_t i = p_index + 1; i < count; i++) {
+			data()[i - 1] = data()[i];
+		}
+		count--;
+	}
+	void insert(uint32_t p_index, const T &p_item) {
+		ERR_FAIL_UNSIGNED_INDEX(p_index, count + 1);
+		const T copy = p_item;
+		if (count == capacity) {
+			reserve(count + 1);
+		}
+		for (uint32_t i = count; i > p_index; i--) {
+			data()[i] = data()[i - 1];
+		}
+		data()[p_index] = copy;
+		count++;
+	}
+};
+
+// What the builder worked out of the boxes below a chunk's box (not the box itself), kept with the chunk (task 712, DL-11): the three scans of an
+// element's subtree (does it need a group to fade, how far does its picture reach, does a backdrop-filter sit in it) ran again on every rebuild
+// of the element, every frame of its own opacity animation among them. The answers depend on the boxes below it alone, so they hold until one
+// of those changes (the incremental pass drops them where it learns of a change: Builder::drop_scans_above()). The element's own style is read
+// at the time of the question and not kept, except what reaches the boxes below it without a mark of their own (`visibility`, the perspective).
+struct ScanUnit {
+	Rect2 rect;
+	BoxId owner = INVALID_BOX;
+};
+struct SubtreeScan {
+	enum : uint8_t {
+		HAVE_OPACITY = 1,
+		HAVE_INK = 2,
+		HAVE_BACKDROP = 4,
+	};
+	uint8_t have = 0;
+	uint8_t own_visibility = 0; // the chunk's box had this `visibility` when the answers were worked out (text below it inherits it)
+	bool own_dirty_ok = true; // a change of the box's own paint leaves the answers true (no pseudo-element box of its own sits below it)
+	bool op_overlap = false; // the rectangles of what is painted below it (not its own) overlap, or are too many to look at
+	bool op_nesting = false; // something below it needs a canvas group or an offscreen picture of its own
+	bool ink_any = false;
+	bool backdrop = false;
+	NodeId node = INVALID_NODE; // the box this was made for (a box id can come back for another box)
+	uint32_t op_visited = 0; // boxes the opacity scan looked at
+	Rect2 ink; // the union of the ink of the boxes below it, in the box's coordinates
+	LocalVector<ScanUnit> units; // the rectangles of the opacity scan (what the box itself paints is tested against them)
+};
+
 // One retained paint unit in DisplayList::chunks (indexed by BoxId; chunk 0 is the document root wrapper).
 struct DisplayChunk {
 	BoxId box = INVALID_BOX;
@@ -328,10 +566,13 @@ struct DisplayChunk {
 	uint32_t child_chunk_count = 0; // number of CHILD entries in items[]
 
 	LocalVector<PaintOp> ops;
-	LocalVector<ChunkItem> items;
+	InlineVec<ChunkItem, 1> items;
 	ChunkTables *tables = nullptr;
 	Vector<PaintOp> escaped_outlines; // outlines emitted when !own_outlines, flushed by the enclosing own_outlines chunk
 
+	ChunkPatchData *patch = nullptr; // see ChunkPatchData; null for most chunks
+	SubtreeScan *scan = nullptr; // see SubtreeScan; made when the builder first asks the chunk's box a question about its subtree, kept across a rebuild of the chunk
+	bool keeps_ranges = false; // a text or a width in it was set in place once: it keeps its box ranges however few its ops, for the next time (Builder::edit_ops_in_place())
 	ChunkEnv env;
 	Rect2 cull_bounds; // union of cull_extent for plain strict descendants inside this chunk (when culling is active)
 	bool has_cull_bounds = false;
@@ -362,11 +603,35 @@ struct DisplayChunk {
 	bool has_styleboxes = false;
 	bool has_shader_pictures = false;
 
+	// What this chunk, and every chunk below it, read of the environment it was built in (task 712). The builder keeps a chunk that has chunks
+	// below it across a change of that environment (a scroll, a panel that slides or scales, a fade) when nothing below read what changed.
+	uint64_t env_serial = 0; // the build that made `env` or last checked it against this chunk's place
+	uint64_t env_moved_serial = 0; // the build that kept this chunk for another environment without visiting the chunks below it: their `env` is older
+	bool reads_alpha = false; // own ops hold the opacity the layers around pass down (a push-layer's ancestor_alpha, a viewport's)
+	bool reads_linear_exact = false; // own: something reads the whole matrix of the layers around, not only its class (a projected layer)
+	bool vis_inner = false; // own: a clip or a layer that changes what is visible below it, so the cull bounds are not in the frame of `env`
+	bool vis_link_altered = false; // a chunk below it was entered with another visible rectangle than this one was
+	bool sub_reads_alpha = false;
+	bool sub_reads_linear_exact = false;
+	bool sub_vis_unsafe = false; // a shader that reads the pointer, a shader image tested for visibility, content-visibility: auto, or a culled box
+	bool sub_vis_altered = false; // vis_inner or vis_link_altered here or below
+	bool sub_can_cull = false;
+	bool sub_has_cull_bounds = false;
+	Rect2 sub_cull_bounds; // the union of cull_bounds here and below
+
 	DisplayChunk() = default;
 	~DisplayChunk() {
 		if (tables) {
 			memdelete(tables);
 			tables = nullptr;
+		}
+		if (patch) {
+			memdelete(patch);
+			patch = nullptr;
+		}
+		if (scan) {
+			memdelete(scan);
+			scan = nullptr;
 		}
 	}
 	DisplayChunk(const DisplayChunk &p_other) {
@@ -380,6 +645,10 @@ struct DisplayChunk {
 			memdelete(tables);
 			tables = nullptr;
 		}
+		if (patch) {
+			memdelete(patch);
+			patch = nullptr;
+		}
 		box = p_other.box;
 		parent_chunk = p_other.parent_chunk;
 		version = p_other.version;
@@ -392,6 +661,16 @@ struct DisplayChunk {
 			tables = memnew(ChunkTables(*p_other.tables));
 		}
 		escaped_outlines = p_other.escaped_outlines;
+		if (p_other.patch) {
+			patch = memnew(ChunkPatchData(*p_other.patch));
+		}
+		if (scan) {
+			memdelete(scan);
+			scan = nullptr;
+		}
+		if (p_other.scan) {
+			scan = memnew(SubtreeScan(*p_other.scan));
+		}
 		env = p_other.env;
 		cull_bounds = p_other.cull_bounds;
 		has_cull_bounds = p_other.has_cull_bounds;
@@ -419,6 +698,19 @@ struct DisplayChunk {
 		has_shaders = p_other.has_shaders;
 		has_styleboxes = p_other.has_styleboxes;
 		has_shader_pictures = p_other.has_shader_pictures;
+		env_serial = p_other.env_serial;
+		env_moved_serial = p_other.env_moved_serial;
+		reads_alpha = p_other.reads_alpha;
+		reads_linear_exact = p_other.reads_linear_exact;
+		vis_inner = p_other.vis_inner;
+		vis_link_altered = p_other.vis_link_altered;
+		sub_reads_alpha = p_other.sub_reads_alpha;
+		sub_reads_linear_exact = p_other.sub_reads_linear_exact;
+		sub_vis_unsafe = p_other.sub_vis_unsafe;
+		sub_vis_altered = p_other.sub_vis_altered;
+		sub_can_cull = p_other.sub_can_cull;
+		sub_has_cull_bounds = p_other.sub_has_cull_bounds;
+		sub_cull_bounds = p_other.sub_cull_bounds;
 		return *this;
 	}
 	void reset_content() {
@@ -429,6 +721,10 @@ struct DisplayChunk {
 			tables = nullptr;
 		}
 		escaped_outlines.clear();
+		if (patch) {
+			memdelete(patch);
+			patch = nullptr;
+		}
 		child_chunk_count = 0;
 		subtree_ops = 0;
 		cull_bounds = Rect2();
@@ -447,6 +743,17 @@ struct DisplayChunk {
 		has_shaders = false;
 		has_styleboxes = false;
 		has_shader_pictures = false;
+		reads_alpha = false;
+		reads_linear_exact = false;
+		vis_inner = false;
+		vis_link_altered = false;
+		sub_reads_alpha = false;
+		sub_reads_linear_exact = false;
+		sub_vis_unsafe = false;
+		sub_vis_altered = false;
+		sub_can_cull = false;
+		sub_has_cull_bounds = false;
+		sub_cull_bounds = Rect2();
 	}
 	ChunkTables &ensure_tables() {
 		if (!tables) {
@@ -475,6 +782,7 @@ struct DisplayList {
 	LocalVector<DisplayChunk *> chunks;
 	bool chunks_valid = false;
 	bool structure_changed = false; // chunk hierarchy or order changed on the last build
+	bool has_scans = false; // some chunk may hold a SubtreeScan; until one does, a change has none to drop on the way up (task 998)
 	LocalVector<BoxId> changed_chunks; // chunks rebuilt on the last build
 	// Childless chunks that took the place of another in the same parent on the last build, one after the other: not a change of structure.
 	struct SwappedChunk {
@@ -490,6 +798,9 @@ struct DisplayList {
 	uint32_t chunks_using_pointer = 0;
 	uint32_t chunks_with_shaders = 0;
 	uint32_t chunks_with_styleboxes = 0;
+	// The sum of what the chunks that hold styleboxes or shaders give the view to watch (task 720, DL-25): the view looks for the ones to
+	// watch only when this is not what it saw last, not after every build.
+	uint64_t watch_serial = 0;
 	bool has_shader_pictures = false;
 	bool prev_had_blend = false;
 	bool prev_cull_on = false;
@@ -497,6 +808,7 @@ struct DisplayList {
 	BoxId prev_propagated_bg_box = INVALID_BOX;
 	LocalVector<BoxId> prev_fixed_list;
 	LocalVector<BoxId> prev_top_layer;
+	bool prev_layer_active = false; // the page was clipped to the view by a clip of its own (LayoutTree::layer_active), not by the view
 	HashMap<NodeId, LocalVector<BoxId>> extra_node_chunks; // pseudo/secondary chunks keyed by DOM NodeId
 	mutable bool flat_dirty = false;
 
@@ -535,6 +847,7 @@ struct DisplayList {
 		chunks.clear();
 		chunks_valid = false;
 		structure_changed = false;
+		has_scans = false;
 		changed_chunks.clear();
 		swapped_chunks.clear();
 		total_ops = 0;
@@ -543,6 +856,7 @@ struct DisplayList {
 		chunks_using_pointer = 0;
 		chunks_with_shaders = 0;
 		chunks_with_styleboxes = 0;
+		watch_serial = 0;
 		has_shader_pictures = false;
 		prev_had_blend = false;
 		prev_cull_on = false;
@@ -550,6 +864,7 @@ struct DisplayList {
 		prev_propagated_bg_box = INVALID_BOX;
 		prev_fixed_list.clear();
 		prev_top_layer.clear();
+		prev_layer_active = false;
 		extra_node_chunks.clear();
 		flat_dirty = false;
 	}

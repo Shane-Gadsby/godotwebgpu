@@ -173,6 +173,7 @@ void RenderSceneBuffersRD::configure(const RenderSceneBuffersConfiguration *p_co
 
 	target_size = p_config->get_target_size();
 	internal_size = p_config->get_internal_size();
+	history_size = p_config->get_history_size();
 	max_internal_size = p_config->get_max_internal_size();
 	view_count = p_config->get_view_count();
 
@@ -219,7 +220,13 @@ void RenderSceneBuffersRD::configure(const RenderSceneBuffersConfiguration *p_co
 	// (it means we cannot sample from it, we cannot copy from/to it) to save VRAM (and maybe performance too).
 
 	// Create our depth buffer.
-	create_texture(RB_SCOPE_BUFFERS, RB_TEX_DEPTH, get_depth_format(resolve_target, false, can_be_storage), get_depth_usage_bits(resolve_target, false, can_be_storage));
+	if (resolve_target && can_be_storage && RD::get_singleton()->depth_sampling_needs_depth_format()) {
+		// Effects sample a depth format as they do without MSAA; the compute resolve keeps its R32Float target beside it.
+		create_texture(RB_SCOPE_BUFFERS, RB_TEX_DEPTH, get_depth_format(false, false, can_be_storage), get_depth_usage_bits(false, false, can_be_storage));
+		create_texture(RB_SCOPE_BUFFERS, RB_TEX_DEPTH_RESOLVE, get_depth_format(true, false, true), get_depth_usage_bits(true, false, true));
+	} else {
+		create_texture(RB_SCOPE_BUFFERS, RB_TEX_DEPTH, get_depth_format(resolve_target, false, can_be_storage), get_depth_usage_bits(resolve_target, false, can_be_storage));
+	}
 
 	// Create our MSAA buffers.
 	if (msaa_3d == RSE::VIEWPORT_MSAA_DISABLED) {
@@ -299,6 +306,7 @@ void RenderSceneBuffersRD::configure_for_reflections(const Size2i p_reflection_s
 
 	target_size = p_reflection_size;
 	internal_size = p_reflection_size;
+	history_size = p_reflection_size;
 	render_target = RID();
 	scaling_3d_mode = RSE::VIEWPORT_SCALING_3D_MODE_OFF;
 	fsr_sharpness = 0.0;
@@ -615,6 +623,11 @@ void RenderSceneBuffersRD::allocate_blur_textures() {
 
 	create_texture(RB_SCOPE_BUFFERS, RB_TEX_BLUR_0, get_base_data_format(), usage_bits, RD::TEXTURE_SAMPLES_1, blur_size, view_count, mipmaps_required);
 	create_texture(RB_SCOPE_BUFFERS, RB_TEX_BLUR_1, get_base_data_format(), usage_bits, RD::TEXTURE_SAMPLES_1, Size2i(blur_size.x >> 1, blur_size.y >> 1), view_count, mipmaps_required - 1);
+	// The depth of field's tile maximum of the blur sizes, one texel per 16 pixels square (bokeh_dof_inc.glsl). Half
+	// floats like the blur sizes it holds; DOF handles one eye at a time.
+	const Size2i tile_size((blur_size.x + 15) / 16, (blur_size.y + 15) / 16);
+	create_texture(RB_SCOPE_BUFFERS, RB_TEX_BOKEH_TILE_0, RD::DATA_FORMAT_R16G16B16A16_SFLOAT, usage_bits, RD::TEXTURE_SAMPLES_1, tile_size, 1);
+	create_texture(RB_SCOPE_BUFFERS, RB_TEX_BOKEH_TILE_1, RD::DATA_FORMAT_R16G16B16A16_SFLOAT, usage_bits, RD::TEXTURE_SAMPLES_1, tile_size, 1);
 
 	// TODO redo this:
 	if (!can_be_storage) {
@@ -804,6 +817,9 @@ void RenderSceneBuffersRD::ensure_upscaled() {
 		uint32_t usage_bits = RD::TEXTURE_USAGE_SAMPLING_BIT | (can_be_storage ? RD::TEXTURE_USAGE_STORAGE_BIT : 0) | RD::TEXTURE_USAGE_COLOR_ATTACHMENT_BIT;
 		usage_bits |= RD::TEXTURE_USAGE_INPUT_ATTACHMENT_BIT;
 		create_texture(RB_SCOPE_BUFFERS, RB_TEX_COLOR_UPSCALED, get_base_data_format(), usage_bits, RD::TEXTURE_SAMPLES_1, target_size);
+		if (has_oversized_history()) {
+			create_texture(RB_SCOPE_BUFFERS, RB_TEX_COLOR_OVERSIZED, get_base_data_format(), usage_bits, RD::TEXTURE_SAMPLES_1, history_size);
+		}
 	}
 }
 

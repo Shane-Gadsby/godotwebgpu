@@ -38,6 +38,7 @@
 #include "core/io/resource_saver.h"
 #include "core/object/script_language.h"
 #include "editor/file_system/editor_paths.h"
+#include "editor/settings/editor_settings.h"
 #include "scene/resources/packed_scene.h"
 
 #ifndef _3D_DISABLED
@@ -210,7 +211,13 @@ Vector<uint8_t> VirtualGeometryExportPlugin::_make_whole_scene(const String &p_p
 	ERR_FAIL_COND_V_MSG(err != OK, Vector<uint8_t>(), vformat("Virtual geometry: cannot pack the scene '%s' without its page file.", p_path));
 
 	const String temp_path = EditorPaths::get_singleton()->get_temp_dir().path_join("vg-export-" + p_path.md5_text() + ".scn");
-	err = ResourceSaver::save(whole, temp_path);
+	// Compressed where the importer compressed the scene it replaces: whole meshes saved plain made a web export more than
+	// twice the size of one without virtual geometry.
+	int flags = 0;
+	if (EditorSettings::get_singleton() && EDITOR_GET("filesystem/on_save/compress_binary_resources")) {
+		flags |= ResourceSaver::FLAG_COMPRESS;
+	}
+	err = ResourceSaver::save(whole, temp_path, flags);
 	ERR_FAIL_COND_V_MSG(err != OK, Vector<uint8_t>(), vformat("Virtual geometry: cannot save the scene '%s' without its page file.", p_path));
 	const Vector<uint8_t> data = FileAccess::get_file_as_bytes(temp_path);
 	DirAccess::remove_file_or_error(temp_path);

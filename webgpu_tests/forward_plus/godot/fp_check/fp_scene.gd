@@ -63,10 +63,12 @@ const FEATURES := [
 	"lens_flare", "veiling_glare_diffusion", "camera_lut", "in_camera_processing",
 	# Environment micro shadows (directional light shadowed by the material's AO and normal maps, scene shaders).
 	"micro_shadows",
+	# BaseMaterial3D parallax occlusion options (task 1105): refinement, depth offset, self shadow, clipped edges.
+	"parallax_relief",
 	# GTAO (engine addition, project setting rendering/environment/ssao/method).
 	"gtao",
 	# Custom tonemapper (engine addition, Environment.TONE_MAPPER_CUSTOM: the EnvironmentEffects buffer, set 3 binding 2).
-	"tonemap_custom",
+	"tonemap_custom", "tonemap_custom_acescg",
 	# CameraAttributes local exposure (engine addition, work task 57): the bilateral grid and its slicing.
 	"local_exposure",
 ]
@@ -128,6 +130,11 @@ var spot_light: SpotLight3D
 var probe: ReflectionProbe
 var voxel_gi: VoxelGI
 var decal: Decal
+# parallax_relief's own surface, a flat sheet under it and a grid decal, far to the side of the rest of the scene.
+const PARALLAX_ORIGIN := Vector3(40, 0, 0)
+var mat_parallax: StandardMaterial3D
+var parallax_nodes: Array[Node3D] = []
+var _dir_light_xform: Transform3D
 var particles: GPUParticles3D
 var particle_collider: GPUParticlesCollisionSphere3D
 var particle_attractor: GPUParticlesAttractorSphere3D
@@ -209,6 +216,7 @@ func _ready() -> void:
 	_build_extras()
 	_build_shader_materials()
 	_build_camera_effects()
+	_build_parallax()
 	_snapshot_resources()
 	# Native runs (no browser) take the feature from the command line so the
 	# same fixture can be driven against Vulkan for a cross-backend reference.
@@ -704,7 +712,9 @@ func _build_trails() -> void:
 	trail_particles.seed = 20261026
 	trail_particles.fixed_fps = 30
 	trail_particles.interpolate = false
-	trail_particles.preprocess = 0.4
+	# A whole lifetime, so the stream is full at the capture however little time the settle frames took. With less, the delta
+	# against the rigid ribbons followed the frame rate (2.3 to 5 in baked runs, which have no compile stalls).
+	trail_particles.preprocess = 1.2
 	trail_particles.transform = Transform3D(Basis(), Vector3(-2.6, 0.3, 2.2))
 	trail_particles.visible = false
 	trail_particles.emitting = false
@@ -1005,6 +1015,71 @@ func _use_physical_camera() -> void:
 	cam.attributes = cam_attrs_physical
 
 
+## A cobble height field (domed cells on a jittered grid, tiling) with an albedo that darkens in the gaps, a flat blue
+## sheet just under it that shows only where the depth buffer holds the relief, and a red grid decal across the stones.
+func _build_parallax() -> void:
+	const CELLS := 6
+	const SIZE := 256
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 7
+	var centres: Array[Vector2] = []
+	for y in CELLS:
+		for x in CELLS:
+			centres.append(Vector2(x + rng.randf_range(0.25, 0.75), y + rng.randf_range(0.25, 0.75)))
+	var himg := Image.create(SIZE, SIZE, false, Image.FORMAT_RGB8)
+	var aimg := Image.create(SIZE, SIZE, false, Image.FORMAT_RGB8)
+	for py in SIZE:
+		for px in SIZE:
+			var p := Vector2(px + 0.5, py + 0.5) / SIZE * CELLS
+			var best := 10.0
+			for dy in range(-1, 2):
+				for dx in range(-1, 2):
+					var g := Vector2(floorf(p.x) + dx, floorf(p.y) + dy)
+					var wrap := Vector2(floorf(g.x / CELLS), floorf(g.y / CELLS)) * CELLS
+					var c: Vector2 = centres[posmod(int(g.y), CELLS) * CELLS + posmod(int(g.x), CELLS)]
+					best = minf(best, p.distance_to(c + wrap))
+			var h := sqrt(maxf(0.0, 1.0 - pow(best / 0.62, 2.0)))
+			himg.set_pixel(px, py, Color(h, h, h))
+			var v := rng.randf_range(0.5, 0.62) * (0.35 + 0.65 * h)
+			aimg.set_pixel(px, py, Color(v, v * 0.95, v * 0.86))
+	himg.generate_mipmaps()
+	aimg.generate_mipmaps()
+
+	mat_parallax = StandardMaterial3D.new()
+	mat_parallax.albedo_texture = ImageTexture.create_from_image(aimg)
+	mat_parallax.roughness = 0.9
+	mat_parallax.heightmap_enabled = true
+	mat_parallax.heightmap_deep_parallax = true
+	mat_parallax.heightmap_texture = ImageTexture.create_from_image(himg)
+	mat_parallax.heightmap_scale = 8.0
+
+	var plane := PlaneMesh.new()
+	plane.size = Vector2(4, 4)
+	parallax_nodes.append(_mesh_instance(plane, mat_parallax, Transform3D(Basis(), PARALLAX_ORIGIN)))
+
+	var blue := StandardMaterial3D.new()
+	blue.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	blue.albedo_color = Color(0, 0.2, 1)
+	var sheet := PlaneMesh.new()
+	sheet.size = Vector2(1.8, 4)
+	parallax_nodes.append(_mesh_instance(sheet, blue, Transform3D(Basis(), PARALLAX_ORIGIN + Vector3(1.1, -0.12, 0))))
+
+	var dimg := Image.create(128, 128, false, Image.FORMAT_RGBA8)
+	for y in 128:
+		for x in 128:
+			dimg.set_pixel(x, y, Color(1, 0.1, 0.05, 1) if (x % 32 < 8 or y % 32 < 8) else Color(0, 0, 0, 0))
+	var grid := Decal.new()
+	grid.size = Vector3(1.0, 1.0, 1.0)
+	grid.texture_albedo = ImageTexture.create_from_image(dimg)
+	grid.position = PARALLAX_ORIGIN + Vector3(-0.5, 0, 0.7)
+	add_child(grid)
+	parallax_nodes.append(grid)
+
+	for n in parallax_nodes:
+		n.visible = false
+	_dir_light_xform = dir_light.transform
+
+
 ## Record every stored property of the fixture's resources, so _reset() can put
 ## all of them back. Listing knobs by hand there missed some -- alpha_scissor's
 ## albedo texture stayed on the probe for every test after it, and fog_height
@@ -1159,6 +1234,7 @@ func _reset() -> void:
 	env.ambient_light_energy = 1.0
 	env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
 	env.tonemap_exposure = 1.0
+	env.tonemap_custom_working_space = Environment.TONEMAP_WORKING_SPACE_REC709
 	env.ssao_enabled = false
 	# GTAO: the method is a renderer-wide setting, so every arm but "gtao" runs ASSAO.
 	RenderingServer.environment_set_ssao_method(RenderingServer.ENV_SSAO_METHOD_ASSAO)
@@ -1177,6 +1253,13 @@ func _reset() -> void:
 	env.adjustment_color_correction = null
 
 	dir_light.visible = true
+	dir_light.transform = _dir_light_xform
+	for n in parallax_nodes:
+		n.visible = false
+	mat_parallax.heightmap_refine_steps = 0
+	mat_parallax.heightmap_depth_offset = false
+	mat_parallax.heightmap_self_shadow = false
+	mat_parallax.heightmap_clip_edges = false
 	dir_light.shadow_enabled = true
 	dir_light.light_projector = null
 	dir_light.light_angular_distance = 0.0
@@ -1368,6 +1451,13 @@ func _apply(id: String, on: bool) -> bool:
 				env.tonemap_custom_shoulder = 0.45
 				env.tonemap_custom_black_clip = 0.02
 				env.tonemap_custom_white_clip = 0.1
+		"tonemap_custom_acescg":
+			# Off is the fixture's Filmic; on is the Custom curve in ACEScg, pushed two stops over so the lit surfaces reach
+			# the shoulder, where the desaturation and sweeteners show.
+			if on:
+				env.tonemap_mode = Environment.TONE_MAPPER_CUSTOM
+				env.tonemap_exposure = 4.0
+				env.tonemap_custom_working_space = Environment.TONEMAP_WORKING_SPACE_ACESCG
 		"gtao":
 			# The ssao arm's settings with GTAO computing the AO: off is no AO at all.
 			env.ssao_enabled = on
@@ -1717,6 +1807,17 @@ func _apply(id: String, on: bool) -> bool:
 			glare_sphere.visible = true
 			cam_attrs_physical.longitudinal_chromatic_aberration_enabled = on
 			cam_attrs_physical.longitudinal_chromatic_aberration_strength = 8.0
+		"parallax_relief":
+			# The same surface both ways, a low sun across it; on, every option of task 1105.
+			for n in parallax_nodes:
+				n.visible = true
+			cam.look_at_from_position(PARALLAX_ORIGIN + Vector3(0, 1.7, 2.6), PARALLAX_ORIGIN + Vector3(0, -0.1, 0.1))
+			dir_light.rotation_degrees = Vector3(-18, 65, 0)
+			dir_light.directional_shadow_max_distance = 12.0
+			mat_parallax.heightmap_refine_steps = 5 if on else 0
+			mat_parallax.heightmap_depth_offset = on
+			mat_parallax.heightmap_self_shadow = on
+			mat_parallax.heightmap_clip_edges = on
 		"tilt_shift":
 			# The physical camera's DOF both ways; on, the lens tilts and the plane of focus with it.
 			_use_physical_camera()

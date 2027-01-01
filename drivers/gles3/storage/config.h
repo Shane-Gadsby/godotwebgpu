@@ -37,6 +37,8 @@
 #include <platform_gl.h>
 #undef ConnectFlags // Defined by windows.h through egl.h, breaks object.h.
 
+#include "drivers/gles3/gl_samplers.h" // IWYU pragma: export.
+
 #ifdef ANDROID_ENABLED
 typedef void (*PFNGLFRAMEBUFFERTEXTUREMULTIVIEWOVRPROC)(GLenum, GLenum, GLuint, GLint, GLint, GLsizei);
 typedef void (*PFNGLTEXSTORAGE3DMULTISAMPLEPROC)(GLenum, GLsizei, GLenum, GLsizei, GLsizei, GLsizei, GLboolean);
@@ -59,6 +61,13 @@ public:
 
 	GLint max_vertex_texture_image_units = 0;
 	GLint max_texture_image_units = 0;
+	// The renderer's own textures are on the units counted down from this one. Above max_texture_image_units, which only
+	// limits how many a stage samples, so that they stay clear of the materials' units (from 0 up).
+	GLint renderer_texture_unit_end = 0;
+	// How many textures a program which leaves out what does not fit may sample in one stage (see material_units_inc.glsl).
+	// One under the limit of 16 unit devices: Chrome on Windows (ANGLE D3D11, seen on WARP) loses the context drawing
+	// some scene programs which sample all 16.
+	GLint texture_sample_budget = 0;
 	GLint max_texture_size = 0;
 	GLint max_viewport_size[2] = { 0, 0 };
 	GLint max_vertex_attribs = 0;
@@ -69,6 +78,10 @@ public:
 	int64_t max_renderable_elements = 0;
 	int64_t max_renderable_lights = 0;
 	int64_t max_lights_per_object = 0;
+	int64_t max_shadowed_lights_per_object = 0;
+	// Above 2, reflection probes are kept as octahedral maps in one 2D array and each object blends that many.
+	int max_reflection_probes_per_object = 2;
+	static constexpr int MAX_REFLECTION_ARRAY_PROBES = 128; // Each takes 128 bytes of a 16 KB uniform block.
 
 	bool generate_wireframes = false;
 
@@ -76,6 +89,22 @@ public:
 
 	bool float_texture_supported = false;
 	bool float_texture_linear_supported = false;
+	// The 2D shadow atlas is sampled with linear filtering: without it for floats, depth is packed in RGBA8.
+	bool shadow_atlas_2d_float = false;
+	// RGBA16F can be a colour attachment (HDR 2D). Without it, HDR 2D keeps the 8 and 10 bit formats.
+	bool half_float_color_buffer_supported = false;
+	// The 3D scene is kept linear until the post pass, run for it even with no effect on (project setting).
+	bool linear_blending = false;
+
+	// The format of the sky radiance cubemaps and the reflection probes, which hold linear light above 1.0: a small
+	// float format where the device can render to one, or else 10 bits encoded by radiance_inc.glsl.
+	struct {
+		GLenum internal_format = GL_RGB10_A2;
+		GLenum format = GL_RGBA;
+		GLenum type = GL_UNSIGNED_INT_2_10_10_10_REV;
+		uint32_t pixel_size = 4;
+		bool encoded = true;
+	} radiance;
 	bool s3tc_supported = false;
 	bool rgtc_supported = false;
 	bool bptc_supported = false;
@@ -103,6 +132,10 @@ public:
 	// KHR_parallel_shader_compile: a program can be asked whether the driver has finished with it, without waiting.
 	// Only read on the web, where the browser compiles on its own threads.
 	bool parallel_shader_compile_supported = false;
+	// WEBGL_multi_draw: many indexed draws in one call, with gl_DrawID. Web only.
+	bool multi_draw_supported = false;
+	// Web only: `EXT_disjoint_timer_query_webgl2`, for the GPU times of the profiler and of measured viewports.
+	bool gpu_timer_supported = false;
 
 	// Adreno 3XX compatibility.
 	bool disable_particles_workaround = false; // Set to 'true' to disable 'GPUParticles'.

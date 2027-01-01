@@ -134,7 +134,13 @@ layout(set = MATERIAL_UNIFORM_SET, binding = 0, std140) uniform MaterialUniforms
 
 #ifdef MODE_DUAL_PARABOLOID
 
+#ifdef DUAL_PARABOLOID_EXACT_DISTANCES
+// xyz: the view space position, for the fragment's distance. w: dp_clip.
+layout(location = 9) out vec4 dp_position_clip;
+#define dp_clip dp_position_clip.w
+#else
 layout(location = 9) out float dp_clip;
+#endif
 
 #endif
 
@@ -534,9 +540,9 @@ void vertex_shader(in vec3 vertex,
 	hvec3 normal = hvec3(normal_interp);
 
 #ifdef USE_MULTIVIEW
-	hvec3 view = hvec3(-normalize(vertex_interp - eye_offset));
+	hvec3 view = hvec3(scene_view_vector(projection_matrix, vertex_interp, eye_offset));
 #else
-	hvec3 view = hvec3(-normalize(vertex_interp));
+	hvec3 view = hvec3(scene_view_vector(projection_matrix, vertex_interp, vec3(0.0)));
 #endif
 
 	hvec4 diffuse_light = hvec4(0.0);
@@ -627,6 +633,9 @@ void vertex_shader(in vec3 vertex,
 	vertex_interp.z *= dual_paraboloid_side;
 
 	dp_clip = vertex_interp.z; //this attempts to avoid noise caused by objects sent to the other parabolloid side due to bias
+#ifdef DUAL_PARABOLOID_EXACT_DISTANCES
+	dp_position_clip.xyz = vertex_interp;
+#endif
 
 	//for dual paraboloid shadow mapping, this is the fastest but least correct way, as it curves straight edges
 
@@ -920,9 +929,24 @@ layout(location = 7) in vec4 diffuse_light_interp;
 layout(location = 8) in vec4 specular_light_interp;
 #endif
 
+// The vertex shader's depth is the distance at the vertices, and linear between them. The true distance is not: inside
+// a large triangle it is shorter, so the map holds the surface farther from the light than it is, which cuts 1.5 mm off
+// the thickness light through thin parts reads behind an 8 cm box. With DUAL_PARABOLOID_EXACT_DISTANCES (the project
+// setting rendering/lights_and_shadows/positional_shadow/exact_paraboloid_distances) each fragment writes its ray's own
+// distance, unless the material places the vertex or writes the depth itself. A define, not a branch: a shader that can
+// write the depth loses early depth rejection even when it does not.
+#if defined(MODE_DUAL_PARABOLOID) && defined(DUAL_PARABOLOID_EXACT_DISTANCES) && !defined(DEPTH_USED) && !defined(OVERRIDE_POSITION)
+#define DUAL_PARABOLOID_DEPTH
+#endif
+
 #ifdef MODE_DUAL_PARABOLOID
 
+#ifdef DUAL_PARABOLOID_EXACT_DISTANCES
+layout(location = 9) in vec4 dp_position_clip;
+#define dp_clip dp_position_clip.w
+#else
 layout(location = 9) in float dp_clip;
+#endif
 
 #endif
 
@@ -1062,7 +1086,7 @@ hvec4 fog_process(vec3 vertex) {
 	if (sc_use_fog_sun_scatter()) {
 		vec4 sun_scatter = vec4(0.0);
 		float sun_total = 0.0;
-		vec3 view = normalize(vertex);
+		vec3 view = -scene_view_vector(vertex);
 
 		uint directional_lights_count = sc_directional_lights(scene_data.directional_light_count);
 		for (uint i = 0; i < directional_lights_count; i++) {
@@ -1116,16 +1140,30 @@ void main() {
 	if (dp_clip > 0.0) {
 		discard;
 	}
+#ifdef DUAL_PARABOLOID_DEPTH
+	// The distance along this texel's own ray to the triangle's plane. The ray is the paraboloid undone on the
+	// interpolated xy; the interpolated position lies on the plane, but not on the ray.
+	float dp_r2 = dot(vertex_interp.xy, vertex_interp.xy);
+	vec3 dp_ray = vec3(2.0 * vertex_interp.xy, dp_r2 - 1.0) / (dp_r2 + 1.0);
+	vec3 dp_plane = cross(dFdx(dp_position_clip.xyz), dFdy(dp_position_clip.xyz));
+	float dp_facing = dot(dp_plane, dp_ray);
+	float dp_distance = abs(dp_facing) > 1e-4 * length(dp_plane) ? dot(dp_plane, dp_position_clip.xyz) / dp_facing : 0.0; // Edge on.
+	// Triangle edges are straight in the map and curved in truth, so a texel on an edge can lie outside the triangle,
+	// where its plane can pass nearer than anything there is. Never nearer than the interpolated position.
+	dp_distance = max(dp_distance, length(dp_position_clip.xyz));
+	// Reversed depth, as the vertex shader's.
+	gl_FragDepth = 1.0 - min(dp_distance / scene_data_block.data.z_far, 1.0);
+#endif
 #endif
 
 	//lay out everything, whatever is unused is optimized away anyway
 	vec3 vertex = vertex_interp;
 #ifdef USE_MULTIVIEW
 	vec3 eye_offset = scene_data.eye_offset[ViewIndex].xyz;
-	vec3 view_highp = -normalize(vertex_interp - eye_offset);
+	vec3 view_highp = scene_view_vector(projection_matrix, vertex_interp, eye_offset);
 #else
 	vec3 eye_offset = vec3(0.0, 0.0, 0.0);
-	vec3 view_highp = -normalize(vertex_interp);
+	vec3 view_highp = scene_view_vector(projection_matrix, vertex_interp, vec3(0.0));
 #endif
 	vec3 albedo_highp = vec3(1.0);
 	vec3 backlight_highp = vec3(0.0);
@@ -1140,6 +1178,24 @@ void main() {
 	float rim_tint_highp = 0.0;
 	float clearcoat_highp = 0.0;
 	float clearcoat_roughness_highp = 0.0;
+#ifdef CLEARCOAT_NORMAL_MAP_USED
+	vec3 clearcoat_normal_map_highp = vec3(0.5, 0.5, 1.0);
+	float clearcoat_normal_map_depth_highp = 1.0;
+#endif
+#ifdef LIGHT_CLEARCOAT_LAYER_USED
+	vec3 clearcoat_tint_highp = vec3(1.0);
+	float clearcoat_thickness_highp = 1.0;
+#endif
+#ifdef LIGHT_SHEEN_USED
+	float sheen_highp = 0.0;
+	vec3 sheen_color_highp = vec3(1.0);
+	float sheen_roughness_highp = 0.5;
+#endif
+#ifdef LIGHT_IRIDESCENCE_USED
+	float iridescence_highp = 0.0;
+	float iridescence_ior_highp = 1.3;
+	float iridescence_thickness_highp = 400.0;
+#endif
 	float anisotropy_highp = 0.0;
 	vec2 anisotropy_flow_highp = vec2(1.0, 0.0);
 #ifdef PREMUL_ALPHA_USED
@@ -1202,6 +1258,9 @@ void main() {
 	vec2 screen_uv = gl_FragCoord.xy * scene_data.screen_pixel_size;
 
 	float sss_strength_highp = 0.0;
+#ifdef SPECULAR_LOBES_USED
+	vec3 specular_lobes = vec3(1.0, 1.0, 0.0);
+#endif
 
 #ifdef ALPHA_SCISSOR_USED
 	float alpha_scissor_threshold_highp = 1.0;
@@ -1229,6 +1288,21 @@ void main() {
 	vec3 light_vertex = vertex;
 #endif //LIGHT_VERTEX_USED
 
+#ifdef DECAL_VERTEX_USED
+	vec3 decal_vertex = vertex;
+#endif // DECAL_VERTEX_USED
+#ifdef MAIN_LIGHT_VISIBILITY_USED
+	float main_light_visibility = 1.0;
+#endif // MAIN_LIGHT_VISIBILITY_USED
+#ifdef MAIN_LIGHT_DIRECTION_USED
+	vec3 main_light_direction = vec3(0.0);
+#ifndef MODE_RENDER_DEPTH
+	if (scene_data_block.data.directional_light_count > 0) {
+		main_light_direction = directional_lights.data[0].direction;
+	}
+#endif // !MODE_RENDER_DEPTH
+#endif // MAIN_LIGHT_DIRECTION_USED
+
 	mat3 model_normal_matrix;
 	if (bool(instances.data[batch_instance_index].flags & INSTANCE_FLAGS_NON_UNIFORM_SCALE)) {
 		model_normal_matrix = transpose(inverse(mat3(read_model_matrix)));
@@ -1255,9 +1329,16 @@ void main() {
 #endif
 #endif
 
+#ifdef LIGHT_CLEARCOAT_NORMAL_USED
+	vec3 clearcoat_normal_highp = normalize(normal_highp);
+#endif
 	{
 #CODE : FRAGMENT
 	}
+
+#if defined(SPECULAR_LOBES_USED) && !defined(MODE_RENDER_DEPTH) && !defined(MODE_UNSHADED) && !defined(USE_VERTEX_LIGHTING)
+	light_specular_lobes = hvec3(specular_lobes);
+#endif
 
 	// Store variables in half precision after user shader code is run.
 	hvec3 view = hvec3(view_highp);
@@ -1274,6 +1355,22 @@ void main() {
 	half rim_tint = half(rim_tint_highp);
 	half clearcoat = half(clearcoat_highp);
 	half clearcoat_roughness = half(clearcoat_roughness_highp);
+#ifdef LIGHT_CLEARCOAT_NORMAL_USED
+	hvec3 clearcoat_normal = hvec3(clearcoat_normal_highp);
+#endif
+#ifdef CLEARCOAT_NORMAL_MAP_USED
+	hvec3 clearcoat_normal_map = hvec3(clearcoat_normal_map_highp);
+	half clearcoat_normal_map_depth = half(clearcoat_normal_map_depth_highp);
+#endif
+#ifdef LIGHT_CLEARCOAT_LAYER_USED
+	hvec3 clearcoat_tint = hvec3(clearcoat_tint_highp);
+	half clearcoat_thickness = half(clearcoat_thickness_highp);
+#endif
+#ifdef LIGHT_SHEEN_USED
+	half sheen = half(sheen_highp);
+	hvec3 sheen_color = hvec3(sheen_color_highp);
+	half sheen_roughness = half(sheen_roughness_highp);
+#endif
 	half anisotropy = half(anisotropy_highp);
 	hvec2 anisotropy_flow = hvec2(anisotropy_flow_highp);
 	half ao = half(ao_highp);
@@ -1323,9 +1420,9 @@ void main() {
 #ifdef LIGHT_VERTEX_USED
 	vertex = light_vertex;
 #ifdef USE_MULTIVIEW
-	view = hvec3(-normalize(vertex - eye_offset));
+	view = hvec3(scene_view_vector(projection_matrix, vertex, eye_offset));
 #else
-	view = hvec3(-normalize(vertex));
+	view = hvec3(scene_view_vector(projection_matrix, vertex, vec3(0.0)));
 #endif //USE_MULTIVIEW
 #endif //LIGHT_VERTEX_USED
 
@@ -1333,7 +1430,14 @@ void main() {
 	hvec3 geo_normal = normalize(normal);
 #endif // NORMAL_USED
 
-#ifdef LIGHT_TRANSMITTANCE_USED
+#ifdef LIGHT_CLEARCOAT_NORMAL_USED
+	clearcoat_normal = normalize(clearcoat_normal);
+#elif defined(LIGHT_CLEARCOAT_USED) && defined(NORMAL_USED)
+	hvec3 clearcoat_normal = geo_normal;
+#endif
+
+// With a radius in metres (sss_world_radius) the strength is a length, not an amount: it leaves transmittance alone.
+#if defined(LIGHT_TRANSMITTANCE_USED) && !defined(SSS_MODE_WORLD_RADIUS)
 #ifdef SSS_MODE_SKIN
 	transmittance_color.a = sss_strength;
 #else
@@ -1396,13 +1500,13 @@ void main() {
 #ifdef ALPHA_HASH_USED
 	vec3 object_pos = (inverse(read_model_matrix) * inv_view_matrix * vec4(vertex, 1.0)).xyz;
 #ifdef MODE_RENDER_MATERIAL
-	if (alpha < compute_alpha_hash_threshold(object_pos, alpha_hash_scale)) {
+	if (alpha < compute_alpha_hash_threshold(object_pos, alpha_hash_scale, scene_data.taa_jitter, scene_data.taa_frame_count)) {
 		alpha = half(0.0);
 	} else {
 		alpha = half(1.0);
 	}
 #else
-	if (alpha < compute_alpha_hash_threshold(object_pos, alpha_hash_scale)) {
+	if (alpha < compute_alpha_hash_threshold(object_pos, alpha_hash_scale, scene_data.taa_jitter, scene_data.taa_frame_count)) {
 		discard;
 	}
 #endif // MODE_RENDER_MATERIAL
@@ -1441,6 +1545,14 @@ void main() {
 #elif defined(NORMAL_USED)
 	normal = geo_normal;
 #endif // NORMAL_MAP_USED
+
+#ifdef CLEARCOAT_NORMAL_MAP_USED
+	{
+		hvec3 cc_map = hvec3(clearcoat_normal_map.xy * half(2.0) - half(1.0), half(0.0));
+		cc_map.z = sqrt(max(half(0.0), half(1.0) - dot(cc_map.xy, cc_map.xy)));
+		clearcoat_normal = normalize(mix(clearcoat_normal, tangent * cc_map.x + binormal * cc_map.y + clearcoat_normal * cc_map.z, clearcoat_normal_map_depth));
+	}
+#endif // CLEARCOAT_NORMAL_MAP_USED
 
 #ifdef BENT_NORMAL_MAP_USED
 	bent_normal_map.xy = bent_normal_map.xy * half(2.0) - half(1.0);
@@ -1509,7 +1621,11 @@ void main() {
 			break;
 		}
 
+#ifdef DECAL_VERTEX_USED
+		vec3 uv_local = (decals.data[decal_index].xform * vec4(decal_vertex, 1.0)).xyz;
+#else
 		vec3 uv_local = (decals.data[decal_index].xform * vec4(vertex, 1.0)).xyz;
+#endif // DECAL_VERTEX_USED
 		if (any(lessThan(uv_local, vec3(0.0, -1.0, 0.0))) || any(greaterThan(uv_local, vec3(1.0)))) {
 			continue; //out of decal
 		}
@@ -1596,6 +1712,30 @@ void main() {
 	hvec3 direct_specular_light = hvec3(0.0);
 	hvec3 diffuse_light = hvec3(0.0);
 	hvec3 ambient_light = hvec3(0.0);
+
+#if defined(LIGHT_CLEARCOAT_LAYER_USED) && !defined(MODE_RENDER_DEPTH) && !defined(MODE_UNSHADED)
+	cc_layer_absorption = pow(max(hvec3(clearcoat_tint), hvec3(half(1e-4))), hvec3(max(clearcoat_thickness, half(0.0))));
+	{
+		// A rough coat blurs what is under it: OpenPBR's roughening, r' = (r^4 + 2 r_coat^4)^(1/4). r_coat^4 is the
+		// coat's GGX alpha squared, and its alpha here is the one its own lobe uses.
+		half coat_alpha = mix(half(0.001), half(0.1), clearcoat_roughness);
+		half r2 = roughness * roughness;
+		half widened = sqrt(sqrt(min(half(1.0), r2 * r2 + half(2.0) * coat_alpha * coat_alpha)));
+		roughness = mix(roughness, widened, clearcoat);
+	}
+#endif // LIGHT_CLEARCOAT_LAYER_USED
+#if defined(LIGHT_SHEEN_USED) && !defined(MODE_RENDER_DEPTH) && !defined(MODE_UNSHADED)
+	sheen_setup(sheen, sheen_color, sheen_roughness, clamp(dot(normal, view), half(0.0), half(1.0)));
+#endif
+#if defined(LIGHT_IRIDESCENCE_USED) && !defined(MODE_RENDER_DEPTH) && !defined(MODE_UNSHADED)
+	{
+		hvec3 irid_f0 = F0(metallic, specular, albedo);
+#ifdef LIGHT_CLEARCOAT_USED
+		irid_f0 = mix(irid_f0, f0_Clear_Coat_To_Surface(irid_f0), clearcoat);
+#endif
+		iridescence_setup(iridescence_highp, iridescence_ior_highp, iridescence_thickness_highp, vec3(irid_f0), float(dot(normal, view)));
+	}
+#endif
 
 #ifndef MODE_UNSHADED
 	// Used in regular draw pass and when drawing SDFs for SDFGI and materials for VoxelGI.
@@ -1684,8 +1824,8 @@ void main() {
 	hvec3 cc_ref_vec = hvec3(0.0);
 
 	if (sc_scene_use_reflection_cubemap()) {
-		cc_ref_vec = reflect(-view, geo_normal);
-		cc_ref_vec = mix(cc_ref_vec, geo_normal, mix(half(0.001), half(0.1), clearcoat_roughness));
+		cc_ref_vec = reflect(-view, clearcoat_normal);
+		cc_ref_vec = mix(cc_ref_vec, clearcoat_normal, mix(half(0.001), half(0.1), clearcoat_roughness));
 
 		hvec3 cc_radiance_ref_vec = hvec3(scene_data.radiance_inverse_xform * vec3(cc_ref_vec));
 		float roughness_lod = sqrt(mix(0.001, 0.1, float(clearcoat_roughness))) * MAX_ROUGHNESS_LOD;
@@ -1735,16 +1875,15 @@ void main() {
 				half(0.429043) // l2p2 			sqrt(15.0/(16.0*PI))* PI*1.0/4.0
 		);
 
-		half norm = half(scene_data.IBL_exposure_normalization);
-		ambient_light += c[0] * hvec3(lightmap_captures.data[index].sh[0].rgb) * norm;
-		ambient_light += c[1] * hvec3(lightmap_captures.data[index].sh[1].rgb) * wnormal.y * norm;
-		ambient_light += c[1] * hvec3(lightmap_captures.data[index].sh[2].rgb) * wnormal.z * norm;
-		ambient_light += c[1] * hvec3(lightmap_captures.data[index].sh[3].rgb) * wnormal.x * norm;
-		ambient_light += c[2] * hvec3(lightmap_captures.data[index].sh[4].rgb) * wnormal.x * wnormal.y * norm;
-		ambient_light += c[2] * hvec3(lightmap_captures.data[index].sh[5].rgb) * wnormal.y * wnormal.z * norm;
-		ambient_light += c[3] * hvec3(lightmap_captures.data[index].sh[6].rgb) * (half(3.0) * wnormal.z * wnormal.z - half(1.0)) * norm;
-		ambient_light += c[2] * hvec3(lightmap_captures.data[index].sh[7].rgb) * wnormal.x * wnormal.z * norm;
-		ambient_light += c[4] * hvec3(lightmap_captures.data[index].sh[8].rgb) * (wnormal.x * wnormal.x - wnormal.y * wnormal.y) * norm;
+		ambient_light += c[0] * hvec3(lightmap_captures.data[index].sh[0].rgb);
+		ambient_light += c[1] * hvec3(lightmap_captures.data[index].sh[1].rgb) * wnormal.y;
+		ambient_light += c[1] * hvec3(lightmap_captures.data[index].sh[2].rgb) * wnormal.z;
+		ambient_light += c[1] * hvec3(lightmap_captures.data[index].sh[3].rgb) * wnormal.x;
+		ambient_light += c[2] * hvec3(lightmap_captures.data[index].sh[4].rgb) * wnormal.x * wnormal.y;
+		ambient_light += c[2] * hvec3(lightmap_captures.data[index].sh[5].rgb) * wnormal.y * wnormal.z;
+		ambient_light += c[3] * hvec3(lightmap_captures.data[index].sh[6].rgb) * (half(3.0) * wnormal.z * wnormal.z - half(1.0));
+		ambient_light += c[2] * hvec3(lightmap_captures.data[index].sh[7].rgb) * wnormal.x * wnormal.z;
+		ambient_light += c[4] * hvec3(lightmap_captures.data[index].sh[8].rgb) * (wnormal.x * wnormal.x - wnormal.y * wnormal.y);
 
 	} else if (bool(instances.data[batch_instance_index].flags & INSTANCE_FLAGS_USE_LIGHTMAP)) { // has actual lightmap
 		bool uses_sh = bool(instances.data[batch_instance_index].flags & INSTANCE_FLAGS_USE_SH_LIGHTMAP);
@@ -1820,11 +1959,14 @@ void main() {
 #ifdef LIGHT_BACKLIGHT_USED
 								backlight,
 #endif
+#ifdef LIGHT_TRANSMITTANCE_USED
+								transmittance_color, transmittance_depth, transmittance_boost, transmittance_depth,
+#endif
 #ifdef LIGHT_RIM_USED
 								rim, rim_tint,
 #endif
 #ifdef LIGHT_CLEARCOAT_USED
-								clearcoat, clearcoat_roughness, geo_normal,
+								clearcoat, clearcoat_roughness, clearcoat_normal,
 #endif
 #ifdef LIGHT_ANISOTROPY_USED
 								binormal, tangent, anisotropy,
@@ -1946,6 +2088,9 @@ void main() {
 	indirect_specular_light *= specular_occlusion;
 #endif // BENT_NORMAL_MAP_USED
 #endif // USE_SPECULAR_OCCLUSION
+#ifdef LIGHT_SHEEN_USED
+	sheen_irradiance = ambient_light;
+#endif
 	ambient_light *= albedo.rgb;
 
 #endif // !AMBIENT_LIGHT_DISABLED
@@ -1958,6 +2103,9 @@ void main() {
 
 	//this saves some VGPRs
 	hvec3 f0 = F0(metallic, specular, albedo);
+	// Multiple scattering compensation of the lights' highlights. Stays 1 where Forward+ has none (toon diffuse, ambient
+	// light disabled, a lightmap's specular).
+	hvec3 energy_compensation = hvec3(1.0);
 
 #ifdef LIGHT_CLEARCOAT_USED
 	// The base layer's f0 is computed assuming an interface from air to an IOR
@@ -1965,6 +2113,34 @@ void main() {
 	// 1.5. We recompute f0 by first computing its IOR, then reconverting to f0
 	// by using the correct interface
 	f0 = mix(f0, f0_Clear_Coat_To_Surface(f0), clearcoat);
+#endif
+
+#if defined(DIFFUSE_ENERGY_PRESERVATION) && !defined(DIFFUSE_TOON)
+	// Diffuse energy preservation: what the specular lobe reflects is not there for the diffuse one, so both diffuse parts
+	// are scaled by 1 - E_spec. E_spec is the directional albedo of the dielectric's specular lobe for this view, computed as
+	// the reflections are: the split sum's two terms (Karis, "Real Shading in Unreal Engine 4", SIGGRAPH 2013 course), times
+	// the multiple scattering compensation (Filament documentation, "Energy loss in specular reflectance"). Metals have no
+	// diffuse part, so the dielectric's F0 alone is what counts.
+	half diffuse_energy;
+	{
+		half dielectric_f0 = half(0.16) * specular * specular;
+#ifdef LIGHT_CLEARCOAT_USED
+		dielectric_f0 = mix(dielectric_f0, f0_Clear_Coat_To_Surface(hvec3(dielectric_f0)).x, clearcoat);
+#endif
+		// Environment BRDF approximation (Lazarov 2013), as the reflections below.
+		const hvec4 c0 = hvec4(-1.0, -0.0275, -0.572, 0.022);
+		const hvec4 c1 = hvec4(1.0, 0.0425, 1.04, -0.04);
+		hvec4 r = roughness * c0 + c1;
+		half ndotv = clamp(dot(normal, view), half(0.0), half(1.0));
+		half a004 = min(r.x * r.x, exp2(half(-9.28) * ndotv)) * r.x + r.y;
+		hvec2 env = hvec2(-1.04, 1.04) * a004 + r.zw;
+		half f90 = clamp(half(50.0) * dielectric_f0, half(0.0), half(1.0));
+		half e_spec = (half(1.0) + dielectric_f0 * (half(1.0) / (env.x + env.y) - half(1.0))) * (env.x * dielectric_f0 + env.y * f90);
+		diffuse_energy = half(1.0) - clamp(e_spec, half(0.0), half(1.0));
+#ifdef LIGHT_IRIDESCENCE_USED
+		diffuse_energy = mix(diffuse_energy, half(1.0), iridescence_amount); // iridescence_base_scale() takes its place.
+#endif
+	}
 #endif
 
 #ifndef AMBIENT_LIGHT_DISABLED
@@ -1985,21 +2161,54 @@ void main() {
 		half a004 = min(r.x * r.x, exp2(half(-9.28) * ndotv)) * r.x + r.y;
 		hvec2 env = hvec2(-1.04, 1.04) * a004 + r.zw;
 
-		indirect_specular_light *= env.x * f0 + env.y * clamp(half(50.0) * f0.g, metallic, half(1.0));
+		// Multiple scattering compensation, as Forward+, which divides by what a white surface reflects with one bounce
+		// alone (p_ess) as read from its DFG table. Here that is the sum of the same approximation, so that white metal
+		// cancels exactly.
+		// https://google.github.io/filament/Filament.html#listing_energycompensationimpl
+#ifdef LIGHT_IRIDESCENCE_USED
+		// The film's term stands for both F0 and F90, so the split sum's total is what reflects it.
+		indirect_specular_light *= (half(1.0) + mix(f0, iridescence_fresnel, iridescence_amount) * (half(1.0) / (env.x + env.y) - half(1.0))) * mix(env.x * f0 + env.y * clamp(half(50.0) * f0.g, metallic, half(1.0)), iridescence_fresnel * (env.x + env.y), iridescence_amount);
+#else
+		indirect_specular_light *= (half(1.0) + f0 * (half(1.0) / (env.x + env.y) - half(1.0))) * (env.x * f0 + env.y * clamp(half(50.0) * f0.g, metallic, half(1.0)));
+#endif
+
+		// A light's highlight: the sum above is up to 0.14 from the integral, so p_ess is a closer fit of Forward+'s table
+		// (within 9% for N.V of 0.3 and more), as the Compatibility renderer.
+		half p_ess = half(1.0) + roughness * (half(-1.1454) + ndotv * (half(1.718) - half(0.4043) * ndotv)) + roughness * roughness * (half(0.8478) + ndotv * (half(-2.5133) + half(0.7876) * ndotv));
+#ifdef LIGHT_IRIDESCENCE_USED
+		energy_compensation = half(1.0) + mix(f0, iridescence_fresnel, iridescence_amount) * (half(1.0) / p_ess - half(1.0));
+#else
+		energy_compensation = half(1.0) + f0 * (half(1.0) / p_ess - half(1.0));
+#endif
 
 #ifdef LIGHT_CLEARCOAT_USED
-		half geo_NdotV = max(dot(geo_normal, view), half(0.0001)); // We want to use geometric normal, not normal_map
+		half geo_NdotV = max(dot(clearcoat_normal, view), half(0.0001)); // We want to use geometric normal, not normal_map
 		// The clearcoat layer assumes an IOR of 1.5 (4% reflectance).
 		// Attenuate underlying diffuse/specular by clearcoat fresnel (ONLY fresnel, hence we don't just invert the BRDF below).
 		half NdotV5 = SchlickFresnel(geo_NdotV);
 		half F = mix(half(0.04), half(1.0), NdotV5) * clearcoat;
 		half cc_attenuation = half(1.0) - F;
 
+#ifdef LIGHT_CLEARCOAT_LAYER_USED
+		{
+			// In and out: the reflection goes in along the mirror of the view, sky light from all around.
+			half cc_path = cc_layer_path(geo_NdotV);
+			ambient_light *= cc_attenuation * CC_LAYER_DIFFUSE_ENTRY(clearcoat) * cc_layer_tint(cc_path + CC_LAYER_DIFFUSE_PATH, clearcoat);
+			indirect_specular_light *= cc_attenuation * cc_attenuation * cc_layer_tint(half(2.0) * cc_path, clearcoat);
+		}
+#else
 		ambient_light *= cc_attenuation;
 		indirect_specular_light *= cc_attenuation;
+#endif // LIGHT_CLEARCOAT_LAYER_USED
+#ifdef LIGHT_SHEEN_USED
+		sheen_coat_attenuation = cc_attenuation; // The coat lies over the sheen too.
+#endif
 
 		// We don't need a BRDF approximation for clearcoat, so we can use the fresnel directly.
 		indirect_specular_light += cc_specular_light * F;
+#ifdef LIGHT_SHEEN_USED
+		sheen_coat_ambient = cc_specular_light * F;
+#endif
 #endif
 
 #endif // DIFFUSE_TOON
@@ -2012,7 +2221,11 @@ void main() {
 #if !defined(MODE_RENDER_DEPTH) && !defined(MODE_UNSHADED)
 #ifdef USE_VERTEX_LIGHTING
 	diffuse_light += hvec3(diffuse_light_interp.rgb);
+#ifdef LIGHT_IRIDESCENCE_USED
+	direct_specular_light += hvec3(specular_light_interp.rgb) * mix(f0, iridescence_fresnel, iridescence_amount);
+#else
 	direct_specular_light += hvec3(specular_light_interp.rgb) * f0;
+#endif
 #endif
 
 	uint directional_lights_count = sc_directional_lights(scene_data.directional_light_count);
@@ -2198,13 +2411,27 @@ void main() {
 				continue; // Statically baked light and object uses lightmap, skip.
 			}
 
-			// We're not doing light transmittence
+#ifdef LIGHT_TRANSMITTANCE_USED
+			// Without a shadow map to read, as deep as the material says, so next to nothing comes through.
+			half transmittance_z = transmittance_depth;
+#ifndef SHADOWS_DISABLED
+			if (directional_lights.data[i].shadow_opacity > 0.001) {
+				transmittance_z = half(directional_shadow_thickness(i, vertex, vec3(geo_normal)));
+			}
+#endif // !SHADOWS_DISABLED
+#endif // LIGHT_TRANSMITTANCE_USED
 
 			half shadow = half(1.0);
 #ifndef SHADOWS_DISABLED
 			shadow = mix(half(1.0), shadows[i], half(directional_lights.data[i].shadow_opacity));
 #endif
 			blur_shadow(shadow);
+
+#ifdef MAIN_LIGHT_VISIBILITY_USED
+			if (i == 0) {
+				shadow *= half(main_light_visibility);
+			}
+#endif // MAIN_LIGHT_VISIBILITY_USED
 
 			if (scene_data.micro_shadow_opacity > 0.0) {
 				shadow *= half(micro_shadow(micro_shadow_ao, dot(vec3(normal), directional_lights.data[i].direction), scene_data.micro_shadow_opacity));
@@ -2230,23 +2457,21 @@ void main() {
 			light_compute(normal, hvec3(directional_lights.data[i].direction), view, saturateHalf(size_A),
 					hvec3(directional_lights.data[i].color * directional_lights.data[i].energy * tint),
 					true, shadow, f0, roughness, metallic, half(directional_lights.data[i].specular), albedo, alpha,
-					screen_uv, hvec3(1.0),
+					screen_uv, energy_compensation,
 #ifdef LIGHT_BACKLIGHT_USED
 					backlight,
 #endif
-/* not supported here
 #ifdef LIGHT_TRANSMITTANCE_USED
 					transmittance_color,
 					transmittance_depth,
 					transmittance_boost,
 					transmittance_z,
 #endif
-*/
 #ifdef LIGHT_RIM_USED
 					rim, rim_tint,
 #endif
 #ifdef LIGHT_CLEARCOAT_USED
-					clearcoat, clearcoat_roughness, geo_normal,
+					clearcoat, clearcoat_roughness, clearcoat_normal,
 #endif // LIGHT_CLEARCOAT_USED
 #ifdef LIGHT_ANISOTROPY_USED
 					binormal, tangent, anisotropy,
@@ -2266,23 +2491,21 @@ void main() {
 			break;
 		}
 
-		light_process_omni(light_index, vertex, view, normal, vertex_ddx, vertex_ddy, f0, roughness, metallic, scene_data.taa_frame_count, albedo, alpha, screen_uv, hvec3(1.0),
+		light_process_omni(light_index, vertex, view, normal, vertex_ddx, vertex_ddy, f0, roughness, metallic, scene_data.taa_frame_count, albedo, alpha, screen_uv, energy_compensation,
 #ifdef LIGHT_BACKLIGHT_USED
 				backlight,
 #endif
-/*
 #ifdef LIGHT_TRANSMITTANCE_USED
 				transmittance_color,
 				transmittance_depth,
 				transmittance_boost,
 #endif
-*/
 #ifdef LIGHT_RIM_USED
 				rim,
 				rim_tint,
 #endif
 #ifdef LIGHT_CLEARCOAT_USED
-				clearcoat, clearcoat_roughness, geo_normal,
+				clearcoat, clearcoat_roughness, clearcoat_normal,
 #endif // LIGHT_CLEARCOAT_USED
 #ifdef LIGHT_ANISOTROPY_USED
 				binormal, tangent, anisotropy,
@@ -2298,23 +2521,21 @@ void main() {
 			break;
 		}
 
-		light_process_spot(light_index, vertex, view, normal, vertex_ddx, vertex_ddy, f0, roughness, metallic, scene_data.taa_frame_count, albedo, alpha, screen_uv, hvec3(1.0),
+		light_process_spot(light_index, vertex, view, normal, vertex_ddx, vertex_ddy, f0, roughness, metallic, scene_data.taa_frame_count, albedo, alpha, screen_uv, energy_compensation,
 #ifdef LIGHT_BACKLIGHT_USED
 				backlight,
 #endif
-/*
 #ifdef LIGHT_TRANSMITTANCE_USED
 				transmittance_color,
 				transmittance_depth,
 				transmittance_boost,
 #endif
-*/
 #ifdef LIGHT_RIM_USED
 				rim,
 				rim_tint,
 #endif
 #ifdef LIGHT_CLEARCOAT_USED
-				clearcoat, clearcoat_roughness, geo_normal,
+				clearcoat, clearcoat_roughness, clearcoat_normal,
 #endif // LIGHT_CLEARCOAT_USED
 #ifdef LIGHT_ANISOTROPY_USED
 				binormal, tangent, anisotropy,
@@ -2330,23 +2551,21 @@ void main() {
 			break;
 		}
 
-		light_process_area(light_index, vertex, view, normal, vertex_ddx, vertex_ddy, f0, roughness, metallic, scene_data.taa_frame_count, albedo, alpha, screen_uv, hvec3(1.0),
+		light_process_area(light_index, vertex, view, normal, vertex_ddx, vertex_ddy, f0, roughness, metallic, scene_data.taa_frame_count, albedo, alpha, screen_uv, energy_compensation,
 #ifdef LIGHT_BACKLIGHT_USED
 				backlight,
 #endif
-/*
 #ifdef LIGHT_TRANSMITTANCE_USED
 				transmittance_color,
 				transmittance_depth,
 				transmittance_boost,
 #endif
-*/
 #ifdef LIGHT_RIM_USED
 				rim,
 				rim_tint,
 #endif
 #ifdef LIGHT_CLEARCOAT_USED
-				clearcoat, clearcoat_roughness, geo_normal,
+				clearcoat, clearcoat_roughness, clearcoat_normal,
 #endif // LIGHT_CLEARCOAT_USED
 #ifdef LIGHT_ANISOTROPY_USED
 				binormal, tangent, anisotropy,
@@ -2410,6 +2629,28 @@ void main() {
 	// apply metallic
 	diffuse_light *= half(1.0) - metallic;
 	ambient_light *= half(1.0) - metallic;
+
+#if defined(DIFFUSE_OREN_NAYAR) && !defined(MODE_UNSHADED)
+	// Sky and indirect light by the model's directional albedo rather than Lambert's (the albedo is in it already).
+	ambient_light *= eon_ambient_albedo(albedo.rgb, clamp(dot(normal, view), half(0.0), half(1.0)), roughness);
+#endif
+
+#if defined(DIFFUSE_ENERGY_PRESERVATION) && !defined(DIFFUSE_TOON) && !defined(MODE_UNSHADED)
+	ambient_light *= diffuse_energy;
+// A light() function writes what it wants; without a specular highlight there is nothing to take from.
+#if !defined(LIGHT_CODE_USED) && !defined(SPECULAR_DISABLED) && !defined(SPECULAR_TOON)
+	diffuse_light *= diffuse_energy;
+#endif
+#endif
+
+#if defined(LIGHT_IRIDESCENCE_USED) && !defined(MODE_UNSHADED)
+	diffuse_light *= iridescence_base_scale();
+	ambient_light *= iridescence_base_scale();
+#endif
+
+#if defined(LIGHT_SHEEN_USED) && !defined(MODE_UNSHADED)
+	sheen_layer(ao, diffuse_light, ambient_light, direct_specular_light, indirect_specular_light);
+#endif
 
 #ifdef MODE_MULTIPLE_RENDER_TARGETS
 

@@ -56,6 +56,19 @@ RenderingServer *RenderingServer::get_singleton() {
 	return singleton;
 }
 
+bool RenderingServer::is_web_compatibility() {
+	return OS::get_singleton()->has_feature("web") && OS::get_singleton()->get_current_rendering_method() == "gl_compatibility";
+}
+
+Variant RenderingServer::get_shadow_setting(const String &p_name, const Variant &p_web_value, bool p_web_compatibility) {
+	ProjectSettings *ps = ProjectSettings::get_singleton();
+	const Variant value = ps->get_setting_with_override(p_name);
+	if (p_web_compatibility && !ps->has_setting(p_name + ".web") && value == ps->property_get_revert(p_name)) {
+		return p_web_value;
+	}
+	return value;
+}
+
 RenderingServer *RenderingServer::create() {
 	ERR_FAIL_COND_V(singleton, nullptr);
 
@@ -372,6 +385,36 @@ AABB _compute_aabb_from_points(const Vector3 *p_data, int p_length) {
 	}
 
 	return AABB(min, max - min);
+}
+
+// Packs one vertex's weights into unorm16 so that the stored weights add up to what the given ones add up to.
+// Truncating each weight loses up to one step per bone, so normalised weights added up to less than one and
+// skinning pulled the vertex toward the mesh origin. Rounding each on its own could still miss by several steps.
+template <typename T>
+static void _quantize_bone_weights(const T *p_weights, uint32_t p_count, uint16_t *r_data) {
+	double fraction[RSE::ARRAY_WEIGHTS_SIZE * 2] = {};
+	double total = 0.0;
+	int64_t stored = 0;
+	for (uint32_t i = 0; i < p_count; i++) {
+		const double value = CLAMP(double(p_weights[i]) * 65535.0, 0.0, 65535.0);
+		const double whole = Math::floor(value);
+		r_data[i] = uint16_t(whole);
+		fraction[i] = value - whole;
+		total += value;
+		stored += int64_t(whole);
+	}
+
+	// The steps still missing go to the weights that lost the most.
+	for (int64_t missing = int64_t(Math::round(total)) - stored; missing > 0; missing--) {
+		uint32_t largest = 0;
+		for (uint32_t i = 1; i < p_count; i++) {
+			if (fraction[i] > fraction[largest]) {
+				largest = i;
+			}
+		}
+		r_data[largest]++;
+		fraction[largest] = -1.0;
+	}
 }
 
 Error RenderingServer::_surface_set_data(Array p_arrays, uint64_t p_format, uint32_t *p_offsets, uint32_t p_vertex_stride, uint32_t p_normal_stride, uint32_t p_attrib_stride, uint32_t p_skin_stride, Vector<uint8_t> &r_vertex_array, Vector<uint8_t> &r_attrib_array, Vector<uint8_t> &r_skin_array, int p_vertex_array_len, Vector<uint8_t> &r_index_array, int p_index_array_len, AABB &r_aabb, Vector<AABB> &r_bone_aabb, Vector4 &r_uv_scale) {
@@ -855,10 +898,7 @@ Error RenderingServer::_surface_set_data(Array p_arrays, uint64_t p_format, uint
 					{
 						uint16_t data[8];
 						for (int i = 0; i < p_vertex_array_len; i++) {
-							for (uint32_t j = 0; j < bone_count; j++) {
-								data[j] = CLAMP(src[i * bone_count + j] * 65535, 0, 65535);
-							}
-
+							_quantize_bone_weights(&src[i * bone_count], bone_count, data);
 							memcpy(&sw[p_offsets[ai] + i * p_skin_stride], data, 2 * bone_count);
 						}
 					}
@@ -869,10 +909,7 @@ Error RenderingServer::_surface_set_data(Array p_arrays, uint64_t p_format, uint
 					{
 						uint16_t data[8];
 						for (int i = 0; i < p_vertex_array_len; i++) {
-							for (uint32_t j = 0; j < bone_count; j++) {
-								data[j] = CLAMP(src[i * bone_count + j] * 65535, 0, 65535);
-							}
-
+							_quantize_bone_weights(&src[i * bone_count], bone_count, data);
 							memcpy(&sw[p_offsets[ai] + i * p_skin_stride], data, 2 * bone_count);
 						}
 					}
@@ -1396,6 +1433,8 @@ Error RenderingServer::mesh_create_surface_data_from_arrays(RenderingServerTypes
 	surface_data.bone_aabbs = bone_aabb;
 	surface_data.lods = lods;
 	surface_data.uv_scale = uv_scale;
+
+	surface_data.built_from_arrays = true;
 
 	return OK;
 }
@@ -2516,6 +2555,7 @@ void RenderingServer::_bind_methods() {
 	BIND_BITFIELD_FLAG(RSE::ARRAY_FLAG_COMPRESS_ATTRIBUTES);
 
 	BIND_BITFIELD_FLAG(RSE::ARRAY_FLAG_USE_STORAGE_BUFFER);
+	BIND_BITFIELD_FLAG(RSE::ARRAY_FLAG_RECOMPUTE_SKINNED_NORMALS);
 
 	BIND_BITFIELD_FLAG(RSE::ARRAY_FLAG_FORMAT_VERSION_BASE);
 	BIND_BITFIELD_FLAG(RSE::ARRAY_FLAG_FORMAT_VERSION_SHIFT);
@@ -2963,6 +3003,7 @@ void RenderingServer::_bind_methods() {
 
 	ClassDB::bind_method(D_METHOD("viewport_set_scaling_3d_mode", "viewport", "scaling_3d_mode"), &RenderingServer::viewport_set_scaling_3d_mode);
 	ClassDB::bind_method(D_METHOD("viewport_set_scaling_3d_scale", "viewport", "scale"), &RenderingServer::viewport_set_scaling_3d_scale);
+	ClassDB::bind_method(D_METHOD("viewport_set_scaling_3d_history_scale", "viewport", "scale"), &RenderingServer::viewport_set_scaling_3d_history_scale);
 	ClassDB::bind_method(D_METHOD("viewport_set_scaling_3d_dynamic", "viewport", "enabled"), &RenderingServer::viewport_set_scaling_3d_dynamic);
 	ClassDB::bind_method(D_METHOD("viewport_set_scaling_3d_dynamic_target_fps", "viewport", "fps"), &RenderingServer::viewport_set_scaling_3d_dynamic_target_fps);
 	ClassDB::bind_method(D_METHOD("viewport_set_scaling_3d_dynamic_min_scale", "viewport", "scale"), &RenderingServer::viewport_set_scaling_3d_dynamic_min_scale);
@@ -2995,6 +3036,8 @@ void RenderingServer::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_async_compute_enabled", "enabled"), &RenderingServer::set_async_compute_enabled);
 	ClassDB::bind_method(D_METHOD("is_async_compute_enabled"), &RenderingServer::is_async_compute_enabled);
 	ClassDB::bind_method(D_METHOD("get_async_compute_statistics"), &RenderingServer::get_async_compute_statistics);
+	ClassDB::bind_method(D_METHOD("is_dof_blur_supported"), &RenderingServer::is_dof_blur_supported);
+	ClassDB::bind_method(D_METHOD("is_ssr_supported"), &RenderingServer::is_ssr_supported);
 	ClassDB::bind_method(D_METHOD("is_water_supported"), &RenderingServer::is_water_supported);
 	ClassDB::bind_method(D_METHOD("water_set_enabled", "enabled"), &RenderingServer::water_set_enabled);
 	ClassDB::bind_method(D_METHOD("water_is_enabled"), &RenderingServer::water_is_enabled);
@@ -3011,6 +3054,7 @@ void RenderingServer::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("weather_get_puddle_mask"), &RenderingServer::weather_get_puddle_mask);
 	ClassDB::bind_method(D_METHOD("weather_get_puddle_mask_rect"), &RenderingServer::weather_get_puddle_mask_rect);
 	ClassDB::bind_method(D_METHOD("weather_set_dry_layers", "layers"), &RenderingServer::weather_set_dry_layers);
+	ClassDB::bind_method(D_METHOD("weather_set_dry_volumes", "volumes", "fades"), &RenderingServer::weather_set_dry_volumes, DEFVAL(PackedFloat32Array()));
 	ClassDB::bind_method(D_METHOD("weather_get_dry_layers"), &RenderingServer::weather_get_dry_layers);
 	ClassDB::bind_method(D_METHOD("streaming_is_supported"), &RenderingServer::streaming_is_supported);
 	ClassDB::bind_method(D_METHOD("streaming_set_quality", "quality"), &RenderingServer::streaming_set_quality);
@@ -3347,6 +3391,7 @@ void RenderingServer::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("environment_set_atmosphere_scattering", "env", "rayleigh_scattering", "rayleigh_density", "mie_density", "mie_anisotropy", "ozone_density", "aerial_perspective", "aerial_distance_scale"), &RenderingServer::environment_set_atmosphere_scattering);
 	ClassDB::bind_method(D_METHOD("environment_set_atmosphere_look", "env", "affects_sky", "aerial_color", "aerial_color_mix"), &RenderingServer::environment_set_atmosphere_look);
 	ClassDB::bind_method(D_METHOD("environment_set_atmosphere_sun", "env", "angular_size", "limb_darkening", "corona", "corona_size", "shafts"), &RenderingServer::environment_set_atmosphere_sun);
+	ClassDB::bind_method(D_METHOD("environment_set_atmosphere_overcast", "env", "overcast", "brightness"), &RenderingServer::environment_set_atmosphere_overcast);
 	ClassDB::bind_method(D_METHOD("environment_set_atmosphere_night", "env", "moon_enabled", "moon_disc_intensity", "stars_intensity", "milky_way_intensity", "stars_rotation"), &RenderingServer::environment_set_atmosphere_night);
 	ClassDB::bind_method(D_METHOD("environment_set_atmosphere_medium", "env", "mie_color", "ozone_absorption", "rayleigh_scale_height", "mie_scale_height"), &RenderingServer::environment_set_atmosphere_medium);
 	ClassDB::bind_method(D_METHOD("environment_set_atmosphere_quality", "quality"), &RenderingServer::environment_set_atmosphere_quality);
@@ -3359,6 +3404,9 @@ void RenderingServer::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("environment_set_tonemap", "env", "tone_mapper", "exposure", "white"), &RenderingServer::environment_set_tonemap);
 	ClassDB::bind_method(D_METHOD("environment_set_tonemap_agx_contrast", "env", "agx_contrast"), &RenderingServer::environment_set_tonemap_agx_contrast);
 	ClassDB::bind_method(D_METHOD("environment_set_tonemap_custom", "env", "slope", "toe", "shoulder", "black_clip", "white_clip"), &RenderingServer::environment_set_tonemap_custom);
+	ClassDB::bind_method(D_METHOD("environment_set_tonemap_custom_grade", "env", "working_space", "pre_saturation", "post_saturation", "blue_correction", "reference_glow", "red_modifier"), &RenderingServer::environment_set_tonemap_custom_grade);
+	ClassDB::bind_method(D_METHOD("environment_set_scene_grading", "env", "enable", "shadows_max", "highlights_min"), &RenderingServer::environment_set_scene_grading);
+	ClassDB::bind_method(D_METHOD("environment_set_scene_grading_range", "env", "range", "saturation", "contrast", "gamma", "gain", "offset"), &RenderingServer::environment_set_scene_grading_range);
 	ClassDB::bind_method(D_METHOD("environment_set_adjustment", "env", "enable", "brightness", "contrast", "saturation", "use_1d_color_correction", "color_correction"), &RenderingServer::environment_set_adjustment);
 	ClassDB::bind_method(D_METHOD("environment_set_color_grading", "env", "enable", "color_filter", "hue_shift", "vibrance", "lift", "gamma", "gain"), &RenderingServer::environment_set_color_grading);
 	ClassDB::bind_method(D_METHOD("environment_set_color_grading_shadows_midtones_highlights", "env", "shadows", "midtones", "highlights", "shadows_start", "shadows_end", "highlights_start", "highlights_end"), &RenderingServer::environment_set_color_grading_shadows_midtones_highlights);
@@ -3423,6 +3471,15 @@ void RenderingServer::_bind_methods() {
 	BIND_ENUM_CONSTANT(RSE::ENV_TONE_MAPPER_ACES);
 	BIND_ENUM_CONSTANT(RSE::ENV_TONE_MAPPER_AGX);
 	BIND_ENUM_CONSTANT(RSE::ENV_TONE_MAPPER_CUSTOM);
+
+	BIND_ENUM_CONSTANT(RSE::ENV_TONEMAP_WORKING_SPACE_REC709);
+	BIND_ENUM_CONSTANT(RSE::ENV_TONEMAP_WORKING_SPACE_ACESCG);
+
+	BIND_ENUM_CONSTANT(RSE::ENV_SCENE_GRADING_RANGE_ALL);
+	BIND_ENUM_CONSTANT(RSE::ENV_SCENE_GRADING_RANGE_SHADOWS);
+	BIND_ENUM_CONSTANT(RSE::ENV_SCENE_GRADING_RANGE_MIDTONES);
+	BIND_ENUM_CONSTANT(RSE::ENV_SCENE_GRADING_RANGE_HIGHLIGHTS);
+	BIND_ENUM_CONSTANT(RSE::ENV_SCENE_GRADING_RANGE_MAX);
 
 	BIND_ENUM_CONSTANT(RSE::ENV_SSR_ROUGHNESS_QUALITY_DISABLED);
 	BIND_ENUM_CONSTANT(RSE::ENV_SSR_ROUGHNESS_QUALITY_LOW);
@@ -3532,6 +3589,8 @@ void RenderingServer::_bind_methods() {
 	/* Exposure automation */
 	ClassDB::bind_method(D_METHOD("camera_attributes_set_auto_exposure_metering", "camera_attributes", "mode", "spot_size", "spot_point", "highlight_percentile"), &RenderingServer::camera_attributes_set_auto_exposure_metering);
 	ClassDB::bind_method(D_METHOD("camera_attributes_set_auto_exposure_metering_log_average", "camera_attributes", "enable"), &RenderingServer::camera_attributes_set_auto_exposure_metering_log_average);
+	ClassDB::bind_method(D_METHOD("camera_attributes_set_auto_exposure_metering_percentiles", "camera_attributes", "low_percentile", "high_percentile"), &RenderingServer::camera_attributes_set_auto_exposure_metering_percentiles);
+	ClassDB::bind_method(D_METHOD("camera_attributes_set_auto_exposure_speed_stops", "camera_attributes", "speed_up", "speed_down"), &RenderingServer::camera_attributes_set_auto_exposure_speed_stops);
 	ClassDB::bind_method(D_METHOD("camera_attributes_set_auto_white_balance", "camera_attributes", "enable", "speed", "min_temperature", "max_temperature"), &RenderingServer::camera_attributes_set_auto_white_balance);
 
 	/* Lens optics */
@@ -3581,6 +3640,7 @@ void RenderingServer::_bind_methods() {
 	BIND_ENUM_CONSTANT(RSE::CAMERA_ATTRIBUTES_METERING_CENTER_WEIGHTED);
 	BIND_ENUM_CONSTANT(RSE::CAMERA_ATTRIBUTES_METERING_SPOT);
 	BIND_ENUM_CONSTANT(RSE::CAMERA_ATTRIBUTES_METERING_HIGHLIGHT_WEIGHTED);
+	BIND_ENUM_CONSTANT(RSE::CAMERA_ATTRIBUTES_METERING_HISTOGRAM);
 
 	/* SCENARIO */
 
@@ -3662,10 +3722,13 @@ void RenderingServer::_bind_methods() {
 	BIND_ENUM_CONSTANT(RSE::VISIBILITY_RANGE_FADE_DISABLED);
 	BIND_ENUM_CONSTANT(RSE::VISIBILITY_RANGE_FADE_SELF);
 	BIND_ENUM_CONSTANT(RSE::VISIBILITY_RANGE_FADE_DEPENDENCIES);
+	BIND_ENUM_CONSTANT(RSE::VISIBILITY_RANGE_FADE_SELF_DITHERED);
+	BIND_ENUM_CONSTANT(RSE::VISIBILITY_RANGE_FADE_DEPENDENCIES_DITHERED);
 
 	/* Bake 3D Object */
 
 	ClassDB::bind_method(D_METHOD("bake_render_uv2", "base", "material_overrides", "image_size"), &RenderingServer::bake_render_uv2);
+	ClassDB::bind_method(D_METHOD("bake_render_uv2_async", "base", "material_overrides", "image_size", "callback"), &RenderingServer::bake_render_uv2_async);
 
 	BIND_ENUM_CONSTANT(RSE::BAKE_CHANNEL_ALBEDO_ALPHA);
 	BIND_ENUM_CONSTANT(RSE::BAKE_CHANNEL_NORMAL);
@@ -3812,6 +3875,7 @@ void RenderingServer::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("canvas_light_set_shadow_color", "light", "color"), &RenderingServer::canvas_light_set_shadow_color);
 	ClassDB::bind_method(D_METHOD("canvas_light_set_shadow_smooth", "light", "smooth"), &RenderingServer::canvas_light_set_shadow_smooth);
 	ClassDB::bind_method(D_METHOD("canvas_light_set_shadow_source", "light", "size", "softness_max"), &RenderingServer::canvas_light_set_shadow_source);
+	ClassDB::bind_method(D_METHOD("canvas_light_set_gi_contribute", "light", "contribute"), &RenderingServer::canvas_light_set_gi_contribute);
 	ClassDB::bind_method(D_METHOD("canvas_light_set_blend_mode", "light", "mode"), &RenderingServer::canvas_light_set_blend_mode);
 	ClassDB::bind_method(D_METHOD("canvas_light_set_interpolated", "light", "interpolated"), &RenderingServer::canvas_light_set_interpolated);
 	ClassDB::bind_method(D_METHOD("canvas_light_reset_physics_interpolation", "light"), &RenderingServer::canvas_light_reset_physics_interpolation);
@@ -3838,6 +3902,7 @@ void RenderingServer::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("canvas_light_occluder_set_enabled", "occluder", "enabled"), &RenderingServer::canvas_light_occluder_set_enabled);
 	ClassDB::bind_method(D_METHOD("canvas_light_occluder_set_polygon", "occluder", "polygon"), &RenderingServer::canvas_light_occluder_set_polygon);
 	ClassDB::bind_method(D_METHOD("canvas_light_occluder_set_as_sdf_collision", "occluder", "enable"), &RenderingServer::canvas_light_occluder_set_as_sdf_collision);
+	ClassDB::bind_method(D_METHOD("canvas_light_occluder_set_gi_color", "occluder", "color"), &RenderingServer::canvas_light_occluder_set_gi_color);
 	ClassDB::bind_method(D_METHOD("canvas_light_occluder_set_transform", "occluder", "transform"), &RenderingServer::canvas_light_occluder_set_transform);
 	ClassDB::bind_method(D_METHOD("canvas_light_occluder_set_light_mask", "occluder", "mask"), &RenderingServer::canvas_light_occluder_set_light_mask);
 	ClassDB::bind_method(D_METHOD("canvas_light_occluder_set_interpolated", "occluder", "interpolated"), &RenderingServer::canvas_light_occluder_set_interpolated);
@@ -4136,6 +4201,15 @@ Dictionary RenderingServer::get_async_compute_statistics() const {
 	return stats;
 }
 
+bool RenderingServer::is_dof_blur_supported() const {
+	const String method = OS::get_singleton()->get_current_rendering_method();
+	return method == "forward_plus" || method == "mobile" || method == "gl_compatibility";
+}
+
+bool RenderingServer::is_ssr_supported() const {
+	return OS::get_singleton()->get_current_rendering_method() == "forward_plus";
+}
+
 bool RenderingServer::is_water_supported() const {
 #if !defined(RD_ENABLED)
 	return false;
@@ -4230,6 +4304,29 @@ void RenderingServer::weather_set_dry_layers(uint32_t p_layers) {
 
 uint32_t RenderingServer::weather_get_dry_layers() const {
 	return weather_dry_layers;
+}
+
+void RenderingServer::weather_set_dry_volumes(const TypedArray<Transform3D> &p_volumes, const PackedFloat32Array &p_fades) {
+	ERR_FAIL_COND_MSG(p_volumes.size() > RSE::WEATHER_DRY_VOLUME_MAX, vformat("No more than %d dry volumes.", RSE::WEATHER_DRY_VOLUME_MAX));
+	for (int i = 0; i < p_volumes.size(); i++) {
+		const Transform3D t = p_volumes[i];
+		float *row = &weather_dry_volumes[i * 16];
+		Vector3 half_size;
+		for (int axis = 0; axis < 3; axis++) {
+			const Vector3 column = t.basis.get_column(axis);
+			const Vector3 n = column.normalized();
+			half_size[axis] = column.length();
+			row[axis * 4 + 0] = n.x;
+			row[axis * 4 + 1] = n.y;
+			row[axis * 4 + 2] = n.z;
+			row[axis * 4 + 3] = -n.dot(t.origin);
+		}
+		row[12] = half_size.x;
+		row[13] = half_size.y;
+		row[14] = half_size.z;
+		row[15] = i < p_fades.size() ? MAX(p_fades[i], 0.0f) : 0.0f;
+	}
+	weather_dry_volume_count = p_volumes.size();
 }
 
 void RenderingServer::terrain_set_quality(RSE::TerrainQuality p_quality) {
@@ -4353,6 +4450,7 @@ void RenderingServer::init() {
 	GLOBAL_DEF_RST("rendering/lights_and_shadows/use_physical_light_units", false);
 
 	GLOBAL_DEF("rendering/lights_and_shadows/contact_shadow/enabled", false);
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/lights_and_shadows/contact_shadow/max_positional_lights", PROPERTY_HINT_RANGE, "0,16,1"), 0);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/lights_and_shadows/contact_shadow/shadow_length", PROPERTY_HINT_ENUM, "Short (Fast),Medium (Average),Long (Slow)"), 1);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/lights_and_shadows/contact_shadow/surface_thickness", PROPERTY_HINT_RANGE, "0.001,0.1,0.001"), 0.01);
 
@@ -4367,6 +4465,7 @@ void RenderingServer::init() {
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/lights_and_shadows/positional_shadow/soft_shadow_filter_quality", PROPERTY_HINT_ENUM, "Hard (Fastest),Soft Very Low (Faster),Soft Low (Fast),Soft Medium (Average),Soft High (Slow),Soft Ultra (Slowest)"), 2);
 	GLOBAL_DEF("rendering/lights_and_shadows/positional_shadow/soft_shadow_filter_quality.mobile", 0);
 	GLOBAL_DEF("rendering/lights_and_shadows/positional_shadow/atlas_16_bits", true);
+	GLOBAL_DEF_RST("rendering/lights_and_shadows/positional_shadow/exact_paraboloid_distances", false);
 
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/2d/shadow_atlas/size", PROPERTY_HINT_RANGE, "128,16384"), 2048);
 	CanvasLighting2D::register_project_settings();
@@ -4376,6 +4475,11 @@ void RenderingServer::init() {
 
 	// Number of commands that can be drawn per frame.
 	GLOBAL_DEF_RST(PropertyInfo(Variant::INT, "rendering/gl_compatibility/item_buffer_size", PROPERTY_HINT_RANGE, "128,1048576,1"), 16384);
+	GLOBAL_DEF("rendering/gl_compatibility/fixed_2d_contact_shadow_edge", false);
+	GLOBAL_DEF_RST(PropertyInfo(Variant::INT, "rendering/gl_compatibility/max_batch_textures", PROPERTY_HINT_RANGE, "1,8,1"), 8);
+
+	GLOBAL_DEF("rendering/gl_compatibility/stagger_far_shadow_splits", false);
+	GLOBAL_DEF("rendering/gl_compatibility/stagger_far_shadow_splits.web", true);
 
 	GLOBAL_DEF("rendering/shader_compiler/shader_cache/enabled", true);
 	GLOBAL_DEF("rendering/shader_compiler/shader_cache/compress", true);
@@ -4392,6 +4496,9 @@ void RenderingServer::init() {
 	GLOBAL_DEF_RST(PropertyInfo(Variant::INT, "rendering/reflections/reflection_atlas/reflection_size", PROPERTY_HINT_RANGE, "4,4096,1"), 256);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/reflections/reflection_atlas/reflection_size.mobile", PROPERTY_HINT_RANGE, "4,2048,1"), 128);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/reflections/reflection_atlas/reflection_count", PROPERTY_HINT_RANGE, "1,256,1"), 64);
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/gl_compatibility/reflection_probes/faces_per_frame", PROPERTY_HINT_RANGE, "1,6,1"), 6);
+	GLOBAL_DEF("rendering/gl_compatibility/reflection_probes/faces_per_frame.web", 1);
+	GLOBAL_DEF_RST(PropertyInfo(Variant::INT, "rendering/gl_compatibility/reflection_probes/max_per_object", PROPERTY_HINT_RANGE, "2,8,1"), 2);
 	GLOBAL_DEF_RST("rendering/reflections/specular_occlusion/enabled", true);
 
 	GLOBAL_DEF("rendering/global_illumination/gi/use_half_resolution", false);
@@ -4401,6 +4508,8 @@ void RenderingServer::init() {
 	GLOBAL_DEF_RST("rendering/shading/overrides/force_vertex_shading", false);
 	GLOBAL_DEF("rendering/shading/overrides/force_lambert_over_burley", false);
 	GLOBAL_DEF("rendering/shading/overrides/force_lambert_over_burley.mobile", true);
+	// Off by default so that a project made before the setting looks as it did; the new project dialog writes it on.
+	GLOBAL_DEF_RST("rendering/shading/diffuse_energy_preservation", false);
 
 	GLOBAL_DEF_RST("rendering/driver/depth_prepass/enable", true);
 	GLOBAL_DEF_RST("rendering/driver/depth_prepass/disable_for_vendors", "PowerVR,Mali,Adreno,Apple");
@@ -4411,6 +4520,7 @@ void RenderingServer::init() {
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/camera/depth_of_field/depth_of_field_bokeh_shape", PROPERTY_HINT_ENUM, "Box (Fast),Hexagon (Average),Circle (Slowest)"), 1);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/camera/depth_of_field/depth_of_field_bokeh_quality", PROPERTY_HINT_ENUM, "Very Low (Fastest),Low (Fast),Medium (Average),High (Slow)"), 1);
 	GLOBAL_DEF("rendering/camera/depth_of_field/depth_of_field_use_jitter", false);
+	GLOBAL_DEF("rendering/camera/depth_of_field/depth_of_field_physical_round_bokeh", true);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/camera/depth_of_field/depth_of_field_physical_max_blur_size", PROPERTY_HINT_RANGE, "0.5,10,0.1,or_greater,suffix:%"), 6.0);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/camera/motion_blur/motion_blur_quality", PROPERTY_HINT_ENUM, "Low (Fast),Medium (Average),High (Slow)"), 1);
 
@@ -4422,6 +4532,11 @@ void RenderingServer::init() {
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/environment/ssao/fadeout_to", PROPERTY_HINT_RANGE, "64,65536,0.1,or_greater"), 300.0);
 	// GTAO: which algorithm fills the ambient occlusion texture. ASSAO (index 0) stays the default.
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/environment/ssao/method", PROPERTY_HINT_ENUM, "ASSAO,GTAO"), 0);
+	// GTAO only: the mean open direction for sky and SDFGI ambient and specular occlusion, and the horizon search
+	// that lets light pass behind thin occluders. Both off by default.
+	GLOBAL_DEF("rendering/environment/ssao/bent_normals", false);
+	GLOBAL_DEF("rendering/environment/ssao/visibility_bitmask", false);
+	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/environment/ssao/visibility_bitmask_thickness", PROPERTY_HINT_RANGE, "0.01,4,0.01,or_greater,suffix:m"), 0.25);
 
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/environment/ssil/quality", PROPERTY_HINT_ENUM, "Very Low (Fast),Low (Fast),Medium (Average),High (Slow),Ultra (Custom)"), 2);
 	GLOBAL_DEF("rendering/environment/ssil/half_size", true);
@@ -4454,6 +4569,7 @@ void RenderingServer::init() {
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/gpu_driven/quality", PROPERTY_HINT_ENUM, "Frustum,Occlusion,Maximum Culling"), 1);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/gpu_driven/max_instances_per_draw", PROPERTY_HINT_RANGE, "1024,16777216,1,or_greater"), 262144);
 	GLOBAL_DEF("rendering/virtual_geometry/enabled", true);
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/virtual_geometry/import_above_triangles", PROPERTY_HINT_RANGE, "0,1000000,1,or_greater"), 0);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/virtual_geometry/error_threshold", PROPERTY_HINT_RANGE, "0.1,32,0.05,or_greater"), 1.0f);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/virtual_geometry/shadow_error_threshold", PROPERTY_HINT_RANGE, "0.1,32,0.05,or_greater"), 2.0f);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/virtual_geometry/max_clusters_per_instance", PROPERTY_HINT_RANGE, "64,65536,1,or_greater"), 65536);
@@ -4486,9 +4602,14 @@ void RenderingServer::init() {
 		GLOBAL_DEF_NOVAL(PropertyInfo(Variant::INT, "rendering/scaling_3d/mode.macos", PROPERTY_HINT_ENUM, mode_hints_metal), 0);
 	}
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/scaling_3d/scale", PROPERTY_HINT_RANGE, "0.1,2.0,0.0001"), 1.0);
+	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/scaling_3d/history_scale", PROPERTY_HINT_RANGE, "1.0,2.0,0.01"), 1.0);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/scaling_3d/fsr_sharpness", PROPERTY_HINT_RANGE, "0,2,0.01"), 0.2f);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/scaling_3d/dlss_quality", PROPERTY_HINT_ENUM, "DLAA:0,Quality:1,Balanced:2,Performance:3,Ultra Performance:4"), RSE::VIEWPORT_DLSS_QUALITY_QUALITY);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/scaling_3d/fsr3_quality", PROPERTY_HINT_ENUM, "Native AA:0,Quality:1,Balanced:2,Performance:3,Ultra Performance:4"), RSE::VIEWPORT_FSR3_QUALITY_QUALITY);
+	// Read by the FSR 3 effect on every dispatch. The reactiveness default is the SDK's (1.0). The accumulation one is not:
+	// the SDK adds 1/3, this engine 1.0, which flickers less at pixels the upscaler does not trust.
+	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/scaling_3d/fsr3_reactiveness_scale", PROPERTY_HINT_RANGE, "0.0,2.0,0.01,or_greater"), 1.0f);
+	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/scaling_3d/fsr3_accumulation_added_per_frame", PROPERTY_HINT_RANGE, "0.0,1.0,0.001"), 1.0f);
 	GLOBAL_DEF("rendering/scaling_3d/dlss_ray_reconstruction", false);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/scaling_3d/dlss_frame_generation", PROPERTY_HINT_ENUM, "Disabled:0,2x:1"), RSE::VIEWPORT_DLSS_FRAME_GENERATION_DISABLED);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/scaling_3d/fsr3_frame_generation", PROPERTY_HINT_ENUM, "Disabled:0,2x:1"), RSE::VIEWPORT_FSR3_FRAME_GENERATION_DISABLED);
@@ -4514,6 +4635,8 @@ void RenderingServer::init() {
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/environment/subsurface_scattering/subsurface_scattering_quality", PROPERTY_HINT_ENUM, "Disabled (Fastest),Low (Fast),Medium (Average),High (Slow)"), 1);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/environment/subsurface_scattering/subsurface_scattering_scale", PROPERTY_HINT_RANGE, "0.001,1,0.001"), 0.05);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/environment/subsurface_scattering/subsurface_scattering_depth_scale", PROPERTY_HINT_RANGE, "0.001,1,0.001"), 0.01);
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/environment/subsurface_scattering/skin_profile", PROPERTY_HINT_ENUM, "Separable Skin Kernel,Burley Normalized Diffusion"), 0);
+	GLOBAL_DEF(PropertyInfo(Variant::VECTOR3, "rendering/environment/subsurface_scattering/skin_mean_free_path", PROPERTY_HINT_NONE, "suffix:mm"), Vector3(3.67, 1.37, 0.68));
 
 	GLOBAL_DEF_RST(PropertyInfo(Variant::INT, "rendering/limits/global_shader_variables/buffer_size", PROPERTY_HINT_RANGE, "1024,1048576,1"), 65536);
 
@@ -4521,7 +4644,12 @@ void RenderingServer::init() {
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/lightmapping/primitive_meshes/texel_size", PROPERTY_HINT_RANGE, "0.001,100,0.001"), 0.2);
 	GLOBAL_DEF("rendering/lightmapping/lightmap_gi/use_bicubic_filter", true);
 
-	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/global_illumination/sdfgi/probe_ray_count", PROPERTY_HINT_ENUM, "8 (Fastest),16,32,64,96,128 (Slowest)"), 1);
+	// Ray traced GI and reflections light off screen surfaces from a world space radiance cache (hardware ray tracing only).
+	GLOBAL_DEF("rendering/raytracing/world_radiance_cache", false);
+	// How many of a pixel's off screen hits get a ray for the environment's light in ray traced GI at High.
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/raytracing/global_illumination/environment_rays", PROPERTY_HINT_ENUM, "Two Per Pixel (Faster),Every Hit"), 0);
+
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/global_illumination/sdfgi/probe_ray_count", PROPERTY_HINT_ENUM, "4 (Fastest),8,16,32,64,96,128 (Slowest)"), 1);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/global_illumination/sdfgi/frames_to_converge", PROPERTY_HINT_ENUM, "5 (Less Latency but Lower Quality),10,15,20,25,30 (More Latency but Higher Quality)"), 5);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/global_illumination/sdfgi/frames_to_update_lights", PROPERTY_HINT_ENUM, "1 (Slower),2,4,8,16 (Faster)"), 2);
 
@@ -4544,6 +4672,7 @@ void RenderingServer::init() {
 	GLOBAL_DEF_RST(PropertyInfo(Variant::INT, "rendering/limits/opengl/max_decals", PROPERTY_HINT_RANGE, "2,512,1"), 64);
 	GLOBAL_DEF_RST(PropertyInfo(Variant::INT, "rendering/limits/opengl/max_renderable_lights", PROPERTY_HINT_RANGE, "2,256,1"), 32);
 	GLOBAL_DEF_RST(PropertyInfo(Variant::INT, "rendering/limits/opengl/max_lights_per_object", PROPERTY_HINT_RANGE, "2,1024,1"), 8);
+	GLOBAL_DEF_RST(PropertyInfo(Variant::INT, "rendering/limits/opengl/max_shadowed_lights_per_object", PROPERTY_HINT_RANGE, "0,1024,1"), 4);
 
 #ifndef XR_DISABLED
 	GLOBAL_DEF_RST_BASIC("xr/shaders/enabled", false);

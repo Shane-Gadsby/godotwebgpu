@@ -30,8 +30,10 @@
 
 #include "html_animation.h"
 
+#include "../css/css_stats.h"
 #include "../css/css_types.h"
 #include "../style/css_values.h"
+#include "html_deprecation.h"
 #include "html_element.h"
 #include "html_view.h"
 
@@ -114,14 +116,17 @@ String html_css_value_text(const StringName &p_property, const Variant &p_value)
 			return String(p_value);
 		case Variant::INT:
 		case Variant::FLOAT:
+			css_work_add(g_css_work.value_texts);
 			return animation_number_text(p_property, (double)p_value);
 		case Variant::BOOL:
 			return (bool)p_value ? "1" : "0";
 		case Variant::COLOR: {
+			css_work_add(g_css_work.value_texts);
 			const Color c = p_value;
 			return vformat("rgba(%d, %d, %d, %s)", (int)Math::round(c.r * 255.0f), (int)Math::round(c.g * 255.0f), (int)Math::round(c.b * 255.0f), css_format_number(c.a));
 		}
 		case Variant::VECTOR2: {
+			css_work_add(g_css_work.value_texts);
 			const Vector2 v = p_value;
 			const String px = css_format_number(v.x) + "px " + css_format_number(v.y) + "px";
 			if (animation_value_is_valid(p_property, px)) {
@@ -139,6 +144,117 @@ String html_css_value_text(const StringName &p_property, const Variant &p_value)
 		}
 		default:
 			return String(p_value);
+	}
+}
+
+namespace {
+
+// Properties whose value a script writes as a plain number of a length, a bare number or an angle, and that take any number of that sign
+// and kind the same way (the ones with a range of their own, such as font-weight, are not here and go through the text).
+bool typed_property_listed(const StringName &p_property) {
+	static const char *names[] = {
+		"opacity", "flex-grow", "flex-shrink", "order", "z-index", "scale", "rotate", "translate",
+		"width", "height", "min-width", "min-height", "max-width", "max-height", "top", "right", "bottom", "left",
+		"margin-top", "margin-right", "margin-bottom", "margin-left", "padding-top", "padding-right", "padding-bottom", "padding-left",
+		"font-size", "row-gap", "column-gap", "flex-basis", "text-indent", "inline-size", "block-size",
+		"border-top-left-radius", "border-top-right-radius", "border-bottom-left-radius", "border-bottom-right-radius",
+		"border-top-width", "border-right-width", "border-bottom-width", "border-left-width", "letter-spacing", "word-spacing"
+	};
+	static HashSet<StringName> listed;
+	if (listed.is_empty()) {
+		for (const char *n : names) {
+			listed.insert(StringName(n));
+		}
+	}
+	return listed.has(p_property);
+}
+
+// What a number of each kind is written with for a property, asked once per property and kind: -1 none of them is valid, 0 a bare number,
+// 1 px, 2 deg. The kinds: zero (a length may be a bare 0), and positive, negative, whole and fractional.
+int typed_number_unit(const StringName &p_property, int p_class) {
+	struct Units {
+		int8_t unit[5] = { -2, -2, -2, -2, -2 };
+	};
+	static HashMap<StringName, Units> cache;
+	Units &u = cache[p_property];
+	if (u.unit[p_class] == -2) {
+		static const char *probes[5] = { "0", "1", "1.5", "-1", "-1.5" };
+		static const char *units[3] = { "", "px", "deg" };
+		u.unit[p_class] = -1;
+		for (int i = 0; i < 3; i++) {
+			if (animation_value_is_valid(p_property, String(probes[p_class]) + units[i])) {
+				u.unit[p_class] = (int8_t)i;
+				break;
+			}
+		}
+	}
+	return u.unit[p_class];
+}
+
+// 0 not asked yet, 1 a pair of lengths, 2 a pair of numbers, 3 neither
+int typed_pair_kind(const StringName &p_property) {
+	static HashMap<StringName, int> cache;
+	int &k = cache[p_property];
+	if (k == 0) {
+		k = animation_value_is_valid(p_property, "1px 1px") ? 1 : (animation_value_is_valid(p_property, "1 1") ? 2 : 3);
+	}
+	return k;
+}
+
+} // namespace
+
+bool html_css_typed_value(const StringName &p_property, const Variant &p_value, StyleEngine::InlineTypedValue &r_out) {
+	typedef StyleEngine::InlineTypedValue V;
+	const bool custom = String(p_property).begins_with("--");
+	switch (p_value.get_type()) {
+		case Variant::INT:
+		case Variant::FLOAT: {
+			if (!custom && !typed_property_listed(p_property)) {
+				return false;
+			}
+			const double d = p_value;
+			double rounded = 0.0;
+			bool whole = false;
+			if (!css_round_number(d, rounded, whole)) {
+				return false;
+			}
+			int unit = 0; // a custom property takes the number as it is
+			if (!custom) {
+				const int cls = rounded == 0.0 ? 0 : (rounded > 0.0 ? (whole ? 1 : 2) : (whole ? 3 : 4));
+				unit = typed_number_unit(p_property, cls);
+				if (unit < 0) {
+					return false;
+				}
+			}
+			r_out.kind = unit == 0 ? V::NUMBER : (unit == 1 ? V::LENGTH_PX : V::ANGLE_DEG);
+			r_out.v[0] = d;
+			return true;
+		}
+		case Variant::COLOR: {
+			const Color c = p_value;
+			r_out.kind = V::COLOR;
+			r_out.v[0] = (int)Math::round(c.r * 255.0f);
+			r_out.v[1] = (int)Math::round(c.g * 255.0f);
+			r_out.v[2] = (int)Math::round(c.b * 255.0f);
+			r_out.v[3] = c.a;
+			return true;
+		}
+		case Variant::VECTOR2: {
+			if (!custom && !typed_property_listed(p_property)) {
+				return false;
+			}
+			const int pair = custom ? 1 : typed_pair_kind(p_property);
+			if (pair > 2) {
+				return false;
+			}
+			const Vector2 v = p_value;
+			r_out.kind = pair == 1 ? V::PAIR_PX : V::PAIR_NUMBER;
+			r_out.v[0] = v.x;
+			r_out.v[1] = v.y;
+			return true;
+		}
+		default:
+			return false;
 	}
 }
 
@@ -641,6 +757,9 @@ Dictionary HtmlAnimation::get_timing() const {
 	}
 	d["direction"] = info.timing.direction;
 	d["easing"] = info.timing.easing;
+	// The keys as scripts spell them; the web spellings above stay (deprecated: a key cannot warn).
+	d["end_delay"] = d["endDelay"];
+	d["iteration_start"] = d["iterationStart"];
 	return d;
 }
 
@@ -684,6 +803,10 @@ Dictionary HtmlAnimation::get_computed_timing() const {
 	if (info.timing.fill == "auto") {
 		d["fill"] = "none";
 	}
+	d["active_duration"] = d["activeDuration"];
+	d["local_time"] = d["localTime"];
+	d["current_iteration"] = d["currentIteration"];
+	d["end_time"] = d["endTime"];
 	return d;
 }
 
@@ -722,9 +845,11 @@ void HtmlAnimation::set_keyframes(const Variant &p_keyframes) {
 HtmlAnimation::~HtmlAnimation() {
 	HtmlView *view = _view();
 	if (view) {
-		HashMap<uint32_t, HtmlAnimation *>::Iterator it = view->animation_handles.find(uid);
-		if (it && it->value == this) {
-			view->animation_handles.remove(it);
+		if (view->rare.is_made()) {
+			HashMap<uint32_t, HtmlAnimation *>::Iterator it = view->rare->animation_handles.find(uid);
+			if (it && it->value == this) {
+				view->rare->animation_handles.remove(it);
+			}
 		}
 		(void)view->style_engine.animation_command(view->dom, node, uid, ANIM_RELEASE);
 	}
@@ -768,6 +893,8 @@ void HtmlAnimation::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::STRING, "play_state", PROPERTY_HINT_NONE, "", PROPERTY_USAGE_NONE), "", "get_play_state");
 
 	ADD_SIGNAL(MethodInfo("finished", PropertyInfo(Variant::OBJECT, "animation", PROPERTY_HINT_RESOURCE_TYPE, "HtmlAnimation")));
+	ADD_SIGNAL(MethodInfo("canceled", PropertyInfo(Variant::OBJECT, "animation", PROPERTY_HINT_RESOURCE_TYPE, "HtmlAnimation")));
+	// Deprecated name (html_deprecation.h).
 	ADD_SIGNAL(MethodInfo("cancelled", PropertyInfo(Variant::OBJECT, "animation", PROPERTY_HINT_RESOURCE_TYPE, "HtmlAnimation")));
 	ADD_SIGNAL(MethodInfo("removed", PropertyInfo(Variant::OBJECT, "animation", PROPERTY_HINT_RESOURCE_TYPE, "HtmlAnimation")));
 }
@@ -776,6 +903,7 @@ void HtmlAnimation::_bind_methods() {
 
 Ref<HtmlAnimation> HtmlElement::animate(const Variant &p_keyframes, const Variant &p_options) {
 	ELEMENT_VIEW(Ref<HtmlAnimation>());
+	ERR_FAIL_COND_V_MSG(_mod_on_game_element(*view, node), Ref<HtmlAnimation>(), "A sandboxed mod's script may not animate an element of the game's page.");
 	Vector<AnimationKeyframeSpec> keyframes;
 	String err = html_parse_keyframes(p_keyframes, keyframes);
 	ERR_FAIL_COND_V_MSG(!err.is_empty(), Ref<HtmlAnimation>(), "HtmlElement.animate(): " + err);
@@ -813,7 +941,8 @@ TypedArray<HtmlAnimation> HtmlView::_wrap_animations(const Vector<AnimationHandl
 }
 
 Ref<HtmlAnimation> HtmlView::get_animation_handle(NodeId p_node, uint32_t p_uid, AnimationHandle::Kind p_kind) {
-	HashMap<uint32_t, HtmlAnimation *>::Iterator it = animation_handles.find(p_uid);
+	Rare &r = rare.make();
+	HashMap<uint32_t, HtmlAnimation *>::Iterator it = r.animation_handles.find(p_uid);
 	if (it) {
 		return Ref<HtmlAnimation>(it->value);
 	}
@@ -823,14 +952,17 @@ Ref<HtmlAnimation> HtmlView::get_animation_handle(NodeId p_node, uint32_t p_uid,
 	a->node = p_node;
 	a->uid = p_uid;
 	a->kind = p_kind;
-	animation_handles[p_uid] = a.ptr();
+	r.animation_handles[p_uid] = a.ptr();
 	(void)style_engine.animation_command(dom, p_node, p_uid, ANIM_RETAIN);
 	return a;
 }
 
 // The engine said an animation finished, was cancelled or was replaced: its handle's signal.
 void HtmlView::_deliver_animation_event(const StyleEvent &p_event) {
-	HashMap<uint32_t, HtmlAnimation *>::Iterator it = animation_handles.find(p_event.uid);
+	if (!rare.is_made()) {
+		return; // no script holds a handle
+	}
+	HashMap<uint32_t, HtmlAnimation *>::Iterator it = rare->animation_handles.find(p_event.uid);
 	if (!it) {
 		return;
 	}
@@ -843,7 +975,11 @@ void HtmlView::_deliver_animation_event(const StyleEvent &p_event) {
 		a->emit_signal(SNAME("finished"), a);
 	} else if (p_event.type == SNAME("cancel")) {
 		a->cancelled_seen = true;
-		a->emit_signal(SNAME("cancelled"), a);
+		a->emit_signal(SNAME("canceled"), a);
+		if (a->has_connections(SNAME("cancelled"))) {
+			HtmlUI::warn_deprecated("HtmlAnimation.cancelled", "the canceled signal");
+			a->emit_signal(SNAME("cancelled"), a);
+		}
 	} else if (p_event.type == SNAME("remove")) {
 		a->removed_seen = true;
 		a->emit_signal(SNAME("removed"), a);

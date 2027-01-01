@@ -24,7 +24,7 @@ trap 'rm -rf "$WORK"' EXIT
 export XDG_DATA_HOME="$WORK/data" XDG_CONFIG_HOME="$WORK/config" XDG_CACHE_HOME="$WORK/cache"
 run() { "$EDITOR" --path "$HERE" --rendering-driver vulkan --resolution 1280x720 "$@"; }
 fail=0
-# ONLY=hierarchy,streaming (a comma list of: import importscene importskin headless export field shadows moving skinned hierarchy payload streaming) runs just those sections.
+# ONLY=hierarchy,streaming (a comma list of: import importscene importskin alpha headless export field shadows moving skinned hierarchy payload streaming) runs just those sections.
 want() { [[ -z "${ONLY:-}" || ",$ONLY," == *",$1,"* ]]; }
 check() { if [[ "$2" == "ok" ]]; then echo "PASS $1"; else echo "FAIL $1"; fail=1; fi; }
 cmp_rmse() { run -s res://compare.gd -- "$1" "$2" 2>&1 | sed -n 's/^VGCOMPARE rmse=\([0-9.]*\).*/\1/p'; }
@@ -105,6 +105,14 @@ skin_drawn="$(sed -n 's/^SKINSCENE prims=\([0-9]*\)$/\1/p' <<<"$skin_out" | tail
 # The importer made mesh LODs too, so the normal path is already coarse out here: what shows the cull drew it is a count that is not the normal path's.
 awk "BEGIN{exit !(${skin_drawn:-0} > 0 && ${skin_normal:-0} > 0 && ${skin_drawn:-0} != ${skin_normal:-0})}" && r=ok || r=bad; check "the posed scene draws through the cull (${skin_drawn:-?} triangles against the normal path's ${skin_normal:-?})" $r
 fi
+if want alpha; then
+# A surface whose colour comes from the alpha pass (alpha scissor with alpha antialiasing) after its depth from the prepass:
+# coarser clusters in the prepass leave holes in it, so it must draw as it does without virtual geometry.
+echo "== a surface of the alpha pass"
+alpha="$(run -s res://scene_check_alpha.gd 2>&1 || true)"
+alpha_diff="$(sed -n 's/^VGALPHA diff=\([0-9]*\)$/\1/p' <<<"$alpha" | tail -1)"
+[[ -n "$alpha_diff" && "$alpha_diff" -le 20 ]] && r=ok || r=bad; check "an alpha antialiased surface has no holes (${alpha_diff:-?} pixels differ)" $r
+fi
 # A scratch project with a glTF sphere marked for virtual geometry, its import file fixed (uid included, so two imports of it
 # can be compared byte for byte).
 vg_scene_project() { # directory, "multi" for a scene whose post-import script also holds the mesh in a MultiMesh
@@ -179,7 +187,7 @@ if want export; then
 echo "== export: the page file where it is needed, and not on the web"
 vg_scene_project "$WORK/ex_proj"
 "$EDITOR" --headless --path "$WORK/ex_proj" --import >/dev/null 2>&1 || true
-printf '[preset.0]\n\nname="Web"\nplatform="Web"\nrunnable=true\nadvanced_options=false\ndedicated_server=false\ncustom_features=""\nexport_filter="all_resources"\ninclude_filter=""\nexclude_filter=""\nexport_path=""\n\n[preset.0.options]\n\n[preset.1]\n\nname="Linux"\nplatform="Linux"\nrunnable=true\nadvanced_options=false\ndedicated_server=false\ncustom_features=""\nexport_filter="all_resources"\ninclude_filter=""\nexclude_filter=""\nexport_path=""\n\n[preset.1.options]\n' >"$WORK/ex_proj/export_presets.cfg"
+printf '[preset.0]\n\nname="Web"\nplatform="Web"\nrunnable=true\nadvanced_options=false\ndedicated_server=false\ncustom_features=""\nexport_filter="all_resources"\ninclude_filter=""\nexclude_filter=""\nexport_path=""\n\n[preset.0.options]\n\nshader_baker/allow_unbaked=true\n\n[preset.1]\n\nname="Linux"\nplatform="Linux"\nrunnable=true\nadvanced_options=false\ndedicated_server=false\ncustom_features=""\nexport_filter="all_resources"\ninclude_filter=""\nexclude_filter=""\nexport_path=""\n\n[preset.1.options]\n' >"$WORK/ex_proj/export_presets.cfg"
 "$EDITOR" --headless --path "$WORK/ex_proj" --export-pack "Web" "$WORK/ex_web.pck" >"$WORK/ex_web.log" 2>&1 || true
 "$EDITOR" --headless --path "$WORK/ex_proj" --export-pack "Linux" "$WORK/ex_linux.pck" >"$WORK/ex_linux.log" 2>&1 || true
 web_sz="$(stat -c %s "$WORK/ex_web.pck" 2>/dev/null || echo 0)"

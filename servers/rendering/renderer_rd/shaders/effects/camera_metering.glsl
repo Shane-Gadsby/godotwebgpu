@@ -13,11 +13,14 @@
 //   adapts toward it from the previous luminance as luminance_reduce.glsl does, and writes the 1x1 luminance the
 //   tonemapper reads. Sums rather than means, and blocks that round up, so every pixel counts exactly once.
 // - Highlight-weighted: MODE_HISTOGRAM counts log2(v) into 256 bins, MODE_HISTOGRAM_RESOLVE finds the percentile.
+// - Histogram (FLAG_TRIMMED_MEAN): the same histogram of the luminance instead of max(R, G, B), and the mean of the
+//   part of it between two percentiles.
 // Auto white balance: MODE_AWB_READ writes the sums of w * RGB and w, w a pixel's grayness, MODE_REDUCE sums them, and
 // MODE_AWB_RESOLVE turns them into the illuminant estimate, adapts the state toward it and writes the cone gains.
 // The state is a 2x1 RGBA32F texture: texel 0 the gains, texel 1 (u, v, valid, 0), the adapted illuminant in CIE 1960
 // UCS. Two of them alternate, the previous one read while the next one is written.
 
+#include "auto_exposure_adapt_inc.glsl"
 #include "finite_inc.glsl"
 
 #if defined(MODE_HISTOGRAM)
@@ -39,7 +42,7 @@ layout(push_constant, std430) uniform Params {
 	float highlight_percentile; // Fraction of the pixels at or below the metered value.
 	float highlight_key; // The metered value is percentile * key.
 
-	vec2 center; // Metering circle, in units of the frame height from the top-left corner.
+	vec2 center; // Metering circle, in units of the frame height from the top-left corner; with FLAG_TRIMMED_MEAN, the low and high fractions.
 	float radius;
 	float inner_weight;
 
@@ -50,7 +53,8 @@ layout(push_constant, std430) uniform Params {
 
 	float min_temperature;
 	float max_temperature;
-	float pad[2];
+	float up_stops; // auto_exposure_adapt_inc.glsl.
+	float down_stops;
 }
 params;
 
@@ -60,6 +64,8 @@ params;
 // key, as luminance_reduce.glsl's FLAG_LOG_AVERAGE does for Average). A percentile is the same either way.
 #define FLAG_LOG_AVERAGE 4u
 #define LOG_AVERAGE_DELTA 1e-4
+// The histogram counts luminance, and the metered value is the mean between the two percentiles in center.
+#define FLAG_TRIMMED_MEAN 8u
 
 // The log2 histogram: bin 0 holds everything below 2^-16 (black included), bins 1-254 are 1/8 EV wide, bin 255 holds
 // everything from 2^15.75 up.
@@ -239,7 +245,7 @@ void main() {
 	ivec2 pos = ivec2(gl_GlobalInvocationID.xy);
 	if (all(lessThan(pos, params.source_size))) {
 		vec3 c = finite_or_zero3(texelFetch(source_color, pos, 0).rgb);
-		float v = max(c.r, max(c.g, c.b));
+		float v = bool(params.flags & FLAG_TRIMMED_MEAN) ? dot(c, vec3(0.2126, 0.7152, 0.0722)) : max(c.r, max(c.g, c.b));
 		uint bin = 0u;
 		if (v >= exp2(HISTOGRAM_LOG2_MIN)) {
 			bin = min(1u + uint(floor((log2(v) - HISTOGRAM_LOG2_MIN) / HISTOGRAM_BIN_WIDTH)), HISTOGRAM_BINS - 1u);
@@ -269,29 +275,60 @@ void main() {
 	}
 	float target = params.highlight_percentile * total;
 	float below = 0.0;
-	float log2_value = HISTOGRAM_LOG2_MIN;
-	for (uint i = 0u; i < HISTOGRAM_BINS; i++) {
-		float n = float(histogram_in.data[i]);
-		if (n > 0.0 && below + n >= target) {
-			// Spread evenly in log2 within the bin.
-			float frac = clamp((target - below) / n, 0.0, 1.0);
-			if (i == 0u) {
-				log2_value = HISTOGRAM_LOG2_MIN;
-			} else if (i == HISTOGRAM_BINS - 1u) {
-				log2_value = HISTOGRAM_LOG2_MIN + float(HISTOGRAM_BINS - 2u) * HISTOGRAM_BIN_WIDTH;
-			} else {
-				log2_value = HISTOGRAM_LOG2_MIN + (float(i - 1u) + frac) * HISTOGRAM_BIN_WIDTH;
+	if (bool(params.flags & FLAG_TRIMMED_MEAN)) {
+		// The mean (or log-average) of the pixels ranked between the low and high percentiles, each bin's pixels taken as
+		// spread evenly in log2 across it.
+		float low = params.center.x * total;
+		float high = params.center.y * total;
+		float sum = 0.0;
+		float counted = 0.0;
+		for (uint i = 0u; i < HISTOGRAM_BINS; i++) {
+			float n = float(histogram_in.data[i]);
+			float share = max(min(below + n, high) - max(below, low), 0.0);
+			below += n;
+			if (share <= 0.0) {
+				continue;
 			}
-			break;
+			float value = 0.0; // Bin 0 is black and everything below 2^-16.
+			if (i == HISTOGRAM_BINS - 1u) {
+				value = exp2(HISTOGRAM_LOG2_MIN + float(HISTOGRAM_BINS - 2u) * HISTOGRAM_BIN_WIDTH);
+			} else if (i > 0u) {
+				// The mean of 2^x over the bin, (2^b - 2^a) / ((b - a) ln 2).
+				value = exp2(HISTOGRAM_LOG2_MIN + float(i - 1u) * HISTOGRAM_BIN_WIDTH) * (exp2(HISTOGRAM_BIN_WIDTH) - 1.0) / (HISTOGRAM_BIN_WIDTH * 0.69314718);
+			}
+			sum += share * (bool(params.flags & FLAG_LOG_AVERAGE) ? log(value + LOG_AVERAGE_DELTA) : value);
+			counted += share;
 		}
-		below += n;
+		avg = counted > 0.0 ? sum / counted : 0.0;
+		if (bool(params.flags & FLAG_LOG_AVERAGE)) {
+			avg = counted > 0.0 ? exp(avg) : 0.0;
+		}
+		avg *= params.highlight_key;
+	} else {
+		float log2_value = HISTOGRAM_LOG2_MIN;
+		for (uint i = 0u; i < HISTOGRAM_BINS; i++) {
+			float n = float(histogram_in.data[i]);
+			if (n > 0.0 && below + n >= target) {
+				// Spread evenly in log2 within the bin.
+				float frac = clamp((target - below) / n, 0.0, 1.0);
+				if (i == 0u) {
+					log2_value = HISTOGRAM_LOG2_MIN;
+				} else if (i == HISTOGRAM_BINS - 1u) {
+					log2_value = HISTOGRAM_LOG2_MIN + float(HISTOGRAM_BINS - 2u) * HISTOGRAM_BIN_WIDTH;
+				} else {
+					log2_value = HISTOGRAM_LOG2_MIN + (float(i - 1u) + frac) * HISTOGRAM_BIN_WIDTH;
+				}
+				break;
+			}
+			below += n;
+		}
+		avg = exp2(log2_value) * params.highlight_key;
 	}
-	avg = exp2(log2_value) * params.highlight_key;
 #endif
 	// The adaptation and clamp of luminance_reduce.glsl's WRITE_LUMINANCE, so every mode moves alike.
 	if (!bool(params.flags & FLAG_SET)) {
 		float prev_lum = texelFetch(prev_luminance, ivec2(0, 0), 0).r;
-		avg = clamp(prev_lum + (avg - prev_lum) * params.adjust, params.min_luminance, params.max_luminance);
+		avg = clamp(auto_exposure_adapt(prev_lum, avg, params.adjust, params.up_stops, params.down_stops), params.min_luminance, params.max_luminance);
 	}
 	imageStore(dest_luminance, ivec2(0, 0), vec4(avg));
 #endif

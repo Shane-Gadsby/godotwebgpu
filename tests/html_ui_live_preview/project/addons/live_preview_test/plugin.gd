@@ -34,6 +34,10 @@ func _find_all(node: Node, cls: String, out: Array) -> Array:
 		out.push_back(node)
 	for child in node.get_children(true):
 		_find_all(child, cls, out)
+	# The Source and Styles docks of the UI screen are in the bottom panel (task 733); what is in them is still the screen's.
+	if node.get_class() == "HtmlUIEditor":
+		_find_all(node.get_source_dock(), cls, out)
+		_find_all(node.get_styles_dock(), cls, out)
 	return out
 
 
@@ -181,6 +185,7 @@ func _test_picking_both_ways() -> void:
 
 
 func _code_edit() -> CodeEdit:
+	_show_source_dock()
 	var edits := _find_all(EditorInterface.get_base_control(), "CodeEdit", [])
 	for e in edits:
 		if e.is_visible_in_tree() and e.text.contains("Inventory"):
@@ -223,7 +228,10 @@ func _test_typing() -> void:
 
 
 func _test_layout() -> void:
-	# The Styles pane is open (the screen's tabs are always shown): the preview keeps a usable size at three window widths.
+	# Source and the cascade are tabs of the bottom panel (task 733): the page is the whole screen at every window size, with Source open under it.
+	_show_source_dock()
+	# The Source view follows the text editor's word wrap setting (task 404): with it on, a narrow window has no sideways scroll.
+	EditorInterface.get_editor_settings().set_setting("text_editor/appearance/lines/word_wrap", 1)
 	for size in [_full_size(), Vector2i(1366, 768), Vector2i(1280, 800), Vector2i(1024, 700)]:
 		get_window().mode = Window.MODE_WINDOWED
 		get_window().size = size
@@ -236,10 +244,10 @@ func _test_layout() -> void:
 		print("[LP-TEST] window %s screen %s preview %s source %s panels %s dom %s" % [window_size, screen, rect, s.source_rect, panels, s.dom_rect])
 		_check("layout %dx%d: the screen fits the window" % [size.x, size.y], screen.end.x <= window_size.x + 1 and panels.end.x <= window_size.x + 1, "")
 		var source: Rect2 = s.source_rect
-		var needed := minf(s.source_min_width, screen.size.x)
-		_check("layout %dx%d: the source column is %d px, at least its %d" % [size.x, size.y, source.size.x, needed], source.size.x >= needed - 2.0, "beside=%s dom=%s" % [s.source_beside, s.dom_shown])
-		_check("layout %dx%d: no sideways scroll in the source" % [size.x, size.y], not s.source_h_overflow and s.source_h_scroll == 0, "scroll %s overflow %s" % [s.source_h_scroll, s.source_h_overflow])
-		_check("layout %dx%d: preview is %dx%d" % [size.x, size.y, rect.size.x, rect.size.y], rect.size.x >= 355 and rect.size.y >= 235, "beside=%s dom=%s" % [s.source_beside, s.dom_shown])
+		_check("layout %dx%d: the source is in the bottom panel, as wide as the window's centre (%d px)" % [size.x, size.y, source.size.x], s.source_shown and source.size.x >= screen.size.x - 12.0, "slot %s" % s.source_slot)
+		_check("layout %dx%d: the page is the whole width of the screen" % [size.x, size.y], rect.size.x >= screen.size.x - 2.0, "page %s screen %s" % [rect, screen])
+		_check("layout %dx%d: no sideways scroll in the source with word wrap on" % [size.x, size.y], not s.source_h_overflow and s.source_h_scroll == 0, "scroll %s overflow %s" % [s.source_h_scroll, s.source_h_overflow])
+		_check("layout %dx%d: preview is %dx%d" % [size.x, size.y, rect.size.x, rect.size.y], rect.size.x >= 355 and rect.size.y >= 160, "source=%s dom=%s" % [s.source_shown, s.dom_shown])
 		await _shot("layout_%d" % size.x)
 	get_window().size = _full_size()
 	await _seconds(0.8)
@@ -276,7 +284,7 @@ func _test_stylesheet() -> void:
 	for i in 40:
 		await _seconds(0.1)
 		var h3 = view.query_selector("#sword h3")
-		if h3 != null and view.get_computed_style(h3, "color").contains("31, 111, 63"):
+		if h3 != null and h3.get_computed_style("color").contains("31, 111, 63"):
 			follows = true
 			break
 	_check("style sheet: typing a colour restyles the page", follows)
@@ -285,7 +293,15 @@ func _test_stylesheet() -> void:
 
 
 func _code_edit_for(needle: String) -> CodeEdit:
+	_show_source_dock()
 	for e in _find_all(EditorInterface.get_base_control(), "CodeEdit", []):
 		if e.is_visible_in_tree() and e.text.contains(needle):
 			return e
 	return null
+
+
+# Source is a tab of the bottom panel (task 733): the tests that type in it show it first.
+func _show_source_dock() -> void:
+	var a: Array = _find_all(EditorInterface.get_base_control(), "HtmlUIEditor", [])
+	if not a.is_empty():
+		a[0].show_source(true)

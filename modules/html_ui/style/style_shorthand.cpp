@@ -415,7 +415,14 @@ _NO_INLINE_ bool expand_background(const CssPropertyInfo &info, const Toks &v, S
 		clip.push_back(s_clip);
 		attach.push_back(s_attach);
 	}
-	auto joined = [](const Vector<String> &l) {
+	// A longhand that the one layer left at its initial value is the keyword `initial`, not a list of one: `background: red` (the
+	// commonest one) then makes no layer and no lists to throw away (task 682).
+	auto joined = [](const Vector<String> &l, const char *p_initial) {
+		// (one layer only: with more, the longhand's computed value has an entry for each layer)
+		const bool all_initial = l.size() == 1 && l[0] == p_initial;
+		if (all_initial) {
+			return initial_value();
+		}
 		String s;
 		for (int i = 0; i < l.size(); i++) {
 			s += (i ? ", " : "") + l[i];
@@ -429,28 +436,28 @@ _NO_INLINE_ bool expand_background(const CssPropertyInfo &info, const Toks &v, S
 				put(out, lp, have_color ? color_toks : initial_value());
 				break;
 			case CSS_PROP_BACKGROUND_IMAGE:
-				put(out, lp, joined(image));
+				put(out, lp, joined(image, "none"));
 				break;
 			case CSS_PROP_BACKGROUND_POSITION_X:
-				put(out, lp, joined(px));
+				put(out, lp, joined(px, "0%"));
 				break;
 			case CSS_PROP_BACKGROUND_POSITION_Y:
-				put(out, lp, joined(py));
+				put(out, lp, joined(py, "0%"));
 				break;
 			case CSS_PROP_BACKGROUND_SIZE:
-				put(out, lp, joined(size));
+				put(out, lp, joined(size, "auto"));
 				break;
 			case CSS_PROP_BACKGROUND_REPEAT:
-				put(out, lp, joined(repeat));
+				put(out, lp, joined(repeat, "repeat"));
 				break;
 			case CSS_PROP_BACKGROUND_ORIGIN:
-				put(out, lp, joined(origin));
+				put(out, lp, joined(origin, "padding-box"));
 				break;
 			case CSS_PROP_BACKGROUND_CLIP:
-				put(out, lp, joined(clip));
+				put(out, lp, joined(clip, "border-box"));
 				break;
 			default:
-				put(out, lp, joined(attach));
+				put(out, lp, joined(attach, "scroll"));
 				break;
 		}
 	}
@@ -636,6 +643,103 @@ _NO_INLINE_ bool expand_textstroke(const Toks &v, Scratch &sc, Vector<LonghandVa
 	}
 	put(out, CSS_PROP__WEBKIT_TEXT_STROKE_WIDTH, w);
 	put(out, CSS_PROP__WEBKIT_TEXT_STROKE_COLOR, col);
+	return true;
+}
+
+// -godot-effect: none | glow(<length> || <color>) | dissolve(<fraction> || <color>) | shine(<fraction> || <color>) | colorize(<fraction>)
+// | crt(<fraction>) (task 661). A built-in shader (paint/css_effects.h) on the element's one material layer: the shorthand is the three
+// longhands that make it, so the uniforms animate and transition as -godot-shader-params do, and a script or a `--shader-*` custom property
+// can still drive them. <fraction> is a number or a percentage.
+bool effect_fraction(TokenReader &r, const StyleContext &ctx, double &r_out) {
+	if (const CssToken *k = r.peek(); k && k->type == CSS_TOKEN_PERCENTAGE) {
+		r_out = k->number / 100.0;
+		r.next();
+		return true;
+	}
+	return css_parse_number(r, ctx, r_out);
+}
+
+_NO_INLINE_ bool expand_godoteffect(const Toks &v, Scratch &sc, Vector<LonghandValue> &out) {
+	TokenReader r(v.ptr(), v.size());
+	const CssToken *k = r.peek();
+	if (!k) {
+		return false;
+	}
+	if (k->type == CSS_TOKEN_IDENT && css_ascii_eq(k->value, "none")) {
+		r.next();
+		if (!r.at_end()) {
+			return false;
+		}
+		put(out, CSS_PROP__GODOT_MATERIAL, tok("none"));
+		put(out, CSS_PROP__GODOT_SHADER_PARAMS, tok("none"));
+		put(out, CSS_PROP__GODOT_MATERIAL_MARGIN, initial_value());
+		return true;
+	}
+	if (k->type != CSS_TOKEN_FUNCTION) {
+		return false;
+	}
+	const String name = String(k->value).to_lower();
+	TokenReader in;
+	if (!r.enter_block(in) || !r.at_end()) {
+		return false;
+	}
+	double amount = 0.0;
+	float radius = 4.0f;
+	Color color;
+	bool have_amount = false, have_color = false;
+	const bool glow = name == "glow";
+	const bool has_color = glow || name == "dissolve" || name == "shine";
+	if (!glow && name != "dissolve" && name != "shine" && name != "colorize" && name != "crt") {
+		return false;
+	}
+	if (name == "dissolve") {
+		color = Color(1.0f, 0.45f, 0.1f, 1.0f);
+	} else if (name == "shine") {
+		color = Color(1.0f, 1.0f, 1.0f, 0.7f);
+	} else if (glow) {
+		color = Color(1.0f, 0.8f, 0.0f, 1.0f);
+	}
+	// A colour of the effect is a colour, not currentcolor: the scratch style this is read in is not the element's.
+	double defaults = name == "colorize" || name == "crt" ? 1.0 : 0.0;
+	amount = defaults;
+	while (!in.at_end()) {
+		float length = 0.0f;
+		double number = 0.0;
+		Color c;
+		if (in.peek_ident("currentcolor")) {
+			return false;
+		}
+		if (has_color && !have_color && css_parse_color(in, sc.ctx, c)) {
+			color = c;
+			have_color = true;
+		} else if (glow && !have_amount && css_parse_length(in, sc.ctx, length, true)) {
+			radius = length;
+			have_amount = true;
+		} else if (!glow && !have_amount && effect_fraction(in, sc.ctx, number)) {
+			amount = number;
+			have_amount = true;
+		} else {
+			return false;
+		}
+	}
+	const String colour_text = css_serialize_color(color);
+	String params;
+	String margin = "0px";
+	if (glow) {
+		params = "radius " + String::num(radius, 4) + ", glow_color " + colour_text;
+		margin = String::num(Math::ceil(radius * 1.2f) + 2.0f, 0) + "px";
+	} else if (name == "dissolve") {
+		params = "progress " + String::num(amount, 4) + ", edge_color " + colour_text;
+	} else if (name == "shine") {
+		params = "position " + String::num(amount, 4) + ", shine_color " + colour_text;
+	} else if (name == "colorize") {
+		params = "amount " + String::num(amount, 4);
+	} else {
+		params = "strength " + String::num(amount, 4);
+	}
+	put(out, CSS_PROP__GODOT_MATERIAL, tok_str("url(html-effect:" + name + ")"));
+	put(out, CSS_PROP__GODOT_SHADER_PARAMS, tok_str(params));
+	put(out, CSS_PROP__GODOT_MATERIAL_MARGIN, tok_str(margin));
 	return true;
 }
 
@@ -1942,6 +2046,8 @@ bool expand_shorthand_impl(CssProp sh, const CssTokenList &p_value, const StyleC
 			return expand_mask(info, v, sc, r_out);
 		case CSS_SHORTHAND_TEXTSTROKE:
 			return expand_textstroke(v, sc, r_out);
+		case CSS_SHORTHAND_GODOTEFFECT:
+			return expand_godoteffect(v, sc, r_out);
 		case CSS_SHORTHAND_OFFSET:
 			return expand_offset(v, sc, r_out);
 		case CSS_SHORTHAND_BGPOS:

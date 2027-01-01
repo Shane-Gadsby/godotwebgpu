@@ -69,8 +69,18 @@ q::after { content: close-quote }
 
 a[href] { color: -webkit-link; text-decoration: underline; cursor: pointer }
 a[href]:active { color: -webkit-activelink }
-:focus-visible { outline: 2px solid light-dark(#101010, #eeeeee); outline-offset: -1px }
-a[href]:focus-visible { outline-offset: 0 }
+/* Chrome's ring and its outline-offsets. `auto` is painted as the ring (paint/display_list_builder.cpp, emit_outline): its place inside the
+   box is the painter's, so an author's outline sits at these offsets, as in Chrome. */
+:focus-visible { outline: auto 1px light-dark(#101010, #eeeeee) }
+a[href]:focus-visible { outline-offset: 1px }
+/* Per-player focus (HtmlView.set_player_device()): the view writes data-focus-player on what a player has focused. Player 0 keeps the ring above, even on an element it shares. */
+[data-focus-player~="1"]:not([data-focus-player~="0"]):focus-visible { outline-color: #ff8a1f }
+[data-focus-player~="2"]:not([data-focus-player~="0"]):focus-visible { outline-color: #2fbf71 }
+[data-focus-player~="3"]:not([data-focus-player~="0"]):focus-visible { outline-color: #3d8bff }
+[data-focus-player~="4"]:not([data-focus-player~="0"]):focus-visible { outline-color: #d94bd0 }
+[data-focus-player~="5"]:not([data-focus-player~="0"]):focus-visible { outline-color: #f0c020 }
+[data-focus-player~="6"]:not([data-focus-player~="0"]):focus-visible { outline-color: #20c9d9 }
+[data-focus-player~="7"]:not([data-focus-player~="0"]):focus-visible { outline-color: #ff5a5a }
 
 img { overflow: clip }
 svg:not(:root) { overflow: hidden }
@@ -104,6 +114,13 @@ dialog { position: absolute; left: 0; right: 0; width: fit-content; height: fit-
 dialog:modal { position: fixed; top: 0; bottom: 0; overflow: auto; max-width: calc(100% - 6px - 2em); max-height: calc(100% - 6px - 2em); -godot-focus-wrap: wrap }
 [popover] { position: fixed; top: 0; right: 0; bottom: 0; left: 0; width: fit-content; height: fit-content; margin: auto; border: solid; padding: 0.25em; overflow: auto; color: #000000; background-color: #ffffff }
 [popover]:not(:popover-open):not([open]) { display: none }
+/* Menus and splitters as built-in behaviour (view/html_view_widgets.cpp). A role=menu popover opens below the item that opened it (the invoker is its implicit anchor), flipped
+   when there is no room; a submenu (the view marks it data-godot-submenu) opens beside the item. A focusable separator is a splitter: a finger drags it, not scrolls. A page restyles all of it. */
+[role=menu][popover] { margin: 0; padding: 0; position-area: bottom span-right; position-try-fallbacks: flip-block, flip-inline }
+[role=menu][popover][data-godot-submenu] { position-area: right span-bottom; position-try-fallbacks: flip-inline, flip-block }
+[role=separator][tabindex] { touch-action: none }
+[role=separator][tabindex][aria-orientation=vertical] { cursor: col-resize }
+[role=separator][tabindex][aria-orientation=horizontal] { cursor: row-resize }
 ::backdrop { display: none; position: fixed; top: 0; right: 0; bottom: 0; left: 0 }
 dialog:modal::backdrop, [popover]::backdrop { display: block }
 dialog:modal::backdrop { background-color: rgba(0, 0, 0, 0.1) }
@@ -120,6 +137,7 @@ godot-virtual-cursor { display: block; position: fixed; left: 0; top: 0; width: 
 
 details > summary:first-of-type { display: list-item; list-style: disclosure-closed inside }
 details[open] > summary:first-of-type { list-style-type: disclosure-open }
+details::details-content { display: block }
 table { display: table; box-sizing: border-box; border-collapse: separate; border-spacing: 2px; text-indent: 0 }
 thead { display: table-header-group; vertical-align: middle }
 tbody { display: table-row-group; vertical-align: middle }
@@ -136,11 +154,11 @@ input::placeholder, textarea::placeholder { color: light-dark(#757575, #a9a9a9) 
 input:disabled, textarea:disabled, select:disabled { color: light-dark(#545454, #aaaaaa) }
 button:disabled, input[type=button]:disabled, input[type=submit]:disabled, input[type=reset]:disabled { color: light-dark(rgba(16, 16, 16, 0.3), rgba(255, 255, 255, 0.3)); background-color: light-dark(rgba(239, 239, 239, 0.3), rgba(107, 107, 107, 0.3)); border-color: light-dark(rgba(118, 118, 118, 0.3), rgba(195, 195, 195, 0.3)) }
 button:active:enabled, input[type=button]:active:enabled, input[type=submit]:active:enabled, input[type=reset]:active:enabled { border-style: inset }
-input[type=checkbox]:not([switch]):focus-visible, input[type=radio]:focus-visible { outline-offset: 2px }
+input[type=checkbox]:focus-visible, input[type=radio]:focus-visible { outline-offset: 2px }
 
 /* The native look (Chrome's theme: a 1px edge, rounded, in the border's place; the fill goes under the transparent border). `:-godot-themed` is
    the part an author's border or background takes away (controls Chrome's theme gives up on); `:-godot-native` stays until `appearance: none`.
-   Hover darkens the edge, a press lightens it, disabled washes it out; the focus ring sits inside the control. */
+   Hover darkens the edge, a press lightens it, disabled washes it out. */
 :is(input:not([type]), input[type=text], input[type=password], input[type=search], input[type=number], input[type=email], input[type=url], input[type=tel], input[type=date], input[type=time], input[type=datetime-local], input[type=month], input[type=week], textarea, select):-godot-themed { border-color: transparent; border-radius: 1.5px; background-color: Field; -godot-edge-color: light-dark(#767676, #858585) }
 :is(input:not([type]), input[type=text], input[type=password], input[type=search], input[type=number], input[type=email], input[type=url], input[type=tel], input[type=date], input[type=time], input[type=datetime-local], input[type=month], input[type=week], textarea, select):-godot-themed:enabled:hover { -godot-edge-color: light-dark(#4f4f4f, #acacac) }
 :is(input:not([type]), input[type=text], input[type=password], input[type=search], input[type=number], input[type=email], input[type=url], input[type=tel], input[type=date], input[type=time], input[type=datetime-local], input[type=month], input[type=week], textarea, select):-godot-themed:disabled { background-color: light-dark(#f8f8f8, #3b3b3b); -godot-edge-color: light-dark(#d0d0d0, #626262) }
@@ -151,9 +169,6 @@ button:-godot-themed, input[type=button]:-godot-themed, input[type=submit]:-godo
 button:-godot-themed:enabled:hover, input[type=button]:-godot-themed:enabled:hover, input[type=submit]:-godot-themed:enabled:hover, input[type=reset]:-godot-themed:enabled:hover, input[type=color]:-godot-themed:enabled:hover, input[type=file]:-godot-themed::file-selector-button:enabled:hover { background-color: light-dark(#e5e5e5, #7b7b7b); -godot-edge-color: light-dark(#4f4f4f, #7b7b7b) }
 button:-godot-themed:enabled:active, input[type=button]:-godot-themed:enabled:active, input[type=submit]:-godot-themed:enabled:active, input[type=reset]:-godot-themed:enabled:active, input[type=color]:-godot-themed:enabled:active, input[type=file]:-godot-themed::file-selector-button:enabled:active { background-color: light-dark(#f5f5f5, #616161); -godot-edge-color: light-dark(#8d8d8d, #616161); border-style: solid }
 button:-godot-themed:disabled, input[type=button]:-godot-themed:disabled, input[type=submit]:-godot-themed:disabled, input[type=reset]:-godot-themed:disabled, input[type=color]:-godot-themed:disabled, input[type=file]:-godot-themed:disabled::file-selector-button { background-color: light-dark(#eeeeee, #363636); -godot-edge-color: light-dark(#d0d0d0, #363636) }
-:is(button, input[type=button], input[type=submit], input[type=reset], input[type=file]):-godot-themed:focus-visible { outline-offset: -2px }
-:is(input:not([type]), input[type=text], input[type=password], input[type=search], input[type=number], input[type=email], input[type=url], input[type=tel], input[type=date], input[type=time], input[type=datetime-local], input[type=month], input[type=week], textarea, select, input[type=color], input[type=range]):-godot-themed:focus-visible { outline-offset: -2px }
-input[type=checkbox]:not([switch]):-godot-native:focus-visible, input[type=radio]:-godot-native:focus-visible { outline-offset: 1px }
 
 /* ---- Form controls drawn from parts (view/form_parts.cpp makes the parts: Node::internal elements named by ::-webkit-*, ::picker(),
    ::-godot-* pseudo-elements). Rules with :-godot-native are Chrome's native look and are dropped by `appearance: none`;
@@ -264,6 +279,17 @@ input[type=radio] { margin: 3px 3px 0px 5px }
 ::-godot-validation-bubble { display: block; position: fixed; left: 0; top: 0; box-sizing: border-box; max-width: 320px; margin: 0; padding: 8px 12px 8px 34px; background-color: #ffffff; color: #000000; border: 1px solid #d0d0d0; border-radius: 4px; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3); font: 13.3333px system-ui; line-height: normal; text-align: start; text-indent: 0; text-transform: none; letter-spacing: normal; white-space: normal }
 ::-godot-validation-bubble::before { content: "!"; position: absolute; left: 10px; top: 8px; width: 16px; height: 16px; border-radius: 50%; background-color: #e8710a; color: #ffffff; font-size: 12px; font-weight: bold; line-height: 16px; text-align: center }
 
+/* The context menu of a text field (view/form_context_menu.cpp makes it on a right click, a long press or the Menu key, as a part of the field in the top layer; the
+   rows are made with what they can do then: `[aria-disabled=true]` is one that cannot, `:focus-visible` the one the keyboard, the pad or the pointer is on). A
+   touch menu (`[data-godot-pointer=touch]`) is a bar of the items that can be chosen, above the finger. A page themes it as it does any part: `input::-godot-context-menu`. */
+::-godot-context-menu { display: block; position: fixed; left: 0; top: 0; box-sizing: border-box; min-width: 168px; margin: 0; padding: 4px 0; background-color: Canvas; color: CanvasText; border: 1px solid light-dark(#c8c8c8, #5a5a5a); border-radius: 6px; box-shadow: 0 4px 14px rgba(0, 0, 0, 0.3); font: 13.3333px system-ui; line-height: normal; text-align: start; text-indent: 0; text-transform: none; letter-spacing: normal; white-space: pre; cursor: default; user-select: none }
+::-godot-context-menu[data-godot-pointer=touch] { display: flex; flex-direction: row; min-width: 0; padding: 0; border-radius: 8px; font-size: 15px }
+::-godot-context-item { display: block; padding: 5px 24px 5px 14px }
+::-godot-context-item[data-godot-pointer=touch] { padding: 12px 16px }
+::-godot-context-item[aria-disabled=true] { color: light-dark(#8a8a8a, #7a7a7a) }
+::-godot-context-item:focus-visible { outline: none; background-color: highlight; color: highlighttext }
+::-godot-context-separator { display: block; height: 1px; margin: 4px 0; background-color: light-dark(#d4d4d4, #555555) }
+
 /* date, time, datetime-local, month and week: the fields are parts, the calendar is the picker. Chrome's shadow tree is a flex row (the edit area,
    the picker indicator) of fields (inline, padding 1px) and separators; the area is as wide as the widest values it can hold (see _sync_datetime). */
 input[type=date], input[type=time], input[type=datetime-local], input[type=month], input[type=week] { display: inline-flex; align-items: center; padding-block: 0; padding-inline: 1px 0; font-family: monospace; white-space: pre; text-align: start; cursor: default }
@@ -326,6 +352,8 @@ input[type=color]::-webkit-color-swatch { display: block; flex: 1 1 auto; min-in
 ::-godot-color-area-handle { display: block; position: absolute; box-sizing: border-box; width: 12px; height: 12px; margin: -6px 0 0 -6px; border: 2px solid #ffffff; border-radius: 50%; box-shadow: 0 0 2px #000000 }
 ::-godot-color-hue { display: block; position: relative; width: 220px; height: 12px; margin-top: 8px; border-radius: 6px; background-image: linear-gradient(to right, #ff0000, #ffff00 17%, #00ff00 33%, #00ffff 50%, #0000ff 67%, #ff00ff 83%, #ff0000); cursor: pointer }
 ::-godot-color-hue-handle { display: block; position: absolute; box-sizing: border-box; top: -2px; width: 16px; height: 16px; margin-left: -8px; border: 2px solid #ffffff; border-radius: 50%; box-shadow: 0 0 2px #000000 }
+::-godot-color-alpha { display: block; position: relative; width: 220px; height: 12px; margin-top: 8px; border-radius: 6px; cursor: pointer }
+::-godot-color-alpha-handle { display: block; position: absolute; box-sizing: border-box; top: -2px; width: 16px; height: 16px; margin-left: -8px; border: 2px solid #ffffff; border-radius: 50%; box-shadow: 0 0 2px #000000 }
 ::-godot-color-row { display: flex; align-items: center; margin-top: 8px }
 ::-godot-color-preview { display: block; width: 28px; height: 28px; margin-right: 8px; border-radius: 4px; box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.25) }
 ::-godot-color-hex { display: block; font-family: monospace }
@@ -377,8 +405,7 @@ input[type=file]:-godot-themed:disabled::file-selector-button { border-color: tr
 select:-godot-native-base { display: inline-flex; align-items: center; box-sizing: border-box; font: inherit; gap: 0.5em; padding-block: 0.25em; padding-inline: 0.5em; min-inline-size: 24px; min-block-size: 24px; border: 1px solid; border-radius: 0.5em; background-color: transparent; color: inherit }
 /* Chrome 159's customizable select: the colour of the text is the edge, the pointer over it washes 10% of that colour in, a disabled one is half of it */
 select:-godot-native-base:enabled:hover:not(:open) { background-color: color-mix(in oklab, currentcolor 10%, transparent) } /* the options are children of the select, so the pointer over one is over the select too; Chrome's picker is not */
-select:-godot-native-base:focus-visible { outline-offset: 0 }
-select:-godot-native-base:open { outline-color: transparent } /* the focus is in the picker while it is open (`outline-style: none` would bring the engine's own ring back) */
+select:-godot-native-base:open { outline: solid transparent } /* the focus is in the picker while it is open (`outline-style: none` would bring the engine's own ring back) */
 select:-godot-native-base { white-space: normal } /* its label wraps in a narrow select (the classic one is one line) */
 select:-godot-native-base::-godot-select-line { white-space: inherit; overflow: visible }
 select:-godot-native-base::-godot-select-text { overflow: visible; align-self: stretch; justify-content: flex-start } /* the text starts at the top of a select taller than it, and the first baseline is that line's (Chrome: align-items is normal) */
@@ -393,7 +420,6 @@ select:-godot-native-base:-godot-vertical-lr::picker-icon::before { right: auto;
 select:-godot-native-base::picker(select) { overflow-x: hidden; background-color: Canvas; border: 1px solid; padding: 0; color: CanvasText }
 select:-godot-native-base option { display: flex; align-items: center; gap: 0.5em; padding-block: 0; padding-inline: 0.5em; min-block-size: 24px }
 select:-godot-native-base option:hover { background-color: color-mix(in oklab, currentcolor 10%, transparent) }
-select:-godot-native-base option:focus-visible { outline-offset: 0 }
 select:-godot-native-base option::checkmark { display: none; order: -1; position: relative; width: 13px; height: 12px; flex: none }
 select:-godot-native-base option:checked::checkmark { display: block }
 select:-godot-native-base option:not(:checked) { padding-inline-start: calc(1em + 13px) } /* the room the mark takes in the chosen option (Chrome keeps the hidden mark there), so the labels line up */
@@ -426,7 +452,6 @@ input[type=checkbox][switch]:-godot-native:checked:enabled:hover::track { border
 input[type=checkbox][switch]:-godot-native:checked:enabled:active::track { border-color: light-dark(#3793ff, #61a9ff); background-color: light-dark(#3793ff, #61a9ff) }
 input[type=checkbox][switch]:-godot-native:checked:disabled::track { border-color: light-dark(#d1d1d1, #757575); background-color: light-dark(#d1d1d1, #757575) }
 input[type=checkbox][switch]:-godot-native:checked:disabled::thumb { background-color: -godot-accent-text }
-input[type=checkbox][switch]:-godot-native:focus-visible { outline-offset: 1px }
 
 /* resize: the corner that resizes a textarea or a scrollable box (view/form_parts.cpp, FormControls::place_resizers) */
 ::-webkit-resizer { display: block; position: fixed; left: 0; top: 0; z-index: 1; box-sizing: border-box; width: 15px; height: 15px; cursor: nwse-resize }

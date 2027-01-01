@@ -3,6 +3,8 @@
 <head>
 	<meta charset="utf-8">
 	<title>Settings</title>
+	<link rel="stylesheet" href="../tokens.css">
+	<link rel="stylesheet" href="../kit.css">
 </head>
 <body>
 	<main class="ui-screen" aria-labelledby="title">
@@ -12,7 +14,7 @@
 		</header>
 
 		<div class="ui-settings-body">
-			<div class="ui-tabs" role="tablist" aria-label="Settings sections">
+			<div id="tabs" class="ui-tabs" role="tablist" aria-label="Settings sections" on:change="_on_tab_changed">
 				<button id="tab-video" role="tab" data-panel="video" aria-selected="true" aria-controls="panel-video">Video</button>
 				<button id="tab-audio" role="tab" data-panel="audio" aria-selected="false" aria-controls="panel-audio">Audio</button>
 				<button id="tab-gameplay" role="tab" data-panel="gameplay" aria-selected="false" aria-controls="panel-gameplay">Gameplay</button>
@@ -30,7 +32,9 @@
 								<option value="0">Windowed</option><option value="1">Borderless fullscreen</option><option value="2">Exclusive fullscreen</option>
 							</select></span></label>
 						<label class="ui-row"><span class="ui-row-label">Resolution<span class="ui-row-hint">For a window</span></span>
-							<span class="ui-row-control"><select id="resolution" data-setting="video/resolution" data-type="string" data-keep="true"></select></span></label>
+							<span class="ui-row-control"><select id="resolution" data-setting="video/resolution" data-type="string" data-keep="true">
+									<template bind:for="option in resolution_options" bind:key="option.key"><option bind:attr.value="option.value">{{ option.label }}</option></template>
+								</select></span></label>
 						<label class="ui-row"><span class="ui-row-label">Vertical sync</span>
 							<span class="ui-row-control"><select data-setting="video/vsync">
 								<option value="0">Off</option><option value="1">On</option><option value="2">Adaptive</option><option value="3">Mailbox</option>
@@ -96,7 +100,13 @@
 
 				<!-- Controls: the rows are made from the kit's list of actions -->
 				<section id="panel-controls" class="ui-tabpanel" role="tabpanel" aria-labelledby="tab-controls" hidden>
-					<div id="bindings" class="ui-rows"></div>
+					<div id="bindings" class="ui-rows">
+							<div class="ui-rebind -head" aria-hidden="true"><span>Action</span><span>Keyboard and mouse</span><span>Gamepad</span><span></span></div>
+							<template bind:for="row in binding_rows" bind:key="row.key">
+								<h3 class="ui-group-title" bind:if="row.is_group">{{ row.title }}</h3>
+								<ui-rebind class="ui-rebind" bind:if="not row.is_group" bind:attr.action="row.action"></ui-rebind>
+							</template>
+						</div>
 					<p class="ui-note">Select a binding, then press the key or button to use. Escape cancels.</p>
 				</section>
 
@@ -129,9 +139,11 @@
 				<section id="panel-language" class="ui-tabpanel" role="tabpanel" aria-labelledby="tab-language" hidden>
 					<div class="ui-rows">
 						<label class="ui-row"><span class="ui-row-label">Language</span>
-							<span class="ui-row-control"><select id="locale" data-setting="language/locale" data-type="string" translate="no"></select></span></label>
+							<span class="ui-row-control"><select id="locale" data-setting="language/locale" data-type="string" translate="no">
+									<template bind:for="option in locale_options" bind:key="option.key"><option bind:attr.value="option.value">{{ option.label }}</option></template>
+								</select></span></label>
 						<label id="style-row" class="ui-row"><span class="ui-row-label">Interface style</span>
-							<span class="ui-row-control"><select id="style">
+							<span class="ui-row-control"><select id="style" on:change="_on_style_changed">
 								<option value="">Project</option><option value="clean">Clean</option><option value="scifi">Sci-fi</option><option value="fantasy">Fantasy</option><option value="neutral">Neutral</option>
 							</select></span></label>
 					</div>
@@ -142,39 +154,39 @@
 		<footer class="ui-actionbar">
 			<span class="item"><godot-input action="ui_up"></godot-input><godot-input action="ui_down"></godot-input> Move</span>
 			<span class="item"><godot-input action="ui_accept"></godot-input> Change</span>
-			<span class="item"><godot-input action="ui_kit_tab_prev"></godot-input><godot-input action="ui_kit_tab_next"></godot-input> Section</span>
+			<span class="item"><godot-input action="ui_kit_tab_prev" aria-label="Previous tab"></godot-input><godot-input action="ui_kit_tab_next" aria-label="Next tab"></godot-input> Section</span>
 			<span class="item"><godot-input action="ui_cancel"></godot-input> Back</span>
 			<span class="spacer"></span>
-			<button id="reset" class="ghost">Reset section</button>
-			<button id="back" class="primary">Back</button>
+			<button id="reset" class="ghost" on:click="_on_reset">Reset section</button>
+			<button id="back" class="primary" on:click="_on_back">Back</button>
 		</footer>
 	</main>
 
 	<!-- Waiting for the next input. -->
 	<dialog id="capture" aria-labelledby="capture-title">
-		<h2 id="capture-title">Rebind</h2>
-		<p id="capture-text" translate="no"></p>
-		<div class="buttons"><button id="capture-cancel" autofocus>Cancel</button></div>
+		<h2 id="capture-title" translate="no">{{ capture_title }}</h2>
+		<p id="capture-text" translate="no">{{ capture_text }}</p>
+		<div class="buttons"><button id="capture-cancel" autofocus on:click="_on_capture_cancel">Cancel</button></div>
 	</dialog>
 
 	<!-- The input was already taken. -->
 	<dialog id="conflict" aria-labelledby="conflict-title">
 		<h2 id="conflict-title">Already in use</h2>
-		<p id="conflict-text"></p>
+		<p id="conflict-text" translate="no">{{ conflict_text }}</p>
 		<div class="buttons">
-			<button id="conflict-swap" class="primary" autofocus>Swap</button>
-			<button id="conflict-replace">Replace</button>
-			<button id="conflict-cancel">Cancel</button>
+			<button id="conflict-swap" class="primary" autofocus on:click="_resolve('swap')">Swap</button>
+			<button id="conflict-replace" on:click="_resolve('replace')">Replace</button>
+			<button id="conflict-cancel" on:click="_resolve('cancel')">Cancel</button>
 		</div>
 	</dialog>
 
 	<!-- A changed display mode: keep it, or go back in a few seconds. -->
 	<dialog id="keep" aria-labelledby="keep-title">
 		<h2 id="keep-title">Keep these display settings?</h2>
-		<p id="keep-text" class="ui-countdown" translate="no"></p>
+		<p id="keep-text" class="ui-countdown" translate="no">{{ keep_text }}</p>
 		<div class="buttons">
-			<button id="keep-yes" class="primary">Keep</button>
-			<button id="keep-no" autofocus>Go back</button>
+			<button id="keep-yes" class="primary" on:click="_end_keep(true)">Keep</button>
+			<button id="keep-no" autofocus on:click="_end_keep(false)">Go back</button>
 		</div>
 	</dialog>
 </body>

@@ -86,8 +86,15 @@ void FlowCtx::layout_positioned(BoxId p_cb) {
 			defer_anchored(id); // placed against its anchors when everything else is (anchor_layout.cpp)
 			continue;
 		}
-		layout_one_positioned(id, cbr);
+		layout_one_positioned(id, p_cb == 0 && tree.layer_available && tree.in_viewport_layer(dom, id) ? tree.layer_rect : cbr);
 	}
+}
+
+Rect2 FlowCtx::positioned_cb_rect_for(BoxId p_box, BoxId p_cb) {
+	if (p_cb == 0 && tree.layer_available && tree.in_viewport_layer(dom, p_box)) {
+		return tree.layer_rect; // a popup in the viewport layer: the viewport as the view sees it, not the view
+	}
+	return positioned_cb_rect(p_cb);
 }
 
 Rect2 FlowCtx::positioned_cb_rect(BoxId p_cb) {
@@ -111,12 +118,12 @@ Rect2 FlowCtx::positioned_cb_rect(BoxId p_cb) {
 		if (!any) {
 			cbr = cb.scrollport_rect();
 		}
-	} else if (cb.field_parts && cb.field_line > 0.0f) {
+	} else if (cb.field_parts && cb.rare().field_line > 0.0f) {
 		// A text field's parts sit in its text-field container: the content box, one line tall, centred in it.
 		cbr = cb.content_rect();
-		if (cb.field_line < cbr.size.y) {
-			cbr.position.y += (cbr.size.y - cb.field_line) / 2.0f;
-			cbr.size.y = cb.field_line;
+		if (cb.rare().field_line < cbr.size.y) {
+			cbr.position.y += (cbr.size.y - cb.rare().field_line) / 2.0f;
+			cbr.size.y = cb.rare().field_line;
 		}
 	} else {
 		cbr = cb.scrollport_rect();
@@ -132,23 +139,23 @@ void LayoutEngine::layout_positioned_descendants(BoxId p_containing_block) {
 void FlowCtx::layout_one_positioned(BoxId p_box, const Rect2 &p_cbr_in, bool p_from_recorded_static) {
 	const ComputedStyle &s = st(p_box);
 	Box &bx0 = b(p_box);
-	Rect2 p_cbr = bx0.has_abspos_cb ? bx0.abspos_cb : p_cbr_in; // a grid area replaces the padding box
+	Rect2 p_cbr = bx0.has_abspos_cb ? bx0.rare().abspos_cb : p_cbr_in; // a grid area replaces the padding box
 	// Anchor positioning: while the session lives, anchor() and anchor-size() in this box's lengths resolve against its anchors.
 	AnchorSession anchor_session(*this, p_box, p_cbr, s.uses_anchor_positioning());
 	AnchorSession *as = anchor_session.active ? &anchor_session : nullptr;
 	if (as) {
 		p_cbr = as->inset_modified_cb(); // the position-area cell, or the containing block
 	}
-	Vector2 static_pos = p_from_recorded_static && bx0.has_abspos_static ? bx0.abspos_static + (p_cbr.position - bx0.abspos_static_cb) : bx0.border_rect.position;
+	Vector2 static_pos = p_from_recorded_static && bx0.has_abspos_static ? bx0.rare().abspos_static + (p_cbr.position - bx0.rare().abspos_static_cb) : bx0.border_rect.position;
 	if (bx0.has_static_area) {
-		static_pos = bx0.static_area.position; // aligned within the area once the size is known, below
+		static_pos = bx0.rare().static_area.position; // aligned within the area once the size is known, below
 	} else if (bx0.parent != INVALID_BOX && (b(bx0.parent).type == BOX_FLEX || b(bx0.parent).type == BOX_GRID)) {
 		const Box &par = b(bx0.parent);
 		static_pos = Vector2(par.border_rect.position.x + par.border.left + par.padding.left, par.border_rect.position.y + par.border.top + par.padding.top);
 	}
 	bx0.has_abspos_static = true;
-	bx0.abspos_static = static_pos;
-	bx0.abspos_static_cb = p_cbr.position;
+	bx0.rare_mut().abspos_static = static_pos;
+	bx0.rare_mut().abspos_static_cb = p_cbr.position;
 	const float cb_w = p_cbr.size.x;
 	const float cb_h = p_cbr.size.y;
 	const bool rtl = bx0.containing_block != INVALID_BOX && b(bx0.containing_block).style && b(bx0.containing_block).style->direction == DIRECTION_RTL;
@@ -225,7 +232,7 @@ void FlowCtx::layout_one_positioned(BoxId p_box, const Rect2 &p_cbr_in, bool p_f
 	} else {
 		float left_used = l_auto ? static_x : left;
 		float right_used = r_auto ? 0.0f : right;
-		if (l_auto && r_auto && bx0.static_corner_x == 2) {
+		if (l_auto && r_auto && bx0.rare().static_corner_x == 2) {
 			left_used = 0.0f;
 			right_used = cb_w - static_x;
 		}
@@ -268,9 +275,9 @@ void FlowCtx::layout_one_positioned(BoxId p_box, const Rect2 &p_cbr_in, bool p_f
 		x_border = left + ml;
 	} else if (bx0.has_static_area) {
 		float outer = border_w + ml + mr;
-		float off = bx0.static_align_x == 1 ? (bx0.static_area.size.x - outer) / 2.0f : (bx0.static_align_x == 2 ? bx0.static_area.size.x - outer : 0.0f);
+		float off = bx0.rare().static_align_x == 1 ? (bx0.rare().static_area.size.x - outer) / 2.0f : (bx0.rare().static_align_x == 2 ? bx0.rare().static_area.size.x - outer : 0.0f);
 		x_border = static_x + off + ml;
-	} else if (bx0.static_corner_x == 2) {
+	} else if (bx0.rare().static_corner_x == 2) {
 		x_border = static_x - mr - border_w;
 	} else {
 		x_border = static_x + ml;
@@ -326,9 +333,9 @@ void FlowCtx::layout_one_positioned(BoxId p_box, const Rect2 &p_cbr_in, bool p_f
 		y_border = top + mt;
 	} else if (bx0.has_static_area) {
 		float outer = border_h + mt + mb;
-		float off = bx0.static_align_y == 1 ? (bx0.static_area.size.y - outer) / 2.0f : (bx0.static_align_y == 2 ? bx0.static_area.size.y - outer : 0.0f);
+		float off = bx0.rare().static_align_y == 1 ? (bx0.rare().static_area.size.y - outer) / 2.0f : (bx0.rare().static_align_y == 2 ? bx0.rare().static_area.size.y - outer : 0.0f);
 		y_border = static_y + off + mt;
-	} else if (bx0.static_corner_y == 2) {
+	} else if (bx0.rare().static_corner_y == 2) {
 		y_border = static_y - mb - border_h;
 	} else {
 		y_border = static_y + mt;
@@ -410,7 +417,7 @@ void FlowCtx::apply_relative_offsets(BoxId p_root) {
 			} else if (!Math::is_nan(bottom)) {
 				dy = -bottom;
 			}
-			bx.rel_shift = Vector2(dx, dy);
+			bx.rare_mut().rel_shift = Vector2(dx, dy);
 			if (dx != 0.0f || dy != 0.0f) {
 				shift_subtree(id, Vector2(dx, dy), true);
 				// The blocks a split inline holds between its pieces move with it (the later pieces are visited themselves).

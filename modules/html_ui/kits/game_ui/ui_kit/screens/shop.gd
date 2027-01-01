@@ -15,23 +15,25 @@ signal closed
 var stock: Array[Dictionary] = []
 var inventory: Array[Dictionary] = []
 var gold := 0
+# What the page shows, all of it read by the page's bindings (keeper, gold, message, the two lists, the open deal).
+var keeper := ""
+var message := ""
+var shown_tab := "buy"
+var buy_rows: Array[Dictionary] = []
+var sell_rows: Array[Dictionary] = []
+var deal_title := ""
+var deal_text := ""
+var deal_quantity := 1
 var _deal := {}   # {mode, id, quantity}
-var _tab := "buy"
 
 
 func _init() -> void:
 	super()
 	document = preload("shop.html")
+	model = self
 
 
 func _ready() -> void:
-	el("plus").add_event_listener("click", func(_e): _step(1))
-	el("minus").add_event_listener("click", func(_e): _step(-1))
-	el("confirm-yes").add_event_listener("click", func(_e): _confirm())
-	el("confirm-no").add_event_listener("click", func(_e): el("confirm").close("cancel"))
-	el("tab-buy").add_event_listener("click", func(_e): _show_tab("buy"))
-	el("tab-sell").add_event_listener("click", func(_e): _show_tab("sell"))
-	_show_tab("buy")
 	_rebuild()
 
 
@@ -43,7 +45,8 @@ func open(data: Dictionary) -> void:
 	for i in data.get("inventory", []):
 		inventory.append(i)
 	gold = int(data.get("gold", 0))
-	el("keeper").text_content = String(data.get("keeper", ""))
+	keeper = String(data.get("keeper", ""))
+	notify_changed("keeper")
 	_rebuild()
 
 
@@ -63,47 +66,32 @@ func begin_deal(mode: String, id: String) -> void:
 		_say(tr("You cannot afford that."))
 		return
 	_deal = {"mode": mode, "id": id, "quantity": 1}
-	el("confirm-title").text_content = tr("Buy") if mode == "buy" else tr("Sell")
+	deal_title = tr("Buy") if mode == "buy" else tr("Sell")
 	_refresh_deal()
 	el("confirm").show_modal()
 
 
-func _show_tab(tab: String) -> void:
-	_tab = tab
-	el("tab-buy").set_attribute("aria-selected", "true" if tab == "buy" else "false")
-	el("tab-sell").set_attribute("aria-selected", "true" if tab == "sell" else "false")
-	# A narrow screen shows one list at a time; a wide one shows both, and the tabs are not drawn.
-	if tab == "buy":
-		el("buy-panel").remove_attribute("data-hidden")
-		el("sell-panel").set_attribute("data-hidden", "")
-	else:
-		el("sell-panel").remove_attribute("data-hidden")
-		el("buy-panel").set_attribute("data-hidden", "")
+# The tab list is the engine's; the page shows the list of the tab that opens (a wide screen shows both and draws no tabs).
+func _on_tab_changed(event: HtmlEvent) -> void:
+	shown_tab = "sell" if event.related_target.get_id() == "tab-sell" else "buy"
+	notify_changed("shown_tab")
 
 
+# What the two lists show, as plain rows: the page's templates read these, nothing here builds markup.
 func _rebuild() -> void:
-	if el("stock") == null:
-		return
-	el("gold").text_content = str(gold)
-	var html := ""
+	buy_rows = []
 	for s in stock:
-		var unaffordable := gold < int(s.price) or int(s.get("stock", 99)) <= 0
-		html += "<li><button class=\"ui-ware%s\" data-mode=\"buy\" data-id=\"%s\"><span class=\"name\">%s</span><span class=\"qty\">%s</span><span class=\"price\">%d</span></button></li>" % [
-			" -unaffordable" if unaffordable else "", String(s.id).xml_escape(true), String(s.name).xml_escape(), ("x%d" % s.stock) if s.has("stock") else "", int(s.price)]
-	el("stock").inner_html = html
-	html = ""
+		buy_rows.append({
+			"id": String(s.id), "name": String(s.name), "price": int(s.price),
+			"qty": ("x%d" % s.stock) if s.has("stock") else "",
+			"unaffordable": gold < int(s.price) or int(s.get("stock", 99)) <= 0,
+		})
+	sell_rows = []
 	for i in inventory:
-		html += "<li><button class=\"ui-ware\" data-mode=\"sell\" data-id=\"%s\"><span class=\"name\">%s</span><span class=\"qty\">x%d</span><span class=\"price\">%d</span></button></li>" % [
-			String(i.id).xml_escape(true), String(i.name).xml_escape(), int(i.get("count", 1)), int(i.price)]
-	el("wares").inner_html = html
-	if inventory.is_empty():
-		el("sell-empty").remove_attribute("hidden")
-	else:
-		el("sell-empty").set_attribute("hidden", "")
-	for button in query_selector_all(".ui-ware"):
-		var mode := button.get_attribute("data-mode")
-		var id := button.get_attribute("data-id")
-		button.add_event_listener("click", func(_e): begin_deal(mode, id))
+		sell_rows.append({"id": String(i.id), "name": String(i.name), "price": int(i.price), "qty": "x%d" % int(i.get("count", 1))})
+	notify_changed("gold")
+	notify_changed("buy_rows")
+	notify_changed("sell_rows")
 
 
 func _find(list: Array[Dictionary], id: String) -> Dictionary:
@@ -133,9 +121,17 @@ func _step(delta: int) -> void:
 func _refresh_deal() -> void:
 	var ware := _find(stock if _deal.mode == "buy" else inventory, _deal.id)
 	var total := int(ware.price) * int(_deal.quantity)
-	el("qty").text_content = str(_deal.quantity)
+	deal_quantity = _deal.quantity
 	var verb := tr("Buy %d x %s for %d gold?") if _deal.mode == "buy" else tr("Sell %d x %s for %d gold?")
-	el("confirm-text").text_content = verb % [_deal.quantity, ware.name, total]
+	deal_text = verb % [_deal.quantity, ware.name, total]
+	notify_changed("deal_title")
+	notify_changed("deal_quantity")
+	notify_changed("deal_text")
+
+
+func _cancel_deal() -> void:
+	_deal = {}
+	el("confirm").close("cancel")
 
 
 func _confirm() -> void:
@@ -176,4 +172,5 @@ func _add_to_inventory(ware: Dictionary, quantity: int) -> void:
 
 
 func _say(text: String) -> void:
-	el("message").text_content = text
+	message = text
+	notify_changed("message")

@@ -62,6 +62,11 @@ class RenderingServerDefault : public RenderingServer {
 	};
 
 	static int changes;
+	// Frames still drawn after the last change: what a draw starts is often finished by the next ones (a visibility
+	// notifier's exit is one).
+	static constexpr int SETTLE_FRAMES = 4;
+	int settle_frames = SETTLE_FRAMES;
+	bool physics_interpolation_enabled = false;
 	RID test_cube;
 
 	List<Callable> frame_drawn_callbacks;
@@ -73,7 +78,10 @@ class RenderingServerDefault : public RenderingServer {
 		Callable callback;
 	};
 	LocalVector<TextureReadback> texture_readbacks;
+	// Its size, for collect_readbacks() on the main thread.
+	SafeNumeric<uint32_t> texture_readbacks_queued;
 	void _texture_2d_get_async(RID p_texture, const Callable &p_callback);
+	void _process_texture_readbacks();
 
 	static void _changes_changed() {}
 
@@ -101,6 +109,10 @@ class RenderingServerDefault : public RenderingServer {
 	void _thread_loop();
 
 	void _draw(bool p_swap_buffers, double frame_step);
+	void _push_draw(bool p_swap_buffers, double p_frame_step);
+	void _advance_time(double p_frame_step);
+	void _collect_readbacks();
+	bool _must_draw() const;
 	void _tick();
 	void _pre_draw(bool p_will_draw);
 	void _run_post_draw_steps();
@@ -872,6 +884,7 @@ public:
 
 	FUNC2(viewport_set_scaling_3d_mode, RID, RSE::ViewportScaling3DMode)
 	FUNC2(viewport_set_scaling_3d_scale, RID, float)
+	FUNC2(viewport_set_scaling_3d_history_scale, RID, float)
 	FUNC2(viewport_set_scaling_3d_dynamic, RID, bool)
 	FUNC2(viewport_set_scaling_3d_dynamic_target_fps, RID, float)
 	FUNC2(viewport_set_scaling_3d_dynamic_min_scale, RID, float)
@@ -1029,6 +1042,7 @@ public:
 	FUNC8(environment_set_atmosphere_scattering, RID, const Color &, float, float, float, float, float, float)
 	FUNC4(environment_set_atmosphere_look, RID, bool, const Color &, float)
 	FUNC6(environment_set_atmosphere_sun, RID, float, float, float, float, float)
+	FUNC3(environment_set_atmosphere_overcast, RID, float, float)
 	FUNC6(environment_set_atmosphere_night, RID, bool, float, float, float, const Basis &)
 	FUNC5(environment_set_atmosphere_medium, RID, const Color &, const Color &, float, float)
 
@@ -1041,6 +1055,9 @@ public:
 	FUNC4(environment_set_tonemap, RID, RSE::EnvironmentToneMapper, float, float)
 	FUNC2(environment_set_tonemap_agx_contrast, RID, float)
 	FUNC6(environment_set_tonemap_custom, RID, float, float, float, float, float)
+	FUNC7(environment_set_tonemap_custom_grade, RID, RSE::EnvironmentTonemapWorkingSpace, float, float, float, bool, bool)
+	FUNC4(environment_set_scene_grading, RID, bool, float, float)
+	FUNC7(environment_set_scene_grading_range, RID, RSE::EnvironmentSceneGradingRange, const Color &, const Color &, const Color &, const Color &, const Vector3 &)
 
 	FUNC7(environment_set_adjustment, RID, bool, float, float, float, bool, RID)
 
@@ -1108,6 +1125,8 @@ public:
 	/* Exposure automation */
 	FUNC5(camera_attributes_set_auto_exposure_metering, RID, RSE::CameraAttributesMeteringMode, float, const Vector2 &, float)
 	FUNC2(camera_attributes_set_auto_exposure_metering_log_average, RID, bool)
+	FUNC3(camera_attributes_set_auto_exposure_metering_percentiles, RID, float, float)
+	FUNC3(camera_attributes_set_auto_exposure_speed_stops, RID, float, float)
 	FUNC5(camera_attributes_set_auto_white_balance, RID, bool, float, float, float)
 
 	/* Lens optics */
@@ -1181,12 +1200,15 @@ public:
 	FUNC4(instance_geometry_set_lightmap, RID, RID, const Rect2 &, int)
 	FUNC2(instance_geometry_set_lod_bias, RID, float)
 	FUNC2(instance_geometry_set_transparency, RID, float)
+	FUNC2(instance_geometry_set_dither_fade, RID, float)
+	FUNC2(instance_geometry_set_skip_directional_shadow, RID, bool)
 	FUNC3(instance_geometry_set_shader_parameter, RID, const StringName &, const Variant &)
 	FUNC2RC(Variant, instance_geometry_get_shader_parameter, RID, const StringName &)
 	FUNC2RC(Variant, instance_geometry_get_shader_parameter_default_value, RID, const StringName &)
 	FUNC2SC(instance_geometry_get_shader_parameter_list, RID, List<PropertyInfo> *)
 
 	FUNC3R(TypedArray<Image>, bake_render_uv2, RID, const TypedArray<RID> &, const Size2i &)
+	FUNC4(bake_render_uv2_async, RID, const TypedArray<RID> &, const Size2i &, const Callable &)
 	FUNC4R(PackedByteArray, bake_render_area_light_atlas, const TypedArray<RID> &, const TypedArray<Rect2> &, const Size2i &, int)
 
 	FUNC1(gi_set_use_half_resolution, bool)
@@ -1317,6 +1339,7 @@ public:
 	FUNC2(canvas_light_set_shadow_color, RID, const Color &)
 	FUNC2(canvas_light_set_shadow_smooth, RID, float)
 	FUNC3(canvas_light_set_shadow_source, RID, float, float)
+	FUNC2(canvas_light_set_gi_contribute, RID, bool)
 
 	FUNC2(canvas_light_set_interpolated, RID, bool)
 	FUNC1(canvas_light_reset_physics_interpolation, RID)
@@ -1327,6 +1350,7 @@ public:
 	FUNC2(canvas_light_occluder_set_enabled, RID, bool)
 	FUNC2(canvas_light_occluder_set_polygon, RID, RID)
 	FUNC2(canvas_light_occluder_set_as_sdf_collision, RID, bool)
+	FUNC2(canvas_light_occluder_set_gi_color, RID, const Color &)
 	FUNC2(canvas_light_occluder_set_transform, RID, const Transform2D &)
 	FUNC2(canvas_light_occluder_set_light_mask, RID, int)
 
@@ -1423,6 +1447,8 @@ public:
 	virtual void sync() override;
 	virtual void sync_previous_draw() override;
 	virtual bool has_changed() const override;
+	virtual bool draw_if_changed(bool p_present, double p_frame_step) override;
+	virtual void collect_readbacks() override;
 	virtual void init() override;
 	virtual void finish() override;
 	virtual void tick() override;

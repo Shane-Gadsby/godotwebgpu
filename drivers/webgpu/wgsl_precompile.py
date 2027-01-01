@@ -256,8 +256,8 @@ GENERAL_DEFINES_NONE = ""
 #   MAX_DIRECTIONAL_LIGHT_DATA_STRUCTS / MAX_LIGHTMAP_TEXTURES / MAX_LIGHTMAPS / MATERIAL_UNIFORM_SET
 #                           MAX_DIRECTIONAL_LIGHTS and MAX_LIGHTMAPS are both 8,
 #                           MATERIAL_UNIFORM_SET is 3 (render_forward_clustered.h)
-# USE_VERTEX_LIGHTING and SPECULAR_OCCLUSION_DISABLED are omitted: both come from
-# non-default project settings (force_vertex_shading off, specular_occlusion on).
+# USE_VERTEX_LIGHTING, SPECULAR_OCCLUSION_DISABLED and DUAL_PARABOLOID_EXACT_DISTANCES are omitted: all come from
+# non-default project settings (force_vertex_shading off, specular_occlusion on, exact_paraboloid_distances off).
 # A project that changes any of these produces different SPIR-V and simply misses
 # this table, exactly as it does today for every shader listed here.
 GENERAL_DEFINES_FORWARD_CLUSTERED = (
@@ -435,6 +435,10 @@ SHADER_REGISTRY = [
      GENERAL_DEFINES_NONE, [
         ("default", "", [COMP]),
     ]),
+    ("servers/rendering/renderer_rd/shaders/skeleton_normals.glsl",
+     GENERAL_DEFINES_NONE, [
+        ("default", "", [COMP]),
+    ]),
 
     # ── Particles (particles_storage.cpp:56) ────────────────────────
     ("servers/rendering/renderer_rd/shaders/particles.glsl",
@@ -551,6 +555,10 @@ SHADER_REGISTRY = [
         ("hex_weight", "\n#define MODE_BOKEH_HEXAGONAL\n#define OUTPUT_WEIGHT\n", [COMP]),
         ("circular", "\n#define MODE_BOKEH_CIRCULAR\n#define OUTPUT_WEIGHT\n", [COMP]),
         ("composite", "\n#define MODE_COMPOSITE_BOKEH\n", [COMP]),
+        ("gen_blur_resolved_depth", "\n#define MODE_GEN_BLUR_SIZE\n#define DEPTH_IS_STORAGE_FORMAT\n", [COMP]),
+        ("fill", "\n#define MODE_FILL_BOKEH\n", [COMP]),
+        ("tile_max", "\n#define MODE_TILE_MAX\n", [COMP]),
+        ("tile_dilate", "\n#define MODE_TILE_DILATE\n", [COMP]),
     ]),
 
     ("servers/rendering/renderer_rd/shaders/effects/bokeh_dof_raster.glsl",
@@ -560,6 +568,8 @@ SHADER_REGISTRY = [
         ("hex", "\n#define MODE_BOKEH_HEXAGONAL\n#define OUTPUT_WEIGHT\n", [VERT, FRAG]),
         ("circular", "\n#define MODE_BOKEH_CIRCULAR\n#define OUTPUT_WEIGHT\n", [VERT, FRAG]),
         ("composite", "\n#define MODE_COMPOSITE_BOKEH\n", [VERT, FRAG]),
+        ("tile_max", "\n#define MODE_TILE_MAX\n", [VERT, FRAG]),
+        ("tile_dilate", "\n#define MODE_TILE_DILATE\n", [VERT, FRAG]),
     ]),
 
     # ── Sort ────────────────────────────────────────────────────────

@@ -1,0 +1,39 @@
+/* Sci-fi: cut corners, a cyan line, a monospace face and capitals for names. */
+:root {
+	--dlg-bg: linear-gradient(180deg, #0d1822 0%, #091219 100%);
+	--dlg-fg: #d6f4ff;
+	--dlg-muted: #6f95a8;
+	--dlg-accent: #19e3ff;
+	--dlg-border: #1f7a99;
+	--dlg-scrim: rgba(2, 6, 10, 0.8);
+	--dlg-name-fg: #19e3ff;
+	--dlg-focus: #19e3ff;
+	--dlg-choice-bg: #0f2432;
+	--dlg-choice-fg: #d6f4ff;
+	--dlg-choice-hover-bg: #153648;
+	--dlg-choice-border: #17485c;
+	--dlg-choice-radius: 0px;
+	--dlg-radius: 0px;
+	--dlg-border-width: 1px;
+	--dlg-shadow: 0 0 0 1px rgba(25, 227, 255, 0.18), 0 0 28px rgba(25, 227, 255, 0.14);
+	--dlg-clip: polygon(0 0, calc(100% - 20px) 0, 100% 20px, 100% 100%, 20px 100%, 0 calc(100% - 20px));
+	--dlg-font: "JetBrains Mono", "Inter", monospace;
+	--dlg-name-font: "JetBrains Mono", "Inter", monospace;
+	--dlg-name-transform: uppercase;
+	--dlg-text-size: 1.05rem;
+	--dlg-portrait-shape: 0px;
+	--dlg-bubble-bg: #0c1a24;
+	--dlg-bubble-fg: #d6f4ff;
+	--dlg-bubble-radius: 0px;
+	--dlg-bubble-reply-bg: #123040;
+	--dlg-bubble-reply-fg: #d6f4ff;
+	--dlg-vn-band-bg: linear-gradient(to bottom, transparent, rgba(4, 12, 18, 0.93) 30%);
+	--dlg-chat-me-bg: #0e7c92;
+	--dlg-chat-me-fg: #eaffff;
+	--dlg-chat-them-bg: #10202b;
+	--dlg-chat-them-fg: #d6f4ff;
+	--dlg-chat-radius: 2px;
+	--dlg-sub-bar-bg: #020609;
+	--dlg-wheel-item-radius: 0px;
+	--dlg-vn-choice-radius: 0px;
+}

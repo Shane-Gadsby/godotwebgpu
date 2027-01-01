@@ -32,6 +32,8 @@
 // the per-update counters the profiler graphs, the debug draw modes (overdraw, paint flashing), the inspector's highlight and
 // picking an element at a point. The debugger side (view/html_inspector.cpp) and the editor's panels are built on these.
 
+#include "../dom/html_message.h"
+#include "../layout/image_source.h"
 #include "../paint/paint_debug.h"
 #include "../style/css_lint.h"
 #include "../style/css_values.h"
@@ -40,6 +42,7 @@
 #include "core/config/project_settings.h"
 #include "core/debugger/engine_debugger.h"
 #include "core/io/file_access.h"
+#include "core/io/resource_loader.h"
 #include "scene/resources/font.h"
 #include "servers/rendering/rendering_server.h"
 
@@ -70,7 +73,7 @@ void HtmlView::_tooling_exit_tree() {
 
 const HtmlView::SheetOrigin *HtmlView::_find_sheet_origin(const CssStyleSheetData *p_data) const {
 	for (const SheetOrigin &o : sheet_origins) {
-		if (o.data == p_data) {
+		if (o.sheet.is_valid() && &o.sheet->get_data() == p_data) {
 			return &o;
 		}
 	}
@@ -96,7 +99,7 @@ Dictionary HtmlView::_locate(const CssStyleSheetData *p_data, int p_offset) cons
 		css_offset_to_line_column(html_source, origin->text_offset + p_offset, line, column);
 		return make_location(origin->file, line, column);
 	}
-	css_offset_to_line_column(p_data->source, p_offset, line, column);
+	css_offset_to_line_column(p_data->get_source(), p_offset, line, column);
 	String file = origin ? origin->file : p_data->source_path;
 	if (file.is_empty()) {
 		file = base_path;
@@ -108,10 +111,12 @@ Dictionary HtmlView::_locate(const CssStyleSheetData *p_data, int p_offset) cons
 Dictionary HtmlView::_locate_inline(NodeId p_node, int p_offset) const {
 	static const StringName style_attr("style");
 	if (p_node != INVALID_NODE && dom.is_alive(p_node)) {
-		for (const Attribute &a : dom.get(p_node).attributes) {
-			if (a.name == style_attr && a.value_span.is_valid()) {
+		dom.materialize_style_text(p_node);
+		for (uint32_t i = 0; i < dom.get(p_node).attributes.size(); i++) {
+			const SourceSpan value_span = dom.get_attribute_value_span(p_node, i);
+			if (dom.get(p_node).attributes[i].name == style_attr && value_span.is_valid()) {
 				int line = 1, column = 1;
-				css_offset_to_line_column(html_source, a.value_span.begin + p_offset, line, column);
+				css_offset_to_line_column(html_source, value_span.begin + p_offset, line, column);
 				return make_location(base_path, line, column);
 			}
 		}
@@ -120,11 +125,11 @@ Dictionary HtmlView::_locate_inline(NodeId p_node, int p_offset) const {
 }
 
 Dictionary HtmlView::get_source_location(NodeId p_node) const {
-	if (p_node == INVALID_NODE || !dom.is_alive(p_node) || !dom.get(p_node).start_tag_span.is_valid()) {
+	if (p_node == INVALID_NODE || !dom.is_alive(p_node) || !dom.get_start_tag_span(p_node).is_valid()) {
 		return make_location(base_path, 0, 0);
 	}
 	int line = 1, column = 1;
-	css_offset_to_line_column(html_source, dom.get(p_node).start_tag_span.begin, line, column);
+	css_offset_to_line_column(html_source, dom.get_start_tag_span(p_node).begin, line, column);
 	return make_location(base_path, line, column);
 }
 
@@ -142,17 +147,77 @@ static void add_warning_dict(Array &r_out, const CssWarning &p_w, const Dictiona
 	r_out.push_back(d);
 }
 
+static Dictionary web_address_warning(Dictionary p_location, const String &p_url, const String &p_selector) {
+	p_location["kind"] = String("remote-file");
+	p_location["message"] = vformat("'%s' is not fetched: HtmlView loads files from the project only, so the page is drawn without it. Save the file into the project and point to it there (for a web font, download the font files and declare them with @font-face).", p_url);
+	p_location["property"] = String();
+	p_location["value"] = p_url;
+	p_location["selector"] = p_selector;
+	p_location["severity"] = String("warning");
+	return p_location;
+}
+
+// The addresses of the url() values of a declaration, each with its token's offset in the text the declaration was parsed from.
+static void find_web_urls(const CssDeclaration &p_decl, LocalVector<Pair<String, int>> &r_urls) {
+	bool in_url = false;
+	for (int i = 0; i < p_decl.value.size(); i++) {
+		const CssToken &t = p_decl.value[i];
+		if (t.type == CSS_TOKEN_FUNCTION) {
+			in_url = css_ascii_eq(t.value, "url") || css_ascii_eq(t.value, "src");
+		} else if (t.type == CSS_TOKEN_CLOSE_PAREN) {
+			in_url = false;
+		} else if ((t.type == CSS_TOKEN_URL || (t.type == CSS_TOKEN_STRING && in_url)) && HtmlUI::is_web_address(t.value)) {
+			r_urls.push_back(Pair<String, int>(t.value, t.span.is_valid() ? t.span.begin : MAX(0, p_decl.value_span.begin)));
+		}
+	}
+}
+
 Array HtmlView::get_css_warnings() {
 	Array result;
 	if (sheets_dirty) {
 		update_now(); // The sheets the document links or embeds are collected there.
 	}
 	HashSet<const CssStyleSheetData *> seen;
+	// One remote-file entry for an address, at the first place found.
+	HashSet<String> web_urls;
+	const auto add_web = [&](const Dictionary &p_location, const String &p_url, const String &p_selector) {
+		if (!web_urls.has(p_url)) {
+			web_urls.insert(p_url);
+			result.push_back(web_address_warning(p_location, p_url, p_selector));
+		}
+	};
 	for (const StyleSheetEntry &e : sheet_entries) {
 		if (!e.sheet || seen.has(e.sheet)) {
 			continue;
 		}
 		seen.insert(e.sheet);
+		for (const int index : e.sheet->top_level) {
+			const CssRule &rule = e.sheet->rules[index];
+			if (rule.type == CSS_RULE_IMPORT && HtmlUI::is_web_address(rule.at().name)) {
+				add_web(_locate(e.sheet, MAX(0, rule.span.begin)), rule.at().name, "@import");
+			}
+		}
+		// Pictures, cursors, sounds and fonts named by url(): every rule, those inside @media and @keyframes too.
+		for (const CssRule &rule : e.sheet->rules) {
+			LocalVector<Pair<String, int>> found;
+			String selector;
+			if (rule.type == CSS_RULE_STYLE || rule.type == CSS_RULE_FONT_FACE) {
+				for (const CssDeclaration &d : rule.declarations) {
+					find_web_urls(d, found);
+				}
+				selector = rule.type == CSS_RULE_FONT_FACE ? String("@font-face") : (rule.prelude_span.is_valid() ? e.sheet->source.substr(rule.prelude_span.begin, rule.prelude_span.end - rule.prelude_span.begin) : String());
+			} else if (rule.type == CSS_RULE_KEYFRAMES) {
+				for (const CssKeyframe &k : rule.at().keyframes) {
+					for (const CssDeclaration &d : k.declarations) {
+						find_web_urls(d, found);
+					}
+				}
+				selector = "@keyframes " + rule.at().name;
+			}
+			for (const Pair<String, int> &u : found) {
+				add_web(_locate(e.sheet, u.second), u.first, selector);
+			}
+		}
 		Vector<CssWarning> warnings;
 		css_lint_sheet(*e.sheet, warnings);
 		for (const CssWarning &w : warnings) {
@@ -164,6 +229,66 @@ Array HtmlView::get_css_warnings() {
 			add_warning_dict(result, w, loc);
 		}
 	}
+	// A <link rel="stylesheet"> to a file that is not there: no sheet was made for it, so the loop above never saw it (task 646).
+	{
+		static const StringName link_tag("link"), rel_attr("rel"), href_attr("href");
+		const String doc_path = _document_path();
+		for (NodeId n = dom.next_in_tree_order(dom.get_document(), dom.get_document()); n != INVALID_NODE; n = dom.next_in_tree_order(n, dom.get_document())) {
+			const HtmlUI::Node &node = dom.get(n);
+			if (node.type != NODE_ELEMENT || node.tag != link_tag) {
+				continue;
+			}
+			const String *rel = dom.get_attribute(n, rel_attr);
+			const String *href = dom.get_attribute(n, href_attr);
+			if (!rel || !href || !(" " + rel->to_lower() + " ").contains(" stylesheet ") || href->begins_with("data:")) {
+				continue;
+			}
+			// A web font or a framework from a CDN, as design tools write it: nothing is fetched, so say so.
+			if (HtmlUI::is_web_address(*href)) {
+				int line = 0, column = 0;
+				source_place(n, href_attr, line, column);
+				add_web(make_location(base_path, line, column), *href, "link");
+				continue;
+			}
+			String path = *href;
+			if (!path.contains("://") && !path.begins_with("/") && !doc_path.is_empty()) {
+				path = doc_path.get_base_dir().path_join(path).simplify_path();
+			}
+			if (!gate.allows_path(path) || FileAccess::exists(path) || ResourceLoader::exists(path)) {
+				continue;
+			}
+			int line = 0, column = 0;
+			source_place(n, href_attr, line, column);
+			Dictionary d = make_location(base_path, line, column);
+			d["kind"] = String("missing-file");
+			d["message"] = vformat("the style sheet '%s' does not exist, so the page is drawn without it. Check the href: it is relative to this page's folder.", path);
+			d["property"] = String();
+			d["value"] = *href;
+			d["selector"] = String("link");
+			d["severity"] = String("error");
+			result.push_back(d);
+		}
+	}
+	// Pictures and video a page's elements name by a web address: nothing draws them.
+	{
+		static const StringName type_attr("type");
+		for (NodeId n = dom.next_in_tree_order(dom.get_document(), dom.get_document()); n != INVALID_NODE; n = dom.next_in_tree_order(n, dom.get_document())) {
+			const HtmlUI::Node &node = dom.get(n);
+			if (node.type != NODE_ELEMENT) {
+				continue;
+			}
+			const String *type = dom.get_attribute(n, type_attr);
+			for (const Attribute &a : node.attributes) {
+				Vector<String> urls;
+				HtmlUI::get_web_resource_urls(String(node.tag), String(a.name), a.value, type ? *type : String(), urls);
+				for (const String &url : urls) {
+					int line = 0, column = 0;
+					source_place(n, a.name, line, column);
+					add_web(make_location(base_path, line, column), url, String(node.tag));
+				}
+			}
+		}
+	}
 	// style="" attributes.
 	static const StringName style_attr("style");
 	for (NodeId n = dom.next_in_tree_order(dom.get_document(), dom.get_document()); n != INVALID_NODE; n = dom.next_in_tree_order(n, dom.get_document())) {
@@ -171,6 +296,7 @@ Array HtmlView::get_css_warnings() {
 		if (node.type != NODE_ELEMENT) {
 			continue;
 		}
+		dom.materialize_style_text(n);
 		for (const Attribute &a : node.attributes) {
 			if (a.name != style_attr || a.value.is_empty()) {
 				continue;
@@ -181,7 +307,22 @@ Array HtmlView::get_css_warnings() {
 				w.selector = String(node.tag);
 				add_warning_dict(result, w, _locate_inline(n, w.offset));
 			}
+			Vector<CssDeclaration> declarations;
+			css_parse_declaration_list(a.value, declarations);
+			LocalVector<Pair<String, int>> found;
+			for (const CssDeclaration &d : declarations) {
+				find_web_urls(d, found);
+			}
+			for (const Pair<String, int> &u : found) {
+				add_web(_locate_inline(n, u.second), u.first, String(node.tag));
+			}
 		}
+	}
+	// What set_style() refused: not in a sheet or an attribute, so the loops above never saw it (task 650).
+	for (const Dictionary &rejected : script_style_rejections) {
+		Dictionary w = make_location(base_path, 0, 0);
+		w.merge(rejected, true);
+		result.push_back(w);
 	}
 	return result;
 }
@@ -206,10 +347,10 @@ void HtmlView::_tooling_warn_css() {
 			const String file = loc["file"];
 			const int line = w.offset >= 0 ? int(loc["line"]) : w.line;
 			const String key = vformat("%s:%d:%d:%s", file, line, w.column, w.message);
-			if (warned_css.has(key)) {
+			if (rare.make().warned_css.has(key)) {
 				continue;
 			}
-			warned_css.insert(key);
+			rare->warned_css.insert(key);
 			if (css_warnings_quiet) {
 				continue;
 			}
@@ -241,6 +382,11 @@ Dictionary HtmlView::get_update_stats() const {
 	d["recorded_items"] = painter.get_stats().created;
 	d["kept_items"] = painter.get_stats().kept;
 	d["restyled_elements"] = (int64_t)tooling.restyled_last;
+	d["restyled_elements_total"] = (int64_t)style_engine.get_restyled_element_count();
+	d["sheet_rebuilds"] = (int64_t)sheet_rebuilds;
+	d["sheet_edits"] = (int64_t)sheet_edits;
+	d["sheet_edit_marked"] = (int64_t)sheet_edit_marked;
+	d["font_faces_kept"] = (int64_t)font_faces_kept;
 	d["patched_elements_total"] = (int64_t)style_engine.get_patched_element_count();
 	d["laid_out"] = tooling.laid_out_last;
 	d["full_layout"] = tooling.full_layout_last;
@@ -258,12 +404,32 @@ Dictionary HtmlView::get_update_stats() const {
 	d["painted"] = tooling.painted_last;
 	d["incremental_layouts"] = (int64_t)layout_tree.incremental_layouts;
 	d["full_layouts"] = (int64_t)layout_tree.full_layouts;
+	// Why partial layouts gave up (task 804), counted since the view was made: see HtmlUI::IncrementalBail.
+	Dictionary bail_reasons;
+	int64_t bails = 0;
+	for (int i = HtmlUI::INCREMENTAL_BAIL_NONE + 1; i < HtmlUI::INCREMENTAL_BAIL_COUNT; i++) {
+		bail_reasons[HtmlUI::incremental_bail_name((HtmlUI::IncrementalBail)i)] = (int64_t)layout_tree.incremental_bails[i];
+		bails += layout_tree.incremental_bails[i];
+	}
+	d["incremental_bails"] = bails;
+	d["incremental_bail_reasons"] = bail_reasons;
 	d["region_layouts"] = (int64_t)layout_tree.region_layouts;
+	d["soft_region_layouts"] = (int64_t)layout_tree.soft_region_layouts;
+	d["soft_region_climbs"] = (int64_t)layout_tree.soft_region_climbs;
+	d["shift_calls_total"] = (int64_t)layout_tree.shift_calls;
+	d["shift_boxes_total"] = (int64_t)layout_tree.shift_boxes;
 	d["blocks_laid_out_total"] = (int64_t)layout_tree.blocks_laid_out;
 	d["owner_rebuilds"] = (int64_t)layout_tree.owner_rebuilds;
 	d["child_rebuilds"] = (int64_t)layout_tree.child_rebuilds;
 	d["text_patches"] = (int64_t)layout_tree.text_patches;
 	d["reused_boxes"] = (int64_t)layout_tree.reused_boxes;
+	d["boxes_built_total"] = (int64_t)layout_tree.boxes_built_total;
+	d["boxes_dropped_total"] = (int64_t)layout_tree.boxes_dropped_total;
+	d["white_space_skipped_total"] = (int64_t)layout_tree.white_space_skipped_total;
+	d["geometry_keeps"] = (int64_t)layout_tree.geometry_keeps;
+	d["child_batches"] = (int64_t)layout_tree.child_batches;
+	d["box_slot_bytes"] = (int64_t)layout_tree.boxes.size() * (int64_t)sizeof(Box);
+	d["dropped_box_lists"] = (int64_t)layout_tree.dropped_children.size();
 	d["update_serial"] = (int64_t)tooling.update_serial;
 	d["chunks_patched"] = (int64_t)paint_cache.chunks_patched;
 	{
@@ -289,6 +455,9 @@ Dictionary HtmlView::get_update_stats() const {
 }
 
 void HtmlView::_tooling_after_update(uint64_t p_restyled_before, bool p_laid_out, bool p_painted) {
+	if (handlers_due) {
+		_check_handlers(); // (after the bindings and components of this update made their rows and instances: task 637)
+	}
 	tooling.update_serial++;
 	tooling.restyled_last = style_engine.get_restyled_element_count() - p_restyled_before;
 	tooling.laid_out_last = p_laid_out;
@@ -320,6 +489,7 @@ void HtmlView::_tooling_after_update(uint64_t p_restyled_before, bool p_laid_out
 		}
 	}
 	tooling.redraw = true;
+	_rouse();
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -431,6 +601,7 @@ void HtmlView::set_debug_draw(DebugDraw p_mode) {
 		painter.set_track_repaints(true);
 	}
 	tooling.redraw = true;
+	_rouse();
 	queue_update();
 }
 
@@ -438,6 +609,7 @@ void HtmlView::highlight_node(NodeId p_node, bool p_hover) {
 	NodeRef &ref = p_hover ? tooling.hover : tooling.selected;
 	ref = (p_node != INVALID_NODE && dom.is_alive(p_node)) ? _ref(p_node) : NodeRef();
 	tooling.redraw = true;
+	_rouse();
 	update_now();
 	_tooling_draw();
 }
@@ -449,6 +621,7 @@ void HtmlView::set_highlight_layer(int p_layer) {
 	}
 	tooling.highlight_layer = p_layer;
 	tooling.redraw = true;
+	_rouse();
 	_tooling_draw();
 }
 
@@ -462,13 +635,18 @@ void HtmlView::clear_highlight() {
 	tooling.selected = NodeRef();
 	tooling.hover = NodeRef();
 	tooling.redraw = true;
+	_rouse();
 	_tooling_draw();
 }
 
-Ref<HtmlElement> HtmlView::get_element_at(const Vector2 &p_point) {
+Ref<HtmlElement> HtmlView::get_element_at_point(const Vector2 &p_point) {
 	update_now();
 	const NodeId n = _node_at(p_point);
 	return n == INVALID_NODE ? Ref<HtmlElement>() : get_element_handle(n);
+}
+
+Ref<HtmlElement> HtmlView::get_element_at(const Vector2 &p_point) {
+	return get_element_at_point(p_point); // the old name, kept for the scripts and plugins that call it
 }
 
 NodeId HtmlView::get_node_at(const Vector2 &p_point) const {
@@ -528,7 +706,7 @@ static void draw_ring(RenderingServer *p_rs, RID p_item, const Rect2 &p_outer, c
 
 // The element's boxes in view space as the inspector shows them: margin, border, padding and content rectangles, and the label.
 bool HtmlView::get_box_model(NodeId p_node, Dictionary &r_model) const {
-	HashMap<NodeId, BoxId>::ConstIterator it = layout_tree.node_to_box.find(p_node);
+	NodeBoxMap::ConstIterator it = layout_tree.node_to_box.find(p_node);
 	if (!it || it->value >= layout_tree.boxes.size()) {
 		return false;
 	}
@@ -536,7 +714,7 @@ bool HtmlView::get_box_model(NodeId p_node, Dictionary &r_model) const {
 	Rect2 border = bx.border_rect;
 	border.position -= _scroll_of_ancestors(it->value);
 	const EdgeSizes &m = bx.margin;
-	const EdgeSizes &b = bx.has_border_override ? bx.border_override : bx.border;
+	const EdgeSizes &b = bx.has_border_override ? bx.rare().border_override : bx.border;
 	const EdgeSizes &p = bx.padding;
 	const Rect2 margin = border.grow_individual(m.left, m.top, m.right, m.bottom);
 	const Rect2 padding = border.grow_individual(-b.left, -b.top, -b.right, -b.bottom);
@@ -699,7 +877,7 @@ String HtmlView::edit_sheet_source(int p_sheet_index, const String &p_text) {
 				SheetOverride keep;
 				keep.text = text;
 				keep.modified = FileAccess::get_modified_time(origin->file);
-				sheet_overrides[origin->file] = keep;
+				rare.make().sheet_overrides[origin->file] = keep;
 			}
 			s->set_source(text);
 			return String();
@@ -749,7 +927,7 @@ Array HtmlView::get_sheet_list() const {
 
 Array HtmlView::get_inherited_declarations(const Ref<HtmlElement> &p_element) {
 	Array inherited;
-	ERR_FAIL_COND_V_MSG(p_element.is_null() || !p_element->is_valid(), inherited, "The element is not valid.");
+	ERR_FAIL_COND_V_MSG(p_element.is_null() || !p_element->is_valid(), inherited, HTML_ELEMENT_NOT_VALID("get_inherited_declarations"));
 	update_now();
 	int depth = 0;
 	for (NodeId a = dom.get(p_element->node).parent; a != INVALID_NODE && depth < 64; a = dom.get(a).parent, depth++) {
@@ -802,7 +980,7 @@ Array HtmlView::get_inherited_declarations(const Ref<HtmlElement> &p_element) {
 
 Dictionary HtmlView::get_computed_styles(const Ref<HtmlElement> &p_element) {
 	Dictionary computed;
-	ERR_FAIL_COND_V_MSG(p_element.is_null() || !p_element->is_valid(), computed, "The element is not valid.");
+	ERR_FAIL_COND_V_MSG(p_element.is_null() || !p_element->is_valid(), computed, HTML_ELEMENT_NOT_VALID("get_computed_styles"));
 	update_now();
 	const ComputedStyle *style = style_result.get(dom, p_element->node);
 	ComputedStyle *owned = nullptr;
@@ -829,7 +1007,7 @@ Dictionary HtmlView::get_computed_styles(const Ref<HtmlElement> &p_element) {
 
 PackedStringArray HtmlView::get_default_computed_properties(const Ref<HtmlElement> &p_element) {
 	PackedStringArray defaults;
-	ERR_FAIL_COND_V_MSG(p_element.is_null() || !p_element->is_valid(), defaults, "The element is not valid.");
+	ERR_FAIL_COND_V_MSG(p_element.is_null() || !p_element->is_valid(), defaults, HTML_ELEMENT_NOT_VALID("get_default_computed_properties"));
 	update_now();
 	// What each property serialises to on a style nothing has touched: the initial value.
 	static HashMap<StringName, String> initial;

@@ -38,6 +38,78 @@
 
 namespace HtmlUI {
 
+#ifdef HTML_UI_VIDEO_CONTROLS_DISABLED
+// html_ui_video_controls=no (task 626): no control bar. A <video controls> plays and draws its picture, a page that has one is told once.
+
+double VideoControls::speed_rate(int) {
+	return 1.0;
+}
+
+bool VideoControls::is_part_tag(const StringName &) {
+	return false;
+}
+
+String VideoControls::format_time(double, double) {
+	return String();
+}
+
+bool VideoControls::has_controls(const Dom &, NodeId) const {
+	return false;
+}
+
+void VideoControls::clear() {
+	states.clear();
+	parts_version = UINT64_MAX;
+}
+
+void VideoControls::sync_parts(HtmlView &p_view) {
+	Dom &dom = p_view.dom;
+	if (dom.get_version() == parts_version || !dom.has_seen_media_or_slot()) {
+		return;
+	}
+	parts_version = dom.get_version();
+	LocalVector<NodeId> videos;
+	dom.get_video_nodes(videos);
+	for (NodeId i : videos) {
+		if (dom.is_alive(i) && !dom.get(i).internal && dom.has_attribute(i, "controls")) {
+			p_view.gate.warn_once("video_controls_unavailable", "HtmlView: this build has no video control bar (built with html_ui_video_controls=no), so <video controls> plays with no controls. Use script (HtmlElement.play() and pause()) or build with html_ui_video_controls=yes.");
+			return;
+		}
+	}
+}
+
+bool VideoControls::fit_parts(HtmlView &) {
+	return false;
+}
+
+void VideoControls::tick(HtmlView &, double) {}
+
+void VideoControls::pointer_over(HtmlView &, NodeId) {}
+
+bool VideoControls::mouse_press(HtmlView &, NodeId, const Ref<InputEventMouseButton> &) {
+	return false;
+}
+
+bool VideoControls::mouse_motion(HtmlView &, const Ref<InputEventMouseMotion> &) {
+	return false;
+}
+
+bool VideoControls::mouse_release(HtmlView &, const Ref<InputEventMouseButton> &) {
+	return false;
+}
+
+bool VideoControls::key_down(HtmlView &, NodeId, const Ref<InputEventKey> &) {
+	return false;
+}
+
+void VideoControls::set_fullscreen(HtmlView &, NodeId, bool) {}
+
+bool VideoControls::is_fullscreen(const Dom &, NodeId) {
+	return false;
+}
+
+#else // HTML_UI_VIDEO_CONTROLS_DISABLED
+
 namespace {
 
 struct PartSpec {
@@ -269,7 +341,9 @@ void VideoControls::sync_parts(HtmlView &p_view) {
 		return; // (no <video> was ever created: most pages, and this runs on every change)
 	}
 	LocalVector<NodeId> videos;
-	for (NodeId i = 1; i < dom.size(); i++) {
+	LocalVector<NodeId> all_videos;
+	dom.get_video_nodes(all_videos); // the <video> elements there are, by node index: no walk of the page
+	for (NodeId i : all_videos) {
 		if (dom.is_alive(i) && has_controls(dom, i)) {
 			videos.push_back(i);
 		}
@@ -339,7 +413,7 @@ void VideoControls::_refresh(HtmlView &p_view, NodeId p_video, State &r_state) {
 	}
 	// What fits (Chrome's thresholds, measured): each control shows from a width of the video on, the rest is in the overflow menu.
 	float width = 0.0f;
-	HashMap<NodeId, BoxId>::ConstIterator box = p_view.layout_tree.node_to_box.find(p_video);
+	NodeBoxMap::ConstIterator box = p_view.layout_tree.node_to_box.find(p_video);
 	if (box) {
 		width = p_view.layout_tree.boxes[box->value].border_rect.size.x;
 	}
@@ -507,7 +581,7 @@ void VideoControls::pointer_over(HtmlView &p_view, NodeId p_node) {
 }
 
 bool VideoControls::_fraction_in(HtmlView &p_view, NodeId p_track, const Vector2 &p_position, double &r_fraction) const {
-	HashMap<NodeId, BoxId>::ConstIterator it = p_view.layout_tree.node_to_box.find(p_track);
+	NodeBoxMap::ConstIterator it = p_view.layout_tree.node_to_box.find(p_track);
 	if (!it) {
 		return false;
 	}
@@ -643,15 +717,17 @@ void VideoControls::_place_menu(HtmlView &p_view, NodeId p_video, State &r_state
 		}
 		return;
 	}
-	HashMap<NodeId, BoxId>::ConstIterator box = p_view.layout_tree.node_to_box.find(r_state.parts[P_OVERFLOW]);
+	NodeBoxMap::ConstIterator box = p_view.layout_tree.node_to_box.find(r_state.parts[P_OVERFLOW]);
 	if (!box || p_view.layout_tree.boxes.is_empty()) {
 		return;
 	}
 	const Box &button = p_view.layout_tree.boxes[box->value];
-	const Rect2 viewport = p_view.layout_tree.boxes[0].border_rect;
+	// `right` and `bottom` are measured from the containing block's far edges: the view, or the viewport layer's rectangle when the menu is
+	// laid out there (task 632: the menu is an engine popup, so it leaves the view like a select list does).
+	const Rect2 viewport = p_view.layout_tree.layer_available ? p_view.layout_tree.layer_rect : p_view.layout_tree.boxes[0].border_rect;
 	const Vector2 scroll = p_view._scroll_of_ancestors(box->value);
 	const Rect2 rect(button.border_rect.position - scroll, button.border_rect.size);
-	const String place = vformat("right: %spx; bottom: %spx", String::num(viewport.size.x - (rect.position.x + rect.size.x - 4.0f), 2), String::num(viewport.size.y - (rect.position.y + rect.size.y - 4.0f), 2));
+	const String place = vformat("right: %spx; bottom: %spx", String::num(viewport.position.x + viewport.size.x - (rect.position.x + rect.size.x - 4.0f), 2), String::num(viewport.position.y + viewport.size.y - (rect.position.y + rect.size.y - 4.0f), 2));
 	if (place != r_state.shown_place) {
 		r_state.shown_place = place;
 		_set_style(p_view.dom, r_state.parts[P_MENU], place);
@@ -659,10 +735,10 @@ void VideoControls::_place_menu(HtmlView &p_view, NodeId p_video, State &r_state
 		return; // laid out again before the list can be scrolled
 	}
 	if (r_state.speed_open && r_state.scroll_speed_list) {
-		HashMap<NodeId, BoxId>::ConstIterator list = p_view.layout_tree.node_to_box.find(r_state.parts[P_SPEED_LIST]);
+		NodeBoxMap::ConstIterator list = p_view.layout_tree.node_to_box.find(r_state.parts[P_SPEED_LIST]);
 		const int checked = r_state.shown_speed;
 		if (list && checked >= 0) {
-			HashMap<NodeId, BoxId>::ConstIterator item = p_view.layout_tree.node_to_box.find(r_state.parts[P_SPEED_ITEM + checked]);
+			NodeBoxMap::ConstIterator item = p_view.layout_tree.node_to_box.find(r_state.parts[P_SPEED_ITEM + checked]);
 			const Box &lb = p_view.layout_tree.boxes[list->value];
 			if (item && lb.border_rect.size.y > 0.0f) {
 				const Box &ib = p_view.layout_tree.boxes[item->value];
@@ -675,7 +751,7 @@ void VideoControls::_place_menu(HtmlView &p_view, NodeId p_video, State &r_state
 		}
 	}
 	if (r_state.menu_open && r_state.scroll_menu_end) {
-		HashMap<NodeId, BoxId>::ConstIterator menu = p_view.layout_tree.node_to_box.find(r_state.parts[P_MENU]);
+		NodeBoxMap::ConstIterator menu = p_view.layout_tree.node_to_box.find(r_state.parts[P_MENU]);
 		if (menu && p_view.layout_tree.boxes[menu->value].border_rect.size.y > 0.0f) {
 			r_state.scroll_menu_end = false;
 			p_view.scroll_node_to(r_state.parts[P_MENU], Vector2(0, 100000.0f), HtmlView::SCROLL_BEHAVIOR_INSTANT);
@@ -1009,5 +1085,7 @@ bool VideoControls::key_down(HtmlView &p_view, NodeId p_focus, const Ref<InputEv
 	}
 	return true;
 }
+
+#endif // HTML_UI_VIDEO_CONTROLS_DISABLED
 
 } // namespace HtmlUI

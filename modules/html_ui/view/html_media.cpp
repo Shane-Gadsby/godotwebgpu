@@ -37,9 +37,12 @@
 
 #include "core/io/file_access.h"
 #include "core/io/resource_loader.h"
+#include "core/object/callable_mp.h"
 #include "core/object/class_db.h"
 #include "core/os/os.h"
+#include "scene/gui/subviewport_container.h"
 #include "scene/gui/video_stream_player.h"
+#include "scene/main/scene_tree.h"
 #include "scene/main/viewport.h"
 #include "scene/resources/video_stream.h"
 #include "servers/audio/audio_server.h"
@@ -72,7 +75,7 @@ MediaHost::~MediaHost() {
 
 String MediaHost::_resolve(const String &p_src) const {
 	const String src = p_src.strip_edges();
-	if (src.is_empty() || src.begins_with("data:") || src.begins_with("http:") || src.begins_with("https:") || src.begins_with("blob:")) {
+	if (src.is_empty() || src.begins_with("data:") || HtmlUI::is_web_address(src) || src.begins_with("blob:")) {
 		return String();
 	}
 	String path = src;
@@ -82,7 +85,7 @@ String MediaHost::_resolve(const String &p_src) const {
 	}
 	// The gate runs before anything is loaded: a page may not make a video or a frame out of a file it may not read.
 	if (!view->gate.allows_path(path)) {
-		view->gate.warn_once("path:" + path, vformat("HtmlView: '%s' is outside the folders this page may read (html_ui/security/allowed_roots).", path));
+		view->gate.warn_once("path:" + path, vformat("HtmlView: '%s' is outside the folders this page may read (html_ui/security/allowed_roots). Move the file into an allowed folder, or add its folder to that setting.", path));
 		return String();
 	}
 	return path;
@@ -117,7 +120,11 @@ void MediaHost::clear() {
 	pending_events.clear();
 }
 
+// Each sync pass of a view starts a batch: a Lottie file looked at on disk in a batch is not looked at again in it (task 739).
+static uint64_t lottie_sync_batch = 1;
+
 void MediaHost::begin_sync() {
+	lottie_sync_batch++;
 	for (KeyValue<NodeId, Video> &kv : videos) {
 		kv.value.seen = false;
 	}
@@ -238,7 +245,7 @@ Ref<Texture2D> MediaHost::get_canvas_texture(NodeId p_node) const {
 	return c ? get_media_texture(p_node) : Ref<Texture2D>();
 }
 
-void MediaHost::set_canvas_viewport(NodeId p_node, SubViewport *p_viewport, bool p_resize_to_box) {
+void MediaHost::set_canvas_viewport(NodeId p_node, SubViewport *p_viewport, bool p_resize_to_box, const Vector2i &p_max_size) {
 	Canvas &c = canvases[p_node];
 	c.generation = view->dom.get(p_node).generation;
 	c.texture.unref();
@@ -246,7 +253,163 @@ void MediaHost::set_canvas_viewport(NodeId p_node, SubViewport *p_viewport, bool
 	c.image_texture.unref();
 	c.viewport = p_viewport ? p_viewport->get_instance_id() : ObjectID();
 	c.resize_viewport = p_resize_to_box;
+	c.viewport_max = p_max_size;
+	if (p_viewport && !listed) {
+		listed = true;
+		viewport_views.push_back(view->get_instance_id());
+	}
+	if (p_viewport && p_resize_to_box) {
+		c.claim = ++claim_serial;
+		// A viewport still at the size a canvas gave it keeps the natural size it had before: the box of a canvas with no width and
+		// height must not grow each time the viewport is given again.
+		const Vector2i size = p_viewport->get_size();
+		const Vector4i meta = p_viewport->get_meta(SNAME("_html_canvas_size"), Vector4i());
+		c.viewport_natural = Vector2i(meta.z, meta.w) == size ? Vector2i(meta.x, meta.y) : size;
+		p_viewport->set_meta(SNAME("_html_canvas_size"), Vector4i(c.viewport_natural.x, c.viewport_natural.y, size.x, size.y));
+		SceneTree *tree = SceneTree::get_singleton();
+		if (tree && !tree->is_connected(SNAME("process_frame"), callable_mp_static(&MediaHost::_poll_canvas_viewports))) {
+			tree->connect(SNAME("process_frame"), callable_mp_static(&MediaHost::_poll_canvas_viewports));
+		}
+	}
 	_request_layout();
+}
+
+LocalVector<ObjectID> MediaHost::viewport_views;
+uint64_t MediaHost::claim_serial = 0;
+
+bool MediaHost::media_fills_box(NodeId p_node) const {
+	const Canvas *c = canvases.getptr(p_node);
+	return c && c->resize_viewport && c->viewport.is_valid();
+}
+
+bool MediaHost::_claims(uint64_t p_claim, ObjectID p_viewport) const {
+	for (const KeyValue<NodeId, Canvas> &kv : canvases) {
+		if (kv.value.resize_viewport && kv.value.viewport == p_viewport && kv.value.claim > p_claim && view->dom.is_alive(kv.key) && view->dom.get(kv.key).generation == kv.value.generation) {
+			return true;
+		}
+	}
+	return false;
+}
+
+void MediaHost::_poll_canvas_viewports() {
+	LocalVector<ObjectID> views; // a copy: a size_changed handler may change the list
+	for (const ObjectID &id : viewport_views) {
+		views.push_back(id);
+	}
+	for (const ObjectID &id : views) {
+		if (HtmlView *v = ObjectDB::get_instance<HtmlView>(id)) {
+			v->media.sync_canvas_viewports();
+		}
+	}
+	// Forget the views that are gone or have no viewport left, and stop polling when none is resized.
+	bool resizing = false;
+	for (int i = (int)viewport_views.size() - 1; i >= 0; i--) {
+		HtmlView *v = ObjectDB::get_instance<HtmlView>(viewport_views[i]);
+		bool shows = false;
+		if (v) {
+			for (const KeyValue<NodeId, Canvas> &kv : v->media.canvases) {
+				if (ObjectDB::get_instance(kv.value.viewport)) {
+					shows = true;
+					resizing = resizing || kv.value.resize_viewport;
+				}
+			}
+			v->media.listed = shows;
+		}
+		if (!shows) {
+			viewport_views.remove_at_unordered(i);
+		}
+	}
+	SceneTree *tree = SceneTree::get_singleton();
+	if (!resizing && tree && tree->is_connected(SNAME("process_frame"), callable_mp_static(&MediaHost::_poll_canvas_viewports))) {
+		tree->disconnect(SNAME("process_frame"), callable_mp_static(&MediaHost::_poll_canvas_viewports));
+	}
+}
+
+void MediaHost::sync_canvas_viewports() {
+	if (!view->is_inside_tree() || !view->is_visible_in_tree()) {
+		return; // a hidden page keeps the last size
+	}
+	LocalVector<NodeId> resized;
+	for (const KeyValue<NodeId, Canvas> &kv : canvases) {
+		if (kv.value.resize_viewport && kv.value.viewport.is_valid()) {
+			resized.push_back(kv.key);
+		}
+	}
+	const ObjectID self = view->get_instance_id();
+	for (NodeId n : resized) {
+		if (!ObjectDB::get_instance(self)) {
+			return; // a size_changed handler freed the view
+		}
+		_sync_canvas_viewport(n);
+	}
+}
+
+void MediaHost::_sync_canvas_viewport(NodeId p_node) {
+	const Canvas *c = canvases.getptr(p_node);
+	if (!c || !c->resize_viewport || !view->dom.is_alive(p_node) || view->dom.get(p_node).generation != c->generation) {
+		return;
+	}
+	const ObjectID id = c->viewport;
+	SubViewport *vp = ObjectDB::get_instance<SubViewport>(id);
+	// (A viewport the view is drawn in would grow with it for ever.)
+	if (!vp || vp == view->get_viewport() || vp->is_ancestor_of(view)) {
+		return;
+	}
+	const SubViewportContainer *container = Object::cast_to<SubViewportContainer>(vp->get_parent());
+	if (container && container->is_stretch_enabled()) {
+		return; // the container sizes it
+	}
+	for (const ObjectID &other : viewport_views) {
+		const HtmlView *v = ObjectDB::get_instance<HtmlView>(other);
+		if (v && v->media._claims(c->claim, id)) {
+			return; // a canvas given the viewport later resizes it
+		}
+	}
+	NodeBoxMap::ConstIterator it = view->layout_tree.node_to_box.find(p_node);
+	if (!it || it->value >= view->layout_tree.boxes.size() || view->layout_tree.boxes[it->value].node != p_node) {
+		return; // no box: keep the last size
+	}
+	const Size2 scale = (view->get_viewport()->get_final_transform() * view->get_global_transform_with_canvas()).get_scale().abs();
+	Size2 px = view->layout_tree.boxes[it->value].content_rect().size * scale;
+	if (px.x <= 0.0f || px.y <= 0.0f) {
+		return;
+	}
+	real_t fit = 1.0f;
+	if (c->viewport_max.x > 0) {
+		fit = MIN(fit, c->viewport_max.x / px.x);
+	}
+	if (c->viewport_max.y > 0) {
+		fit = MIN(fit, c->viewport_max.y / px.y);
+	}
+	px *= fit;
+	const Vector2i size(MAX(1, (int)Math::round(px.x)), MAX(1, (int)Math::round(px.y)));
+	const Vector2i before = vp->get_size();
+	if (before == size) {
+		return;
+	}
+	const Vector2i natural = c->viewport_natural;
+	vp->set_size(size); // (`c` is not used past this: size_changed runs the game's code)
+	vp = ObjectDB::get_instance<SubViewport>(id);
+	if (!vp || vp->get_size() == before) {
+		return;
+	}
+	vp->set_meta(SNAME("_html_canvas_size"), Vector4i(natural.x, natural.y, vp->get_size().x, vp->get_size().y));
+	// The display list holds the texture's size: every page showing this viewport paints again.
+	for (const ObjectID &other : viewport_views) {
+		HtmlView *v = ObjectDB::get_instance<HtmlView>(other);
+		if (!v) {
+			continue;
+		}
+		for (const KeyValue<NodeId, Canvas> &kv : v->media.canvases) {
+			if (kv.value.viewport == id) {
+				v->paint_forced = true;
+				if (!kv.value.resize_viewport) {
+					v->media._request_layout(); // its natural size is the viewport's
+				}
+				v->queue_update();
+			}
+		}
+	}
 }
 
 Ref<Image> MediaHost::get_canvas_image(NodeId p_node) {
@@ -280,11 +443,14 @@ void MediaHost::update_canvas(NodeId p_node) {
 	}
 	if (c->image_texture->get_size() != Vector2(c->image->get_size())) {
 		c->image_texture->set_image(c->image);
-	} else {
-		c->image_texture->update(c->image);
+		view->paint_forced = true; // a new size: the box may take it, and the item draws another texture
+		view->queue_update();
+		return;
 	}
-	view->paint_forced = true;
-	view->queue_update();
+	// The same size: the pixels of the texture the item already draws change in place. No display list work is needed (the builder marks the
+	// item as one that is drawn "without a repaint", so what holds it is never a picture rendered once); the renderer draws the new pixels
+	// on its next frame (task 711).
+	c->image_texture->update(c->image);
 }
 
 Ref<Texture2D> MediaHost::get_media_texture(NodeId p_node) const {
@@ -310,6 +476,10 @@ Ref<Texture2D> MediaHost::get_media_texture(NodeId p_node) const {
 }
 
 bool MediaHost::get_media_size(NodeId p_node, Vector2 &r_size) const {
+	if (media_fills_box(p_node) && ObjectDB::get_instance(canvases[p_node].viewport)) {
+		r_size = canvases[p_node].viewport_natural; // not the viewport's size, which follows the box
+		return r_size.x > 0.0f && r_size.y > 0.0f;
+	}
 	if (Lottie *const *l = lotties.getptr(p_node)) {
 		if (!(*l)->player.is_loaded()) {
 			return false;
@@ -349,7 +519,7 @@ VideoStreamPlayer *MediaHost::_player(NodeId p_node) const {
 	return v ? ObjectDB::get_instance<VideoStreamPlayer>(v->player) : nullptr;
 }
 
-Ref<VideoStream> MediaHost::_load_video_stream(const String &p_src, bool p_warn) {
+Ref<VideoStream> MediaHost::_load_video_stream(const String &p_src, bool p_warn, NodeId p_node) {
 	Ref<VideoStream> stream;
 	const String path = _resolve(p_src);
 	if (!path.is_empty() && view->gate.is_sandboxed()) {
@@ -364,10 +534,13 @@ Ref<VideoStream> MediaHost::_load_video_stream(const String &p_src, bool p_warn)
 	} else if (!path.is_empty() && ResourceLoader::exists(path)) {
 		stream = ResourceLoader::load(path, "VideoStream");
 	}
-	if (stream.is_null() && !path.is_empty() && !view->gate.is_sandboxed() && ResourceLoader::exists(path)) {
-		if (p_warn) {
-			view->console_page_entry(HtmlConsole::LEVEL_WARNING, vformat("<video src='%s'> is not a video the engine can play (Godot plays Ogg Theora, .ogv).", p_src), path);
-			WARN_PRINT(vformat("HtmlView: <video src='%s' is not a video the engine can play (Godot plays Ogg Theora, .ogv).", p_src));
+	if (stream.is_null() && !path.is_empty() && p_warn && view->gate.allows_path(path)) {
+		int line = 0, column = 0;
+		view->source_place(p_node, SNAME("src"), line, column);
+		if (!FileAccess::exists(path) && !ResourceLoader::exists(path)) {
+			view->report_problem(HtmlConsole::LEVEL_WARNING, String(), line, column, p_node, vformat("<video src=\"%s\">", p_src), vformat("the file '%s' does not exist, so nothing plays.", path), "Check the path: it is relative to this page's folder.");
+		} else if (!view->gate.is_sandboxed()) {
+			view->report_problem(HtmlConsole::LEVEL_WARNING, String(), line, column, p_node, vformat("<video src=\"%s\">", p_src), "the engine cannot play this file (Godot plays Ogg Theora, .ogv), so nothing plays.", "Convert the video to Ogg Theora (.ogv).");
 		}
 	}
 	return stream;
@@ -433,8 +606,9 @@ void MediaHost::_sync_video(NodeId p_node) {
 			}
 			v.from_source = loaded;
 			if (!loaded && !urls.is_empty()) {
-				view->console_page_entry(HtmlConsole::LEVEL_WARNING, vformat("none of the <source> files of a <video> could be played (%s).", String(", ").join(urls)));
-				WARN_PRINT(vformat("HtmlView: none of the <source> files of a <video> could be played (%s).", String(", ").join(urls)));
+				int line = 0, column = 0;
+				view->source_place(p_node, StringName(), line, column);
+				view->report_problem(HtmlConsole::LEVEL_WARNING, String(), line, column, p_node, "<video>", vformat("none of its <source> files could be played (%s).", String(", ").join(urls)), "Check that one of them exists and is Ogg Theora (.ogv).");
 			}
 		} else {
 			want = v.src;
@@ -446,7 +620,7 @@ void MediaHost::_sync_video(NodeId p_node) {
 		v.ended = false;
 		p->stop();
 		if (!loaded) {
-			stream = _load_video_stream(want, true);
+			stream = _load_video_stream(want, true, p_node);
 		}
 		v.current_src = stream.is_valid() ? want : String();
 		p->set_stream(stream);
@@ -633,6 +807,9 @@ double MediaHost::video_get_rate(NodeId p_node) const {
 }
 
 void MediaHost::poll() {
+	if (videos.is_empty()) {
+		return;
+	}
 	Vector<NodeId> ended, updated;
 	const double now = OS::get_singleton()->get_ticks_msec() / 1000.0;
 	for (KeyValue<NodeId, Video> &kv : videos) {
@@ -663,7 +840,7 @@ void MediaHost::poll() {
 		}
 	}
 	for (NodeId n : updated) {
-		if (view->dom.is_alive(n)) {
+		if (view->dom.is_alive(n) && view->_event_wanted(SNAME("timeupdate"))) {
 			view->dispatch_event(view->_new_event("timeupdate", n, false, false), n);
 		}
 	}
@@ -733,6 +910,38 @@ static bool _flag_attribute(const Dom &p_dom, NodeId p_node, const char *p_name,
 	return !(v == "false" || v == "0" || v == "off" || v == "no");
 }
 
+namespace {
+uint64_t lottie_file_reads = 0; // Lottie files read from disk since startup (task 719)
+uint64_t lottie_file_checks = 0; // Lottie files looked at on disk, to read or to see they had not changed (task 739)
+
+// What was read out of a Lottie file, kept for the next element that names the same path (a spinner in each of a list's rows reads and
+// unzips its file once). Good while the file's modified time and length are the ones it was read at; a packed file has none and does not change.
+struct LottieFile {
+	uint64_t modified = 0;
+	int64_t length = 0; // of the file (the modified time has a resolution of a second)
+	Vector<uint8_t> bytes; // what ThorVG is given: the JSON (out of the zip, for a dotLottie)
+	bool zipped = false;
+	Error zip_err = OK;
+	DotLottie::Info info; // of a dotLottie
+	uint64_t checked = 0; // the sync batch it was last looked at (or read) in: the file is not asked about again within one
+};
+constexpr int64_t LOTTIE_FILES_BUDGET = 64 * 1024 * 1024;
+HashMap<String, LottieFile> &lottie_files(int64_t **r_bytes) {
+	static HashMap<String, LottieFile> *files = memnew((HashMap<String, LottieFile>));
+	static int64_t bytes = 0;
+	*r_bytes = &bytes;
+	return *files;
+}
+} // namespace
+
+uint64_t MediaHost::get_lottie_file_reads() {
+	return lottie_file_reads;
+}
+
+uint64_t MediaHost::get_lottie_file_checks() {
+	return lottie_file_checks;
+}
+
 void MediaHost::_sync_lottie(NodeId p_node) {
 	const Dom &dom = view->dom;
 	const uint32_t gen = dom.get(p_node).generation;
@@ -773,26 +982,79 @@ void MediaHost::_sync_lottie(NodeId p_node) {
 		if (!want.is_empty()) {
 			const String path = _resolve(want);
 			if (!path.is_empty() && view->gate.count_image(path)) {
-				if (FileAccess::exists(path)) {
-					Ref<FileAccess> file = FileAccess::open(path, FileAccess::READ);
-					const int64_t size = file.is_valid() ? (int64_t)file->get_length() : 0;
-					if (file.is_null()) {
+				int64_t *kept_bytes = nullptr;
+				HashMap<String, LottieFile> &files = lottie_files(&kept_bytes);
+				// A file looked at in this batch (an earlier element of the page named it) is what it was a moment ago: no look at the disk
+				// (exists, open, length, modified time), which costs about what reading a small file does.
+				HashMap<String, LottieFile>::Iterator in_batch = files.find(path);
+				const bool seen_in_batch = in_batch && in_batch->value.checked == lottie_sync_batch;
+				if (seen_in_batch || FileAccess::exists(path)) {
+					Vector<uint8_t> bytes;
+					bool zipped = false;
+					Error zip_err = OK;
+					bool have_bytes = false;
+					Ref<FileAccess> file;
+					int64_t size = 0;
+					uint64_t modified = 0;
+					if (!seen_in_batch) {
+						lottie_file_checks++;
+						file = FileAccess::open(path, FileAccess::READ);
+						size = file.is_valid() ? (int64_t)file->get_length() : 0;
+						modified = FileAccess::get_modified_time(path);
+					}
+					if (!seen_in_batch && file.is_null()) {
 						err = ERR_FILE_CANT_OPEN;
 					} else if (size > MAX_FILE_BYTES) {
 						view->gate.warn_once("lottie_size:" + path, vformat("HtmlView: '%s' is over %d MB, too big to be a Lottie animation the page may play.", path, MAX_FILE_BYTES / (1024 * 1024)));
 						err = ERR_INVALID_DATA;
 					} else {
-						Vector<uint8_t> bytes = file->get_buffer(size);
-						const HashMap<String, Vector<uint8_t>> *fonts = nullptr;
-						if (DotLottie::is_zip(bytes.ptr(), bytes.size())) {
-							Vector<uint8_t> json;
-							const Error zip_err = DotLottie::read(path, json, &l.info);
-							if (zip_err == ERR_UNAVAILABLE) {
-								view->gate.warn_once("lottie_zip", "HtmlView: this build has no zip module, so a dotLottie (.lottie) file cannot be read.");
+						HashMap<String, LottieFile>::Iterator known = files.find(path);
+						if (known && (seen_in_batch || (known->value.modified == modified && known->value.length == size))) {
+							// Read already, by this view or another: what the file gave then is what it gives now.
+							known->value.checked = lottie_sync_batch;
+							bytes = known->value.bytes;
+							zipped = known->value.zipped;
+							zip_err = known->value.zip_err;
+							if (zipped) {
+								l.info = known->value.info;
 							}
-							bytes = json; // empty when it could not be read: ThorVG then refuses it
-							fonts = &l.info.fonts;
+						} else {
+							lottie_file_reads++;
+							bytes = file->get_buffer(size);
+							if (DotLottie::is_zip(bytes.ptr(), bytes.size())) {
+								Vector<uint8_t> json;
+								zip_err = DotLottie::read(path, json, &l.info);
+								zipped = true;
+								bytes = json; // empty when it could not be read: ThorVG then refuses it
+							}
+							if (known) { // (the file changed since it was kept)
+								*kept_bytes -= (int64_t)known->value.bytes.size();
+								files.remove(known);
+							}
+							if (*kept_bytes + (int64_t)bytes.size() > LOTTIE_FILES_BUDGET) {
+								files.clear();
+								*kept_bytes = 0;
+							}
+							LottieFile entry;
+							entry.modified = modified;
+							entry.length = size;
+							entry.checked = lottie_sync_batch;
+							entry.bytes = bytes;
+							entry.zipped = zipped;
+							entry.zip_err = zip_err;
+							if (zipped) {
+								entry.info = l.info;
+							}
+							*kept_bytes += (int64_t)bytes.size();
+							files[path] = entry;
 						}
+						have_bytes = true;
+					}
+					if (have_bytes) {
+						if (zip_err == ERR_UNAVAILABLE) {
+							view->gate.warn_once("lottie_zip", "HtmlView: this build has no zip module, so a dotLottie (.lottie) file cannot be read.");
+						}
+						const HashMap<String, Vector<uint8_t>> *fonts = zipped ? &l.info.fonts : nullptr;
 						const int max_dim = view->limits.max_image_dimension > 0 ? view->limits.max_image_dimension : 8192;
 						err = l.player.load(bytes.ptr(), bytes.size(), max_dim, fonts);
 						if (err == ERR_UNAVAILABLE) {
@@ -1230,6 +1492,7 @@ void MediaHost::lottie_pointer(const String &p_type, NodeId p_node, const Vector
 
 // Whether the animation's box is on the screen or within half a view of it (so a scroll does not show a stale picture for a frame).
 bool MediaHost::_lottie_on_screen(NodeId p_node) const {
+	lottie_visibility_tests++;
 	const BoxId *box = view->layout_tree.node_to_box.getptr(p_node);
 	if (!box) {
 		return false; // no box (display: none, or not laid out yet): nothing shows it
@@ -1263,7 +1526,8 @@ void MediaHost::tick(double p_delta) {
 		}
 		// The clock runs whatever is shown, but a frame is rasterised only while the box is (nearly) on screen: scrolled away, behind
 		// a scroll container's clip or display: none it costs nothing, and the frame it should be on is drawn the first tick it is back.
-		if (_lottie_on_screen(kv.key)) {
+		// (what changed is asked first: a paused one, or one between two pictures of a 30 fps file, is not even looked for on the screen)
+		if (p.needs_render() && _lottie_on_screen(kv.key)) {
 			drawn = p.render_current() || drawn;
 		}
 		PendingEvent e;
@@ -1338,6 +1602,9 @@ void MediaHost::_sync_frame(NodeId p_node) {
 		}
 		if (sandbox_attr) {
 			const Vector<String> tokens = sandbox_attr->to_lower().split(" ", false);
+			if (!view->limits.sandbox) {
+				child->limits.sandbox_allowed_calls.clear(); // the game's list is for the mod pages it sandboxed, not for a frame's own content
+			}
 			child->limits.sandbox = true;
 			if (!tokens.has("allow-same-origin")) {
 				child->limits.allowed_roots.clear();
@@ -1355,23 +1622,24 @@ void MediaHost::_sync_frame(NodeId p_node) {
 		} else if (!path.is_empty()) {
 			const bool plain = child->limits.sandbox; // a sandboxed frame reads the file's text: never ResourceLoader (scripts in a .tres)
 			Ref<HtmlDocument> doc = !plain && ResourceLoader::exists(path) ? Ref<HtmlDocument>(ResourceLoader::load(path, "HtmlDocument")) : Ref<HtmlDocument>();
-			if (plain && !ResourceGate::plain_file_ok(ResourceGate::FILE_DOCUMENT, path)) {
-				view->gate.blocked_once("kind:" + path, vformat("HtmlView: <iframe src='%s'> is not loaded: a sandboxed frame may only load plain %s files, because other files are loaded as Godot resources, which can run scripts.", src, ResourceGate::plain_file_types(ResourceGate::FILE_DOCUMENT)));
+			if (plain && !ResourceGate::file_type_listed(child->limits.sandbox_file_types, path)) {
+				view->gate.blocked_once("kind:" + path, vformat("HtmlView: <iframe src='%s'> is not loaded: a sandboxed frame may only load plain files of the types in sandbox_file_types (%s), because other files are loaded as Godot resources, which can run scripts.", src, String(", ").join(child->limits.sandbox_file_types)));
 				child->load_html_string("", String());
 			} else if (doc.is_valid()) {
 				child->set_document(doc);
 			} else if (FileAccess::exists(path)) {
 				child->load_html_string(FileAccess::get_file_as_string(path), path);
 			} else {
-				view->console_page_entry(HtmlConsole::LEVEL_WARNING, vformat("<iframe src='%s'>: no such document.", src), path);
-				WARN_PRINT(vformat("HtmlView: <iframe src='%s': no such document.", src));
+				int line = 0, column = 0;
+				view->source_place(p_node, SNAME("src"), line, column);
+				view->report_problem(HtmlConsole::LEVEL_WARNING, String(), line, column, p_node, vformat("<iframe src=\"%s\">", src), vformat("there is no document '%s', so the frame stays empty.", path), "Check the path: it is relative to this page's folder.");
 			}
 		} else {
 			child->load_html_string("", String());
 		}
 	}
 	// Where the box is.
-	HashMap<NodeId, BoxId>::Iterator it = view->layout_tree.node_to_box.find(p_node);
+	NodeBoxMap::ConstIterator it = view->layout_tree.node_to_box.find(p_node);
 	if (!it) {
 		child->hide();
 		return;

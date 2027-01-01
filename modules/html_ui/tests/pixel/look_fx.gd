@@ -48,7 +48,7 @@ func _run() -> void:
 	for page in pages:
 		var path := "res://look/%s.html" % page
 		var view: Control = ClassDB.instantiate("HtmlView")
-		view.set("content_minimum_size", false)
+		view.set("fit_content", false)
 		root.add_child(view)
 		view.position = Vector2.ZERO
 		view.size = Vector2(SIZE)

@@ -67,7 +67,7 @@ String cdp_get_string(const Dictionary &p_params, const String &p_key) {
 
 // Whether the text nests arrays and objects deeper than the limit, ignoring what is inside strings. Counted before parsing, so a
 // message made of a million brackets costs a scan and not a parser's recursion.
-static bool _nests_too_deep(const String &p_text, int p_limit) {
+bool cdp_nests_too_deep(const String &p_text, int p_limit) {
 	int depth = 0;
 	bool in_string = false;
 	bool escaped = false;
@@ -140,7 +140,7 @@ bool CdpSession::handle_message(const String &p_text) {
 	Dictionary reply;
 	Dictionary error;
 	// What Chrome answers to a message it cannot read: an error with no id.
-	if (_nests_too_deep(p_text, MAX_PARAMS_DEPTH)) {
+	if (cdp_nests_too_deep(p_text, MAX_PARAMS_DEPTH)) {
 		error["code"] = CDP_ERROR_PARSE;
 		error["message"] = "Message is nested too deeply";
 		reply["error"] = error;
@@ -165,6 +165,7 @@ bool CdpSession::handle_message(const String &p_text) {
 		return ++bad_messages < 10;
 	}
 	reply["id"] = id;
+	current_id = id;
 	const Variant *method_value = message.getptr("method");
 	if (!method_value || method_value->get_type() != Variant::STRING) {
 		error["code"] = CDP_ERROR_INVALID_REQUEST;
@@ -214,6 +215,9 @@ bool CdpSession::handle_message(const String &p_text) {
 	}
 	CdpResponse response;
 	handler->value(*this, params, response);
+	if (response.deferred && !response.is_error()) {
+		return true; // The command sends its answer itself, later.
+	}
 	if (response.is_error()) {
 		error["code"] = response.error_code;
 		error["message"] = response.error_message;
@@ -223,6 +227,20 @@ bool CdpSession::handle_message(const String &p_text) {
 	}
 	_send(reply);
 	return true;
+}
+
+void CdpSession::send_response(int64_t p_id, const CdpResponse &p_response) {
+	Dictionary reply;
+	reply["id"] = p_id;
+	if (p_response.is_error()) {
+		Dictionary error;
+		error["code"] = p_response.error_code;
+		error["message"] = p_response.error_message;
+		reply["error"] = error;
+	} else {
+		reply["result"] = p_response.result;
+	}
+	_send(reply);
 }
 
 } // namespace HtmlUI

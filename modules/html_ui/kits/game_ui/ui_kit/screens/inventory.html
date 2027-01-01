@@ -3,35 +3,46 @@
 <head>
 	<meta charset="utf-8">
 	<title>Inventory</title>
+	<link rel="stylesheet" href="../tokens.css">
+	<link rel="stylesheet" href="../kit.css">
 </head>
 <body>
 	<main class="ui-screen" aria-labelledby="title">
 		<header class="ui-header">
 			<h1 id="title" class="ui-title">Inventory</h1>
-			<p class="ui-subtitle"><span class="ui-currency" id="gold">0</span> <span>gold</span> &middot; <span id="slots-used"></span></p>
+			<p class="ui-subtitle"><span class="ui-currency" id="gold">{{ gold }}</span> <span>gold</span> &middot; <span id="slots-used">{{ slots_used }}</span></p>
 		</header>
 
 		<div class="ui-split">
 			<section class="ui-panel grow">
-				<div class="ui-tabs" role="tablist" aria-label="Item categories">
+				<div id="categories" class="ui-tabs" role="tablist" aria-label="Item categories" on:change="_on_category">
 					<button role="tab" data-category="" aria-selected="true">All</button>
 					<button role="tab" data-category="weapon" aria-selected="false">Weapons</button>
 					<button role="tab" data-category="consumable" aria-selected="false">Consumables</button>
 					<button role="tab" data-category="material" aria-selected="false">Materials</button>
 				</div>
-				<ul id="slots" class="ui-slots" role="listbox" aria-label="Items"></ul>
-				<p id="empty" class="ui-note" hidden>Nothing here.</p>
+				<ul id="slots" class="ui-slots" role="listbox" aria-label="Items" on:action.ui_right="_on_slots_right">
+					<template bind:for="slot in slot_rows" bind:key="slot.key">
+						<li role="option" bind:if="not slot.empty"><button class="ui-slot" bind:class="slot.rarity" bind:class.-selected="slot.id == selected_id" bind:attr.data-id="slot.id" bind:attr.aria-label="slot.label" on:focus="select(slot.id)" on:click="select(slot.id)"><span class="icon"><img bind:if="slot.is_image" bind:attr.src="slot.icon" alt="">{{ slot.glyph }}</span><span class="count" bind:if="slot.count > 1">{{ slot.count }}</span></button></li>
+						<li role="presentation" bind:if="slot.empty"><span class="ui-slot -empty" aria-hidden="true"></span></li>
+					</template>
+				</ul>
+				<p id="empty" class="ui-note" bind:attr.hidden="has_items">Nothing here.</p>
 			</section>
 
 			<aside class="ui-panel side" aria-live="polite" aria-label="Item details">
-				<h2 id="item-name" class="ui-item-name"></h2>
-				<span id="item-rarity" class="ui-badge"></span>
-				<p id="item-desc" class="ui-muted"></p>
-				<ul id="item-stats" class="ui-stats"></ul>
+				<h2 id="item-name" class="ui-item-name">{{ detail.name }}</h2>
+				<span id="item-rarity" class="ui-badge" bind:class="detail.rarity">{{ detail.rarity_text }}</span>
+				<p id="item-desc" class="ui-muted">{{ detail.description }}</p>
+				<ul id="item-stats" class="ui-stats">
+					<template bind:for="stat in detail.stats" bind:key="stat.name">
+						<li><span>{{ stat.name }}</span><b>{{ stat.value }}</b></li>
+					</template>
+				</ul>
 				<div class="ui-actions">
-					<button id="use" class="primary">Use</button>
-					<button id="equip">Equip</button>
-					<button id="drop" class="danger">Drop</button>
+					<button id="use" class="primary" bind:attr.disabled="not detail.usable" on:click="_act('use')">Use</button>
+					<button id="equip" bind:attr.disabled="not detail.equippable" on:click="_act('equip')">Equip</button>
+					<button id="drop" class="danger" bind:attr.disabled="not detail.droppable" on:click="_act('drop')">Drop</button>
 				</div>
 			</aside>
 		</div>
@@ -39,9 +50,11 @@
 		<footer class="ui-actionbar">
 			<span class="item"><godot-input action="ui_left"></godot-input><godot-input action="ui_right"></godot-input> Browse</span>
 			<span class="item"><godot-input action="ui_accept"></godot-input> Select</span>
-			<span class="item"><godot-input action="ui_kit_tab_prev"></godot-input><godot-input action="ui_kit_tab_next"></godot-input> Category</span>
+			<span class="item"><godot-input action="ui_kit_tab_prev" aria-label="Previous tab"></godot-input><godot-input action="ui_kit_tab_next" aria-label="Next tab"></godot-input> Category</span>
 			<span class="item"><godot-input action="ui_cancel"></godot-input> Close</span>
 		</footer>
 	</main>
+	<!-- What the editor's preview and the gallery show: the bindings above filled with a sample. The game ignores it. -->
+	<script type="application/json" id="html-sample-model">{"gold":120,"slots_used":"4 / 20","selected_id":"sword","has_items":true,"slot_rows":[{"key":"s0","id":"sword","empty":false,"rarity":"common","label":"Iron sword","glyph":"S","is_image":false,"icon":"","count":1},{"key":"s1","id":"bow","empty":false,"rarity":"rare","label":"Short bow","glyph":"B","is_image":false,"icon":"","count":1},{"key":"s2","id":"potion","empty":false,"rarity":"common","label":"Healing draught","glyph":"P","is_image":false,"icon":"","count":3},{"key":"s3","id":"charm","empty":false,"rarity":"epic","label":"Warding charm","glyph":"C","is_image":false,"icon":"","count":1},{"key":"s4","id":"","empty":true,"rarity":"","label":"","glyph":"","is_image":false,"icon":"","count":1},{"key":"s5","id":"","empty":true,"rarity":"","label":"","glyph":"","is_image":false,"icon":"","count":1}],"detail":{"name":"Iron sword","rarity":"common","rarity_text":"Common","description":"A plain blade. It has seen better days and worse enemies.","stats":[{"name":"Damage","value":"12"},{"name":"Weight","value":"3 kg"}],"usable":false,"equippable":true,"droppable":true}}</script>
 </body>
 </html>

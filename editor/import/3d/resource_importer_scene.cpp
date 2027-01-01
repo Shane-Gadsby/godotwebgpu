@@ -34,13 +34,16 @@
 #include "core/error/error_macros.h"
 #include "core/io/dir_access.h"
 #include "core/io/file_access.h"
+#include "core/io/image_loader.h"
 #include "core/io/resource_loader.h"
 #include "core/io/resource_saver.h"
+#include "core/io/resource_uid.h"
 #include "core/object/class_db.h"
 #include "core/object/script_language.h"
 #include "core/os/thread.h"
 #include "editor/editor_interface.h"
 #include "editor/editor_node.h"
+#include "editor/import/3d/mesh_displacement.h"
 #include "editor/import/3d/scene_import_settings.h"
 #include "editor/settings/editor_settings.h"
 #include "scene/3d/importer_mesh_instance_3d.h"
@@ -289,6 +292,36 @@ String ResourceImporterScene::get_resource_type() const {
 
 int ResourceImporterScene::get_format_version() const {
 	return 1;
+}
+
+// Kept in the metadata of the .import file, next to `importer_version`, which is the same for every kind of 3D scene.
+static const char *SCENE_IMPORTER_VERSION_KEY = "scene_importer_version";
+
+bool ResourceImporterScene::are_import_settings_valid(const String &p_path, const Dictionary &p_meta) const {
+	const String ext = p_path.get_extension().to_lower();
+	for (const Ref<EditorSceneFormatImporter> &importer : scene_importers) {
+		List<String> extensions;
+		importer->get_extensions(&extensions);
+		for (const String &F : extensions) {
+			if (F.to_lower() == ext) {
+				return int(p_meta.get(SCENE_IMPORTER_VERSION_KEY, 0)) >= importer->get_import_version();
+			}
+		}
+	}
+	return true;
+}
+
+String ResourceImporterScene::get_import_settings_string() const {
+	// The file system trusts its cache for files that did not change on disk. A changed string makes it ask
+	// are_import_settings_valid() about every imported file once.
+	Vector<String> versions;
+	for (const Ref<EditorSceneFormatImporter> &importer : scene_importers) {
+		if (importer->get_import_version() > 0) {
+			versions.push_back(importer->get_class() + "=" + itos(importer->get_import_version()));
+		}
+	}
+	versions.sort();
+	return String(",").join(versions);
 }
 
 bool ResourceImporterScene::get_option_visibility(const String &p_path, const String &p_option, const HashMap<StringName, Variant> &p_options) const {
@@ -2333,7 +2366,7 @@ void ResourceImporterScene::get_internal_import_options(InternalImportCategory p
 			r_options->push_back(ImportOption(PropertyInfo(Variant::FLOAT, "mesh_instance/visibility_range_begin_margin", PROPERTY_HINT_RANGE, "0.0,4096.0,0.01,or_greater,suffix:m"), 0.0f));
 			r_options->push_back(ImportOption(PropertyInfo(Variant::FLOAT, "mesh_instance/visibility_range_end", PROPERTY_HINT_RANGE, "0.0,4096.0,0.01,or_greater,suffix:m"), 0.0f));
 			r_options->push_back(ImportOption(PropertyInfo(Variant::FLOAT, "mesh_instance/visibility_range_end_margin", PROPERTY_HINT_RANGE, "0.0,4096.0,0.01,or_greater,suffix:m"), 0.0f));
-			r_options->push_back(ImportOption(PropertyInfo(Variant::INT, "mesh_instance/visibility_range_fade_mode", PROPERTY_HINT_ENUM, "Disabled,Self,Dependencies"), GeometryInstance3D::VISIBILITY_RANGE_FADE_DISABLED));
+			r_options->push_back(ImportOption(PropertyInfo(Variant::INT, "mesh_instance/visibility_range_fade_mode", PROPERTY_HINT_ENUM, "Disabled,Self,Dependencies,Self Dithered,Dependencies Dithered"), GeometryInstance3D::VISIBILITY_RANGE_FADE_DISABLED));
 			r_options->push_back(ImportOption(PropertyInfo(Variant::INT, "mesh_instance/cast_shadow", PROPERTY_HINT_ENUM, "Off,On,Double-Sided,Shadows Only"), GeometryInstance3D::SHADOW_CASTING_SETTING_ON));
 
 			// Decomposition
@@ -2372,7 +2405,12 @@ void ResourceImporterScene::get_internal_import_options(InternalImportCategory p
 			r_options->push_back(ImportOption(PropertyInfo(Variant::INT, "generate/shadow_meshes", PROPERTY_HINT_ENUM, "Default,Enable,Disable"), 0));
 			r_options->push_back(ImportOption(PropertyInfo(Variant::INT, "generate/lightmap_uv", PROPERTY_HINT_ENUM, "Default,Enable,Disable"), 0));
 			r_options->push_back(ImportOption(PropertyInfo(Variant::INT, "generate/lods", PROPERTY_HINT_ENUM, "Default,Enable,Disable"), 0));
-			r_options->push_back(ImportOption(PropertyInfo(Variant::BOOL, "generate/virtual_geometry"), false));
+			r_options->push_back(ImportOption(PropertyInfo(Variant::INT, "generate/virtual_geometry", PROPERTY_HINT_ENUM, "Default,Enable,Disable"), VIRTUAL_GEOMETRY_DEFAULT));
+			r_options->push_back(ImportOption(PropertyInfo(Variant::STRING, "generate/displacement/height_map", PROPERTY_HINT_FILE, "*.png,*.exr,*.hdr,*.jpg,*.jpeg,*.tga,*.webp,*.res,*.tres", PROPERTY_USAGE_DEFAULT | PROPERTY_USAGE_UPDATE_ALL_IF_MODIFIED), ""));
+			r_options->push_back(ImportOption(PropertyInfo(Variant::FLOAT, "generate/displacement/scale", PROPERTY_HINT_RANGE, "-1,1,0.001,or_less,or_greater,suffix:m"), 0.05));
+			r_options->push_back(ImportOption(PropertyInfo(Variant::FLOAT, "generate/displacement/mid_level", PROPERTY_HINT_RANGE, "0,1,0.01"), 0.5));
+			r_options->push_back(ImportOption(PropertyInfo(Variant::FLOAT, "generate/displacement/edge_length_mm", PROPERTY_HINT_RANGE, "1,100,0.1,or_less,or_greater,suffix:mm"), 5.0));
+			r_options->push_back(ImportOption(PropertyInfo(Variant::INT, "generate/displacement/max_triangles", PROPERTY_HINT_RANGE, "10000,20000000,1000,or_greater"), 5000000));
 			r_options->push_back(ImportOption(PropertyInfo(Variant::FLOAT, "lods/normal_merge_angle", PROPERTY_HINT_RANGE, "0,180,1,degrees"), 20.0f));
 		} break;
 		case INTERNAL_IMPORT_CATEGORY_MATERIAL: {
@@ -2529,6 +2567,9 @@ bool ResourceImporterScene::get_internal_option_visibility(InternalImportCategor
 		case INTERNAL_IMPORT_CATEGORY_MESH: {
 			if (p_option == "save_to_file/path") {
 				return p_options["save_to_file/enabled"];
+			}
+			if (p_option.begins_with("generate/displacement/") && p_option != "generate/displacement/height_map") {
+				return p_options.has("generate/displacement/height_map") && !String(p_options["generate/displacement/height_map"]).is_empty();
 			}
 		} break;
 		case INTERNAL_IMPORT_CATEGORY_MATERIAL: {
@@ -2727,6 +2768,7 @@ void ResourceImporterScene::get_import_options(const String &p_path, List<Import
 	r_options->push_back(ImportOption(PropertyInfo(Variant::INT, "meshes/light_baking", PROPERTY_HINT_ENUM, "Disabled,Static,Static Lightmaps,Dynamic", PROPERTY_USAGE_DEFAULT | PROPERTY_USAGE_UPDATE_ALL_IF_MODIFIED), 1));
 	r_options->push_back(ImportOption(PropertyInfo(Variant::FLOAT, "meshes/lightmap_texel_size", PROPERTY_HINT_RANGE, "0.001,100,0.001"), 0.2));
 	r_options->push_back(ImportOption(PropertyInfo(Variant::BOOL, "meshes/force_disable_compression"), false));
+	r_options->push_back(ImportOption(PropertyInfo(Variant::BOOL, "meshes/auto_virtual_geometry"), true));
 	r_options->push_back(ImportOption(PropertyInfo(Variant::BOOL, "skins/use_named_skins"), true));
 	r_options->push_back(ImportOption(PropertyInfo(Variant::BOOL, "animation/import"), true));
 	r_options->push_back(ImportOption(PropertyInfo(Variant::FLOAT, "animation/fps", PROPERTY_HINT_RANGE, "1,120,1"), 30));
@@ -2750,6 +2792,11 @@ void ResourceImporterScene::get_import_options(const String &p_path, List<Import
 }
 
 void ResourceImporterScene::handle_compatibility_options(HashMap<StringName, Variant> &p_import_params) const {
+	// A file imported before the option existed never had virtual geometry turned on by size. It keeps that until someone
+	// ticks the option, so a project that sets the threshold changes no file it already had.
+	if (!p_import_params.has("meshes/auto_virtual_geometry")) {
+		p_import_params["meshes/auto_virtual_geometry"] = false;
+	}
 	for (Ref<EditorSceneFormatImporter> importer_elem : scene_importers) {
 		importer_elem->handle_compatibility_options(p_import_params);
 	}
@@ -2799,7 +2846,213 @@ Array ResourceImporterScene::_get_skinned_pose_transforms(ImporterMeshInstance3D
 	return skin_pose_transform_array;
 }
 
-Node *ResourceImporterScene::_generate_meshes(Node *p_node, const Dictionary &p_mesh_data, bool p_generate_lods, bool p_create_shadow_meshes, LightBakeMode p_light_bake_mode, float p_lightmap_texel_size, const Vector<uint8_t> &p_src_lightmap_cache, Vector<Vector<uint8_t>> &r_lightmap_caches) {
+int64_t ResourceImporterScene::get_virtual_geometry_surface_triangles(Mesh::PrimitiveType p_primitive, int64_t p_vertex_count, int64_t p_index_count, const Ref<Material> &p_material, String *r_why) {
+	String why;
+	if (p_primitive != Mesh::PRIMITIVE_TRIANGLES) {
+		why = "it is not made of triangles";
+	} else if (p_material.is_valid()) {
+		const BaseMaterial3D *base = Object::cast_to<BaseMaterial3D>(p_material.ptr());
+		if (base == nullptr) {
+			// A custom shader may blend or move its vertices, which cannot be told from here.
+			why = "its material is a custom shader, which cannot be checked at import";
+		} else {
+			const BaseMaterial3D::Transparency transparency = base->get_transparency();
+			const bool clipped = transparency == BaseMaterial3D::TRANSPARENCY_ALPHA_SCISSOR || transparency == BaseMaterial3D::TRANSPARENCY_ALPHA_HASH;
+			if (transparency == BaseMaterial3D::TRANSPARENCY_ALPHA || transparency == BaseMaterial3D::TRANSPARENCY_ALPHA_DEPTH_PRE_PASS ||
+					(clipped && base->get_alpha_antialiasing() != BaseMaterial3D::ALPHA_ANTIALIASING_OFF) ||
+					base->get_blend_mode() != BaseMaterial3D::BLEND_MODE_MIX || base->get_feature(BaseMaterial3D::FEATURE_REFRACTION) ||
+					base->is_proximity_fade_enabled() || base->get_distance_fade() == BaseMaterial3D::DISTANCE_FADE_PIXEL_ALPHA ||
+					base->get_depth_draw_mode() == BaseMaterial3D::DEPTH_DRAW_DISABLED || base->get_flag(BaseMaterial3D::FLAG_DISABLE_DEPTH_TEST)) {
+				why = "its material is transparent";
+			} else if (base->get_billboard_mode() != BaseMaterial3D::BILLBOARD_DISABLED || base->is_grow_enabled() ||
+					base->get_flag(BaseMaterial3D::FLAG_FIXED_SIZE) || base->get_flag(BaseMaterial3D::FLAG_USE_POINT_SIZE)) {
+				why = "its material moves the vertices";
+			}
+		}
+	}
+	if (!why.is_empty()) {
+		if (r_why) {
+			*r_why = why;
+		}
+		return 0;
+	}
+	return (p_index_count > 0 ? p_index_count : p_vertex_count) / 3;
+}
+
+bool ResourceImporterScene::set_mesh_virtual_geometry(const Ref<ImporterMesh> &p_mesh, int p_mode, int64_t p_above_triangles) {
+	ERR_FAIL_COND_V(p_mesh.is_null(), false);
+	bool enabled = p_mode == VIRTUAL_GEOMETRY_ENABLE;
+	if (p_mode == VIRTUAL_GEOMETRY_DEFAULT && p_above_triangles > 0) {
+		int64_t drawable = 0;
+		int64_t total = 0;
+		LocalVector<int> skipped;
+		String why;
+		for (int i = 0; i < p_mesh->get_surface_count(); i++) {
+			const Array arrays = p_mesh->get_surface_arrays(i);
+			const int64_t vertices = PackedVector3Array(arrays[Mesh::ARRAY_VERTEX]).size();
+			const int64_t indices = PackedInt32Array(arrays[Mesh::ARRAY_INDEX]).size();
+			const int64_t all = (indices > 0 ? indices : vertices) / 3;
+			const int64_t triangles = get_virtual_geometry_surface_triangles(p_mesh->get_surface_primitive_type(i), vertices, indices, p_mesh->get_surface_material(i), &why);
+			total += all;
+			drawable += triangles;
+			if (triangles == 0 && all > 0) {
+				skipped.push_back(i);
+			}
+		}
+		enabled = drawable >= p_above_triangles;
+		if (enabled) {
+			for (int surface : skipped) {
+				p_mesh->skip_surface_virtual_geometry(surface);
+			}
+		}
+		if (total >= p_above_triangles && !skipped.is_empty()) {
+			print_verbose(vformat("Virtual geometry: %d of the %d surfaces of the mesh '%s' are left without it (%s).%s", skipped.size(), p_mesh->get_surface_count(), p_mesh->get_name(), why, enabled ? "" : " The rest is under the import threshold."));
+		}
+	}
+	p_mesh->set_virtual_geometry(enabled);
+	return enabled;
+}
+
+int64_t ResourceImporterScene::estimate_virtual_geometry_bytes(int64_t p_triangles, int64_t p_vertices, bool p_page_file) {
+	// Fitted to measured imports. Data kept in the mesh is the indices and clusters of every level, compressed. A page file
+	// adds the pages: their indices and the vertices they use, not compressed.
+	return p_page_file ? p_triangles * 42 + p_vertices * 40 : p_triangles * 11;
+}
+
+bool ResourceImporterScene::displace_mesh(const Ref<ImporterMesh> &p_mesh, const Dictionary &p_settings) {
+	const String path = ResourceUID::ensure_path(p_settings.get("generate/displacement/height_map", ""));
+	if (path.is_empty()) {
+		return false;
+	}
+
+	MeshDisplacement::Settings settings;
+	// The source file when it is an image: its own values, not those of the compressed texture imported from it.
+	if (ImageLoader::recognize(path.get_extension()).is_valid()) {
+		settings.height_map.instantiate();
+		if (ImageLoader::load_image(path, settings.height_map) != OK) {
+			settings.height_map.unref();
+		}
+	} else {
+		const Ref<Texture2D> texture = ResourceLoader::load(path, "Texture2D");
+		if (texture.is_valid()) {
+			settings.height_map = texture->get_image();
+		}
+	}
+	if (settings.height_map.is_valid() && settings.height_map->is_compressed()) {
+		settings.height_map->decompress();
+	}
+	settings.scale = p_settings.get("generate/displacement/scale", settings.scale);
+	settings.mid_level = p_settings.get("generate/displacement/mid_level", settings.mid_level);
+	settings.edge_length = float(p_settings.get("generate/displacement/edge_length_mm", 5.0)) * 0.001f;
+	settings.max_triangles = p_settings.get("generate/displacement/max_triangles", settings.max_triangles);
+
+	MeshDisplacement::Result result;
+	String why;
+	if (MeshDisplacement::displace(p_mesh, settings, result, why) != OK) {
+		WARN_PRINT(vformat("Mesh '%s' is not displaced by '%s': %s.", p_mesh->get_name(), path, why));
+		return false;
+	}
+	const String size = String::humanize_size(estimate_virtual_geometry_bytes(result.triangles, result.vertices, GLOBAL_GET("rendering/virtual_geometry/page_files")));
+	if (result.capped) {
+		WARN_PRINT(vformat("Displacement of mesh '%s': edges of %.2f mm would make %d triangles, over the limit of %d. Edges of %.2f mm were used: %d triangles, about %s of virtual geometry on disk.", p_mesh->get_name(), settings.edge_length * 1000.0f, result.wanted_triangles, settings.max_triangles, result.edge_length * 1000.0f, result.triangles, size));
+	} else {
+		print_verbose(vformat("Displacement of mesh '%s': %d triangles, about %s of virtual geometry on disk.", p_mesh->get_name(), result.triangles, size));
+	}
+	return true;
+}
+
+static void _collect_imported_meshes(Node *p_node, LocalVector<Ref<Mesh>> &r_meshes) {
+	if (MeshInstance3D *mi = Object::cast_to<MeshInstance3D>(p_node)) {
+		const Ref<Mesh> mesh = mi->get_mesh();
+		if (mesh.is_valid() && !r_meshes.has(mesh)) {
+			r_meshes.push_back(mesh);
+		}
+	}
+	for (int i = 0; i < p_node->get_child_count(); i++) {
+		_collect_imported_meshes(p_node->get_child(i), r_meshes);
+	}
+}
+
+String ResourceImporterScene::get_virtual_geometry_summary(const Ref<Resource> &p_imported, const String &p_scene_import_type, const HashMap<StringName, Variant> &p_options) {
+	if (p_imported.is_null()) {
+		return String();
+	}
+	LocalVector<Ref<Mesh>> meshes;
+	if (const Ref<PackedScene> scene = p_imported; scene.is_valid()) {
+		Node *root = scene->instantiate();
+		if (root) {
+			_collect_imported_meshes(root, meshes);
+			memdelete(root);
+		}
+	} else if (const Ref<MeshLibrary> library = p_imported; library.is_valid()) {
+		for (int id : library->get_item_list()) {
+			const Ref<Mesh> mesh = library->get_item_mesh(id);
+			if (mesh.is_valid()) {
+				meshes.push_back(mesh);
+			}
+		}
+	} else if (const Ref<Mesh> mesh = p_imported; mesh.is_valid()) {
+		meshes.push_back(mesh);
+	}
+
+	int64_t above = 0;
+	if (p_scene_import_type != "MeshLibrary" && p_options.has("meshes/auto_virtual_geometry") && bool(p_options["meshes/auto_virtual_geometry"])) {
+		above = GLOBAL_GET("rendering/virtual_geometry/import_above_triangles");
+	}
+	Dictionary mesh_data;
+	if (p_options.has("_subresources")) {
+		mesh_data = Dictionary(p_options["_subresources"]).get("meshes", Dictionary());
+	}
+
+	// Only an imported scene writes a page file, and only for surfaces with no bones or blend shapes.
+	const bool page_files = p_scene_import_type == "PackedScene" && bool(GLOBAL_GET("rendering/virtual_geometry/page_files"));
+	int count = 0;
+	int64_t total_triangles = 0;
+	int64_t bytes = 0;
+	for (const Ref<Mesh> &mesh : meshes) {
+		const ArrayMesh *array_mesh = Object::cast_to<ArrayMesh>(mesh.ptr());
+		if (array_mesh == nullptr) {
+			continue;
+		}
+		const String id = array_mesh->get_meta("import_id", array_mesh->get_name());
+		const Dictionary settings = mesh_data.get(id, Dictionary());
+		const int mode = settings.get("generate/virtual_geometry", VIRTUAL_GEOMETRY_DEFAULT);
+		// A displaced mesh gets it unless disabled, whatever the threshold.
+		const int64_t mesh_above = String(settings.get("generate/displacement/height_map", "")).is_empty() ? above : 1;
+		if (mode == VIRTUAL_GEOMETRY_DISABLE || (mode == VIRTUAL_GEOMETRY_DEFAULT && mesh_above <= 0)) {
+			continue;
+		}
+		int64_t triangles = 0;
+		int64_t mesh_bytes = 0;
+		for (int i = 0; i < array_mesh->get_surface_count(); i++) {
+			const int64_t vertex_count = array_mesh->surface_get_array_len(i);
+			const int64_t index_count = array_mesh->surface_get_array_index_len(i);
+			const Mesh::PrimitiveType primitive = array_mesh->surface_get_primitive_type(i);
+			int64_t surface_triangles = 0;
+			if (mode == VIRTUAL_GEOMETRY_DEFAULT) {
+				surface_triangles = get_virtual_geometry_surface_triangles(primitive, vertex_count, index_count, array_mesh->surface_get_material(i));
+			} else if (primitive == Mesh::PRIMITIVE_TRIANGLES) {
+				surface_triangles = (index_count > 0 ? index_count : vertex_count) / 3;
+			}
+			if (surface_triangles > 0) {
+				triangles += surface_triangles;
+				const bool deformed = array_mesh->get_blend_shape_count() > 0 || (array_mesh->surface_get_format(i) & Mesh::ARRAY_FORMAT_BONES);
+				mesh_bytes += estimate_virtual_geometry_bytes(surface_triangles, vertex_count, page_files && !deformed);
+			}
+		}
+		if (triangles > 0 && (mode == VIRTUAL_GEOMETRY_ENABLE || triangles >= mesh_above)) {
+			count++;
+			total_triangles += triangles;
+			bytes += mesh_bytes;
+		}
+	}
+	if (count == 0) {
+		return String();
+	}
+	return vformat(TTRN("Virtual geometry: %d mesh, %d triangles, about %s more on disk.", "Virtual geometry: %d meshes, %d triangles, about %s more on disk.", count), count, total_triangles, String::humanize_size(bytes));
+}
+
+Node *ResourceImporterScene::_generate_meshes(Node *p_node, const Dictionary &p_mesh_data, bool p_generate_lods, bool p_create_shadow_meshes, int64_t p_virtual_geometry_above, LightBakeMode p_light_bake_mode, float p_lightmap_texel_size, const Vector<uint8_t> &p_src_lightmap_cache, Vector<Vector<uint8_t>> &r_lightmap_caches) {
 	ImporterMeshInstance3D *src_mesh_node = Object::cast_to<ImporterMeshInstance3D>(p_node);
 	if (src_mesh_node) {
 		//is mesh
@@ -2816,12 +3069,15 @@ Node *ResourceImporterScene::_generate_meshes(Node *p_node, const Dictionary &p_
 			if (!importer_mesh->has_mesh()) {
 				//do mesh processing
 
-				bool generate_lods = p_generate_lods;
-				bool virtual_geometry = false;
+				// An importer whose meshes already are authored LODs sets this; the mesh's own
+				// `generate/lods` setting still overrides it.
+				bool generate_lods = p_generate_lods && !importer_mesh->has_meta("_authored_lods");
+				int virtual_geometry = VIRTUAL_GEOMETRY_DEFAULT;
 				float merge_angle = 20.0f;
 				bool create_shadow_meshes = p_create_shadow_meshes;
 				bool bake_lightmaps = p_light_bake_mode == LIGHT_BAKE_STATIC_LIGHTMAPS;
 				String save_to_file;
+				Dictionary displacement_settings;
 
 				String mesh_id = importer_mesh->get_meta("import_id", importer_mesh->get_name());
 
@@ -2865,7 +3121,8 @@ Node *ResourceImporterScene::_generate_meshes(Node *p_node, const Dictionary &p_
 						}
 					}
 
-					virtual_geometry = bool(mesh_settings.get("generate/virtual_geometry", false));
+					virtual_geometry = mesh_settings.get("generate/virtual_geometry", VIRTUAL_GEOMETRY_DEFAULT);
+					displacement_settings = mesh_settings;
 
 					if (mesh_settings.has("lods/normal_merge_angle")) {
 						merge_angle = mesh_settings["lods/normal_merge_angle"];
@@ -2918,12 +3175,19 @@ Node *ResourceImporterScene::_generate_meshes(Node *p_node, const Dictionary &p_
 					}
 				}
 
+				// After the lightmap unwrap (which is of the base mesh, and is carried through), before everything that
+				// indexes the vertices.
+				int64_t virtual_geometry_above = p_virtual_geometry_above;
+				if (displacement_settings.has("generate/displacement/height_map") && displace_mesh(importer_mesh, displacement_settings)) {
+					virtual_geometry_above = 1;
+				}
+
 				if (generate_lods) {
 					Array skin_pose_transform_array = _get_skinned_pose_transforms(src_mesh_node);
 					importer_mesh->generate_lods(merge_angle, skin_pose_transform_array);
 				}
 
-				importer_mesh->set_virtual_geometry(virtual_geometry);
+				set_mesh_virtual_geometry(importer_mesh, virtual_geometry, virtual_geometry_above);
 
 				if (create_shadow_meshes) {
 					importer_mesh->create_shadow_mesh();
@@ -2999,7 +3263,7 @@ Node *ResourceImporterScene::_generate_meshes(Node *p_node, const Dictionary &p_
 	}
 
 	for (int i = 0; i < p_node->get_child_count(); i++) {
-		_generate_meshes(p_node->get_child(i), p_mesh_data, p_generate_lods, p_create_shadow_meshes, p_light_bake_mode, p_lightmap_texel_size, p_src_lightmap_cache, r_lightmap_caches);
+		_generate_meshes(p_node->get_child(i), p_mesh_data, p_generate_lods, p_create_shadow_meshes, p_virtual_geometry_above, p_light_bake_mode, p_lightmap_texel_size, p_src_lightmap_cache, r_lightmap_caches);
 	}
 
 	return p_node;
@@ -3517,7 +3781,17 @@ Error ResourceImporterScene::import(ResourceUID::ID p_source_id, const String &p
 		}
 	}
 
-	scene = _generate_meshes(scene, mesh_data, gen_lods, create_shadow_meshes, LightBakeMode(light_bake_mode), lightmap_texel_size, src_lightmap_cache, mesh_lightmap_caches);
+	int64_t virtual_geometry_above = 0;
+	if (p_options.has("meshes/auto_virtual_geometry") && bool(p_options["meshes/auto_virtual_geometry"])) {
+		virtual_geometry_above = GLOBAL_GET("rendering/virtual_geometry/import_above_triangles");
+		if (virtual_geometry_above > 0 && _scene_import_type == "MeshLibrary") {
+			// GridMap draws a library's meshes as MultiMeshes, which virtual geometry does not draw.
+			print_verbose(vformat("Virtual geometry: '%s' is a MeshLibrary, drawn as MultiMeshes by GridMap, so no mesh gets it by size.", p_source_file));
+			virtual_geometry_above = 0;
+		}
+	}
+
+	scene = _generate_meshes(scene, mesh_data, gen_lods, create_shadow_meshes, virtual_geometry_above, LightBakeMode(light_bake_mode), lightmap_texel_size, src_lightmap_cache, mesh_lightmap_caches);
 
 	if (mesh_lightmap_caches.size()) {
 		Ref<FileAccess> f = FileAccess::open(p_source_file + ".unwrap_cache", FileAccess::WRITE);
@@ -3637,6 +3911,12 @@ Error ResourceImporterScene::import(ResourceUID::ID p_source_id, const String &p
 
 	//this is not the time to reimport, wait until import process is done, import file is saved, etc.
 	//EditorNode::get_singleton()->reload_scene(p_source_file);
+
+	if (r_metadata && importer->get_import_version() > 0) {
+		Dictionary import_metadata;
+		import_metadata[SCENE_IMPORTER_VERSION_KEY] = importer->get_import_version();
+		*r_metadata = import_metadata;
+	}
 
 	return OK;
 }

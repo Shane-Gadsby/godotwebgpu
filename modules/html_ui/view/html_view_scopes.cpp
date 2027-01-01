@@ -31,8 +31,10 @@
 // HtmlView, part three: focus scopes (inert, dialogs, focus groups, wrap), input actions, hold to confirm, device aware input
 // prompts, and the gamepad comforts (stick scrolling, smooth scrolling, the virtual cursor, haptics).
 
+#include "../dom/html_message.h"
 #include "../dom/html_parser.h"
 #include "../paint/display_list_builder.h"
+#include "html_deprecation.h"
 #include "html_view.h"
 
 #include "core/config/project_settings.h"
@@ -41,16 +43,17 @@
 #include "core/string/translation_server.h"
 #include "core/templates/hashfuncs.h"
 #include "scene/main/node.h"
+#include "scene/main/viewport.h"
 
 using namespace HtmlUI;
 
 namespace {
 struct ScopeNames {
-	AttrName inert{ "inert" }, open{ "open" }, dialog{ "dialog" }, autofocus{ "autofocus" }, hold_duration{ "hold-duration" }, hold_action{ "hold-action" };
+	AttrName inert{ "inert" }, open{ "open" }, dialog{ "dialog" }, autofocus{ "autofocus" }, hold_duration{ "hold-duration" }, hold_action{ "hold-action" }, data_shortcut{ "data-shortcut" };
 	AttrName action{ "action" }, device{ "device" }, godot_input{ "godot-input" }, cursor_tag{ "godot-virtual-cursor" }, hidden{ "hidden" };
 	AttrName class_attr{ "class" }, src{ "src" }, alt{ "alt" }, span{ "span" }, img{ "img" };
 	AttrName glyph_kind{ "data-glyph-kind" }, glyph_family{ "data-glyph-family" }, glyph_token{ "data-glyph-token" }, glyph_label{ "data-glyph-label" };
-	AttrName family{ "family" }, bindings{ "bindings" }, aria_hidden{ "aria-hidden" }, aria_label{ "aria-label" }, role{ "role" };
+	AttrName family{ "family" }, bindings{ "bindings" }, aria_hidden{ "aria-hidden" }, aria_label{ "aria-label" }, role{ "role" }, player{ "player" };
 };
 const ScopeNames &sn() {
 	static ScopeNames n;
@@ -250,6 +253,7 @@ void HtmlView::_sync_scopes() {
 	if (_alive(focused) && _is_inert(focused.id)) {
 		_set_focus(INVALID_NODE, false);
 	}
+	_players_sync_scopes();
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -269,19 +273,22 @@ bool HtmlView::dialog_is_modal(NodeId p_dialog) const {
 }
 
 String HtmlView::dialog_get_return_value(NodeId p_dialog) const {
-	HashMap<NodeId, String>::ConstIterator it = dialog_return_values.find(p_dialog);
+	if (!rare.is_made()) {
+		return String();
+	}
+	HashMap<NodeId, String>::ConstIterator it = rare->dialog_return_values.find(p_dialog);
 	return it ? it->value : String();
 }
 
 void HtmlView::dialog_set_return_value(NodeId p_dialog, const String &p_value) {
-	dialog_return_values[p_dialog] = p_value;
+	rare.make().dialog_return_values[p_dialog] = p_value;
 }
 
 void HtmlView::dialog_show(NodeId p_dialog, bool p_modal) {
 	ERR_FAIL_COND_MSG(p_dialog == INVALID_NODE || !dom.is_alive(p_dialog) || dom.get(p_dialog).tag != sn().dialog, "show() and show_modal() are for <dialog> elements.");
 	if (dialog_is_open(p_dialog)) {
 		if (p_modal && !dialog_is_modal(p_dialog)) {
-			WARN_PRINT("HtmlView: show_modal() on a dialog that is already open as a non-modal one does nothing.");
+			WARN_PRINT(html_author_message(base_path, 0, 0, "<dialog>", "show_modal() on a dialog that is already open as a non-modal one does nothing.", "Close it first (close()), then call show_modal()."));
 		}
 		return;
 	}
@@ -338,7 +345,7 @@ void HtmlView::dialog_close(NodeId p_dialog, const String *p_return_value) {
 		return;
 	}
 	if (p_return_value) {
-		dialog_return_values[p_dialog] = *p_return_value;
+		rare.make().dialog_return_values[p_dialog] = *p_return_value;
 	}
 	_ui_sound(ComputedStyle::SOUND_CLOSE, p_dialog);
 	NodeRef previous;
@@ -434,7 +441,7 @@ void HtmlView::_remember_group_focus(NodeId p_node) {
 	for (NodeId n = dom.get(p_node).parent; n != INVALID_NODE && dom.is_alive(n) && dom.get(n).type == NODE_ELEMENT; n = dom.get(n).parent) {
 		const ComputedStyle *st = _style_of(n);
 		if (st && (st->focus_group & ComputedStyle::FOCUS_GROUP)) {
-			group_memory[n] = _ref(p_node);
+			rare.make().group_memory[n] = _ref(p_node);
 		}
 	}
 }
@@ -454,7 +461,7 @@ NodeId HtmlView::_entry_redirect(NodeId p_from, NodeId p_to) const {
 		if (p_from != INVALID_NODE && dom.is_inclusive_ancestor(g, p_from)) {
 			continue;
 		}
-		HashMap<NodeId, NodeRef>::ConstIterator it = group_memory.find(g);
+		HashMap<NodeId, NodeRef>::ConstIterator it = rare.is_made() ? rare->group_memory.find(g) : HashMap<NodeId, NodeRef>::ConstIterator();
 		if (it && _alive(it->value) && dom.is_inclusive_ancestor(g, it->value.id) && _is_focusable(it->value.id)) {
 			return it->value.id;
 		}
@@ -528,42 +535,165 @@ bool HtmlView::_spatial_impl(Direction p_direction, bool &r_trapped) {
 		return true;
 	}
 	const NodeId f = focused.id;
+	// nav-up, nav-down, nav-left, nav-right: the author's answer for this element and direction replaces the guess. A target that is
+	// missing, hidden, disabled or inert (a modal is open) is no answer: the direction goes on by position.
+	if (const ComputedStyle *fs = _style_of(f)) {
+		const StringName &to = fs->scroll_anchor().nav_target.v[p_direction];
+		if (to != StringName()) {
+			const NodeId target = dom.get_referenced_element(f, to);
+			if (target != INVALID_NODE && target != f && candidates.find(target) >= 0) {
+				const NodeId entered = _entry_redirect(f, target);
+				_set_focus(entered, true);
+				scroll_node_into_view(entered);
+				return true;
+			}
+		}
+	}
 	const Rect2 cur = rotate_for_direction(p_direction, _focus_rect(f));
-	// The best candidate in the direction of travel: the smallest distance along it, plus a penalty for sideways offset, minus a
-	// bonus for overlapping the current element's extent. p_inside limits the search to a subtree, p_outside leaves one out.
+	const int axis = (p_direction == DIR_LEFT || p_direction == DIR_RIGHT) ? 0 : 1;
+	const float sign = (p_direction == DIR_RIGHT || p_direction == DIR_DOWN) ? 1.0f : -1.0f;
+	// A box the player scrolls (overflow: auto or scroll with something to scroll to): what it does not show is not in sight.
+	auto is_scroller = [&](BoxId b) {
+		const Box &box = layout_tree.boxes[b];
+		if (!box.style || box.anonymous) {
+			return false;
+		}
+		const Vector2 max_scroll = _max_scroll(b);
+		return (max_scroll.x > 0.0f && (box.style->overflow_x == OVERFLOW_AUTO || box.style->overflow_x == OVERFLOW_SCROLL)) ||
+				(max_scroll.y > 0.0f && (box.style->overflow_y == OVERFLOW_AUTO || box.style->overflow_y == OVERFLOW_SCROLL));
+	};
+	auto box_of = [&](NodeId n) {
+		NodeBoxMap::ConstIterator it = layout_tree.node_to_box.find(n);
+		return it ? it->value : INVALID_BOX;
+	};
+	auto port_of = [&](BoxId b) {
+		Rect2 r = layout_tree.boxes[b].scrollport_rect();
+		r.position -= _scroll_of_ancestors(b);
+		return r;
+	};
+	// Whether a candidate shows in every scroll container between it and p_stop (which is left out).
+	auto shows = [&](NodeId n, BoxId p_stop) {
+		const BoxId own = box_of(n);
+		if (own == INVALID_BOX) {
+			return true;
+		}
+		const Rect2 r = _focus_rect(n);
+		for (BoxId b = layout_tree.boxes[own].parent; b != INVALID_BOX && b != 0 && b != p_stop; b = layout_tree.boxes[b].parent) {
+			if (is_scroller(b) && !port_of(b).intersects(r)) {
+				return false;
+			}
+		}
+		return true;
+	};
+	// The score of a candidate that lies in the direction of travel: the smallest distance along it, plus a penalty for sideways
+	// offset, minus a bonus for overlapping the current element's extent. False when it does not lie that way.
+	auto score_of = [&](NodeId n, float &r_score) {
+		if (n == f || dom.is_inclusive_ancestor(n, f) || dom.is_inclusive_ancestor(f, n)) {
+			return false;
+		}
+		const Rect2 c = rotate_for_direction(p_direction, _focus_rect(n));
+		if (c.size.x <= 0.0f || c.size.y <= 0.0f) {
+			return false;
+		}
+		const float cur_end = cur.position.x + cur.size.x;
+		const float c_end = c.position.x + c.size.x;
+		if (!(c.position.x + c.size.x * 0.5f > cur.position.x + cur.size.x * 0.5f + 0.5f) || c_end <= cur_end - 0.5f) {
+			return false;
+		}
+		const float along = MAX(0.0f, c.position.x - cur_end);
+		const float gap = MAX(0.0f, MAX(c.position.y - (cur.position.y + cur.size.y), cur.position.y - (c.position.y + c.size.y)));
+		const float overlap = MAX(0.0f, MIN(c.position.y + c.size.y, cur.position.y + cur.size.y) - MAX(c.position.y, cur.position.y));
+		const float center_dy = Math::abs((c.position.y + c.size.y * 0.5f) - (cur.position.y + cur.size.y * 0.5f));
+		r_score = along + gap * 3.0f + center_dy * 0.5f - overlap * 0.25f;
+		return true;
+	};
+	// A scroll container that must be scrolled a line before anything else happens (set by pick()).
+	BoxId scroll_box = INVALID_BOX;
+	// The best candidate in the direction of travel. p_inside limits the search to a subtree, p_outside leaves one out.
+	// The scroll containers around the focus come first, innermost outwards (the CSS Spatial Navigation order): their own
+	// elements, scrolled to when need be, and they are left only once they are at their end.
 	auto pick = [&](NodeId p_inside, NodeId p_outside) {
+		scroll_box = INVALID_BOX;
+		auto allowed = [&](NodeId n) {
+			return (p_inside == INVALID_NODE || dom.is_inclusive_ancestor(p_inside, n)) && (p_outside == INVALID_NODE || !dom.is_inclusive_ancestor(p_outside, n));
+		};
+		const BoxId focus_box = box_of(f);
+		for (BoxId b = focus_box == INVALID_BOX ? INVALID_BOX : layout_tree.boxes[focus_box].parent; b != INVALID_BOX && b != 0; b = layout_tree.boxes[b].parent) {
+			const NodeId container = layout_tree.boxes[b].node;
+			if (container == INVALID_NODE || !is_scroller(b) || _max_scroll(b)[axis] <= 0.0f) {
+				continue; // (it does not scroll that way: it is no edge to stop at)
+			}
+			NodeId best = INVALID_NODE;
+			float best_score = 0.0f;
+			bool best_shows = false;
+			bool any = false;
+			for (NodeId n : candidates) {
+				float score = 0.0f;
+				if (!dom.is_inclusive_ancestor(container, n) || !score_of(n, score)) {
+					continue;
+				}
+				any = true;
+				const bool in_sight = shows(n, b);
+				if (allowed(n) && (best == INVALID_NODE || (in_sight && !best_shows) || (in_sight == best_shows && score < best_score))) {
+					best = n;
+					best_score = score;
+					best_shows = in_sight;
+				}
+			}
+			const uint8_t overflow = axis == 0 ? layout_tree.boxes[b].style->overflow_x : layout_tree.boxes[b].style->overflow_y;
+			const float at = scroller.destination(*this, b)[axis];
+			const bool more = (overflow == OVERFLOW_AUTO || overflow == OVERFLOW_SCROLL) && (sign > 0.0f ? at < _max_scroll(b)[axis] - 0.5f : at > 0.5f);
+			if (best != INVALID_NODE) {
+				// More than a screenful of the container past its edge: read towards it, do not jump.
+				const Rect2 port = rotate_for_direction(p_direction, port_of(b));
+				if (more && rotate_for_direction(p_direction, _focus_rect(best)).position.x > port.position.x + port.size.x * 2.0f) {
+					scroll_box = b;
+					return INVALID_NODE;
+				}
+				return best;
+			}
+			if (more && !any) {
+				scroll_box = b;
+				return INVALID_NODE;
+			}
+		}
+		// Outside them: what shows before what is scrolled out of a panel. A panel that shows none of its elements still offers
+		// them, or they could not be reached from this side.
 		NodeId best = INVALID_NODE;
 		float best_score = 0.0f;
+		bool best_shows = false;
 		for (NodeId n : candidates) {
-			if (n == f || dom.is_inclusive_ancestor(n, f) || dom.is_inclusive_ancestor(f, n)) {
+			float score = 0.0f;
+			if (!allowed(n) || !score_of(n, score)) {
 				continue;
 			}
-			if (p_inside != INVALID_NODE && !dom.is_inclusive_ancestor(p_inside, n)) {
-				continue;
+			bool in_sight = shows(n, INVALID_BOX);
+			if (!in_sight) {
+				const BoxId own = box_of(n);
+				BoxId panel = layout_tree.boxes[own].parent;
+				while (panel != INVALID_BOX && panel != 0 && !(is_scroller(panel) && !port_of(panel).intersects(_focus_rect(n)))) {
+					panel = layout_tree.boxes[panel].parent;
+				}
+				bool offers_another = false;
+				const NodeId container = panel == INVALID_BOX || panel == 0 ? INVALID_NODE : layout_tree.boxes[panel].node;
+				for (uint32_t i = 0; container != INVALID_NODE && !offers_another && i < candidates.size(); i++) {
+					offers_another = dom.is_inclusive_ancestor(container, candidates[i]) && shows(candidates[i], INVALID_BOX);
+				}
+				in_sight = !offers_another;
 			}
-			if (p_outside != INVALID_NODE && dom.is_inclusive_ancestor(p_outside, n)) {
-				continue;
-			}
-			const Rect2 c = rotate_for_direction(p_direction, _focus_rect(n));
-			if (c.size.x <= 0.0f || c.size.y <= 0.0f) {
-				continue;
-			}
-			const float cur_end = cur.position.x + cur.size.x;
-			const float c_end = c.position.x + c.size.x;
-			if (!(c.position.x + c.size.x * 0.5f > cur.position.x + cur.size.x * 0.5f + 0.5f) || c_end <= cur_end - 0.5f) {
-				continue;
-			}
-			const float along = MAX(0.0f, c.position.x - cur_end);
-			const float gap = MAX(0.0f, MAX(c.position.y - (cur.position.y + cur.size.y), cur.position.y - (c.position.y + c.size.y)));
-			const float overlap = MAX(0.0f, MIN(c.position.y + c.size.y, cur.position.y + cur.size.y) - MAX(c.position.y, cur.position.y));
-			const float center_dy = Math::abs((c.position.y + c.size.y * 0.5f) - (cur.position.y + cur.size.y * 0.5f));
-			const float score = along + gap * 3.0f + center_dy * 0.5f - overlap * 0.25f;
-			if (best == INVALID_NODE || score < best_score) {
+			if (best == INVALID_NODE || (in_sight && !best_shows) || (in_sight == best_shows && score < best_score)) {
 				best = n;
 				best_score = score;
+				best_shows = in_sight;
 			}
 		}
 		return best;
+	};
+	auto scroll_a_line = [&]() {
+		Vector2 delta;
+		delta[axis] = sign * 40.0f; // Chrome's line step, as the arrow keys scroll
+		scroller.scroll_by(*this, scroll_box, delta, HtmlUI::ScrollController::SOURCE_KEY);
+		return true;
 	};
 
 	NodeId best = INVALID_NODE;
@@ -571,6 +701,9 @@ bool HtmlView::_spatial_impl(Direction p_direction, bool &r_trapped) {
 	bool group_trapped = false;
 	if (group != INVALID_NODE) {
 		best = pick(group, INVALID_NODE);
+		if (scroll_box != INVALID_BOX) {
+			return scroll_a_line();
+		}
 		if (best == INVALID_NODE) {
 			const ComputedStyle *gs = _style_of(group);
 			const uint8_t exit_bit = p_direction == DIR_UP ? ComputedStyle::FOCUS_GROUP_EXIT_UP : (p_direction == DIR_DOWN ? ComputedStyle::FOCUS_GROUP_EXIT_DOWN : (p_direction == DIR_LEFT ? ComputedStyle::FOCUS_GROUP_EXIT_LEFT : ComputedStyle::FOCUS_GROUP_EXIT_RIGHT));
@@ -582,6 +715,9 @@ bool HtmlView::_spatial_impl(Direction p_direction, bool &r_trapped) {
 		}
 	} else {
 		best = pick(INVALID_NODE, INVALID_NODE);
+	}
+	if (scroll_box != INVALID_BOX) {
+		return scroll_a_line();
 	}
 	r_trapped = group_trapped;
 
@@ -629,11 +765,33 @@ void HtmlView::note_input_event(const Ref<InputEvent> &p_event) {
 }
 
 void HtmlView::input(const Ref<InputEvent> &p_event) {
-	note_input_event(p_event);
+	_catch_up();
+	// (another player's pad does not change the device the first player's prompts and focus rings follow)
+	if (device_players.is_empty() || _player_of_event(p_event) == 0) {
+		note_input_event(p_event);
+	}
+	if (layout_tree.layer_active) {
+		_popup_layer_outside_press(p_event);
+	}
+	// A pad that was given to a player (set_player_device()) drives that player's focus whether or not the view has Godot's focus, and
+	// is not heard by anything else: its events are the player's.
+	if (!device_players.is_empty() && !view_inert && (!is_inside_tree() || is_visible_in_tree())) {
+		const int player = _player_of_event(p_event);
+		if (player != 0) {
+			if (input_tap) {
+				input_tap(this, p_event); // a recorder takes the pad's event with its player (HtmlView::get_event_player)
+			}
+			_player_input(player, p_event);
+			if (is_inside_tree()) {
+				get_viewport()->set_input_as_handled();
+			}
+		}
+	}
 }
 
 bool HtmlView::dispatch_action(const StringName &p_action, bool p_pressed, bool p_echo, float p_strength, const Ref<InputEvent> &p_event) {
 	actions_down[p_action] = p_pressed;
+	_rouse();
 	return _on_action(p_action, p_pressed, p_echo, p_strength, p_event);
 }
 
@@ -662,8 +820,24 @@ void HtmlView::focus_first(bool p_visible) {
 	}
 }
 
-bool HtmlView::route_action(const StringName &p_action, bool p_pressed, float p_strength, bool p_echo) {
+// Focus arrives at the view from a Control (Tab into it, a script's grab_focus()): something in the page takes it, so the keys and the pad
+// have a place to start: the `autofocus` element, else the first one of the tab order. A click does not come here (the press picks its own
+// element, and Godot hides the focus ring for it); nor does the view's own first focus (its screen asks focus_first() itself).
+void HtmlView::_focus_on_entry() {
+	Input *input = Input::get_singleton();
+	if (!is_inside_tree() || !has_focus(true) || (input && input->is_mouse_button_pressed(MouseButton::LEFT))) {
+		return;
+	}
+	// The ring shows after Tab, and for a pad or a finger; a script's grab_focus() with the mouse and keyboard in use leaves it for the first key.
+	const bool tabbed = input && (input->is_action_pressed("ui_focus_next") || input->is_action_pressed("ui_focus_prev"));
+	focus_first(tabbed || HtmlInputDevice::get_device() != HtmlInputDevice::DEVICE_KEYBOARD);
+}
+
+bool HtmlView::route_action(const StringName &p_action, bool p_pressed, float p_strength, bool p_echo, int p_player) {
+	ERR_FAIL_INDEX_V(p_player, MAX_PLAYERS, false);
+	PlayerScope scope(*this, p_player);
 	actions_down[p_action] = p_pressed;
+	_rouse();
 	return _on_action(p_action, p_pressed, p_echo, p_strength, Ref<InputEvent>());
 }
 
@@ -791,39 +965,102 @@ bool HtmlView::_on_action(const StringName &p_action, bool p_pressed, bool p_ech
 	}
 	// The accept of a dialogue: a typewriter that is still typing, or waiting for it, takes the press, and nothing else does (the
 	// focused button is not also activated); with none running it goes on to whatever accept does.
-	if (typewriter_accept && text_fx.has_running() && _is_typewriter_accept(p_action) && text_fx.advance_all(*this)) {
+	if (typewriter_accept && rare.is_made() && rare->text_fx.has_running() && _is_typewriter_accept(p_action) && rare->text_fx.advance_all(*this)) {
 		return true;
 	}
 	if (String(p_action) == "html_ui_context_menu") {
 		_fire_context_menu_from_input();
 		return true;
 	}
-	// An element that asks to be held for this action.
-	if (!hold.active) {
+	// An element that asks to be held for this action (hold-action), and the first one that takes it as its shortcut (data-shortcut).
+	NodeId shortcut_target = INVALID_NODE;
+	const bool wants_shortcut = _action_can_be_shortcut(p_action, p_event);
+	if (!hold.active || wants_shortcut) {
 		const NodeId scope = _top_modal();
 		const NodeId start = scope != INVALID_NODE ? scope : dom.get_document();
 		for (NodeId n = dom.next_in_tree_order(start, start); n != INVALID_NODE; n = dom.next_in_tree_order(n, start)) {
 			if (dom.get(n).type != NODE_ELEMENT) {
 				continue;
 			}
-			const String *wanted = dom.get_attribute(n, sn().hold_action);
-			if (!wanted || StringName(wanted->strip_edges()) != p_action) {
+			const String *wanted = hold.active ? nullptr : dom.get_attribute(n, sn().hold_action);
+			const String *shortcut = shortcut_target == INVALID_NODE && wants_shortcut ? dom.get_attribute(n, sn().data_shortcut) : nullptr;
+			const bool holds = wanted && StringName(wanted->strip_edges()) == p_action;
+			const bool shortcuts = shortcut && StringName(shortcut->strip_edges()) == p_action;
+			if (!holds && !shortcuts) {
 				continue;
 			}
 			if (_is_inert(n) || !layout_tree.node_to_box.has(n)) {
 				continue;
 			}
-			if (_hold_start(n, p_action, false)) {
+			if (holds && _hold_start(n, p_action, false)) {
 				return true;
 			}
+			if (shortcuts && !_is_disabled_control(n)) {
+				shortcut_target = n;
+				if (hold.active) {
+					break; // nothing else to look for
+				}
+			}
 		}
+	}
+	if (String(p_action) == "ui_cancel" && Widgets::pad_cancel(*this)) {
+		return true; // a splitter the pad had hold of is let go
 	}
 	if (String(p_action) == "ui_cancel" && _popover_cancel_target() != INVALID_NODE) {
 		cancel_handled_event = p_event.ptr();
 		request_cancel();
 		return true;
 	}
+	if (shortcut_target != INVALID_NODE) {
+		// An element that holds to confirm starts its hold, released with the action; any other is clicked, as a press of it would.
+		if (_hold_duration_of(shortcut_target) > 0.0f) {
+			return _hold_start(shortcut_target, p_action, false);
+		}
+		// With focus_visible_keys limited, a game's shortcut key is not the keyboard in use either.
+		const Ref<InputEventKey> pressed = p_event;
+		_activate(shortcut_target, pressed.is_valid() && (focus_visible_keys == FOCUS_VISIBLE_KEYS_ANY || _key_shows_focus_ring(pressed)));
+		return true;
+	}
 	return false;
+}
+
+// data-shortcut="<action>": whether a press of this action may press an element. The view's own steering is not up for hire
+// (accept activates the focused element, the arrows and Tab move the focus, the page keys scroll), and a focused text field
+// keeps the keys it types with. A page that wants either calls preventDefault() on the `action` event, which comes first.
+bool HtmlView::_action_can_be_shortcut(const StringName &p_action, const Ref<InputEvent> &p_event) const {
+	static const char *const OWN[] = { "ui_accept", "ui_select", "ui_up", "ui_down", "ui_left", "ui_right", "ui_focus_next", "ui_focus_prev", "ui_page_up", "ui_page_down", "ui_home", "ui_end", "html_ui_page_previous", "html_ui_page_next", "html_ui_context_menu" };
+	const String name = p_action;
+	for (const char *own : OWN) {
+		if (name == own) {
+			return false;
+		}
+	}
+	if (name.begins_with("ui_text_")) {
+		return false; // editing actions mean something only inside a field
+	}
+	Ref<InputEventKey> key = p_event;
+	if (key.is_valid() && _alive(focused) && _is_text_input(focused.id) && !(key->is_ctrl_pressed() || key->is_alt_pressed() || key->is_meta_pressed())) {
+		const int code = (int)key->get_keycode();
+		const bool printable = code >= 0x20 && code <= 0x7E;
+		switch (key->get_keycode()) {
+			case Key::BACKSPACE:
+			case Key::KEY_DELETE:
+			case Key::ENTER:
+			case Key::KP_ENTER:
+			case Key::LEFT:
+			case Key::RIGHT:
+			case Key::UP:
+			case Key::DOWN:
+			case Key::HOME:
+			case Key::END:
+			case Key::PAGEUP:
+			case Key::PAGEDOWN:
+				return false;
+			default:
+				return !printable;
+		}
+	}
+	return true;
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -834,8 +1071,8 @@ float HtmlView::_hold_duration_of(NodeId p_node) const {
 		return 0.0f;
 	}
 	const ComputedStyle *st = _style_of(p_node);
-	if (st && st->hold_duration > 0.0f) {
-		return st->hold_duration;
+	if (st && st->game().hold_duration > 0.0f) {
+		return st->game().hold_duration;
 	}
 	const String *attr = dom.get_attribute(p_node, sn().hold_duration);
 	if (attr) {
@@ -926,10 +1163,12 @@ void HtmlView::_hold_tick(double p_delta) {
 	hold.elapsed += (float)p_delta;
 	const float progress = CLAMP(hold.elapsed / hold.duration, 0.0f, 1.0f);
 	_set_hold_progress(node, progress);
-	Ref<HtmlEvent> ev = _new_event("holdprogress", node, true, false);
-	ev->action = String(hold.action);
-	ev->progress = progress;
-	dispatch_event(ev, node);
+	if (_event_wanted(SNAME("holdprogress"))) { // every frame while held: nothing listens, nothing is built (task 721)
+		Ref<HtmlEvent> ev = _new_event("holdprogress", node, true, false);
+		ev->action = String(hold.action);
+		ev->progress = progress;
+		dispatch_event(ev, node);
+	}
 	if (!hold.active || !_alive(hold.node)) {
 		return; // a handler cancelled it
 	}
@@ -985,18 +1224,38 @@ void HtmlView::_haptic_for(NodeId p_node) {
 // ---------------------------------------------------------------------------------------------------------------------
 // Input device and prompts
 
+void HtmlView::set_preview_input_device(int p_device, int p_family) {
+	if (preview_device == p_device && preview_family == p_family) {
+		return;
+	}
+	preview_device = p_device;
+	preview_family = p_family;
+	device_serial_seen = UINT32_MAX;
+	prompts_seen_version = UINT64_MAX;
+	queue_update();
+}
+
+HtmlInputDevice::Device HtmlView::_prompt_device() const {
+	return preview_device < 0 ? HtmlInputDevice::get_device() : HtmlInputDevice::Device(preview_device);
+}
+
+HtmlInputDevice::Family HtmlView::_prompt_family() const {
+	return preview_device < 0 ? HtmlInputDevice::get_family() : HtmlInputDevice::Family(preview_family);
+}
+
 void HtmlView::_sync_device() {
 	const NodeId root = _root_element();
 	if (root == INVALID_NODE) {
+		device_serial_seen = HtmlInputDevice::get_serial(); // no page to tell: _needs_frame() would ask again every frame
 		return;
 	}
 	const uint32_t serial = HtmlInputDevice::get_serial();
 	const uint32_t all = STATE_DEVICE_KEYBOARD | STATE_DEVICE_GAMEPAD | STATE_DEVICE_TOUCH | STATE_FAMILY_XBOX | STATE_FAMILY_PLAYSTATION | STATE_FAMILY_SWITCH;
-	const HtmlInputDevice::Device device = HtmlInputDevice::get_device();
+	const HtmlInputDevice::Device device = _prompt_device();
 	uint32_t want = device == HtmlInputDevice::DEVICE_GAMEPAD ? STATE_DEVICE_GAMEPAD : (device == HtmlInputDevice::DEVICE_TOUCH ? STATE_DEVICE_TOUCH : STATE_DEVICE_KEYBOARD);
 	if (device == HtmlInputDevice::DEVICE_GAMEPAD) {
 		// :-godot-device(xbox) and its kin only match while a pad of that family is the device in use; "generic" is a pad of no family.
-		switch (HtmlInputDevice::get_family()) {
+		switch (_prompt_family()) {
 			case HtmlInputDevice::FAMILY_XBOX:
 				want |= STATE_FAMILY_XBOX;
 				break;
@@ -1019,11 +1278,12 @@ void HtmlView::_sync_device() {
 		dom.set_state(root, want, true);
 	}
 	prompts_seen_version = UINT64_MAX; // glyphs follow the device
-	if (emitted_device != (int)device || emitted_family != (int)HtmlInputDevice::get_family()) {
+	if (preview_device < 0 && (emitted_device != (int)device || emitted_family != (int)HtmlInputDevice::get_family())) {
 		const bool first = emitted_device < 0;
 		emitted_device = (int)device;
 		emitted_family = (int)HtmlInputDevice::get_family();
-		if (!first) {
+		if (!first && has_connections(SNAME("input_device_changed"))) {
+			HtmlUI::warn_deprecated("HtmlView.input_device_changed", "the HtmlUI.input_device_changed signal");
 			emit_signal(SNAME("input_device_changed"), HtmlInputDevice::device_name(device), HtmlInputDevice::family_name(HtmlInputDevice::get_family()));
 		}
 	}
@@ -1126,11 +1386,11 @@ void HtmlView::_sync_prompts() {
 		return;
 	}
 	Ref<HtmlInputGlyphs> glyphs = HtmlInputGlyphs::get_active();
-	const String device = HtmlInputDevice::device_name(HtmlInputDevice::get_device());
-	const String family = HtmlInputDevice::family_name(HtmlInputDevice::get_family());
-	LocalVector<NodeId> prompts;
-	for (NodeId n = dom.next_in_tree_order(dom.get_document(), dom.get_document()); n != INVALID_NODE; n = dom.next_in_tree_order(n, dom.get_document())) {
-		if (dom.get(n).type == NODE_ELEMENT && dom.get(n).tag == sn().godot_input) {
+	const String device = HtmlInputDevice::device_name(_prompt_device());
+	const String family = HtmlInputDevice::family_name(_prompt_family());
+	LocalVector<NodeId> prompts; // from the registry, not a walk of the page (the loop below changes it: a copy)
+	for (NodeId n : dom.get_registry(Dom::REGISTRY_PROMPT)) {
+		if (dom.is_alive(n) && dom.get(n).type == NODE_ELEMENT && dom.get(n).tag == sn().godot_input) {
 			prompts.push_back(n);
 		}
 	}
@@ -1141,8 +1401,20 @@ void HtmlView::_sync_prompts() {
 		const String *forced = dom.get_attribute(n, sn().device);
 		const String *forced_family = dom.get_attribute(n, sn().family);
 		const String *which = dom.get_attribute(n, sn().bindings);
-		const String dev = forced && !forced->strip_edges().is_empty() ? forced->strip_edges().to_lower() : device;
-		const String fam = forced_family && !forced_family->strip_edges().is_empty() ? forced_family->strip_edges().to_lower() : family;
+		// `player="2"` shows the glyphs of the pad that player holds (set_player_device()), as `device` and `family` would pin them.
+		const String *player_attr = player_focus.is_empty() ? nullptr : dom.get_attribute(n, sn().player);
+		const PlayerFocus *prompt_player = player_attr && player_attr->strip_edges().is_valid_int() ? player_focus.getptr((int)player_attr->strip_edges().to_int()) : nullptr;
+		const bool pad_player = prompt_player && prompt_player->device >= 0;
+		String dev = forced && !forced->strip_edges().is_empty() ? forced->strip_edges().to_lower() : device;
+		String fam = forced_family && !forced_family->strip_edges().is_empty() ? forced_family->strip_edges().to_lower() : family;
+		if (pad_player) {
+			if (!forced || forced->strip_edges().is_empty()) {
+				dev = "gamepad";
+			}
+			if (!forced_family || forced_family->strip_edges().is_empty()) {
+				fam = HtmlInputDevice::family_name(HtmlInputDevice::family_for_joypad(prompt_player->device));
+			}
+		}
 		const bool all = which && which->strip_edges().to_lower() == "all";
 		// Any change to the page (a HUD counting down) brings every prompt here; one whose inputs are the same as when it was last
 		// built is left as it is, rather than asked for its glyphs again (each of a key's lookups goes to the display server).
@@ -1253,25 +1525,32 @@ void HtmlView::_sync_prompts() {
 // ---------------------------------------------------------------------------------------------------------------------
 // Gamepad comforts
 
+static uint64_t input_action_checks = 0;
+
+uint64_t HtmlView::get_input_action_checks_for_test() {
+	return input_action_checks;
+}
+
 void HtmlView::ensure_input_actions() {
+	input_action_checks++;
 	InputMap *map = InputMap::get_singleton();
 	if (!map) {
 		return;
 	}
 	struct Def {
-		const char *name;
+		StringName name; // (made once: has_action() with a C string builds a name from the text every call)
 		JoyAxis axis;
 		float value;
 	};
 	static const Def defs[] = {
-		{ "html_ui_scroll_left", JoyAxis::RIGHT_X, -1.0f },
-		{ "html_ui_scroll_right", JoyAxis::RIGHT_X, 1.0f },
-		{ "html_ui_scroll_up", JoyAxis::RIGHT_Y, -1.0f },
-		{ "html_ui_scroll_down", JoyAxis::RIGHT_Y, 1.0f },
-		{ "html_ui_cursor_left", JoyAxis::LEFT_X, -1.0f },
-		{ "html_ui_cursor_right", JoyAxis::LEFT_X, 1.0f },
-		{ "html_ui_cursor_up", JoyAxis::LEFT_Y, -1.0f },
-		{ "html_ui_cursor_down", JoyAxis::LEFT_Y, 1.0f },
+		{ StringName("html_ui_scroll_left"), JoyAxis::RIGHT_X, -1.0f },
+		{ StringName("html_ui_scroll_right"), JoyAxis::RIGHT_X, 1.0f },
+		{ StringName("html_ui_scroll_up"), JoyAxis::RIGHT_Y, -1.0f },
+		{ StringName("html_ui_scroll_down"), JoyAxis::RIGHT_Y, 1.0f },
+		{ StringName("html_ui_cursor_left"), JoyAxis::LEFT_X, -1.0f },
+		{ StringName("html_ui_cursor_right"), JoyAxis::LEFT_X, 1.0f },
+		{ StringName("html_ui_cursor_up"), JoyAxis::LEFT_Y, -1.0f },
+		{ StringName("html_ui_cursor_down"), JoyAxis::LEFT_Y, 1.0f },
 	};
 	for (const Def &d : defs) {
 		if (map->has_action(d.name)) {
@@ -1349,10 +1628,12 @@ void HtmlView::_fire_context_menu_from_input() {
 	ev->position = position;
 	ev->button = 2;
 	ev->pointer_type = gamepad ? "gamepad" : "keyboard";
-	dispatch_event(ev, target);
+	if (dispatch_event(ev, target)) {
+		forms.context_menu_show(*this, target, position, ev->pointer_type); // the default action: a text field's menu
+	}
 }
 
-static bool actions_exist(const char *const *p_names, int p_count) {
+static bool actions_exist(const StringName *p_names, int p_count) {
 	InputMap *map = InputMap::get_singleton();
 	if (!map) {
 		return false;
@@ -1368,14 +1649,16 @@ static bool actions_exist(const char *const *p_names, int p_count) {
 // The right stick scrolls the scroll container under the focus (else the document): the speed grows with the square of how far the
 // stick is pushed, and the dead zone is the InputMap's own, for the html_ui_scroll_* actions.
 void HtmlView::_tick_scroll_comfort(double p_delta) {
-	static const char *const names[4] = { "html_ui_scroll_left", "html_ui_scroll_right", "html_ui_scroll_up", "html_ui_scroll_down" };
+	static const StringName names[4] = { StringName("html_ui_scroll_left"), StringName("html_ui_scroll_right"), StringName("html_ui_scroll_up"), StringName("html_ui_scroll_down") };
 	Input *input = Input::get_singleton();
 	if (!input || !stick_scroll_enabled || view_inert || (!_alive(focused) && !has_focus() && modals.is_empty())) {
 		return;
 	}
-	ensure_input_actions();
-	if (!actions_exist(names, 4)) {
-		return;
+	if (!actions_exist(names, 4)) { // (the actions are made when a view enters the tree: looked for again only when they are not there)
+		ensure_input_actions();
+		if (!actions_exist(names, 4)) {
+			return;
+		}
 	}
 	const Vector2 v = input->get_vector(names[0], names[1], names[2], names[3]);
 	if (v == Vector2()) {
@@ -1393,7 +1676,7 @@ void HtmlView::_tick_scroll_comfort(double p_delta) {
 	}
 	if (box != INVALID_BOX) {
 		scroller.cancel(*this, box); // the stick takes over from an animation
-		_scroll_box_by(box, delta);
+		_scroll_box_by(box, _user_scroll_delta(box, delta));
 	}
 }
 
@@ -1462,7 +1745,7 @@ void HtmlView::_sync_cursor_element() {
 // The left stick moves the cursor (the html_ui_cursor_* actions): slower over something that takes focus, and when the stick rests
 // over one the cursor settles onto its centre.
 void HtmlView::_tick_virtual_cursor(double p_delta) {
-	static const char *const names[4] = { "html_ui_cursor_left", "html_ui_cursor_right", "html_ui_cursor_up", "html_ui_cursor_down" };
+	static const StringName names[4] = { StringName("html_ui_cursor_left"), StringName("html_ui_cursor_right"), StringName("html_ui_cursor_up"), StringName("html_ui_cursor_down") };
 	if (!virtual_cursor_enabled || view_inert) {
 		return;
 	}

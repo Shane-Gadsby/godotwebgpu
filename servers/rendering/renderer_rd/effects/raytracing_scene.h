@@ -159,6 +159,7 @@ private:
 		HIT_FLAG_INDEX_16 = 2,
 		HIT_FLAG_COMPRESSED = 4,
 		HIT_FLAG_UV_COMPRESSED = 8,
+		HIT_FLAG_DEFORMED = 16, // Skinned or blend shaped: the world space radiance cache leaves it out.
 	};
 
 	struct SurfaceBLAS {

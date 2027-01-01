@@ -35,18 +35,81 @@
 
 #include "core/config/project_settings.h"
 #include "core/input/input.h"
+#include "core/os/spin_lock.h"
 #include "core/os/time.h"
 
 using namespace HtmlUI;
 
 namespace HtmlUI {
 
-float interaction_setting(const char *p_name, float p_default) {
+static uint64_t interaction_reads = 0;
+
+uint64_t interaction_setting_reads_for_test() {
+	return interaction_reads;
+}
+
+namespace {
+// The project settings the gesture, drag and scroll code asks for, read from ProjectSettings once and again when it says something changed
+// (ProjectSettings::get_version() moves on every set): a touch move or a layout used to look three or four of them up by text each time.
+struct SettingCache {
+	struct Entry {
+		CharString name;
+		bool present = false;
+		double value = 0.0;
+	};
+	LocalVector<Entry> entries;
+	uint32_t version = UINT32_MAX;
+	SpinLock lock;
+};
+
+SettingCache &setting_cache() {
+	static SettingCache cache;
+	return cache;
+}
+
+// Whether p_name is a registered numeric setting, and its value.
+bool read_setting(const char *p_name, double &r_value) {
 	ProjectSettings *ps = ProjectSettings::get_singleton();
-	if (ps && ps->has_setting(p_name)) {
-		return (float)(double)ps->get_setting(p_name);
+	if (!ps) {
+		return false;
 	}
-	return p_default;
+	SettingCache &c = setting_cache();
+	c.lock.lock();
+	if (c.version != ps->get_version()) {
+		c.entries.clear();
+		c.version = ps->get_version();
+	}
+	for (const SettingCache::Entry &e : c.entries) {
+		if (strcmp(e.name.get_data(), p_name) == 0) {
+			r_value = e.value;
+			const bool present = e.present;
+			c.lock.unlock();
+			return present;
+		}
+	}
+	c.lock.unlock();
+	interaction_reads++;
+	SettingCache::Entry e;
+	e.name = String(p_name).utf8();
+	e.present = ps->has_setting(p_name);
+	e.value = e.present ? (double)ps->get_setting(p_name) : 0.0;
+	r_value = e.value;
+	const bool present = e.present;
+	c.lock.lock();
+	c.entries.push_back(e);
+	c.lock.unlock();
+	return present;
+}
+} // namespace
+
+float interaction_setting(const char *p_name, float p_default) {
+	double v = 0.0;
+	return read_setting(p_name, v) ? (float)v : p_default;
+}
+
+int interaction_setting_int(const char *p_name, int p_default) {
+	double v = 0.0;
+	return read_setting(p_name, v) ? (int)v : p_default;
 }
 
 } // namespace HtmlUI
@@ -137,7 +200,10 @@ void Pointers::_fire_pointer(HtmlView &p_view, const char *p_type, NodeId p_targ
 	if (p_target == INVALID_NODE || !p_view.dom.is_alive(p_target)) {
 		return;
 	}
-	const bool up = String(p_type) == "pointerup" || String(p_type) == "pointercancel";
+	if (!p_view._event_wanted(StringName(p_type))) {
+		return; // nothing listens, and a touch pointer event has no default action to prevent (task 721)
+	}
+	const bool up = strcmp(p_type, "pointerup") == 0 || strcmp(p_type, "pointercancel") == 0;
 	Ref<HtmlEvent> ev = _make(p_view, p_type, p_target, p_id, "touch", p_touch ? p_touch->pos : Vector2(), up ? 0.0f : 0.5f, p_touch ? p_touch->primary : true, true, p_cancelable);
 	ev->buttons = up ? 0 : 1;
 	ev->button = 0;
@@ -151,6 +217,7 @@ void Pointers::set_capture(HtmlView &p_view, NodeId p_node, int p_pointer_id) {
 	ERR_FAIL_COND(p_node == INVALID_NODE || !p_view.dom.is_alive(p_node));
 	ERR_FAIL_COND_MSG(!active.has(p_pointer_id), vformat("set_pointer_capture(%d): that pointer has no button or finger down.", p_pointer_id));
 	requested[p_pointer_id] = make_ref(p_view.dom, p_node);
+	p_view._rouse();
 }
 
 void Pointers::release_capture(HtmlView &p_view, NodeId p_node, int p_pointer_id) {
@@ -191,8 +258,10 @@ void Pointers::_announce_capture(HtmlView &p_view, int p_id) {
 		return;
 	}
 	captured[p_id] = want;
-	Ref<HtmlEvent> ev = _make(p_view, "gotpointercapture", want.id, p_id, p_id == 1 ? "mouse" : "touch", Vector2(), 0.0f, true, true, false);
-	p_view.dispatch_event(ev, want.id);
+	if (p_view._event_wanted(SNAME("gotpointercapture"))) {
+		Ref<HtmlEvent> ev = _make(p_view, "gotpointercapture", want.id, p_id, p_id == 1 ? "mouse" : "touch", Vector2(), 0.0f, true, true, false);
+		p_view.dispatch_event(ev, want.id);
+	}
 }
 
 void Pointers::_release_now(HtmlView &p_view, int p_id) {
@@ -202,7 +271,7 @@ void Pointers::_release_now(HtmlView &p_view, int p_id) {
 	}
 	const DomRef was = cur->value;
 	captured.erase(p_id);
-	if (ref_alive(p_view.dom, was)) {
+	if (ref_alive(p_view.dom, was) && p_view._event_wanted(SNAME("lostpointercapture"))) {
 		Ref<HtmlEvent> ev = _make(p_view, "lostpointercapture", was.id, p_id, p_id == 1 ? "mouse" : "touch", Vector2(), 0.0f, true, true, false);
 		p_view.dispatch_event(ev, was.id);
 	}
@@ -267,7 +336,7 @@ uint8_t Pointers::touch_event(HtmlView &p_view, const Ref<InputEvent> &p_event) 
 			p_view.keyboard_modality = false;
 		}
 		// A drag by touch owns the fingers: a second one does not scroll, pinch or tap while it goes on (the drag keeps its own).
-		tr.ignored = !touches.is_empty() && p_view.drag_drop.is_active() && p_view.drag_drop.get_kind() == DragDrop::KIND_TOUCH;
+		tr.ignored = !touches.is_empty() && p_view.rare.is_made() && p_view.rare->drag_drop.is_active() && p_view.rare->drag_drop.get_kind() == DragDrop::KIND_TOUCH;
 		_fire_pointer(p_view, "pointerdown", node, id, &tr, true);
 		// Touches are captured by the element they land on until they lift (Pointer Events: implicit capture).
 		if (requested.find(id)) {
@@ -280,14 +349,18 @@ uint8_t Pointers::touch_event(HtmlView &p_view, const Ref<InputEvent> &p_event) 
 			return 0;
 		}
 		if (touches.size() == 1) {
-			p_view.drag_drop.touch_down(p_view, node, index, pos, tr.touch_action);
+			if (p_view.rare.is_made() || DragDrop::draggable_for(p_view, node) != INVALID_NODE) { // (no drag state for a view that never had a draggable element touched)
+				p_view.rare.make().drag_drop.touch_down(p_view, node, index, pos, tr.touch_action);
+			}
 		} else if (touches.size() == 2) {
 			// A second finger turns the touches into a pinch and rotate gesture: nothing else is pending.
 			for (Touch &other : touches) {
 				other.moved = true;
 				other.long_press_done = true;
 			}
-			p_view.drag_drop.touch_up(p_view, touches[0].index, touches[0].pos, true);
+			if (p_view.rare.is_made()) {
+				p_view.rare->drag_drop.touch_up(p_view, touches[0].index, touches[0].pos, true);
+			}
 			pinch_started = false;
 			const Vector2 a = touches[0].pos, b = touches[1].pos;
 			pinch_center = (a + b) * 0.5f;
@@ -319,7 +392,7 @@ uint8_t Pointers::touch_event(HtmlView &p_view, const Ref<InputEvent> &p_event) 
 		tr->pos = t->get_position();
 		const Touch copy = *tr;
 		const bool cancel = t->is_canceled();
-		const bool drag_took = p_view.drag_drop.touch_up(p_view, index, copy.pos, cancel);
+		const bool drag_took = p_view.rare.is_made() && p_view.rare->drag_drop.touch_up(p_view, index, copy.pos, cancel);
 		const NodeId target = retarget(p_view, id, ref_alive(p_view.dom, copy.down) ? copy.down.id : INVALID_NODE);
 		if (!copy.cancelled && !drag_took) {
 			_fire_pointer(p_view, cancel ? "pointercancel" : "pointerup", target, id, &copy, !cancel);
@@ -353,7 +426,7 @@ uint8_t Pointers::touch_event(HtmlView &p_view, const Ref<InputEvent> &p_event) 
 			tr->moved = true;
 		}
 		const Vector2 pos = tr->pos;
-		if (p_view.drag_drop.touch_move(p_view, index, pos)) {
+		if (p_view.rare.is_made() && p_view.rare->drag_drop.touch_move(p_view, index, pos)) {
 			tr = _find(index);
 			return 0; // a drag holds this touch
 		}
@@ -419,7 +492,9 @@ void Pointers::scroll_started(HtmlView &p_view, int p_index) {
 		_release_now(p_view, id);
 		active.erase(id);
 	}
-	p_view.drag_drop.touch_up(p_view, p_index, tr->pos, true);
+	if (p_view.rare.is_made()) {
+		p_view.rare->drag_drop.touch_up(p_view, p_index, tr->pos, true);
+	}
 }
 
 void Pointers::cancel_pointer(HtmlView &p_view, int p_id) {
@@ -461,10 +536,13 @@ void Pointers::tick(HtmlView &p_view, double p_delta) {
 			_announce_capture(p_view, id);
 		}
 	}
+	if (touches.is_empty() && !magnify_started) {
+		return; // no gesture is under way
+	}
 	const double t = now();
 	if (touches.size() == 1) {
 		Touch &tr = touches[0];
-		if (!tr.moved && !tr.long_press_done && !tr.cancelled && t - tr.start_time >= interaction_setting("html_ui/gestures/long_press_time", 0.5f)) {
+		if (!tr.moved && !tr.long_press_done && !tr.cancelled && t - tr.start_time >= interaction_setting("html_ui/gestures/long_press_time", 500.0f) / 1000.0) {
 			tr.long_press_done = true;
 			_long_press(p_view, tr);
 		}

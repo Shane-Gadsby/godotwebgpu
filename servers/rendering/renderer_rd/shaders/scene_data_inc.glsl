@@ -12,6 +12,7 @@
 #define SCENE_DATA_FLAGS_USE_UV2_MATERIAL (1 << 6)
 #define SCENE_DATA_FLAGS_USE_PANCAKE_SHADOWS (1 << 7)
 #define SCENE_DATA_FLAGS_IN_SHADOW_PASS (1 << 8)
+#define SCENE_DATA_FLAGS_HARD_CUTOUTS (1 << 9)
 
 struct SceneData {
 	mat4 projection_matrix;
@@ -91,3 +92,14 @@ struct SceneData {
 	// z readout time (top row to bottom one), w unused.
 	vec4 flicker_timing;
 };
+
+// The view vector, in view space: from a point towards the eye. An orthographic camera sees every point along its
+// own axis, not from its position. Dual paraboloid shadows pass an identity projection, which is no camera's.
+vec3 scene_view_vector(mat4 p_projection, vec3 p_vertex, vec3 p_eye_offset) {
+#ifndef MODE_DUAL_PARABOLOID
+	if (p_projection[3][3] == 1.0) {
+		return vec3(0.0, 0.0, 1.0);
+	}
+#endif
+	return -normalize(p_vertex - p_eye_offset);
+}

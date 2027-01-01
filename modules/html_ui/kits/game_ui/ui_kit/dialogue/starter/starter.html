@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+	<meta charset="utf-8">
+	<title>Talk: your own dialogue UI</title>
+	<!-- base.css gives every part below its look from the --dlg-* variables; starter.css only places them. Moved this folder? Fix the href. -->
+	<link rel="stylesheet" href="../base.css">
+	<link rel="stylesheet" href="starter.css">
+</head>
+<body>
+	<!-- A starting point for a dialogue UI of your own: the fewest parts that make a conversation work, each with a note.
+	     The page is bound to a DialogueRunner (set as the view's model), so every name below (active, speaker, html, plain, portrait, mood,
+	     color, choices, has_choices, can_advance) is the runner's. Nothing here is filled by a script.
+
+	     To make it yours:  1. copy starter.html, starter.css and starter.gd next to your game, under a name of your own;
+	                        2. change the markup: move parts, remove the ones you do not want, add your own;
+	                        3. change the CSS, or only the --dlg-* variables (CUSTOMISING.md lists them).
+	     Keep the bound names and the on:click handlers, and a part keeps working wherever you put it. -->
+
+	<!-- The root. `active` is true while a conversation runs, so the page is empty between them. data-mood and data-speaker let the CSS
+	     follow who speaks and how: [data-speaker="marra"] .dlg-name { ... }. -->
+	<main class="dlg dlg-starter" bind:show="active" bind:attr.data-mood="mood" bind:attr.data-speaker="speaker_id" bind:class.has-choices="has_choices">
+
+		<!-- The replies: one button for each choice. `c.locked` is a reply the file shows but the player cannot take, `c.reason` says why.
+		     A locked reply stays focusable (aria-disabled), so a pad and a screen reader can read the reason. `choose(c.index)` is the
+		     runner's own method. Remove this block and the conversation can only be played by a script calling choose(). -->
+		<ul id="choices" class="dlg-choices" aria-label="Replies" bind:show="has_choices">
+			<template bind:for="c in choices" bind:key="c.index">
+				<li>
+					<button class="dlg-choice" bind:class.locked="c.locked" bind:attr.aria-disabled="'true' if c.locked else false" on:click="choose(c.index)">
+						<span class="dlg-n" aria-hidden="true" bind:text="c.index + 1"></span>
+						<span class="dlg-choice-text" bind:html="c.html"></span>
+						<small class="dlg-reason" bind:if="c.reason != ''" bind:text="c.reason"></small>
+					</button>
+				</li>
+			</template>
+		</ul>
+
+		<!-- The line. A panel is only a styled box: any element works. role="dialog" and the names tell a screen reader what it is. -->
+		<section class="dlg-panel" role="dialog" aria-labelledby="speaker" aria-describedby="said">
+			<!-- Who speaks. `color` is the speaker's color from the file, "" when it has none. -->
+			<h1 id="speaker" class="dlg-name" bind:style.color="color" bind:text="speaker"></h1>
+			<!-- What they say, as HTML (BBCode already turned into <b>, <i> and so on). A click goes on: advance() is the runner's. It types
+			     itself out when talk_base.gd is the script (-godot-typewriter), and is whole at once without it. aria-hidden, because a
+			     screen reader would hear it half typed: #said below says it whole. -->
+			<p id="text" class="dlg-text" aria-hidden="true" bind:html="html" on:click="advance()"></p>
+			<!-- The continue prompt, a real button so a mouse, a finger, a keyboard and a pad all reach it: the key or button of the device in use, shown while a line waits. -->
+			<button id="advance" class="dlg-advance" bind:show="can_advance" on:click="advance()"><godot-input action="ui_accept"></godot-input> Continue</button>
+		</section>
+
+		<!-- The line for a screen reader: invisible, announced whole each time it changes. -->
+		<p id="said" class="dlg-sr" aria-live="polite" bind:text="plain"></p>
+	</main>
+</body>
+</html>

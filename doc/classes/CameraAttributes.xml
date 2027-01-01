@@ -21,21 +21,29 @@
 		<member name="aperture_enabled" type="bool" setter="set_aperture_enabled" getter="is_aperture_enabled" default="false">
 			If [code]true[/code], depth of field draws its bokeh in the shape of this camera's aperture ([member aperture_blade_count], [member aperture_blade_curvature], [member aperture_rotation]) instead of [member ProjectSettings.rendering/camera/depth_of_field/depth_of_field_bokeh_shape]. Defocused points then show the polygon a real lens's diaphragm makes. The aperture is drawn with the circular bokeh's gather, whatever the project's shape, so its cost follows [member ProjectSettings.rendering/camera/depth_of_field/depth_of_field_bokeh_quality] as the circle's does. With [member CameraAttributesPhysical.dof_physical_blur_size] its reach is the circle's too: at most 3% of the image's height.
 			The blade count and rotation also shape [member starburst_enabled]'s spikes, whether or not this is on.
-			[b]Note:[/b] Only supported in the Forward+ and Mobile rendering methods. Compatibility has no depth of field.
 		</member>
 		<member name="aperture_rotation" type="float" setter="set_aperture_rotation" getter="get_aperture_rotation" default="0.0">
 			Rotation of the aperture polygon in degrees, counterclockwise on screen. At [code]0.0[/code] a corner points right.
 		</member>
+		<member name="auto_exposure_compensation" type="float" setter="set_auto_exposure_compensation" getter="get_auto_exposure_compensation" default="0.0">
+			Exposure compensation in stops on top of [member auto_exposure_scale], in every metering mode: [code]1.0[/code] makes the auto-exposed picture twice as bright, [code]-1.0[/code] half as bright.
+		</member>
 		<member name="auto_exposure_enabled" type="bool" setter="set_auto_exposure_enabled" getter="is_auto_exposure_enabled" default="false">
 			If [code]true[/code], enables the tonemapping auto exposure mode of the scene renderer. If [code]true[/code], the renderer will automatically determine the exposure setting to adapt to the scene's illumination and the observed light.
-			[b]Note:[/b] Auto-exposure is only supported in the Forward+ rendering method, not Mobile or Compatibility.
+			[b]Note:[/b] Auto-exposure is supported in the Forward+ and Compatibility rendering methods, not Mobile. In the Compatibility rendering method, enabling it enables the post-processing pass, and it meters the whole frame: [member auto_exposure_metering_mode] is ignored. It also needs floating-point color buffers there, so it is not applied on devices without them (WebGL 2 without [code]EXT_color_buffer_float[/code]).
+		</member>
+		<member name="auto_exposure_metering_high_percentile" type="float" setter="set_auto_exposure_metering_high_percentile" getter="get_auto_exposure_metering_high_percentile" default="90.0">
+			The upper percentile of [constant METERING_MODE_HISTOGRAM]: the pixels brighter than it, such as lamps and the sun, do not count.
 		</member>
 		<member name="auto_exposure_metering_highlight_percentile" type="float" setter="set_auto_exposure_metering_highlight_percentile" getter="get_auto_exposure_metering_highlight_percentile" default="99.0">
 			The percentile of the frame exposed to the clipping point when [member auto_exposure_metering_mode] is [constant METERING_MODE_HIGHLIGHT_WEIGHTED]: [code]99.0[/code] lets the brightest 1% of the pixels (light sources, specular highlights) clip and keeps everything else below it. With the default [member auto_exposure_scale] of [code]0.4[/code], that percentile comes out at [code]1.0[/code] before tonemapping; [member auto_exposure_scale] still works as exposure compensation (doubling it is one stop brighter). The percentile is found in a histogram with 1/8 EV bins.
 		</member>
 		<member name="auto_exposure_metering_log_average" type="bool" setter="set_auto_exposure_metering_log_average" getter="is_auto_exposure_metering_log_average" default="false">
 			If [code]true[/code], the metering modes that average ([constant METERING_MODE_AVERAGE], [constant METERING_MODE_CENTER_WEIGHTED] and [constant METERING_MODE_SPOT]) take the log-average of the frame, [code]exp(mean(log(value + 0.0001)))[/code] with the mode's weights, instead of the arithmetic mean. This is the scene's "key" of Reinhard et al.'s photographic tone reproduction (2002), the statistic many games' auto exposure uses: a few very bright pixels, such as a lamp or the sun, raise it far less than they raise the mean, so a contrasty frame is exposed brighter and its mid-tones stay where they are. Large black areas lower it a lot; [member CameraAttributesPractical.auto_exposure_max_sensitivity] (or [member CameraAttributesPhysical.auto_exposure_max_exposure_value]) limits how far that brightens the frame. [constant METERING_MODE_HIGHLIGHT_WEIGHTED] meters a percentile, which is the same either way. When [code]false[/code] (the default), the meter takes the arithmetic mean, as a light meter integrates light.
-			[b]Note:[/b] Only supported in the Forward+ rendering method (including WebGPU), like auto exposure itself.
+			[b]Note:[/b] Supported in the Forward+ (including WebGPU) and Compatibility rendering methods, like auto exposure itself.
+		</member>
+		<member name="auto_exposure_metering_low_percentile" type="float" setter="set_auto_exposure_metering_low_percentile" getter="get_auto_exposure_metering_low_percentile" default="10.0">
+			The lower percentile of [constant METERING_MODE_HISTOGRAM]: the pixels darker than it do not count.
 		</member>
 		<member name="auto_exposure_metering_mode" type="int" setter="set_auto_exposure_metering_mode" getter="get_auto_exposure_metering_mode" enum="CameraAttributes.MeteringMode" default="0">
 			Where and how auto exposure meters the frame. Every mode measures the brightest channel of each pixel, in linear scene light, and sets the exposure so the metered value comes out at [member auto_exposure_scale]; the modes differ in which pixels count and how much:
@@ -43,8 +51,9 @@
 			- [constant METERING_MODE_CENTER_WEIGHTED] gives 75% of the weight to a central circle half the frame height across, the rest to the remainder (Nikon's definition: 75% in a 12 mm circle on a 36x24 mm frame). For a subject in the middle of a frame with a bright sky or window around it.
 			- [constant METERING_MODE_SPOT] meters only a small circle, [member auto_exposure_metering_spot_size] percent of the frame, at [member auto_exposure_metering_spot_point].
 			- [constant METERING_MODE_HIGHLIGHT_WEIGHTED] protects the highlights: the [member auto_exposure_metering_highlight_percentile]-th percentile of the frame is exposed to [code]1.0[/code] (at the default [member auto_exposure_scale] of [code]0.4[/code]), so only the brightest few percent may clip, however dark the rest of the frame gets.
+			- [constant METERING_MODE_HISTOGRAM] takes the mean Rec. 709 luminance (not the brightest channel, unlike the other modes) of the pixels between two percentiles of the frame, and exposes it to 18% gray at the default [member auto_exposure_scale] of [code]0.4[/code]. A small bright lamp or a black corner does not move it. The sensitivity limits bound that mean. Forward+ only: the other rendering methods meter the whole frame. For Unreal Engine's defaults, set [member auto_exposure_compensation] to [code]1.0[/code], [member auto_exposure_speed_up] to [code]3.0[/code] and [member auto_exposure_speed_down] to [code]1.0[/code].
 			The adaptation over time, [member auto_exposure_speed], and the sensitivity limits apply to every mode alike. The weights are relative to the frame, so the same scene meters the same at any resolution.
-			[b]Note:[/b] Like auto exposure itself, the modes other than Average are only supported in the Forward+ rendering method (including WebGPU).
+			[b]Note:[/b] The modes other than Average are only supported in the Forward+ rendering method (including WebGPU). The Compatibility rendering method meters them as Average.
 		</member>
 		<member name="auto_exposure_metering_spot_point" type="Vector2" setter="set_auto_exposure_metering_spot_point" getter="get_auto_exposure_metering_spot_point" default="Vector2(0.5, 0.5)">
 			The center of the spot meter's circle, in UV coordinates of the frame ([code]Vector2(0, 0)[/code] is the top-left corner, [code]Vector2(1, 1)[/code] the bottom-right), used when [member auto_exposure_metering_mode] is [constant METERING_MODE_SPOT]. Set it from a script to meter a subject that moves, as a camera's spot meter follows its focus point.
@@ -56,11 +65,16 @@
 			The scale of the auto exposure effect. Affects the intensity of auto exposure.
 		</member>
 		<member name="auto_exposure_speed" type="float" setter="set_auto_exposure_speed" getter="get_auto_exposure_speed" default="0.5">
-			The speed of the auto exposure effect. Affects the time needed for the camera to perform auto exposure.
+			The speed of the auto exposure effect. Affects the time needed for the camera to perform auto exposure: each second it closes this share of the difference to the metered value, with a time constant of [code]1 / speed[/code]. [member auto_exposure_speed_up] and [member auto_exposure_speed_down] replace it in their direction with a rate in stops per second.
+		</member>
+		<member name="auto_exposure_speed_down" type="float" setter="set_auto_exposure_speed_down" getter="get_auto_exposure_speed_down" default="0.0">
+			How fast auto exposure adapts to a darker scene (the picture brightening), in stops per second. [code]0.0[/code] (the default) uses [member auto_exposure_speed] instead. Unreal Engine's "Speed Down" is [code]1.0[/code].
+		</member>
+		<member name="auto_exposure_speed_up" type="float" setter="set_auto_exposure_speed_up" getter="get_auto_exposure_speed_up" default="0.0">
+			How fast auto exposure adapts to a brighter scene (the picture darkening), in stops per second. [code]0.0[/code] (the default) uses [member auto_exposure_speed] instead. Unreal Engine's "Speed Up" is [code]3.0[/code].
 		</member>
 		<member name="cats_eye_enabled" type="bool" setter="set_cats_eye_enabled" getter="is_cats_eye_enabled" default="false">
 			If [code]true[/code], bokeh toward the frame's edges is clipped by the lens barrel into the "cat's eye" (lemon) shape fast lenses give wide open: the overlap of the aperture with the barrel's opening, elongated along the circle around the frame's center. With [CameraAttributesPhysical] it follows the lens: it is strongest at [member CameraAttributesPhysical.lens_max_aperture] and gone two stops down, the same optical vignetting [member vignetting_enabled] darkens the corners with. With [CameraAttributesPractical] it is drawn as a lens wide open.
-			[b]Note:[/b] Only supported in the Forward+ and Mobile rendering methods. Compatibility has no depth of field.
 		</member>
 		<member name="cats_eye_strength" type="float" setter="set_cats_eye_strength" getter="get_cats_eye_strength" default="1.0">
 			Scales how far the barrel's opening is offset at a given position: [code]1.0[/code] is the physical model, [code]2.0[/code] the most it allows.
@@ -122,7 +136,7 @@
 		</member>
 		<member name="halation_enabled" type="bool" setter="set_halation_enabled" getter="is_halation_enabled" default="false">
 			If [code]true[/code], highlights get film's red-orange halo: light that passes through the emulsion reflects off the back of the film base and exposes the red layer (and some of the green) again around them. Light is moved into the halo, not added, so flat areas keep their color. It pairs with [member grain_enabled] for a film look; real film usually has a backing that prevents most of it.
-			[b]Note:[/b] Only supported in the Forward+ and Mobile rendering methods. Compatibility tonemaps in its scene shader, so its post-process only sees light clipped near white, without the highlights glare is made of.
+			[b]Note:[/b] Only supported in the Forward+ and Mobile rendering methods. Compatibility does not have the glare effects.
 		</member>
 		<member name="halation_high_quality" type="bool" setter="set_halation_high_quality" getter="is_halation_high_quality" default="false">
 			If [code]true[/code], the glare the halo is drawn from starts at the frame's full resolution instead of half, which lowers the smallest halo it can draw from about 4 pixels (its Gaussian's standard deviation) to about 1.9, at any resolution. A halo smaller than the floor is drawn at the floor's size: the physical one at [member halation_radius] [code]1.0[/code] is 0.47% of the frame height (3.4 pixels at 1280x720, 5 at 1920x1080), smaller at lower radii or with a large [member CameraAttributesPhysical.sensor_format], so this matters most at low resolutions. It costs a full-resolution blur and a mip chain four times larger whenever halation is on, about [code]0.2[/code] ms more at 1920x1080 on a desktop GPU (an RTX 4080 SUPER: 0.42 ms for halation instead of 0.25 ms). The other glare effects of the same camera (starburst, and the [Environment]'s lens flare, veiling glare and diffusion filter) read the same chain and keep their sizes.
@@ -160,7 +174,7 @@
 		<member name="longitudinal_chromatic_aberration_enabled" type="bool" setter="set_longitudinal_chromatic_aberration_enabled" getter="is_longitudinal_chromatic_aberration_enabled" default="false">
 			If [code]true[/code], out-of-focus parts of the image get the colored fringes of longitudinal (axial) chromatic aberration, the "bokeh fringing" of fast lenses: the lens focuses red and blue slightly behind green, so edges behind the plane of focus get a green fringe and edges in front of it a magenta (purple) one. It is drawn by the depth of field, so it only shows where depth of field blurs the image.
 			With [CameraAttributesPhysical], the fringe follows the lens: red and blue focus 1/2200 of the focal length behind green (the secondary spectrum of an ordinary achromat), so the fringe narrows as the aperture closes and grows with the focus distance relative to the focal length. With [CameraAttributesPractical], which has no lens, red and blue blur 2.7% more than green in front of the focus and 2.7% less behind it, keeping the in-focus band sharp.
-			[b]Note:[/b] Only supported in the Forward+ and Mobile rendering methods. Compatibility has no depth of field. In Mobile, the full-resolution and blurred images are blended with one amount for all three channels, so with [CameraAttributesPhysical] the in-focus area is blended slightly toward the half-resolution blur. Lateral chromatic aberration, which does not depend on focus, is [member chromatic_aberration_enabled].
+			[b]Note:[/b] In Mobile, the full-resolution and blurred images are blended with one amount for all three channels, so with [CameraAttributesPhysical] the in-focus area is blended slightly toward the half-resolution blur. Lateral chromatic aberration, which does not depend on focus, is [member chromatic_aberration_enabled].
 		</member>
 		<member name="longitudinal_chromatic_aberration_strength" type="float" setter="set_longitudinal_chromatic_aberration_strength" getter="get_longitudinal_chromatic_aberration_strength" default="1.0">
 			Multiplies the longitudinal chromatic aberration. [code]1.0[/code] is the paraxial secondary spectrum of an ordinary achromat, a fringe a few percent of the blur's size. Fast lenses wide open often show several times that (spherochromatism), so values from [code]3.0[/code] to [code]10.0[/code] give the strong fringing of fast primes; apochromatic lenses are below [code]1.0[/code].
@@ -205,6 +219,7 @@
 			If [code]true[/code], the camera reduces noise in its image as a camera does before recording: an edge-preserving (bilateral) filter on the display-encoded Y'CbCr image after tonemapping, so it acts on [member grain_enabled]'s grain and digital noise like on any other fine texture. Small fluctuations are averaged away while steps much larger than them, edges, are kept. Color noise is reduced twice as hard as luma noise, as cameras do.
 			Its size is defined relative to the frame, so it looks the same at every resolution. It is not applied in reflection probes or the viewport's debug draw modes.
 			[b]Note:[/b] Only applied for single-view rendering, not in XR.
+			[b]Note:[/b] The filter is drawn as a horizontal and a vertical pass, which is much cheaper than a square one and differs slightly from it, most at high strengths.
 		</member>
 		<member name="noise_reduction_strength" type="float" setter="set_noise_reduction_strength" getter="get_noise_reduction_strength" default="1.0">
 			How hard [member noise_reduction_enabled] smooths. At [code]1.0[/code], fluctuations up to about 4% of full scale (10 8-bit code values) are averaged over about 1.5 pixels of a 1080-line frame; both grow with the strength, so at [code]4.0[/code] fine texture smears over 3 pixels, the waxy look of strong in-camera noise reduction.
@@ -224,7 +239,7 @@
 		<member name="rolling_shutter_enabled" type="bool" setter="set_rolling_shutter_enabled" getter="is_rolling_shutter_enabled" default="false">
 			If [code]true[/code], the frame is exposed row by row, as by a CMOS sensor read out from top to bottom over [member rolling_shutter_readout_time]: each row shows the scene a little later than the row above it. A fast pan leans vertical lines (the top of the frame lags behind the bottom), and fast moving objects skew. The middle row shows the frame's time, so the frame stays centered. With [member motion_blur_enabled], each row is blurred around its own time.
 			In the editor it shows only with [member rolling_shutter_visible_in_editor] on, so navigating the 3D viewport does not skew it; a running project always shows it.
-			[b]Note:[/b] Only supported in the Forward+ rendering method. It is reconstructed from the frame and its motion vectors, so it cannot show what the frame does not: where a moving object uncovers the background, the nearest pixels are repeated.
+			[b]Note:[/b] The image is only skewed in the Forward+ rendering method, where it is reconstructed from the frame and its motion vectors, so it cannot show what the frame does not: where a moving object uncovers the background, the nearest pixels are repeated. The bands of flickering lights (see [member Light3D.flicker_frequency]) show in every rendering method.
 		</member>
 		<member name="rolling_shutter_readout_time" type="float" setter="set_rolling_shutter_readout_time" getter="get_rolling_shutter_readout_time" default="20.0">
 			The time the sensor takes to read the frame from the top row to the bottom one, in milliseconds. Stills and video cameras with CMOS sensors typically take 5 to 30 milliseconds; phone cameras are at the slow end and sensors with fast readout at the short end. A global shutter reads every row at once ([code]0[/code]).
@@ -247,7 +262,7 @@
 		</member>
 		<member name="starburst_enabled" type="bool" setter="set_starburst_enabled" getter="is_starburst_enabled" default="false">
 			If [code]true[/code], bright highlights get diffraction spikes ("sunstars"): every straight edge of the aperture diffracts light perpendicular to itself. An even [member aperture_blade_count] gives as many spikes as blades (opposite edges share one), an odd count twice as many. The spikes grow stronger as the aperture closes, as on a real lens: with [CameraAttributesPhysical] their light follows the f-number and focal length; with [CameraAttributesPractical] a 50 mm lens at f/8 is assumed. A round aperture ([member aperture_blade_count] [code]0[/code] or [member aperture_blade_curvature] [code]1.0[/code]) has none. The spikes fall off with the square of the distance, and their light is taken from the highlight that makes them (diffraction moves light, it does not add any), so a flat bright area is unchanged and only light far brighter than its surroundings shows spikes.
-			[b]Note:[/b] Only supported in the Forward+ and Mobile rendering methods. Compatibility tonemaps in its scene shader, so its post-process only sees light clipped near white, without the highlights glare is made of.
+			[b]Note:[/b] Only supported in the Forward+ and Mobile rendering methods. Compatibility does not have the glare effects.
 		</member>
 		<member name="starburst_strength" type="float" setter="set_starburst_strength" getter="get_starburst_strength" default="20.0">
 			Multiplies the spikes' light. [code]1.0[/code] is the physical amount (around 1% of the light at f/16), which only something as bright as the sun against its surroundings makes visible; the default of [code]20.0[/code] makes the spikes of ordinary game light sources visible (they usually need [code]10[/code] to [code]50[/code]). However high it is set, the spikes take at most 90% of a highlight's light.
@@ -331,6 +346,9 @@
 		</constant>
 		<constant name="METERING_MODE_HIGHLIGHT_WEIGHTED" value="3" enum="MeteringMode">
 			Exposes the [member auto_exposure_metering_highlight_percentile]-th percentile of the frame to the clipping point, so highlights keep their detail.
+		</constant>
+		<constant name="METERING_MODE_HISTOGRAM" value="4" enum="MeteringMode">
+			Exposes the mean brightness of the pixels between [member auto_exposure_metering_low_percentile] and [member auto_exposure_metering_high_percentile] of a histogram to 18% gray (with the default [member auto_exposure_scale]), ignoring the darkest and brightest, as Unreal Engine's auto exposure does.
 		</constant>
 	</constants>
 </class>

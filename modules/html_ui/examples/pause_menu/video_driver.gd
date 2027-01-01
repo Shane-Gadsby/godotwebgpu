@@ -70,4 +70,4 @@ func pad_tap(button: JoyButton) -> void:
 
 
 func family(name: String) -> void:
-	HtmlView.set_input_device("gamepad", name)
+	HtmlUI.set_input_device(HtmlUI.INPUT_DEVICE_GAMEPAD, {"xbox": HtmlUI.GAMEPAD_FAMILY_XBOX, "playstation": HtmlUI.GAMEPAD_FAMILY_PLAYSTATION, "switch": HtmlUI.GAMEPAD_FAMILY_SWITCH}.get(name, HtmlUI.GAMEPAD_FAMILY_GENERIC))

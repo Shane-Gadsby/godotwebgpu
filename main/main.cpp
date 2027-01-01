@@ -164,8 +164,15 @@
 #include "modules/gdscript/language_server/gdscript_language_server.h"
 #endif // TOOLS_ENABLED && !GDSCRIPT_NO_LSP
 #endif // MODULE_GDSCRIPT_ENABLED
+#if defined(TOOLS_ENABLED) && defined(MODULE_DIALOGUE_ENABLED)
+#include "modules/dialogue/dialogue_check.h"
+#include "modules/dialogue/dialogue_diff.h"
+#include "modules/dialogue/dialogue_import.h"
+#endif
 #if defined(TOOLS_ENABLED) && defined(MODULE_HTML_UI_ENABLED)
+#include "modules/html_ui/editor/scene_to_html.h"
 #include "modules/html_ui/editor/theme_to_stylesheet.h"
+#include "modules/html_ui/language/lang_check.h"
 #include "modules/html_ui/language/lang_cli.h"
 #include "modules/html_ui/language/lang_server.h"
 #endif
@@ -285,6 +292,7 @@ static bool debug_canvas_item_redraw = false;
 static bool debug_mute_audio = false;
 #endif
 static int max_fps = -1;
+static bool skip_unchanged_frames = false;
 static int frame_delay = 0;
 static int audio_output_latency = 0;
 static bool disable_render_loop = false;
@@ -659,7 +667,7 @@ void Main::print_help(const char *p_binary) {
 #ifdef GLES3_ENABLED
 	print_help_option("--gl-shader-record <path>", "Compatibility renderer: write the shader programs the run compiled to <path>, a list the Web export can compile while the game loads (\"Compile shaders while loading\").\n");
 	print_help_option("--gl-shader-record-no-autoloads", "Compatibility renderer: with --gl-shader-record, do not instantiate the project's autoloads (the Web export's recording of its scenes runs without the game's own code).\n");
-	print_help_option("--gl-shader-warmup-inflight <count>", "Compatibility renderer: how many shader programs the warm-up hands to the driver at once (default 16).\n");
+	print_help_option("--gl-shader-warmup-inflight <count>", "Compatibility renderer: how many shader programs the warm-up hands to the driver at once (default 6).\n");
 	print_help_option("--gl-shader-warmup-budget <ms>", "Compatibility renderer: how many milliseconds of each frame the warm-up spends starting programs (default 6).\n");
 	print_help_option("--gl-shader-warmup <path>", "Compatibility renderer: compile the shader programs in a list made by --gl-shader-record before the game starts (the Web build does this on its own from the export's pack).\n");
 #endif // GLES3_ENABLED
@@ -704,11 +712,18 @@ void Main::print_help(const char *p_binary) {
 	print_help_option("--gdscript-braces-version", "Print the version of the braced GDScript (.gdb) syntax, for editor plugins that mirror it.\n", CLI_OPTION_AVAILABILITY_EDITOR);
 	print_help_option("--gdscript-format <paths>", "Format the GDScript (.gd) and braced GDScript (.gdb) files and directories in <paths> in place. Add --check to only report what would change (--diff to show it), --preset godot|js to override .editorconfig, or --stdin [--stdin-path <path>] [--range <first>:<last>] to format standard input (or only those lines of it) to standard output.\n", CLI_OPTION_AVAILABILITY_EDITOR);
 #endif
+#if defined(MODULE_DIALOGUE_ENABLED)
+	print_help_option("--dialogue-check [paths]", DialogueCheck::get_help(), CLI_OPTION_AVAILABILITY_EDITOR);
+	print_help_option("--dialogue-diff <old> <new>", DialogueDiff::get_help(), CLI_OPTION_AVAILABILITY_EDITOR);
+	print_help_option("--dialogue-import <format> <in> [out]", DialogueImporter::get_help(), CLI_OPTION_AVAILABILITY_EDITOR);
+#endif
 #if defined(MODULE_HTML_UI_ENABLED)
 	print_help_option("--html-ui-web-types <file>", HtmlUI::LangCli::get_web_types_help(), CLI_OPTION_AVAILABILITY_EDITOR);
 	print_help_option("--html-format <paths>", HtmlUI::LangCli::get_format_help(), CLI_OPTION_AVAILABILITY_EDITOR);
+	print_help_option("--html-check [paths]", HtmlUI::LangCheck::get_help(), CLI_OPTION_AVAILABILITY_EDITOR);
 	print_help_option("--html-language-server", HtmlUI::LangServer::get_help(), CLI_OPTION_AVAILABILITY_EDITOR);
 	print_help_option("--theme-to-css <theme.tres|default> <out.css>", HtmlUI::ThemeToStylesheet::get_cli_help(), CLI_OPTION_AVAILABILITY_EDITOR);
+	print_help_option("--scene-to-html <scene.tscn> <folder>", HtmlSceneConverter::get_cli_help(), CLI_OPTION_AVAILABILITY_EDITOR);
 #endif
 	print_help_option("--build-solutions", "Build the scripting solutions (e.g. for C# projects). Implies --editor and requires a valid project to edit.\n", CLI_OPTION_AVAILABILITY_EDITOR);
 	print_help_option("--dump-gdextension-interface", "Generate a GDExtension header file \"gdextension_interface.h\" in the current folder. This file is the base file required to implement a GDExtension.\n", CLI_OPTION_AVAILABILITY_EDITOR);
@@ -1785,8 +1800,17 @@ Error Main::setup(const char *execpath, int argc, char *argv[], bool p_second_ph
 			Engine::get_singleton()->_print_header = false;
 			main_args.push_back(arg);
 #endif // MODULE_GDSCRIPT_ENABLED
+#ifdef MODULE_DIALOGUE_ENABLED
+		} else if (arg == "--dialogue-check" || arg == "--dialogue-diff" || arg == "--dialogue-import") {
+			// Handled in start(): a command-line tool with no window or audio, and nothing but its own output on standard output.
+			cmdline_tool = true;
+			audio_driver = NULL_AUDIO_DRIVER;
+			display_driver = NULL_DISPLAY_DRIVER;
+			Engine::get_singleton()->_print_header = false;
+			main_args.push_back(arg);
+#endif // MODULE_DIALOGUE_ENABLED
 #ifdef MODULE_HTML_UI_ENABLED
-		} else if (arg == "--html-ui-web-types" || arg == "--html-format" || arg == "--html-language-server" || arg == "--theme-to-css") {
+		} else if (arg == "--html-ui-web-types" || arg == "--html-format" || arg == "--html-check" || arg == "--html-language-server" || arg == "--theme-to-css" || arg == "--scene-to-html") {
 			// Handled in start(): a command-line tool with no window or audio, and nothing but its own output on standard output.
 			cmdline_tool = true;
 			audio_driver = NULL_AUDIO_DRIVER;
@@ -2509,6 +2533,13 @@ Error Main::setup(const char *execpath, int argc, char *argv[], bool p_second_ph
 		GLOBAL_DEF_RST(PropertyInfo(Variant::STRING, "rendering/gl_compatibility/driver.ios", PROPERTY_HINT_ENUM, "opengl3"), "opengl3");
 		GLOBAL_DEF_RST(PropertyInfo(Variant::STRING, "rendering/gl_compatibility/driver.macos", PROPERTY_HINT_ENUM, "opengl3,opengl3_angle"), "opengl3");
 
+		GLOBAL_DEF_RST("rendering/gl_compatibility/skip_unchanged_frames", false);
+		GLOBAL_DEF_RST("rendering/gl_compatibility/skip_unchanged_frames.web", true);
+		GLOBAL_DEF("rendering/gl_compatibility/direct_to_screen", false);
+		GLOBAL_DEF("rendering/gl_compatibility/direct_to_screen.web", true);
+		GLOBAL_DEF_RST("rendering/gl_compatibility/wait_for_shaders", false);
+		GLOBAL_DEF_RST("rendering/gl_compatibility/linear_blending", false);
+		GLOBAL_DEF_RST("rendering/gl_compatibility/remember_shaders", true);
 		GLOBAL_DEF_RST("rendering/gl_compatibility/nvidia_disable_threaded_optimization", true);
 		GLOBAL_DEF_RST("rendering/gl_compatibility/fallback_to_angle", true);
 		GLOBAL_DEF_RST("rendering/gl_compatibility/fallback_to_native", true);
@@ -3733,6 +3764,8 @@ Error Main::setup2(bool p_show_boot_logo) {
 		rendering_server->init();
 		//rendering_server->call_set_use_vsync(OS::get_singleton()->_use_vsync);
 		rendering_server->set_render_loop_enabled(!disable_render_loop);
+		// Not in the editor, which has low processor mode for this.
+		skip_unchanged_frames = !editor && !project_manager && OS::get_singleton()->get_current_rendering_method() == "gl_compatibility" && bool(GLOBAL_GET("rendering/gl_compatibility/skip_unchanged_frames"));
 
 		if (profile_gpu || (!editor && bool(GLOBAL_GET("debug/settings/stdout/print_gpu_profile")))) {
 			rendering_server->set_print_gpu_profile(true);
@@ -4226,6 +4259,15 @@ int Main::start() {
 	}
 #endif // TOOLS_ENABLED && MODULE_GDSCRIPT_ENABLED
 
+#if defined(TOOLS_ENABLED) && defined(MODULE_DIALOGUE_ENABLED)
+	if (args.find("--dialogue-check") || args.find("--dialogue-diff")) {
+		return DialogueCheck::run(args) == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
+	}
+	if (args.find("--dialogue-import")) {
+		return DialogueImporter::run(args) == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
+	}
+#endif // TOOLS_ENABLED && MODULE_DIALOGUE_ENABLED
+
 #if defined(TOOLS_ENABLED) && defined(MODULE_HTML_UI_ENABLED)
 	if (args.find("--html-ui-web-types")) {
 		return HtmlUI::LangCli::run_web_types(args) == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
@@ -4233,11 +4275,17 @@ int Main::start() {
 	if (args.find("--html-format")) {
 		return HtmlUI::LangCli::run_format(args) == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 	}
+	if (args.find("--html-check")) {
+		return HtmlUI::LangCheck::run(args) == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
+	}
 	if (args.find("--html-language-server")) {
 		return HtmlUI::LangServer::run_stdio() == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 	}
 	if (args.find("--theme-to-css")) {
 		return HtmlUI::ThemeToStylesheet::run_cli(args) == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
+	}
+	if (args.find("--scene-to-html")) {
+		return HtmlSceneConverter::run_cli(args) == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 	}
 #endif // TOOLS_ENABLED && MODULE_HTML_UI_ENABLED
 
@@ -5093,7 +5141,8 @@ int Main::start() {
 	if (!gl_shader_warmup_path.is_empty()) {
 		// Native: compile the list in one go (the web build spreads it over frames, platform/web/web_main.cpp).
 		if (ShaderWarmupGLES3::start_from_file(gl_shader_warmup_path)) {
-			while (!ShaderWarmupGLES3::step(50.0)) {
+			// Here there is no game to draw between the programs: all of them.
+			while (!ShaderWarmupGLES3::step(50.0) || !ShaderWarmupGLES3::is_complete()) {
 			}
 		} else {
 			WARN_PRINT(vformat("No shader programs to compile in \"%s\".", gl_shader_warmup_path));
@@ -5330,9 +5379,14 @@ bool Main::iteration() {
 	if (low_latency) {
 		low_latency->render_submit_begin();
 	}
+	const uint64_t frames_drawn_before = Engine::get_singleton()->get_frames_drawn();
 	if (wants_present || has_pending_resources_for_processing) {
 		wants_present |= force_redraw_requested;
-		if ((!force_redraw_requested) && OS::get_singleton()->is_in_low_processor_usage_mode()) {
+		if ((!force_redraw_requested) && skip_unchanged_frames) {
+			if (RenderingServer::get_singleton()->draw_if_changed(wants_present, scaled_step)) {
+				Engine::get_singleton()->increment_frames_drawn();
+			}
+		} else if ((!force_redraw_requested) && OS::get_singleton()->is_in_low_processor_usage_mode()) {
 			if (RenderingServer::get_singleton()->has_changed()) {
 				RenderingServer::get_singleton()->draw(wants_present, scaled_step); // flush visual commands
 				Engine::get_singleton()->increment_frames_drawn();
@@ -5342,6 +5396,11 @@ bool Main::iteration() {
 			Engine::get_singleton()->increment_frames_drawn();
 			force_redraw_requested = false;
 		}
+	}
+	// Nothing was drawn (low processor mode with a still screen, or no window to draw): an asynchronous GPU readback
+	// still needs frames submitted to arrive.
+	if (Engine::get_singleton()->get_frames_drawn() == frames_drawn_before) {
+		RenderingServer::get_singleton()->collect_readbacks();
 	}
 	if (low_latency) {
 		low_latency->render_submit_end();

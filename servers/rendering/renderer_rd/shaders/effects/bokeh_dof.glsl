@@ -34,9 +34,23 @@ layout(set = 1, binding = 0) uniform sampler2D color_texture;
 layout(rgba16f, set = 0, binding = 0) uniform restrict writeonly image2D bokeh_image;
 #endif
 
+#ifdef MODE_FILL_BOKEH
+layout(rgba16f, set = 0, binding = 0) uniform restrict writeonly image2D filled_image;
+layout(set = 1, binding = 0) uniform sampler2D source_bokeh;
+#endif
+
 #ifdef MODE_COMPOSITE_BOKEH
 layout(rgba16f, set = 0, binding = 0) uniform restrict image2D color_image;
 layout(set = 1, binding = 0) uniform sampler2D source_bokeh;
+#endif
+
+#if defined(MODE_TILE_MAX) || defined(MODE_TILE_DILATE)
+layout(rgba16f, set = 0, binding = 0) uniform restrict writeonly image2D tile_image;
+layout(set = 1, binding = 0) uniform sampler2D source_tiles;
+#endif
+
+#ifdef MODE_BOKEH_CIRCULAR
+layout(set = 2, binding = 0) uniform sampler2D tile_reach_texture;
 #endif
 
 // based on https://www.shadertoy.com/view/Xd3GDl
@@ -91,6 +105,27 @@ float get_blur_size(float depth, vec2 uv) {
 	}
 
 	return 0.0;
+}
+
+// A far-blurred pixel partly covered by something in focus keeps the in-focus blur size (bokeh_edge_coverage()).
+float keep_in_focus_edge(float p_size, float p_depth, vec2 p_uv, vec2 p_pixel_size) {
+	if (p_size < 1.0) {
+		return p_size;
+	}
+	float near_depth = p_depth;
+	float far_depth = p_depth;
+	for (int y = -1; y <= 1; y++) {
+		for (int x = -1; x <= 1; x++) {
+			float depth = get_depth_at_pos(p_uv + vec2(x, y) * p_pixel_size);
+			near_depth = min(near_depth, depth);
+			far_depth = max(far_depth, depth);
+		}
+	}
+	float near_size = get_blur_size(near_depth, p_uv);
+	if (abs(near_size) >= 1.0 || get_blur_size(far_depth, p_uv) - near_size < 2.0) {
+		return p_size;
+	}
+	return bokeh_edge_coverage(p_depth, near_depth, far_depth) > 0.1 ? near_size : p_size;
 }
 
 #endif
@@ -181,7 +216,7 @@ void main() {
 	uv += pixel_size * 0.5;
 	//precompute size in alpha channel
 	float depth = get_depth_at_pos(uv);
-	float size = get_blur_size(depth, uv);
+	float size = keep_in_focus_edge(get_blur_size(depth, uv), depth, uv, pixel_size);
 
 	vec4 color = imageLoad(color_image, pos);
 	// Every later pass reads this image, so sanitizing here, once per pixel, covers them all.
@@ -245,8 +280,10 @@ void main() {
 	float initial_blur = color.a;
 	float initial_blur_rb = bokeh_blur_red_blue(initial_blur);
 	float accum = 1.0;
+	// The colors are a mean weighted by bokeh_spread_weight(); the blur size in alpha is a plain mean.
+	vec3 weight_sum = vec3(1.0);
 	float radius = params.blur_scale;
-	float reach = bokeh_gather_reach(params.blur_size);
+	float reach = bokeh_tile_gather_reach(tile_reach_texture, uv, textureSize(color_texture, 0), initial_blur);
 
 	for (float ang = 0.0; radius < reach; ang += GOLDEN_ANGLE) {
 		vec2 suv = uv + vec2(cos(ang), sin(ang)) * pixel_size * radius;
@@ -263,6 +300,10 @@ void main() {
 			sample_size *= shape_extent;
 		}
 		float m = smoothstep(radius - 0.5, radius + 0.5, sample_size);
+		float spread = bokeh_spread_weight(initial_blur, sample_color.a);
+		if (spread > 1.02 && m > 0.0 && bokeh_spread_mixed(textureGather(color_texture, suv, 3))) {
+			spread = 1.0;
+		}
 		if ((params.shape_flags & BOKEH_LONGITUDINAL_CA) != 0u) {
 			// Red and blue have their own circles of confusion (longitudinal chromatic aberration).
 			float sample_rb = bokeh_blur_red_blue(sample_color.a);
@@ -271,17 +312,63 @@ void main() {
 				sample_size_rb = clamp(sample_size_rb, 0.0, abs(initial_blur_rb) * 2.0);
 			}
 			float m_rb = smoothstep(radius - 0.5, radius + 0.5, sample_size_rb * shape_extent);
-			color += mix(color / accum, sample_color, vec4(m_rb, m, m_rb, m));
+			vec3 mask = vec3(m_rb, m, m_rb);
+			vec3 weight = mix(vec3(1.0), vec3(spread), mask);
+			color.rgb += weight * mix(color.rgb / weight_sum, sample_color.rgb, mask);
+			color.a += mix(color.a / accum, sample_color.a, m);
+			weight_sum += weight;
 		} else {
-			color += mix(color / accum, sample_color, m);
+			float weight = mix(1.0, spread, m);
+			color.rgb += weight * mix(color.rgb / weight_sum, sample_color.rgb, m);
+			color.a += mix(color.a / accum, sample_color.a, m);
+			weight_sum += weight;
 		}
 		accum += 1.0;
 		radius += params.blur_scale / radius;
 	}
 
-	color /= accum;
+	color.rgb /= weight_sum;
+	color.a /= accum;
 
 	imageStore(bokeh_image, pos, color);
+#endif
+
+#ifdef MODE_TILE_MAX
+	// params.size is the number of tiles; the blur sizes are in the scene color's alpha.
+	if (all(lessThan(pos, params.size))) {
+		imageStore(tile_image, pos, vec4(bokeh_tile_max(source_tiles, 3, pos), 0.0, 0.0));
+	}
+#endif
+
+#ifdef MODE_TILE_DILATE
+	if (all(lessThan(pos, params.size))) {
+		imageStore(tile_image, pos, vec4(bokeh_tile_dilate(source_tiles, pos, params.size), 0.0, 0.0));
+	}
+#endif
+
+#ifdef MODE_FILL_BOKEH
+
+	// A 3x3 tent over the circle gather's image (the fill step of single-pass bokeh, Jimenez, "Next Generation Post
+	// Processing in Call of Duty: Advanced Warfare", SIGGRAPH 2014), which closes the gaps between its samples. Sharp
+	// texels stay as they are and are left out of their blurred neighbors (bokeh_upsample_weight()).
+	uv += pixel_size * 0.5;
+	vec4 center = textureLod(source_bokeh, uv, 0.0);
+	vec4 sum = center;
+	float total = 1.0;
+	if (abs(center.a) >= 1.0) {
+		for (int y = -1; y <= 1; y++) {
+			for (int x = -1; x <= 1; x++) {
+				if (x == 0 && y == 0) {
+					continue;
+				}
+				vec4 texel = textureLod(source_bokeh, uv + vec2(x, y) * pixel_size, 0.0);
+				float w = (x == 0 ? 1.0 : 0.5) * (y == 0 ? 1.0 : 0.5) * bokeh_upsample_weight(texel.a, center.a);
+				sum += texel * w;
+				total += w;
+			}
+		}
+	}
+	imageStore(filled_image, pos, vec4(sum.rgb / total, center.a));
 #endif
 
 #ifdef MODE_COMPOSITE_BOKEH
@@ -289,6 +376,24 @@ void main() {
 	uv += pixel_size * 0.5;
 	vec4 color = imageLoad(color_image, pos);
 	vec4 bokeh = texture(source_bokeh, uv);
+	if (color.a >= 1.0) {
+		// The bilinear footprint again, without the texels of sharp surfaces (bokeh_upsample_weight()). A pixel
+		// whose whole footprint is such texels stays as it is.
+		ivec2 last = textureSize(source_bokeh, 0) - 1;
+		vec2 at = uv * vec2(last + 1) - 0.5;
+		ivec2 base = ivec2(floor(at));
+		vec2 f = at - vec2(base);
+		vec4 sum = vec4(0.0);
+		float total = 0.0;
+		for (int i = 0; i < 4; i++) {
+			ivec2 offset = ivec2(i & 1, i >> 1);
+			vec4 texel = texelFetch(source_bokeh, clamp(base + offset, ivec2(0), last), 0);
+			float w = mix(1.0 - f.x, f.x, float(offset.x)) * mix(1.0 - f.y, f.y, float(offset.y)) * bokeh_upsample_weight(texel.a, color.a);
+			sum += texel * w;
+			total += w;
+		}
+		bokeh = total > 1e-4 ? sum / total : color;
+	}
 
 	float mix_amount;
 	if (bokeh.a < color.a) {

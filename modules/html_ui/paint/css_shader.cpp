@@ -32,15 +32,18 @@
 
 #include "../dom/html_limits.h"
 #include "../style/css_values.h"
+#include "css_effects.h"
 #include "display_list_builder.h"
 
 #include "core/io/resource_loader.h"
 #include "core/templates/pair.h"
 #include "scene/resources/texture.h"
 #include "servers/rendering/rendering_server.h"
+#ifndef HTML_UI_GDEXTENSION
 #include "servers/rendering/shader_language.h"
 #include "servers/rendering/shader_preprocessor.h"
 #include "servers/rendering/shader_types.h"
+#endif
 
 namespace HtmlUI {
 
@@ -78,6 +81,81 @@ void warn(const ResourceGate *p_gate, const String &p_key, const String &p_messa
 		WARN_PRINT(p_message);
 	}
 }
+
+#ifdef HTML_UI_GDEXTENSION
+
+// The extension cannot reach the engine's shader compiler front end, so the uniforms are read from the property list the engine
+// makes of them. It does not say why a shader did not compile (the engine's own error does), and a shader with an #include is
+// taken to use TIME, as the included code is not seen.
+bool reflect(const Ref<Shader> &p_shader, CssShader &r_out, String &r_error) {
+	r_out.uniforms.clear();
+	r_out.wants_pointer = false;
+	if (p_shader->get_mode() != Shader::MODE_CANVAS_ITEM) {
+		r_error = "it is not `shader_type canvas_item;`";
+		return false;
+	}
+	const String code = p_shader->get_code();
+	r_out.uses_time = code.contains("#include");
+	for (int at = code.find("TIME"); !r_out.uses_time && at >= 0; at = code.find("TIME", at + 4)) {
+		const bool before = at > 0 && (is_ascii_alphanumeric_char(code[at - 1]) || code[at - 1] == '_');
+		const bool after = at + 4 < code.length() && (is_ascii_alphanumeric_char(code[at + 4]) || code[at + 4] == '_');
+		r_out.uses_time = !before && !after;
+	}
+	const Array uniforms = p_shader->get_shader_uniform_list(false);
+	for (int i = 0; i < uniforms.size(); i++) {
+		const Dictionary info = uniforms[i];
+		const int hint = info["hint"];
+		CssShaderUniform u;
+		u.name = info["name"];
+		u.color = false;
+		switch ((int)info["type"]) {
+			case Variant::FLOAT:
+				u.kind = CssShaderUniform::FLOAT;
+				break;
+			case Variant::INT:
+				u.kind = hint == PROPERTY_HINT_FLAGS ? CssShaderUniform::UNSUPPORTED : CssShaderUniform::INT; // flags: a bvec
+				break;
+			case Variant::BOOL:
+				u.kind = CssShaderUniform::BOOL;
+				break;
+			case Variant::VECTOR2:
+				u.kind = CssShaderUniform::VEC2;
+				break;
+			case Variant::VECTOR3:
+				u.kind = CssShaderUniform::VEC3;
+				break;
+			case Variant::VECTOR4:
+				u.kind = CssShaderUniform::VEC4;
+				break;
+			case Variant::COLOR: // source_color
+				u.kind = hint == PROPERTY_HINT_COLOR_NO_ALPHA ? CssShaderUniform::VEC3 : CssShaderUniform::VEC4;
+				u.color = true;
+				break;
+			case Variant::VECTOR2I:
+				u.kind = CssShaderUniform::IVEC2;
+				break;
+			case Variant::VECTOR3I:
+				u.kind = CssShaderUniform::IVEC3;
+				break;
+			case Variant::VECTOR4I:
+				u.kind = CssShaderUniform::IVEC4;
+				break;
+			case Variant::OBJECT:
+				u.kind = String(info["hint_string"]) == "Texture2D" ? CssShaderUniform::TEXTURE : CssShaderUniform::UNSUPPORTED;
+				break;
+			default:
+				u.kind = CssShaderUniform::UNSUPPORTED;
+				break;
+		}
+		if (u.name == StringName("html_pointer") || u.name == StringName("html_hover")) {
+			r_out.wants_pointer = true;
+		}
+		r_out.uniforms.push_back(u);
+	}
+	return true;
+}
+
+#else
 
 ShaderLanguage::DataType global_uniform_type(const StringName &p_name) {
 	return (ShaderLanguage::DataType)RenderingServer::global_shader_uniform_type_get_shader_datatype(RenderingServer::get_singleton()->global_shader_parameter_get_type(p_name));
@@ -183,6 +261,8 @@ bool reflect(const Ref<Shader> &p_shader, CssShader &r_out, String &r_error) {
 	return true;
 }
 
+#endif // HTML_UI_GDEXTENSION
+
 bool allowed(const String &p_path, const ResourceGate *p_gate) {
 	if (!p_gate) {
 		return true;
@@ -192,7 +272,7 @@ bool allowed(const String &p_path, const ResourceGate *p_gate) {
 		return false;
 	}
 	if (!p_gate->allows_path(p_path)) {
-		p_gate->warn_once("path:" + p_path, vformat("HtmlView: '%s' is outside the folders this page may read (html_ui/security/allowed_roots).", p_path));
+		p_gate->warn_once("path:" + p_path, vformat("HtmlView: '%s' is outside the folders this page may read (html_ui/security/allowed_roots). Move the file into an allowed folder, or add its folder to that setting.", p_path));
 		return false;
 	}
 	return true;
@@ -223,7 +303,37 @@ void html_ui_clear_shader_cache() {
 	resource_cache().clear();
 }
 
+// `url(html-effect:glow)`, what `-godot-effect` writes: a shader of the engine's own (paint/css_effects.cpp). It is no file and no resource
+// of the page, so the gate has nothing to refuse.
+static const CssShader *load_effect_shader(const String &p_name, const ResourceGate *p_gate) {
+	const String key = "html-effect:" + p_name;
+	Entry &entry = path_cache()[key];
+	if (entry.shader.material.is_null()) {
+		if (entry.unloadable) {
+			return nullptr;
+		}
+		const String code = html_ui_effect_shader_code(p_name);
+		if (code.is_empty()) {
+			entry.unloadable = true;
+			warn(p_gate, key, vformat("HtmlView: there is no effect called '%s' (glow, dissolve, shine, colorize and crt). The element is drawn without it.", p_name));
+			return nullptr;
+		}
+		Ref<Shader> shader;
+		shader.instantiate();
+		shader->set_code(code);
+		Ref<ShaderMaterial> mat;
+		mat.instantiate();
+		mat->set_shader(shader);
+		entry.shader.material = mat;
+		entry.shader.path = key;
+	}
+	return from_shader(entry, entry.shader.material->get_shader(), p_gate, key);
+}
+
 const CssShader *html_ui_load_css_shader(const String &p_url, const String &p_base_path, const ResourceGate *p_gate) {
+	if (p_url.begins_with("html-effect:")) {
+		return load_effect_shader(p_url.substr(12).strip_edges().to_lower(), p_gate);
+	}
 	const String path = resolve(p_url, p_base_path);
 	if (path.is_empty() || !allowed(path, p_gate)) {
 		return nullptr;
@@ -388,7 +498,7 @@ void html_ui_css_shader_params(const CssShader &p_shader, const ComputedStyle &p
 	ctx.style = const_cast<ComputedStyle *>(&p_style);
 	ctx.font_basis = &p_style;
 	ctx.base_path = &p_base_path;
-	const HashMap<StringName, CssTokenList> *customs = p_style.custom_properties.is_valid() ? &p_style.custom_properties->values : nullptr;
+	const CustomPropertyMap *customs = p_style.custom_properties.ptr();
 	for (const CssShaderUniform &u : p_shader.uniforms) {
 		ShaderParam sp;
 		sp.name = u.name;
@@ -433,9 +543,9 @@ void html_ui_css_shader_params(const CssShader &p_shader, const ComputedStyle &p
 		if (done || !customs) {
 			continue;
 		}
-		const CssTokenList *tokens = customs->getptr(StringName(html_ui_css_shader_property(u.name)));
+		const CssTokenList *tokens = customs->get(StringName(html_ui_css_shader_property(u.name)));
 		if (!tokens && name.contains_char('_')) {
-			tokens = customs->getptr(StringName("--shader-" + name.replace("_", "-")));
+			tokens = customs->get(StringName("--shader-" + name.replace("_", "-")));
 		}
 		if (!tokens) {
 			continue;

@@ -25,12 +25,87 @@
 				Returns the intensity of the glow level [param idx].
 			</description>
 		</method>
+		<method name="get_scene_grading_contrast" qualifiers="const">
+			<return type="Color" />
+			<param index="0" name="range" type="int" enum="Environment.SceneGradingRange" />
+			<description>
+				Returns the scene grade's contrast for [param range]. See [member scene_grading_contrast].
+			</description>
+		</method>
+		<method name="get_scene_grading_gain" qualifiers="const">
+			<return type="Color" />
+			<param index="0" name="range" type="int" enum="Environment.SceneGradingRange" />
+			<description>
+				Returns the scene grade's gain for [param range]. See [member scene_grading_gain].
+			</description>
+		</method>
+		<method name="get_scene_grading_gamma" qualifiers="const">
+			<return type="Color" />
+			<param index="0" name="range" type="int" enum="Environment.SceneGradingRange" />
+			<description>
+				Returns the scene grade's gamma for [param range]. See [member scene_grading_gamma].
+			</description>
+		</method>
+		<method name="get_scene_grading_offset" qualifiers="const">
+			<return type="Vector3" />
+			<param index="0" name="range" type="int" enum="Environment.SceneGradingRange" />
+			<description>
+				Returns the scene grade's offset for [param range]. See [member scene_grading_offset].
+			</description>
+		</method>
+		<method name="get_scene_grading_saturation" qualifiers="const">
+			<return type="Color" />
+			<param index="0" name="range" type="int" enum="Environment.SceneGradingRange" />
+			<description>
+				Returns the scene grade's saturation for [param range]. See [member scene_grading_saturation].
+			</description>
+		</method>
 		<method name="set_glow_level">
 			<return type="void" />
 			<param index="0" name="idx" type="int" />
 			<param index="1" name="intensity" type="float" />
 			<description>
 				Sets the intensity of the glow level [param idx]. A value above [code]0.0[/code] enables the level. Each level relies on the previous level. This means that enabling higher glow levels will slow down the glow effect rendering, even if previous levels aren't enabled.
+			</description>
+		</method>
+		<method name="set_scene_grading_contrast">
+			<return type="void" />
+			<param index="0" name="range" type="int" enum="Environment.SceneGradingRange" />
+			<param index="1" name="contrast" type="Color" />
+			<description>
+				Sets the scene grade's contrast for [param range], as the [code]scene_grading_*_contrast[/code] properties do. See [member scene_grading_contrast].
+			</description>
+		</method>
+		<method name="set_scene_grading_gain">
+			<return type="void" />
+			<param index="0" name="range" type="int" enum="Environment.SceneGradingRange" />
+			<param index="1" name="gain" type="Color" />
+			<description>
+				Sets the scene grade's gain for [param range], as the [code]scene_grading_*_gain[/code] properties do. See [member scene_grading_gain].
+			</description>
+		</method>
+		<method name="set_scene_grading_gamma">
+			<return type="void" />
+			<param index="0" name="range" type="int" enum="Environment.SceneGradingRange" />
+			<param index="1" name="gamma" type="Color" />
+			<description>
+				Sets the scene grade's gamma for [param range], as the [code]scene_grading_*_gamma[/code] properties do. See [member scene_grading_gamma].
+			</description>
+		</method>
+		<method name="set_scene_grading_offset">
+			<return type="void" />
+			<param index="0" name="range" type="int" enum="Environment.SceneGradingRange" />
+			<param index="1" name="offset" type="Vector3" />
+			<description>
+				Sets the scene grade's offset for [param range], as the [code]scene_grading_*_offset[/code] properties do. See [member scene_grading_offset].
+			</description>
+		</method>
+		<method name="set_scene_grading_saturation">
+			<return type="void" />
+			<param index="0" name="range" type="int" enum="Environment.SceneGradingRange" />
+			<param index="1" name="saturation" type="Color" />
+			<description>
+				Sets the scene grade's saturation for [param range], as the [code]scene_grading_*_saturation[/code] properties do. See [member scene_grading_saturation].
 			</description>
 		</method>
 	</methods>
@@ -118,6 +193,13 @@
 		<member name="atmosphere_moon_enabled" type="bool" setter="set_atmosphere_moon_enabled" getter="is_atmosphere_moon_enabled" default="false">
 			If [code]true[/code], the second brightest [DirectionalLight3D] whose [member DirectionalLight3D.sky_mode] is not Light Only is a moon. Its light is scattered by the air as the sun's is (a bluish night sky and haze), it is drawn as a disc in the sky whose phase follows where the sun is, and, like any directional light, it is dimmed by the air and gone below the horizon. Set the light's color and energy for the moon; [AtmosphereTimeOfDay] moves it and scales its energy by the phase.
 		</member>
+		<member name="atmosphere_overcast" type="float" setter="set_atmosphere_overcast" getter="get_atmosphere_overcast" default="0.0">
+			How much of the sky is a grey overcast. From [code]0.0[/code] (the clear sky) to [code]1.0[/code], the atmosphere's sky, its sun, moon and stars are replaced by an even grey dome, brighter overhead than at the horizon, and the volumetric clouds and the haze on distant geometry take the same grey. It is lit by the day and not by the sun's energy, so it stays grey and lit with the sun's [member Light3D.light_energy] at [code]0[/code], and it goes dark as the sun goes below the horizon. The time of day is the height of the brightest [DirectionalLight3D], or of the first one if none has any energy.
+			It lights the scene through the sky's ambient and reflected light. Change it together with [member volumetric_clouds_coverage] and the sun's energy to go from a fair day to a storm with one sky.
+		</member>
+		<member name="atmosphere_overcast_brightness" type="float" setter="set_atmosphere_overcast_brightness" getter="get_atmosphere_overcast_brightness" default="1.0">
+			The brightness of the overcast sky (see [member atmosphere_overcast]). Around [code]1.0[/code] is a bright cloudy day, around [code]0.3[/code] a heavy storm. It is scaled by [member atmosphere_intensity] too.
+		</member>
 		<member name="atmosphere_ozone_absorption" type="Color" setter="set_atmosphere_ozone_absorption" getter="get_atmosphere_ozone_absorption" default="Color(0.3455, 1, 0.0452, 1)">
 			The color the ozone layer absorbs, relative to its strongest channel, with [member atmosphere_ozone_density] as the amount. Earth's absorbs mostly green and red, which keeps twilight blue. Another absorber, another twilight.
 		</member>
@@ -186,7 +268,7 @@
 		</member>
 		<member name="diffusion_filter_enabled" type="bool" setter="set_diffusion_filter_enabled" getter="is_diffusion_filter_enabled" default="false">
 			If [code]true[/code], a diffusion filter (such as a Pro-Mist) sits in front of the lens: it scatters a fraction of all light into a wide, soft halo, so highlights bloom and the shadows around them lift. The light is spread, not added: a flat field is unchanged.
-			[b]Note:[/b] Only supported in the Forward+ and Mobile rendering methods. Compatibility tonemaps in its scene shader, so its post-process only sees light clipped near white, without the highlights glare is made of.
+			[b]Note:[/b] Only supported in the Forward+ and Mobile rendering methods. Compatibility does not have the glare effects.
 		</member>
 		<member name="diffusion_filter_strength" type="float" setter="set_diffusion_filter_strength" getter="get_diffusion_filter_strength" default="0.25">
 			The filter's grade, as on the filters themselves (1/8, 1/4, 1/2, 1, 2): [code]0.25[/code] is a 1/4 filter. Each grade scatters 15% of the light (7.5% for [member diffusion_filter_black]).
@@ -237,7 +319,6 @@
 		</member>
 		<member name="glow_blend_mode" type="int" setter="set_glow_blend_mode" getter="get_glow_blend_mode" enum="Environment.GlowBlendMode" default="1">
 			The glow blending mode.
-			[b]Note:[/b] The Compatibility renderer always uses [constant GLOW_BLEND_MODE_SCREEN] and [member glow_blend_mode] will have no effect.
 		</member>
 		<member name="glow_bloom" type="float" setter="set_glow_bloom" getter="get_glow_bloom" default="0.0">
 			The bloom's intensity. If set to a value higher than [code]0[/code], this will make glow visible in areas darker than the [member glow_hdr_threshold].
@@ -245,7 +326,7 @@
 		<member name="glow_enabled" type="bool" setter="set_glow_enabled" getter="is_glow_enabled" default="false">
 			If [code]true[/code], the glow effect is enabled. This simulates real world atmosphere and eye/camera behavior by causing bright pixels to bleed onto surrounding pixels.
 			[b]Note:[/b] When using the Mobile rendering method, glow looks different due to the lower dynamic range available in the Mobile rendering method.
-			[b]Note:[/b] When using the Compatibility rendering method, glow uses a different implementation with some properties being unavailable and hidden from the inspector: [code]glow_levels/*[/code], [member glow_normalized], [member glow_strength], [member glow_blend_mode], [member glow_mix], [member glow_map], and [member glow_map_strength]. This implementation is optimized to run on low-end devices and is less flexible as a result.
+			[b]Note:[/b] The Compatibility rendering method computes glow as the Forward+ rendering method does, in linear light and with the same blur, so it follows the same properties with the same result. [member ProjectSettings.rendering/environment/glow/upscale_mode] has no effect there, and every level up to the coarsest one with a weight is computed.
 		</member>
 		<member name="glow_hdr_luminance_cap" type="float" setter="set_glow_hdr_luminance_cap" getter="get_glow_hdr_luminance_cap" default="12.0">
 			The higher threshold of the HDR glow. Areas brighter than this threshold will be clamped for the purposes of the glow effect.
@@ -261,53 +342,41 @@
 		</member>
 		<member name="glow_levels/1" type="float" setter="set_glow_level" getter="get_glow_level" default="0.0">
 			The intensity of the 1st level of glow. This is the most "local" level (least blurry).
-			[b]Note:[/b] [member glow_levels/1] has no effect when using the Compatibility rendering method, due to this rendering method using a simpler glow implementation optimized for low-end devices.
 		</member>
 		<member name="glow_levels/2" type="float" setter="set_glow_level" getter="get_glow_level" default="0.8">
 			The intensity of the 2nd level of glow.
-			[b]Note:[/b] [member glow_levels/2] has no effect when using the Compatibility rendering method, due to this rendering method using a simpler glow implementation optimized for low-end devices.
 		</member>
 		<member name="glow_levels/3" type="float" setter="set_glow_level" getter="get_glow_level" default="0.4">
 			The intensity of the 3rd level of glow.
-			[b]Note:[/b] [member glow_levels/3] has no effect when using the Compatibility rendering method, due to this rendering method using a simpler glow implementation optimized for low-end devices.
 		</member>
 		<member name="glow_levels/4" type="float" setter="set_glow_level" getter="get_glow_level" default="0.1">
 			The intensity of the 4th level of glow.
-			[b]Note:[/b] [member glow_levels/4] has no effect when using the Compatibility rendering method, due to this rendering method using a simpler glow implementation optimized for low-end devices.
 		</member>
 		<member name="glow_levels/5" type="float" setter="set_glow_level" getter="get_glow_level" default="0.0">
 			The intensity of the 5th level of glow.
-			[b]Note:[/b] [member glow_levels/5] has no effect when using the Compatibility rendering method, due to this rendering method using a simpler glow implementation optimized for low-end devices.
 		</member>
 		<member name="glow_levels/6" type="float" setter="set_glow_level" getter="get_glow_level" default="0.0">
 			The intensity of the 6th level of glow.
-			[b]Note:[/b] [member glow_levels/6] has no effect when using the Compatibility rendering method, due to this rendering method using a simpler glow implementation optimized for low-end devices.
 		</member>
 		<member name="glow_levels/7" type="float" setter="set_glow_level" getter="get_glow_level" default="0.0">
 			The intensity of the 7th level of glow. This is the most "global" level (blurriest).
-			[b]Note:[/b] [member glow_levels/7] has no effect when using the Compatibility rendering method, due to this rendering method using a simpler glow implementation optimized for low-end devices.
 		</member>
 		<member name="glow_map" type="Texture" setter="set_glow_map" getter="get_glow_map">
 			The texture that should be used as a glow map to [i]multiply[/i] the resulting glow color according to [member glow_map_strength]. This can be used to create a "lens dirt" effect. The texture's RGB color channels are used for modulation, but the alpha channel is ignored.
 			[b]Note:[/b] The texture will be stretched to fit the screen. Therefore, it's recommended to use a texture with an aspect ratio that matches your project's base aspect ratio (typically 16:9).
-			[b]Note:[/b] [member glow_map] has no effect when using the Compatibility rendering method, due to this rendering method using a simpler glow implementation optimized for low-end devices.
 		</member>
 		<member name="glow_map_strength" type="float" setter="set_glow_map_strength" getter="get_glow_map_strength" default="0.8">
 			How strong of an influence the [member glow_map] should have on the overall glow effect. A strength of [code]0.0[/code] means the glow map has no influence, while a strength of [code]1.0[/code] means the glow map has full influence.
 			[b]Note:[/b] If the glow map has black areas, a value of [code]1.0[/code] can also turn off the glow effect entirely in specific areas of the screen.
-			[b]Note:[/b] [member glow_map_strength] has no effect when using the Compatibility rendering method, due to this rendering method using a simpler glow implementation optimized for low-end devices.
 		</member>
 		<member name="glow_mix" type="float" setter="set_glow_mix" getter="get_glow_mix" default="0.05">
 			When using the [constant GLOW_BLEND_MODE_MIX] [member glow_blend_mode], this controls how much the source image is blended with the glow layer. A value of [code]0.0[/code] makes the glow rendering invisible, while a value of [code]1.0[/code] is equivalent to [constant GLOW_BLEND_MODE_REPLACE].
-			[b]Note:[/b] [member glow_mix] has no effect when using the Compatibility rendering method, due to this rendering method using a simpler glow implementation optimized for low-end devices.
 		</member>
 		<member name="glow_normalized" type="bool" setter="set_glow_normalized" getter="is_glow_normalized" default="false">
 			If [code]true[/code], glow levels will be normalized so that summed together their intensities equal [code]1.0[/code].
-			[b]Note:[/b] [member glow_normalized] has no effect when using the Compatibility rendering method, due to this rendering method using a simpler glow implementation optimized for low-end devices.
 		</member>
 		<member name="glow_strength" type="float" setter="set_glow_strength" getter="get_glow_strength" default="1.0">
 			The strength that is used when blurring across the screen to generate the glow effect. This affects the distance and intensity of the blur. When using the Mobile rendering method, this should be increased to compensate for the lower dynamic range.
-			[b]Note:[/b] [member glow_strength] has no effect when using the Compatibility rendering method, due to this rendering method using a simpler glow implementation optimized for low-end devices.
 		</member>
 		<member name="grading_channel_mixer_blue" type="Vector3" setter="set_grading_channel_mixer_blue" getter="get_grading_channel_mixer_blue" default="Vector3(0, 0, 1)">
 			The output blue channel as a mix of the input channels: [code]blue = x * red + y * green + z * blue[/code], in linear light. [code]Vector3(0, 0, 1)[/code] leaves blue unchanged.
@@ -399,7 +468,7 @@
 		</member>
 		<member name="lens_flare_enabled" type="bool" setter="set_lens_flare_enabled" getter="is_lens_flare_enabled" default="false">
 			If [code]true[/code], bright light in the frame makes lens flare: ghosts (light reflected twice between lens surfaces) along the line from the source through the frame's center, mirrored and scaled, each tinted by its coatings, and a halo ring around the center. Only light brighter than [member lens_flare_threshold] makes it. Flare is computed from the frame itself, so it follows every visible light source, emissive material and sky.
-			[b]Note:[/b] Only supported in the Forward+ and Mobile rendering methods. Compatibility tonemaps in its scene shader, so its post-process only sees light clipped near white, without the highlights glare is made of.
+			[b]Note:[/b] Only supported in the Forward+ and Mobile rendering methods. Compatibility does not have the glare effects.
 		</member>
 		<member name="lens_flare_ghost_count" type="int" setter="set_lens_flare_ghost_count" getter="get_lens_flare_ghost_count" default="4">
 			The number of ghosts, up to 8.
@@ -419,7 +488,7 @@
 		<member name="light_shafts_enabled" type="bool" setter="set_light_shafts_enabled" getter="is_light_shafts_enabled" default="false">
 			If [code]true[/code], bright sky around the sun streaks toward the viewer as screen-space light shafts ("god rays"), interrupted wherever geometry hides the sky. The sun is a [DirectionalLight3D] with [member DirectionalLight3D.light_shafts_enabled] (if several opt in, one of them is used); without one, there are no shafts. Shafts fade out as the sun leaves the frame and are off while it is behind the camera.
 			This is the radial blur of Mitchell, "Volumetric Light Scattering as a Post-Process" (GPU Gems 3, chapter 13), at a quarter of the frame's width and height, added to the scene's light before depth of field and tonemapping. It is cheaper than volumetric fog and works in every renderer, but only scatters light that is visible on screen: a sun hidden behind a wall casts no shafts. Its quality is set by [member ProjectSettings.rendering/environment/light_shafts/quality].
-			[b]Note:[/b] In the Compatibility renderer, the frame is clipped before the shafts see it (at about 30 in linear light with a 10-bit 3D buffer, otherwise at 1.0), so [member light_shafts_threshold] should stay below that, and multiview (XR) viewports have no shafts.
+			[b]Note:[/b] In the Compatibility renderer, multiview (XR) viewports have no shafts. On a device with no floating-point color buffers, the frame is also clipped before the shafts see it (at about 30 in linear light with a 10-bit 3D buffer, otherwise at 1.0), so [member light_shafts_threshold] should stay below that there.
 		</member>
 		<member name="light_shafts_intensity" type="float" setter="set_light_shafts_intensity" getter="get_light_shafts_intensity" default="1.0">
 			The brightness of the shafts. At [code]1.0[/code], a pixel looking straight at the sun gets as much light again as the sky there.
@@ -440,6 +509,79 @@
 		</member>
 		<member name="reflected_light_source" type="int" setter="set_reflection_source" getter="get_reflection_source" enum="Environment.ReflectionSource" default="0">
 			The reflected (specular) light source.
+		</member>
+		<member name="scene_grading_contrast" type="Color" setter="set_scene_grading_contrast" getter="get_scene_grading_contrast" default="Color(1, 1, 1, 1)">
+			Contrast around 18% grey, one factor for each channel: each channel becomes [code](value / 0.18) ^ contrast * 0.18[/code]. [code]1.0[/code] leaves it unchanged. Applies to the whole image; the [code]shadows[/code], [code]midtones[/code] and [code]highlights[/code] settings act on top of it in their own range. See [member scene_grading_enabled].
+		</member>
+		<member name="scene_grading_enabled" type="bool" setter="set_scene_grading_enabled" getter="is_scene_grading_enabled" default="false">
+			If [code]true[/code], the settings of this group grade the image in scene-linear light, before the tone curve: after exposure, glow, white balance and grain, and before the tonemapper (or a camera's log input LUT). Nothing is clipped by the grade, so a grade that would crush shadows or clip highlights after the curve keeps them inside the curve's range here, and HDR output keeps its headroom.
+			The grade works in the tone curve's working space: ACEScg with [member tonemap_mode] [constant TONE_MAPPER_CUSTOM] and [member tonemap_custom_working_space] [constant TONEMAP_WORKING_SPACE_ACESCG], linear Rec. 709 otherwise. For each pixel, in order: contrast, gain, offset, gamma and saturation. The shadows, midtones and highlights settings are blended by the pixel's scene-linear luminance ([member scene_grading_shadows_max], [member scene_grading_highlights_min]).
+			This is separate from the display-referred controls, which work on the finished picture: [member adjustment_enabled] and [member grading_enabled] still apply after the curve. It is also separate from [member tonemap_custom_pre_saturation], which is part of the film curve's own look: both apply, one after the other.
+			While every setting is neutral the frame is exactly as with the group off, at no cost.
+			[b]Note:[/b] In the Compatibility renderer a grade that changes something makes the scene go through the post-processing pass, as the adjustments do.
+		</member>
+		<member name="scene_grading_gain" type="Color" setter="set_scene_grading_gain" getter="get_scene_grading_gain" default="Color(1, 1, 1, 1)">
+			A multiplier for each channel: the slope of the ASC Color Decision List. [code]1.0[/code] leaves it unchanged. Applies to the whole image; the [code]shadows[/code], [code]midtones[/code] and [code]highlights[/code] settings act on top of it in their own range. See [member scene_grading_enabled].
+		</member>
+		<member name="scene_grading_gamma" type="Color" setter="set_scene_grading_gamma" getter="get_scene_grading_gamma" default="Color(1, 1, 1, 1)">
+			Gamma for each channel: the channel is raised to the power [code]1.0 / gamma[/code], so values above [code]1.0[/code] brighten what is below [code]1.0[/code] and darken what is above it. [code]1.0[/code] leaves it unchanged. Applies to the whole image; the [code]shadows[/code], [code]midtones[/code] and [code]highlights[/code] settings act on top of it in their own range. See [member scene_grading_enabled].
+		</member>
+		<member name="scene_grading_highlights_contrast" type="Color" setter="set_scene_grading_contrast" getter="get_scene_grading_contrast" default="Color(1, 1, 1, 1)">
+			Contrast of the highlights only. Multiplies [member scene_grading_contrast]; [code]Color(1, 1, 1)[/code] changes nothing.
+		</member>
+		<member name="scene_grading_highlights_gain" type="Color" setter="set_scene_grading_gain" getter="get_scene_grading_gain" default="Color(1, 1, 1, 1)">
+			Gain of the highlights only. Multiplies [member scene_grading_gain]; [code]Color(1, 1, 1)[/code] changes nothing.
+		</member>
+		<member name="scene_grading_highlights_gamma" type="Color" setter="set_scene_grading_gamma" getter="get_scene_grading_gamma" default="Color(1, 1, 1, 1)">
+			Gamma of the highlights only. Multiplies [member scene_grading_gamma]; [code]Color(1, 1, 1)[/code] changes nothing.
+		</member>
+		<member name="scene_grading_highlights_min" type="float" setter="set_scene_grading_highlights_min" getter="get_scene_grading_highlights_min" default="0.5">
+			The scene-linear luminance above which pixels count as highlights: the highlights settings fade in from this value and apply fully from [code]1.0[/code]. A value of [code]1.0[/code] or more switches them on abruptly at that luminance.
+		</member>
+		<member name="scene_grading_highlights_offset" type="Vector3" setter="set_scene_grading_offset" getter="get_scene_grading_offset" default="Vector3(0, 0, 0)">
+			Offset of the highlights only. Added to [member scene_grading_offset]; [code]Vector3(0, 0, 0)[/code] changes nothing.
+		</member>
+		<member name="scene_grading_highlights_saturation" type="Color" setter="set_scene_grading_saturation" getter="get_scene_grading_saturation" default="Color(1, 1, 1, 1)">
+			Saturation of the highlights only. Multiplies [member scene_grading_saturation]; [code]Color(1, 1, 1)[/code] changes nothing.
+		</member>
+		<member name="scene_grading_midtones_contrast" type="Color" setter="set_scene_grading_contrast" getter="get_scene_grading_contrast" default="Color(1, 1, 1, 1)">
+			Contrast of the midtones only. Multiplies [member scene_grading_contrast]; [code]Color(1, 1, 1)[/code] changes nothing.
+		</member>
+		<member name="scene_grading_midtones_gain" type="Color" setter="set_scene_grading_gain" getter="get_scene_grading_gain" default="Color(1, 1, 1, 1)">
+			Gain of the midtones only. Multiplies [member scene_grading_gain]; [code]Color(1, 1, 1)[/code] changes nothing.
+		</member>
+		<member name="scene_grading_midtones_gamma" type="Color" setter="set_scene_grading_gamma" getter="get_scene_grading_gamma" default="Color(1, 1, 1, 1)">
+			Gamma of the midtones only. Multiplies [member scene_grading_gamma]; [code]Color(1, 1, 1)[/code] changes nothing.
+		</member>
+		<member name="scene_grading_midtones_offset" type="Vector3" setter="set_scene_grading_offset" getter="get_scene_grading_offset" default="Vector3(0, 0, 0)">
+			Offset of the midtones only. Added to [member scene_grading_offset]; [code]Vector3(0, 0, 0)[/code] changes nothing.
+		</member>
+		<member name="scene_grading_midtones_saturation" type="Color" setter="set_scene_grading_saturation" getter="get_scene_grading_saturation" default="Color(1, 1, 1, 1)">
+			Saturation of the midtones only. Multiplies [member scene_grading_saturation]; [code]Color(1, 1, 1)[/code] changes nothing.
+		</member>
+		<member name="scene_grading_offset" type="Vector3" setter="set_scene_grading_offset" getter="get_scene_grading_offset" default="Vector3(0, 0, 0)">
+			A value added to each channel after [code]gain[/code] (linear light, clamped at [code]0.0[/code]): negative values deepen the blacks, positive values lift them. [code]0.0[/code] leaves it unchanged. Applies to the whole image; the [code]shadows[/code], [code]midtones[/code] and [code]highlights[/code] settings act on top of it in their own range. See [member scene_grading_enabled].
+		</member>
+		<member name="scene_grading_saturation" type="Color" setter="set_scene_grading_saturation" getter="get_scene_grading_saturation" default="Color(1, 1, 1, 1)">
+			Saturation around the luminance, one factor for each channel: [code]1.0[/code] leaves the channel unchanged, [code]0.0[/code] makes it grey. Applies to the whole image; the [code]shadows[/code], [code]midtones[/code] and [code]highlights[/code] settings act on top of it in their own range. See [member scene_grading_enabled].
+		</member>
+		<member name="scene_grading_shadows_contrast" type="Color" setter="set_scene_grading_contrast" getter="get_scene_grading_contrast" default="Color(1, 1, 1, 1)">
+			Contrast of the shadows only. Multiplies [member scene_grading_contrast]; [code]Color(1, 1, 1)[/code] changes nothing.
+		</member>
+		<member name="scene_grading_shadows_gain" type="Color" setter="set_scene_grading_gain" getter="get_scene_grading_gain" default="Color(1, 1, 1, 1)">
+			Gain of the shadows only. Multiplies [member scene_grading_gain]; [code]Color(1, 1, 1)[/code] changes nothing.
+		</member>
+		<member name="scene_grading_shadows_gamma" type="Color" setter="set_scene_grading_gamma" getter="get_scene_grading_gamma" default="Color(1, 1, 1, 1)">
+			Gamma of the shadows only. Multiplies [member scene_grading_gamma]; [code]Color(1, 1, 1)[/code] changes nothing.
+		</member>
+		<member name="scene_grading_shadows_max" type="float" setter="set_scene_grading_shadows_max" getter="get_scene_grading_shadows_max" default="0.09">
+			The scene-linear luminance below which pixels count as shadows: the shadows settings apply fully at [code]0.0[/code] and fade out up to this value. See [member scene_grading_enabled].
+		</member>
+		<member name="scene_grading_shadows_offset" type="Vector3" setter="set_scene_grading_offset" getter="get_scene_grading_offset" default="Vector3(0, 0, 0)">
+			Offset of the shadows only. Added to [member scene_grading_offset]; [code]Vector3(0, 0, 0)[/code] changes nothing.
+		</member>
+		<member name="scene_grading_shadows_saturation" type="Color" setter="set_scene_grading_saturation" getter="get_scene_grading_saturation" default="Color(1, 1, 1, 1)">
+			Saturation of the shadows only. Multiplies [member scene_grading_saturation]; [code]Color(1, 1, 1)[/code] changes nothing.
 		</member>
 		<member name="sdfgi_bounce_feedback" type="float" setter="set_sdfgi_bounce_feedback" getter="get_sdfgi_bounce_feedback" default="0.5">
 			The energy multiplier applied to light every time it bounces from a surface when using SDFGI. Values greater than [code]0.0[/code] will simulate multiple bounces, resulting in a more realistic appearance. Increasing [member sdfgi_bounce_feedback] generally has no performance impact. See also [member sdfgi_energy].
@@ -502,6 +644,7 @@
 		<member name="ssao_enabled" type="bool" setter="set_ssao_enabled" getter="is_ssao_enabled" default="false">
 			If [code]true[/code], the screen-space ambient occlusion effect is enabled. This darkens objects' corners and cavities to simulate ambient light not reaching the entire object as in real life. This works well for small, dynamic objects, but baked lighting or ambient occlusion textures will do a better job at displaying ambient occlusion on large static objects. Godot uses a form of SSAO called Adaptive Screen Space Ambient Occlusion which is itself a form of Horizon Based Ambient Occlusion.
 			[b]Note:[/b] SSAO is only supported in the Forward+ and Compatibility rendering methods, not Mobile.
+			[b]Note:[/b] The Compatibility renderer uses a simpler method: it samples the depth pre-pass (and turns it on, even on GPUs where [member ProjectSettings.rendering/driver/depth_prepass/enable] is overridden), at half resolution unless [member ProjectSettings.rendering/environment/ssao/half_size] is [code]false[/code], and blurs the result. As in Forward+, it darkens the ambient light of opaque materials, and direct light only as far as [member ssao_light_affect] and [member ssao_ao_channel_affect] say.
 		</member>
 		<member name="ssao_horizon" type="float" setter="set_ssao_horizon" getter="get_ssao_horizon" default="0.06">
 			The threshold for considering whether a given point on a surface is occluded or not represented as an angle from the horizon mapped into the [code]0.0-1.0[/code] range. A value of [code]1.0[/code] results in no occlusion.
@@ -564,6 +707,21 @@
 		<member name="tonemap_custom_black_clip" type="float" setter="set_tonemap_custom_black_clip" getter="get_tonemap_custom_black_clip" default="0.0">
 			Where the toe of the [constant TONE_MAPPER_CUSTOM] curve ends up at the dark end: at [code]0.0[/code] it approaches black without reaching it, above [code]0.0[/code] it aims below black, so the darkest values become pure black (crushed) at a finite brightness. Small values (up to about [code]0.05[/code]) are typical. Same as Unreal Engine's Film "Black Clip".
 		</member>
+		<member name="tonemap_custom_blue_correction" type="float" setter="set_tonemap_custom_blue_correction" getter="get_tonemap_custom_blue_correction" default="1.0">
+			How much of the Academy's blue light correction the [constant TONE_MAPPER_CUSTOM] curve applies, which keeps very bright pure blues from turning purple on the way to white. It is applied before the curve and makes all blues a little less saturated. [code]0.0[/code] is off, [code]1.0[/code] is the Academy's full correction. Only used when [member tonemap_custom_working_space] is [constant TONEMAP_WORKING_SPACE_ACESCG].
+		</member>
+		<member name="tonemap_custom_post_saturation" type="float" setter="set_tonemap_custom_post_saturation" getter="get_tonemap_custom_post_saturation" default="0.93">
+			Saturation applied after the [constant TONE_MAPPER_CUSTOM] curve, in the working space. The default is the saturation factor of the ACES output transform. [code]1.0[/code] changes nothing. Only used when [member tonemap_custom_working_space] is [constant TONEMAP_WORKING_SPACE_ACESCG].
+		</member>
+		<member name="tonemap_custom_pre_saturation" type="float" setter="set_tonemap_custom_pre_saturation" getter="get_tonemap_custom_pre_saturation" default="0.96">
+			Saturation applied before the [constant TONE_MAPPER_CUSTOM] curve, in the working space. The default is the saturation factor of the ACES reference rendering transform. [code]1.0[/code] changes nothing. Only used when [member tonemap_custom_working_space] is [constant TONEMAP_WORKING_SPACE_ACESCG].
+		</member>
+		<member name="tonemap_custom_red_modifier" type="bool" setter="set_tonemap_custom_red_modifier" getter="is_tonemap_custom_red_modifier_enabled" default="true">
+			Applies the red modifier of the ACES reference rendering transform, which compresses very saturated, bright reds slightly. Only used when [member tonemap_custom_working_space] is [constant TONEMAP_WORKING_SPACE_ACESCG].
+		</member>
+		<member name="tonemap_custom_reference_glow" type="bool" setter="set_tonemap_custom_reference_glow" getter="is_tonemap_custom_reference_glow_enabled" default="true">
+			Applies the glow module of the ACES reference rendering transform, which lifts very saturated, dim colors by up to 5 percent. It has nothing to do with [member glow_enabled]. Only used when [member tonemap_custom_working_space] is [constant TONEMAP_WORKING_SPACE_ACESCG].
+		</member>
 		<member name="tonemap_custom_shoulder" type="float" setter="set_tonemap_custom_shoulder" getter="get_tonemap_custom_shoulder" default="0.26">
 			The highlight compression of the [constant TONE_MAPPER_CUSTOM] curve: the output level at which the shoulder takes over from the straight part of the curve. Higher values keep highlights linear for longer and make them reach white sooner (brighter, more clipped highlights); lower values roll them off earlier and more gently. Very low values also start to pull mid gray down. Same as Unreal Engine's Film "Shoulder".
 		</member>
@@ -576,12 +734,16 @@
 		<member name="tonemap_custom_white_clip" type="float" setter="set_tonemap_custom_white_clip" getter="get_tonemap_custom_white_clip" default="0.04">
 			Where the shoulder of the [constant TONE_MAPPER_CUSTOM] curve ends up at the bright end: at [code]0.0[/code] it approaches white without reaching it, above [code]0.0[/code] it aims past white, so bright values become pure white at a finite brightness (about [code]10.0[/code] with the defaults). Same as Unreal Engine's Film "White Clip".
 		</member>
+		<member name="tonemap_custom_working_space" type="int" setter="set_tonemap_custom_working_space" getter="get_tonemap_custom_working_space" enum="Environment.TonemapWorkingSpace" default="0">
+			The color space the [constant TONE_MAPPER_CUSTOM] curve runs in. Rec. 709 applies the curve to each of the renderer's own channels, so a very bright colored light stays a flat saturated shape. ACEScg is the space film curves are designed for: the curve runs on AP1 primaries together with the settings below, and very bright colored lights roll to a pale tint of their color, as in Unreal Engine. Ordinary surfaces look almost the same in both.
+		</member>
 		<member name="tonemap_exposure" type="float" setter="set_tonemap_exposure" getter="get_tonemap_exposure" default="1.0">
 			Adjusts the brightness of values before they are provided to the tonemapper. Higher [member tonemap_exposure] values result in a brighter image. See also [member tonemap_white].
 			[b]Note:[/b] Values provided to the tonemapper will also be multiplied by [code]2.0[/code] and [code]1.8[/code] for [constant TONE_MAPPER_FILMIC] and [constant TONE_MAPPER_ACES] respectively to produce a similar apparent brightness as [constant TONE_MAPPER_LINEAR].
 		</member>
 		<member name="tonemap_mode" type="int" setter="set_tonemapper" getter="get_tonemapper" enum="Environment.ToneMapper" default="0">
 			The tonemapping mode to use. Tonemapping is the process that "converts" HDR values to be suitable for rendering on an SDR display, or on an HDR display when HDR output is enabled (see [member Window.hdr_output_requested]).
+			[b]Note:[/b] In the Compatibility renderer, a frame that goes through a post-processing pass (glow, adjustments, color grading, light shafts, camera grain, lens effects or LUTs, a non-linear tone mapper on a canvas background, or a [member Viewport.scaling_3d_scale] other than [code]1.0[/code]), or every frame with [member ProjectSettings.rendering/gl_compatibility/linear_blending], is drawn in linear light and tonemapped at the end, so transparency blends and highlights roll off as in the other renderers. Without one, or on a device with no floating-point color buffers, the scene's shaders tonemap and write sRGB-encoded color, and transparent and additive surfaces blend in that space.
 		</member>
 		<member name="tonemap_white" type="float" setter="set_tonemap_white" getter="get_tonemap_white" default="1.0">
 			The white reference value for tonemapping, which indicates where bright white is located in the scale of values provided to the tonemapper. For photorealistic lighting, it is recommended to set [member tonemap_white] to at least [code]6.0[/code]. Higher values result in less blown out highlights, but may make the scene appear lower contrast. [member tonemap_agx_white] will be used instead when using the [constant TONE_MAPPER_AGX] tonemapper. See also [member tonemap_exposure].
@@ -590,7 +752,7 @@
 		</member>
 		<member name="veiling_glare_enabled" type="bool" setter="set_veiling_glare_enabled" getter="is_veiling_glare_enabled" default="false">
 			If [code]true[/code], light scattered inside the lens spreads evenly over the frame, lifting the blacks by a fraction of the frame's mean brightness: the contrast loss a bright scene (a window, the sky) causes in the shadows of the whole picture. It is measured on real lenses as the veiling glare index (ISO 9358).
-			[b]Note:[/b] Only supported in the Forward+ and Mobile rendering methods. Compatibility tonemaps in its scene shader, so its post-process only sees light clipped near white, without the highlights glare is made of.
+			[b]Note:[/b] Only supported in the Forward+ and Mobile rendering methods. Compatibility does not have the glare effects.
 		</member>
 		<member name="veiling_glare_strength" type="float" setter="set_veiling_glare_strength" getter="get_veiling_glare_strength" default="1.0">
 			[code]1.0[/code] spreads 2% of the frame's light, typical of a modern camera lens; old or uncoated lenses reach 5-10.
@@ -678,7 +840,7 @@
 		</member>
 		<member name="volumetric_fog_enabled" type="bool" setter="set_volumetric_fog_enabled" getter="is_volumetric_fog_enabled" default="false">
 			Enables the volumetric fog effect. Volumetric fog uses a screen-aligned froxel buffer to calculate accurate volumetric scattering in the short to medium range. Volumetric fog interacts with [FogVolume]s and lights to calculate localized and global fog. Volumetric fog uses a PBR single-scattering model based on extinction, scattering, and emission which it exposes to users as density, albedo, and emission.
-			[b]Note:[/b] Volumetric fog is only supported in the Forward+ rendering method, not Mobile or Compatibility.
+			[b]Note:[/b] Volumetric fog is supported in the Forward+ and Compatibility rendering methods, not Mobile. In Compatibility (WebGL 2 and OpenGL), global illumination does not light the fog, area lights light it without shadows or area textures (which Compatibility does not draw on surfaces either), and it needs a device which can render to 16-bit float textures. A [member Light3D.light_projector] does not colour the fog in either rendering method.
 		</member>
 		<member name="volumetric_fog_gi_inject" type="float" setter="set_volumetric_fog_gi_inject" getter="get_volumetric_fog_gi_inject" default="1.0">
 			Scales the strength of Global Illumination used in the volumetric fog's albedo color. A value of [code]0.0[/code] means that Global Illumination will not impact the volumetric fog. [member volumetric_fog_gi_inject] has a small performance cost when set above [code]0.0[/code].
@@ -762,8 +924,29 @@
 			Uses an adjustable film-like tonemapping curve and desaturates bright values for a more realistic appearance. Better than other tonemappers at maintaining the hue of colors as they become brighter. The slowest tonemapping option.
 		</constant>
 		<constant name="TONE_MAPPER_CUSTOM" value="5" enum="ToneMapper">
-			A film-like curve shaped by [member tonemap_custom_slope], [member tonemap_custom_toe], [member tonemap_custom_shoulder], [member tonemap_custom_black_clip] and [member tonemap_custom_white_clip]: a straight line in logarithmic brightness joined to a smooth toe in the shadows and a shoulder in the highlights, which always maps mid gray ([code]0.18[/code]) to [code]0.18[/code]. The parameters are those of Unreal Engine's Film tonemapper, so its values can be carried over, and the defaults are its defaults, which match the ACES film curve. It is applied to each color channel, like [constant TONE_MAPPER_FILMIC], and does not use [member tonemap_white]. On a standard dynamic range output its result is clipped to [code]1.0[/code]. With HDR output (see [member Window.hdr_output_requested]) the curve is unchanged up to half of white, and above that the rest of its range is stretched to the display's peak, so highlights climb past [code]1.0[/code] instead of being capped at SDR white.
-			[b]Note:[/b] In the Mobile renderer, the scene is stored with values up to [code]2.0[/code], so the shoulder sees nothing brighter than that (about [code]0.86[/code] output with the defaults). In the Compatibility renderer, it is applied in the scene shader like the other tonemappers.
+			A film-like curve shaped by [member tonemap_custom_slope], [member tonemap_custom_toe], [member tonemap_custom_shoulder], [member tonemap_custom_black_clip] and [member tonemap_custom_white_clip]: a straight line in logarithmic brightness joined to a smooth toe in the shadows and a shoulder in the highlights, which always maps mid gray ([code]0.18[/code]) to [code]0.18[/code]. The parameters are those of Unreal Engine's Film tonemapper, so its values can be carried over, and the defaults are its defaults, which match the ACES film curve. It is applied to each color channel, like [constant TONE_MAPPER_FILMIC], and does not use [member tonemap_white]; [member tonemap_custom_working_space] chooses whose channels. On a standard dynamic range output its result is clipped to [code]1.0[/code]. With HDR output (see [member Window.hdr_output_requested]) the curve is unchanged up to half of white, and above that the rest of its range is stretched to the display's peak, so highlights climb past [code]1.0[/code] instead of being capped at SDR white.
+			[b]Note:[/b] In the Mobile renderer, the scene is stored with values up to [code]2.0[/code], so the shoulder sees nothing brighter than that (about [code]0.86[/code] output with the defaults). In the Compatibility renderer, it is applied like the other tonemappers: see [member tonemap_mode].
+		</constant>
+		<constant name="TONEMAP_WORKING_SPACE_REC709" value="0" enum="TonemapWorkingSpace">
+			The [constant TONE_MAPPER_CUSTOM] curve runs on each channel of the renderer's linear Rec. 709 (sRGB primaries) color. See [member tonemap_custom_working_space].
+		</constant>
+		<constant name="TONEMAP_WORKING_SPACE_ACESCG" value="1" enum="TonemapWorkingSpace">
+			The [constant TONE_MAPPER_CUSTOM] curve runs in ACEScg (AP1 primaries), with the saturation, blue correction and ACES sweetener settings. See [member tonemap_custom_working_space].
+		</constant>
+		<constant name="SCENE_GRADING_RANGE_ALL" value="0" enum="SceneGradingRange">
+			The whole image.
+		</constant>
+		<constant name="SCENE_GRADING_RANGE_SHADOWS" value="1" enum="SceneGradingRange">
+			The shadows: scene-linear luminance below [member scene_grading_shadows_max].
+		</constant>
+		<constant name="SCENE_GRADING_RANGE_MIDTONES" value="2" enum="SceneGradingRange">
+			The midtones: what is neither shadows nor highlights.
+		</constant>
+		<constant name="SCENE_GRADING_RANGE_HIGHLIGHTS" value="3" enum="SceneGradingRange">
+			The highlights: scene-linear luminance above [member scene_grading_highlights_min].
+		</constant>
+		<constant name="SCENE_GRADING_RANGE_MAX" value="4" enum="SceneGradingRange">
+			Represents the size of the [enum SceneGradingRange] enum.
 		</constant>
 		<constant name="GLOW_BLEND_MODE_ADDITIVE" value="0" enum="GlowBlendMode">
 			Adds the glow effect to the scene.

@@ -34,6 +34,7 @@ TEST_FORCE_LINK(test_text_server)
 
 #ifdef TOOLS_ENABLED
 
+#include "core/io/file_access.h"
 #include "core/variant/typed_array.h"
 #include "editor/themes/builtin_fonts.gen.h"
 #include "servers/text/text_server.h"
@@ -1015,7 +1016,238 @@ TEST_SUITE("[TextServer]") {
 			}
 		}
 	}
+
+	TEST_CASE("[TextServer] Character and line breaks away from the start of a buffer") {
+		for (int i = 0; i < TextServerManager::get_singleton()->get_interface_count(); i++) {
+			Ref<TextServer> ts = TextServerManager::get_singleton()->get_interface(i);
+			CHECK_FALSE_MESSAGE(ts.is_null(), "Invalid TS interface.");
+
+			if (!ts->has_feature(TextServer::FEATURE_FONT_DYNAMIC) || !ts->has_feature(TextServer::FEATURE_SIMPLE_LAYOUT)) {
+				continue;
+			}
+
+			RID font1 = ts->create_font();
+			ts->font_set_data_ptr(font1, _font_Inter_Regular, _font_Inter_Regular_size);
+			ts->font_set_allow_system_fallback(font1, false);
+			Array font = { font1 };
+
+			// Every space, and only a space, may be broken after.
+			auto check_soft_breaks = [&](const RID &p_shaped, const String &p_text) {
+				ts->shaped_text_update_breaks(p_shaped);
+				const Vector2i range = ts->shaped_text_get_range(p_shaped);
+				const Glyph *glyphs = ts->shaped_text_get_glyphs(p_shaped);
+				const int glyph_count = ts->shaped_text_get_glyph_count(p_shaped);
+				int spaces = 0;
+				for (int j = 0; j < glyph_count; j++) {
+					if ((glyphs[j].flags & TextServer::GRAPHEME_IS_VIRTUAL) || glyphs[j].count == 0) {
+						continue;
+					}
+					const bool space = p_text[glyphs[j].start] == ' ';
+					const bool soft = glyphs[j].flags & TextServer::GRAPHEME_IS_BREAK_SOFT;
+					CHECK_MESSAGE(soft == space, vformat("%s: wrong break at %d (of %d to %d).", ts->get_name(), glyphs[j].start, range.x, range.y));
+					spaces += space;
+				}
+				CHECK(spaces > 0);
+			};
+
+			{
+				// A line cut from a paragraph and then copied keeps paragraph positions, but holds only its own text.
+				const String text = U"aa bbb cccc d eeeee ff ggg hhhh i jjjjj kk lll mmmm n ooooo pp ";
+				RID ctx = ts->create_shaped_text();
+				ts->shaped_text_add_string(ctx, text, font, 16);
+				RID line = ts->shaped_text_substr(ctx, 30, 25);
+				ts->shaped_text_set_spacing(line, TextServer::SPACING_GLYPH, 1);
+				check_soft_breaks(line, text);
+				ts->free_rid(line);
+
+				// The same, when its character breaks were read before the copy.
+				line = ts->shaped_text_substr(ctx, 30, 25);
+				CHECK(ts->shaped_text_get_character_breaks(line).size() == 25);
+				ts->shaped_text_set_spacing(line, TextServer::SPACING_GLYPH, 1);
+				CHECK(ts->shaped_text_get_glyph_count(line) == 25);
+				check_soft_breaks(line, text);
+				CHECK(ts->shaped_text_get_character_breaks(line).size() == 25);
+				ts->free_rid(line);
+				ts->free_rid(ctx);
+			}
+
+			{
+				// Nothing asked of a line cut may leave the paragraph's spans in it, as a later copy would add to them.
+				const String text = U"aa bbb cccc d eeeee ff ggg hhhh i jjjjj kk lll mmmm n ooooo pp ";
+				RID ctx = ts->create_shaped_text();
+				ts->shaped_text_add_string(ctx, text, font, 16);
+				ts->shaped_text_add_object(ctx, "key", Size2(10, 10));
+				for (int op = 0; op < 3; op++) {
+					RID line = ts->shaped_text_substr(ctx, 30, text.length() + 1 - 30);
+					if (op == 0) {
+						ts->shaped_text_overrun_trim_to_width(line, 100, TextServer::OVERRUN_TRIM);
+					} else if (op == 1) {
+						ts->shaped_text_fit_to_width(line, 10000, TextServer::JUSTIFICATION_NONE);
+					} else {
+						CHECK(ts->shaped_text_resize_object(line, "key", Size2(12, 12)));
+					}
+					ts->shaped_text_set_spacing(line, TextServer::SPACING_GLYPH, 1);
+					CHECK(ts->shaped_text_get_glyph_count(line) == text.length() + 1 - 30);
+					check_soft_breaks(line, text);
+					ts->free_rid(line);
+				}
+				ts->free_rid(ctx);
+			}
+
+			{
+				// A line cut from a paragraph whose breaks are not worked out yet finds its own.
+				const String text = U"aa bbb cccc d eeeee ff ggg hhhh i jjjjj kk lll mmmm n ooooo pp ";
+				RID ctx = ts->create_shaped_text();
+				ts->shaped_text_add_string(ctx, text.substr(0, 20), font, 16, Dictionary(), "en");
+				ts->shaped_text_add_string(ctx, text.substr(20, 20), font, 16, Dictionary(), "fr");
+				ts->shaped_text_add_string(ctx, text.substr(40), font, 16, Dictionary(), "de");
+
+				RID line = ts->shaped_text_substr(ctx, 30, 25);
+				check_soft_breaks(line, text);
+				CHECK(ts->shaped_text_get_line_breaks(line, 80).size() > 2);
+				// The same once it is copied.
+				ts->shaped_text_set_spacing(line, TextServer::SPACING_GLYPH, 1);
+				check_soft_breaks(line, text);
+				ts->free_rid(line);
+
+				// And when the breaks are first needed by justification.
+				line = ts->shaped_text_substr(ctx, 30, 25);
+				const double width = ts->shaped_text_get_width(line);
+				CHECK(ts->shaped_text_fit_to_width(line, width + 50) > width);
+				ts->free_rid(line);
+
+				// An empty cut has nothing to find.
+				line = ts->shaped_text_substr(ctx, 30, 0);
+				CHECK(ts->shaped_text_update_breaks(line));
+				CHECK(ts->shaped_text_get_glyph_count(line) == 0);
+				ts->free_rid(line);
+
+				// Its paragraph still finds all of its own afterwards.
+				check_soft_breaks(ctx, text);
+				ts->free_rid(ctx);
+			}
+
+			if (ts->has_feature(TextServer::FEATURE_BREAK_ITERATORS)) {
+				// A break that needs a glyph of its own is added to a line cut just as its paragraph would have.
+				const String text = U"漢字漢字漢字漢字漢字漢字漢字漢字";
+				RID ctx = ts->create_shaped_text();
+				ts->shaped_text_add_string(ctx, text, font, 16, Dictionary(), "ja");
+				RID line = ts->shaped_text_substr(ctx, 4, 8);
+				ts->shaped_text_update_breaks(line);
+				ts->shaped_text_update_breaks(ctx);
+				RID from_broken = ts->shaped_text_substr(ctx, 4, 8);
+
+				const int glyph_count = ts->shaped_text_get_glyph_count(line);
+				CHECK(glyph_count > 8);
+				// The paragraph also breaks after the last character of the cut, a cut does not add a glyph at its own end.
+				CHECK(ts->shaped_text_get_glyph_count(from_broken) == glyph_count + 1);
+				const Glyph *glyphs = ts->shaped_text_get_glyphs(line);
+				const Glyph *expected = ts->shaped_text_get_glyphs(from_broken);
+				for (int j = 0; j < MIN(glyph_count, ts->shaped_text_get_glyph_count(from_broken)); j++) {
+					CHECK(glyphs[j].start == expected[j].start);
+					CHECK(glyphs[j].flags == expected[j].flags);
+				}
+
+				ts->free_rid(from_broken);
+				ts->free_rid(line);
+				ts->free_rid(ctx);
+			}
+
+			if (ts->has_feature(TextServer::FEATURE_BREAK_ITERATORS)) {
+				// Characters outside the BMP take two UTF-16 units, in the spans before and in the span being broken.
+				const String firsts[2] = { U"\U0001F600 \U0001F600 \U0001F600 \U0001F600 \U0001F600 \U0001F600 ", U"aaaa aaaa " };
+				const String second = U"aa \U0001F600 bbb cc dddd ";
+				for (const String &first : firsts) {
+					const String text = first + second;
+					RID ctx = ts->create_shaped_text();
+					ts->shaped_text_add_string(ctx, first, font, 16, Dictionary(), "en");
+					ts->shaped_text_add_string(ctx, second, font, 16, Dictionary(), "fr");
+
+					const PackedInt32Array chars = ts->shaped_text_get_character_breaks(ctx);
+					CHECK(chars.size() == text.length());
+					for (int j = 0; j < MIN(chars.size(), text.length()); j++) {
+						CHECK(chars[j] == j + 1);
+					}
+					check_soft_breaks(ctx, text);
+
+					// A copied line cut, cut again.
+					const int from = 4;
+					RID line = ts->shaped_text_substr(ctx, from, text.length() - from);
+					ts->shaped_text_set_spacing(line, TextServer::SPACING_GLYPH, 1);
+					check_soft_breaks(line, text);
+					RID again = ts->shaped_text_substr(line, from + 4, text.length() - from - 4);
+					CHECK(ts->shaped_text_get_glyph_count(again) > 0);
+					check_soft_breaks(again, text);
+					ts->free_rid(again);
+					ts->free_rid(line);
+					ts->free_rid(ctx);
+				}
+			}
+
+			ts->free_rid(font1);
+		}
+	}
 }
+
+#ifdef DEBUG_ENABLED
+TEST_CASE("[TextServer] Fonts made from the same WOFF2 file share its unpacked bytes") {
+	Ref<TextServer> ts;
+	for (int i = 0; i < TextServerManager::get_singleton()->get_interface_count(); i++) {
+		if (TextServerManager::get_singleton()->get_interface(i)->get_name() == "ICU / HarfBuzz / Graphite (Built-in)") {
+			ts = TextServerManager::get_singleton()->get_interface(i);
+		}
+	}
+	if (ts.is_null()) {
+		return; // The fallback text server does not share them.
+	}
+	PackedByteArray data = FileAccess::get_file_as_bytes("thirdparty/fonts/Inter_Regular.woff2");
+	REQUIRE(data.size() > 28);
+	data.write[27] = 77; // The font's own version number, which nothing reads: no font made elsewhere has these bytes.
+	const Vector2i size(24, 0);
+
+	// What the font gives with nothing to share.
+	RID alone = ts->create_font();
+	ts->font_set_data(alone, data);
+	const uint64_t before = Memory::get_mem_usage();
+	const int64_t glyph = ts->font_get_glyph_index(alone, 24, 'g', 0);
+	const uint64_t unpacked = Memory::get_mem_usage() - before;
+	CHECK(glyph > 0);
+	CHECK(unpacked > (uint64_t)data.size()); // The bytes are kept here, and are more than the file.
+	const Vector2 advance = ts->font_get_glyph_advance(alone, 24, glyph);
+	ts->font_render_glyph(alone, size, glyph);
+	const Rect2 rect = ts->font_get_glyph_uv_rect(alone, size, glyph);
+	const Ref<Image> image = ts->font_get_texture_image(alone, size, 0);
+	REQUIRE(image.is_valid());
+
+	// The same file in a buffer of its own: no second copy of the unpacked bytes.
+	PackedByteArray copy = data;
+	copy.ptrw();
+	REQUIRE(copy.ptr() != data.ptr());
+	RID second = ts->create_font();
+	ts->font_set_data(second, copy);
+	const uint64_t before_second = Memory::get_mem_usage();
+	CHECK(ts->font_get_glyph_index(second, 24, 'g', 0) == glyph);
+	CHECK(Memory::get_mem_usage() - before_second < unpacked / 2);
+
+	// The font that unpacked them goes; the other still reads them.
+	ts->free_rid(alone);
+	ts->font_render_glyph(second, size, glyph);
+	CHECK(ts->font_get_glyph_advance(second, 24, glyph) == advance);
+	CHECK(ts->font_get_glyph_uv_rect(second, size, glyph) == rect);
+	const Ref<Image> again = ts->font_get_texture_image(second, size, 0);
+	REQUIRE(again.is_valid());
+	CHECK(again->get_data() == image->get_data());
+
+	// With the last one gone they are dropped, and the next font unpacks them again.
+	ts->free_rid(second);
+	RID third = ts->create_font();
+	ts->font_set_data(third, data);
+	const uint64_t before_third = Memory::get_mem_usage();
+	CHECK(ts->font_get_glyph_index(third, 24, 'g', 0) == glyph);
+	CHECK(Memory::get_mem_usage() - before_third > unpacked / 2);
+	ts->free_rid(third);
+}
+#endif // DEBUG_ENABLED
 
 } // namespace TestTextServer
 

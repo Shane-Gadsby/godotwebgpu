@@ -18,7 +18,8 @@ root="$(cd "$here/../.." && pwd)"
 godot="${1:-}"
 if [ -z "$godot" ]; then
 	for c in "$root"/bin/godot.linuxbsd.editor.dev.x86_64 "$root"/bin/godot.linuxbsd.editor.x86_64; do
-		[ -x "$c" ] && { godot="$c"; break; }
+		# The newest one: a dev binary left from weeks ago does not know the classes added since.
+		[ -x "$c" ] && { [ -z "$godot" ] || [ "$c" -nt "$godot" ]; } && godot="$c"
 	done
 fi
 [ -x "$godot" ] || { echo "no editor binary: build one or pass its path"; exit 2; }

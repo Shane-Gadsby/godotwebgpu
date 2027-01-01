@@ -40,6 +40,10 @@
 #include "servers/rendering/renderer_rd/forward_mobile/render_forward_mobile.h"
 #include "servers/rendering/rendering_server_types.h"
 
+#ifdef WEB_ENABLED
+#include "platform/web/godot_js.h"
+#endif
+
 void RendererCompositorRD::blit_render_targets_to_screen(DisplayServerEnums::WindowID p_screen, const RenderingServerTypes::BlitToScreen *p_render_targets, int p_amount) {
 	Error err = RD::get_singleton()->screen_prepare_for_drawing(p_screen);
 	if (err != OK) {
@@ -151,6 +155,8 @@ void RendererCompositorRD::begin_frame(double frame_step) {
 
 	double time_roll_over = GLOBAL_GET_CACHED(double, "rendering/limits/time/time_rollover_secs");
 	time = Math::fmod(time, time_roll_over);
+
+	mesh_storage->release_kept_mesh_arrays();
 
 	canvas->set_time(time);
 	scene->set_time(time, frame_step);
@@ -388,9 +394,11 @@ RendererCompositorRD::RendererCompositorRD() {
 			ShaderRD::set_shader_cache_res_dir(shader_cache_res_dir);
 #ifdef WEB_ENABLED
 			// The web shell fetches the export's shader cache extras
-			// (<name>.shaders_extra.bin) in the background once the game has
-			// started and writes them here; engine.js names the same path.
+			// (<name>.shaders_extra.bin) only when a shader in them is first asked
+			// for (the shader cache hands the request over through the callback) and
+			// writes them here; engine.js names the same path.
 			ShaderRD::set_shader_cache_extras_path("/godot_shader_cache_extras.bin");
+			ShaderRD::set_shader_cache_extras_request_callback(&godot_js_shader_extras_request);
 #endif
 		}
 	}
@@ -442,4 +450,7 @@ RendererCompositorRD::~RendererCompositorRD() {
 	ShaderRD::set_shader_cache_user_dir(String());
 	ShaderRD::set_shader_cache_res_dir(String());
 	ShaderRD::set_shader_cache_extras_path(String());
+#ifdef WEB_ENABLED
+	ShaderRD::set_shader_cache_extras_request_callback(nullptr);
+#endif
 }

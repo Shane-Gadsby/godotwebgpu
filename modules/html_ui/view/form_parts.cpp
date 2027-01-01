@@ -71,18 +71,25 @@ bool is_disabled_node(const Dom &p_dom, NodeId p_node) {
 	return (p_dom.get(p_node).state & STATE_DISABLED) || p_dom.has_attribute(p_node, attr_disabled());
 }
 
-String attr_text(const Dom &p_dom, NodeId p_node, const char *p_name) {
-	const String *v = p_dom.get_attribute(p_node, StringName(p_name));
+String attr_text(const Dom &p_dom, NodeId p_node, const StringName &p_name) {
+	const String *v = p_dom.get_attribute(p_node, p_name);
 	return v ? *v : String();
 }
 
-double attr_number(const Dom &p_dom, NodeId p_node, const char *p_name, double p_default) {
-	const String *v = p_dom.get_attribute(p_node, StringName(p_name));
+double attr_number(const Dom &p_dom, NodeId p_node, const StringName &p_name, double p_default) {
+	const String *v = p_dom.get_attribute(p_node, p_name);
 	if (!v) {
 		return p_default;
 	}
 	const String s = v->strip_edges();
 	return s.is_valid_float() ? s.to_float() : p_default;
+}
+
+// The parts a control makes while it shows them (the validation bubble, the context menu of a text field): not among the parts the
+// control is made of, so syncing those leaves them alone.
+static bool is_overlay_part(const StringName &p_tag) {
+	static const StringName bubble("-godot-pe-validation-bubble"), menu("-godot-pe-context-menu");
+	return p_tag == bubble || p_tag == menu;
 }
 
 StringName part_tag(const char *p_name) {
@@ -160,8 +167,8 @@ String percent_text(double p_fraction) {
 // ---------------------------------------------------------------------------------------------------------------------
 // Parts
 
-NodeId FormControls::_find_part(const Dom &p_dom, NodeId p_host, const char *p_name) {
-	const StringName tag = part_tag(p_name);
+NodeId FormControls::_find_part(const Dom &p_dom, NodeId p_host, const StringName &p_tag) {
+	const StringName &tag = p_tag;
 	LocalVector<NodeId> queue;
 	queue.push_back(p_host);
 	for (uint32_t i = 0; i < queue.size(); i++) {
@@ -184,7 +191,7 @@ void FormControls::_ensure_parts(HtmlView &p_view, NodeId p_host, const PartSpec
 	// The parts are nearly always there, in order: walked without keeping a list of them.
 	{
 		auto next_part = [&](NodeId p_from) {
-			while (p_from != INVALID_NODE && (!dom.get(p_from).internal || dom.get(p_from).type != NODE_ELEMENT || dom.get(p_from).tag == SNAME("-godot-pe-validation-bubble"))) {
+			while (p_from != INVALID_NODE && (!dom.get(p_from).internal || dom.get(p_from).type != NODE_ELEMENT || is_overlay_part(dom.get(p_from).tag))) {
 				p_from = dom.get(p_from).next_sibling;
 			}
 			return p_from;
@@ -214,7 +221,7 @@ void FormControls::_ensure_parts(HtmlView &p_view, NodeId p_host, const PartSpec
 	auto push_children = [&](NodeId p_parent) {
 		LocalVector<NodeId> kids;
 		for (NodeId c = dom.get(p_parent).first_child; c != INVALID_NODE; c = dom.get(c).next_sibling) {
-			if (dom.get(c).internal && dom.get(c).type == NODE_ELEMENT && dom.get(c).tag != SNAME("-godot-pe-validation-bubble")) {
+			if (dom.get(c).internal && dom.get(c).type == NODE_ELEMENT && !is_overlay_part(dom.get(c).tag)) {
 				kids.push_back(c);
 			}
 		}
@@ -244,7 +251,7 @@ void FormControls::_ensure_parts(HtmlView &p_view, NodeId p_host, const PartSpec
 	// Remove every part of the host and make them again.
 	LocalVector<NodeId> doomed;
 	for (NodeId c = dom.get(p_host).first_child; c != INVALID_NODE; c = dom.get(c).next_sibling) {
-		if (dom.get(c).internal && dom.get(c).tag != SNAME("-godot-pe-validation-bubble")) {
+		if (dom.get(c).internal && !is_overlay_part(dom.get(c).tag)) {
 			doomed.push_back(c);
 		}
 	}
@@ -388,6 +395,7 @@ void FormControls::_sync_host(HtmlView &p_view, NodeId p_host) {
 }
 
 void FormControls::_rescan_controls(const Dom &p_dom) {
+	cost_stats.rescans++;
 	hosts_cache.clear();
 	controls_cache.clear();
 	forms_cache.clear();
@@ -436,7 +444,14 @@ void FormControls::sync_parts(HtmlView &p_view, bool p_full) {
 		}
 	}
 	sync_stats_hosts = 0;
-	if (full) {
+	if (full && !dom.has_seen_form_part()) {
+		// A page that never made a control or a form has none to find: nothing to scan, however the tree changes.
+		hosts_cache.clear();
+		controls_cache.clear();
+		forms_cache.clear();
+		select_hosts.clear();
+		list_hosts.clear();
+	} else if (full) {
 		_rescan_controls(dom);
 		select_hosts.clear();
 		list_hosts.clear();
@@ -533,7 +548,7 @@ void FormControls::_sync_input(HtmlView &p_view, NodeId p_node) {
 			// ::-webkit-search-cancel-button), which the text field's layout leaves room for, and the list indicator and the suggestions
 			// of a field with a <datalist> (::-webkit-calendar-picker-indicator).
 			const bool text = kind_of(dom, p_node) == KIND_TEXT;
-			const String type = text ? attr_text(dom, p_node, "type").strip_edges().to_lower() : String();
+			const String type = text ? attr_text(dom, p_node, SNAME("type")).strip_edges().to_lower() : String();
 			const char *want = type == "number" ? "inner-spin-button" : (type == "search" ? "search-cancel-button" : nullptr);
 			const bool listed = text && _datalist_of(dom, p_node) != INVALID_NODE;
 			if (want || listed) {
@@ -550,7 +565,7 @@ void FormControls::_sync_input(HtmlView &p_view, NodeId p_node) {
 				_ensure_parts(p_view, p_node, specs, count, ids);
 				if (type == "search") {
 					// The cancel button shows only over text (`[data-godot-filled]`).
-					const bool filled = !attr_text(dom, p_node, "value").is_empty();
+					const bool filled = !attr_text(dom, p_node, SNAME("value")).is_empty();
 					if (dom.has_attribute(ids[0], SNAME("data-godot-filled")) != filled) {
 						if (filled) {
 							dom.set_attribute(ids[0], SNAME("data-godot-filled"), String());
@@ -566,7 +581,7 @@ void FormControls::_sync_input(HtmlView &p_view, NodeId p_node) {
 			}
 			bool has_parts = false;
 			for (NodeId c = dom.get(p_node).first_child; c != INVALID_NODE && !has_parts; c = dom.get(c).next_sibling) {
-				has_parts = dom.get(c).internal && dom.get(c).tag != SNAME("-godot-pe-validation-bubble");
+				has_parts = dom.get(c).internal && !is_overlay_part(dom.get(c).tag);
 			}
 			if (has_parts) {
 				LocalVector<NodeId> none;
@@ -581,10 +596,10 @@ void FormControls::_sync_progress(HtmlView &p_view, NodeId p_node) {
 	static const PartSpec specs[] = { { "progress-bar", -1 }, { "progress-value", 0 } };
 	LocalVector<NodeId> ids;
 	_ensure_parts(p_view, p_node, specs, 2, ids);
-	const double max = MAX(0.0001, attr_number(dom, p_node, "max", 1.0));
-	const bool determinate = dom.has_attribute(p_node, SNAME("value")) && attr_text(dom, p_node, "value").strip_edges().is_valid_float();
+	const double max = MAX(0.0001, attr_number(dom, p_node, SNAME("max"), 1.0));
+	const bool determinate = dom.has_attribute(p_node, SNAME("value")) && attr_text(dom, p_node, SNAME("value")).strip_edges().is_valid_float();
 	if (determinate) {
-		const double v = CLAMP(attr_number(dom, p_node, "value", 0.0) / max, 0.0, 1.0);
+		const double v = CLAMP(attr_number(dom, p_node, SNAME("value"), 0.0) / max, 0.0, 1.0);
 		_set_part_style(p_view, ids[1], "inline-size:" + percent_text(v));
 	} else {
 		_set_part_style(p_view, ids[1], "inline-size:25%");
@@ -596,12 +611,12 @@ void FormControls::_sync_progress(HtmlView &p_view, NodeId p_node) {
 
 void FormControls::_sync_meter(HtmlView &p_view, NodeId p_node) {
 	Dom &dom = p_view.dom;
-	const double mn = attr_number(dom, p_node, "min", 0.0);
-	const double mx = MAX(mn, attr_number(dom, p_node, "max", 1.0));
-	const double v = CLAMP(attr_number(dom, p_node, "value", 0.0), mn, mx);
-	const double low = CLAMP(attr_number(dom, p_node, "low", mn), mn, mx);
-	const double high = CLAMP(attr_number(dom, p_node, "high", mx), low, mx);
-	const double opt = CLAMP(attr_number(dom, p_node, "optimum", (mn + mx) * 0.5), mn, mx);
+	const double mn = attr_number(dom, p_node, SNAME("min"), 0.0);
+	const double mx = MAX(mn, attr_number(dom, p_node, SNAME("max"), 1.0));
+	const double v = CLAMP(attr_number(dom, p_node, SNAME("value"), 0.0), mn, mx);
+	const double low = CLAMP(attr_number(dom, p_node, SNAME("low"), mn), mn, mx);
+	const double high = CLAMP(attr_number(dom, p_node, SNAME("high"), mx), low, mx);
+	const double opt = CLAMP(attr_number(dom, p_node, SNAME("optimum"), (mn + mx) * 0.5), mn, mx);
 	// HTML 4.10.14: the region of the value against the region of the optimum.
 	const int region = v < low ? 0 : (v > high ? 2 : 1);
 	const int opt_region = opt < low ? 0 : (opt > high ? 2 : 1);
@@ -738,7 +753,7 @@ void FormControls::_open_select_popup(HtmlView &p_view, NodeId p_node, bool p_by
 	p_view._ui_sound(ComputedStyle::SOUND_OPEN, p_node);
 	type_buffer = String();
 	dom.set_state(p_node, STATE_OPEN, true);
-	const NodeId picker = _find_part(dom, p_node, "picker");
+	const NodeId picker = _find_part(dom, p_node, HTML_FORM_PART("picker"));
 	if (picker != INVALID_NODE) {
 		set_picker_open(dom, picker, true);
 	}
@@ -783,7 +798,7 @@ void FormControls::close_popup(HtmlView &p_view) {
 	if (alive) {
 		p_view._ui_sound(ComputedStyle::SOUND_CLOSE, node);
 		dom.set_state(node, STATE_OPEN, false);
-		const NodeId picker = _find_part(dom, node, "picker");
+		const NodeId picker = _find_part(dom, node, HTML_FORM_PART("picker"));
 		if (picker != INVALID_NODE) {
 			set_picker_open(dom, picker, false);
 		}
@@ -1305,7 +1320,7 @@ NodeId FormControls::_dl_row_of(const Dom &p_dom, NodeId p_node) const {
 // Shows the suggestions for what is typed (or all of them): the rows are made again for the matches. No match closes it.
 void FormControls::_dl_show(HtmlView &p_view, NodeId p_field, bool p_all) {
 	Dom &dom = p_view.dom;
-	const NodeId picker = _find_part(dom, p_field, "picker");
+	const NodeId picker = _find_part(dom, p_field, HTML_FORM_PART("picker"));
 	if (picker == INVALID_NODE || is_disabled_node(dom, p_field) || dom.has_attribute(p_field, SNAME("readonly"))) {
 		return;
 	}
@@ -1383,8 +1398,8 @@ void FormControls::_dl_set_highlight(HtmlView &p_view, NodeId p_row) {
 		dom.set_state(p_row, STATE_FOCUS | STATE_FOCUS_VISIBLE, true);
 		// Into view in the list, from the layout the rows have now.
 		const NodeId picker = dom.get(p_row).parent;
-		HashMap<NodeId, BoxId>::ConstIterator pit = p_view.layout_tree.node_to_box.find(picker);
-		HashMap<NodeId, BoxId>::ConstIterator rit = p_view.layout_tree.node_to_box.find(p_row);
+		NodeBoxMap::ConstIterator pit = p_view.layout_tree.node_to_box.find(picker);
+		NodeBoxMap::ConstIterator rit = p_view.layout_tree.node_to_box.find(p_row);
 		if (pit && rit) {
 			const Box &pb = p_view.layout_tree.boxes[pit->value];
 			const Rect2 view_rect = pb.scrollport_rect();
@@ -1430,7 +1445,7 @@ bool FormControls::_dl_key(HtmlView &p_view, NodeId p_field, const Ref<InputEven
 		if (kc == Key::DOWN && !p_event->is_shift_pressed()) {
 			_dl_show(p_view, p_field, false);
 			if (popup_node == p_field) {
-				const NodeId picker = _find_part(dom, p_field, "picker");
+				const NodeId picker = _find_part(dom, p_field, HTML_FORM_PART("picker"));
 				if (picker != INVALID_NODE && dom.get(picker).first_child != INVALID_NODE) {
 					_dl_set_highlight(p_view, dom.get(picker).first_child);
 				}
@@ -1439,7 +1454,7 @@ bool FormControls::_dl_key(HtmlView &p_view, NodeId p_field, const Ref<InputEven
 		}
 		return false;
 	}
-	const NodeId picker = _find_part(dom, p_field, "picker");
+	const NodeId picker = _find_part(dom, p_field, HTML_FORM_PART("picker"));
 	if (picker == INVALID_NODE) {
 		return false;
 	}
@@ -1505,7 +1520,7 @@ bool FormControls::fit_parts(HtmlView &p_view) {
 		if (!lt.last_layout_regional) {
 			return false;
 		}
-		const HashMap<NodeId, BoxId>::ConstIterator own = lt.node_to_box.find(p_select);
+		const NodeBoxMap::ConstIterator own = lt.node_to_box.find(p_select);
 		if (!own) {
 			return false;
 		}
@@ -1528,8 +1543,23 @@ bool FormControls::fit_parts(HtmlView &p_view) {
 		if (!dom.is_alive(select) || untouched(select)) {
 			continue;
 		}
-		const NodeId sizer = _find_part(dom, select, "select-sizer");
-		HashMap<NodeId, BoxId>::ConstIterator it = sizer != INVALID_NODE ? p_view.layout_tree.node_to_box.find(sizer) : HashMap<NodeId, BoxId>::ConstIterator();
+		const NodeId sizer = _find_part(dom, select, HTML_FORM_PART("select-sizer"));
+		if (sizer != INVALID_NODE) {
+			// field-sizing: content: the select is as wide as the option it shows, so its sizer (the widest option) takes no room.
+			const ComputedStyle *select_style = p_view.style_result.get(dom, select);
+			const bool content = select_style && select_style->field_sizing_content;
+			const String *sizer_style = dom.get_attribute(sizer, attr_style());
+			const bool hidden = sizer_style && *sizer_style == "display:none";
+			if (content != hidden) {
+				_set_part_style(p_view, sizer, content ? String("display:none") : String());
+				changed = true;
+				continue;
+			}
+			if (content) {
+				continue;
+			}
+		}
+		NodeBoxMap::ConstIterator it = sizer != INVALID_NODE ? p_view.layout_tree.node_to_box.find(sizer) : NodeBoxMap::ConstIterator();
 		if (!it || it->value >= p_view.layout_tree.boxes.size()) {
 			continue;
 		}
@@ -1564,7 +1594,7 @@ bool FormControls::fit_parts(HtmlView &p_view) {
 		if (!dom.is_alive(select)) {
 			continue;
 		}
-		const NodeId list = _find_part(dom, select, "select-list");
+		const NodeId list = _find_part(dom, select, HTML_FORM_PART("select-list"));
 		LocalVector<NodeId> options;
 		collect_options(dom, select, options);
 		if (list == INVALID_NODE) {
@@ -1577,7 +1607,7 @@ bool FormControls::fit_parts(HtmlView &p_view) {
 				row = Math::round(1.2f * sst->font_size) + 1.0f;
 			}
 		} else {
-			HashMap<NodeId, BoxId>::ConstIterator it = p_view.layout_tree.node_to_box.find(options[0]);
+			NodeBoxMap::ConstIterator it = p_view.layout_tree.node_to_box.find(options[0]);
 			if (!it || it->value >= p_view.layout_tree.boxes.size()) {
 				continue;
 			}
@@ -1657,7 +1687,7 @@ bool FormControls::place_resizers(HtmlView &p_view) {
 			changed = true; // laid out again at once, with the corner in place
 			continue;
 		}
-		HashMap<NodeId, BoxId>::ConstIterator it = tree.node_to_box.find(host);
+		NodeBoxMap::ConstIterator it = tree.node_to_box.find(host);
 		if (!it) {
 			continue;
 		}
@@ -1693,7 +1723,7 @@ bool FormControls::place_resizers(HtmlView &p_view) {
 }
 
 bool FormControls::_start_resize(HtmlView &p_view, NodeId p_node, const Vector2 &p_pos) {
-	HashMap<NodeId, BoxId>::ConstIterator it = p_view.layout_tree.node_to_box.find(p_node);
+	NodeBoxMap::ConstIterator it = p_view.layout_tree.node_to_box.find(p_node);
 	if (!it) {
 		return false;
 	}
@@ -1709,7 +1739,7 @@ void FormControls::_resize_to(HtmlView &p_view, const Vector2 &p_pos) {
 		resize_node = INVALID_NODE;
 		return;
 	}
-	HashMap<NodeId, BoxId>::ConstIterator it = p_view.layout_tree.node_to_box.find(resize_node);
+	NodeBoxMap::ConstIterator it = p_view.layout_tree.node_to_box.find(resize_node);
 	const ComputedStyle *st = p_view.style_result.get(dom, resize_node);
 	if (!it || !st) {
 		return;
@@ -1743,11 +1773,11 @@ bool FormControls::place_popup(HtmlView &p_view) {
 		popup_node = INVALID_NODE;
 		return false;
 	}
-	const NodeId picker = _find_part(dom, popup_node, "picker");
+	const NodeId picker = _find_part(dom, popup_node, HTML_FORM_PART("picker"));
 	if (picker == INVALID_NODE) {
 		return false;
 	}
-	HashMap<NodeId, BoxId>::ConstIterator pit = p_view.layout_tree.node_to_box.find(picker);
+	NodeBoxMap::ConstIterator pit = p_view.layout_tree.node_to_box.find(picker);
 	if (!pit || pit->value >= p_view.layout_tree.boxes.size()) {
 		return false;
 	}
@@ -1755,13 +1785,15 @@ bool FormControls::place_popup(HtmlView &p_view) {
 	if (pb.node != picker) {
 		return false;
 	}
-	const Rect2 host = p_view._rect_of(popup_node, true);
-	const Size2 view = p_view.get_size();
+	const Rect2 area = p_view._popup_area(picker); // the view, or the viewport when the picker is laid out there (task 632): left and top count from its corner
+	Rect2 host = p_view._rect_of(popup_node, true);
+	host.position -= area.position;
+	const Size2 view = area.size;
 	const float gap = 0.0f;
 	// A base select that runs down the page opens its picker beside it (a classic select's menu is a horizontal native one, below it), on the side its blocks stack towards (the left of a vertical-rl select, the
 	// right of a vertical-lr and a sideways-lr one), as long as the picker's blocks fit there and there is no more room on the other side,
 	// from where the line starts (the top; the bottom of a sideways-lr one, or of a right-to-left line) and at least as long as the select.
-	HashMap<NodeId, BoxId>::ConstIterator hit = p_view.layout_tree.node_to_box.find(popup_node);
+	NodeBoxMap::ConstIterator hit = p_view.layout_tree.node_to_box.find(popup_node);
 	const Box *host_box = hit && hit->value < p_view.layout_tree.boxes.size() ? &p_view.layout_tree.boxes[hit->value] : nullptr;
 	if (host_box && host_box->node == popup_node && dom.get(popup_node).tag == tag_select() && frame_vertical(host_box->frame) && host_box->style && host_box->style->appearance == 2) {
 		const bool blocks_to_left = host_box->frame == FRAME_RL;
@@ -1821,7 +1853,7 @@ bool FormControls::place_popup(HtmlView &p_view) {
 					continue;
 				}
 				if (dom.get(c).tag == SNAME("-godot-pe-time-column")) {
-					HashMap<NodeId, BoxId>::ConstIterator cit = p_view.layout_tree.node_to_box.find(c);
+					NodeBoxMap::ConstIterator cit = p_view.layout_tree.node_to_box.find(c);
 					if (!cit) {
 						continue;
 					}
@@ -1829,7 +1861,7 @@ bool FormControls::place_popup(HtmlView &p_view) {
 						if (!dom.has_attribute(cell, SNAME("data-godot-current"))) {
 							continue;
 						}
-						HashMap<NodeId, BoxId>::ConstIterator kit = p_view.layout_tree.node_to_box.find(cell);
+						NodeBoxMap::ConstIterator kit = p_view.layout_tree.node_to_box.find(cell);
 						if (!kit) {
 							break;
 						}
@@ -1847,7 +1879,7 @@ bool FormControls::place_popup(HtmlView &p_view) {
 	}
 	if (popup_scroll_pending && !changed) {
 		popup_scroll_pending = false;
-		HashMap<NodeId, BoxId>::ConstIterator oit = popup_highlight != INVALID_NODE ? p_view.layout_tree.node_to_box.find(popup_highlight) : HashMap<NodeId, BoxId>::ConstIterator();
+		NodeBoxMap::ConstIterator oit = popup_highlight != INVALID_NODE ? p_view.layout_tree.node_to_box.find(popup_highlight) : NodeBoxMap::ConstIterator();
 		if (oit && oit->value < p_view.layout_tree.boxes.size()) {
 			const Box &ob = p_view.layout_tree.boxes[oit->value];
 			const Rect2 client = pb.padding_rect();

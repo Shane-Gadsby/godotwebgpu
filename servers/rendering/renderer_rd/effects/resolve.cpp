@@ -30,12 +30,40 @@
 
 #include "resolve.h"
 
+#include "servers/rendering/renderer_rd/framebuffer_cache_rd.h"
 #include "servers/rendering/renderer_rd/storage_rd/material_storage.h"
 #include "servers/rendering/renderer_rd/uniform_set_cache_rd.h"
 
 using namespace RendererRD;
 
+Resolve *Resolve::singleton = nullptr;
+
+Vector<String> Resolve::_depth_write_modes() {
+	Vector<String> depth_modes;
+	depth_modes.push_back("");
+	depth_modes.push_back("\n#define MODE_COPY\n");
+	return depth_modes;
+}
+
+// Registered as a general-defines refresh callback, which the shader baker runs with the target's capability answers
+// installed, before it enumerates shaders. A web export (the only target with answers of its own) writes depth with this
+// shader; an editor on Vulkan resolves depth in compute and holds no version of it. Created once and kept: the baker
+// only finds versions that exist.
+void Resolve::_create_depth_write_version_for_bake() {
+	if (singleton == nullptr || singleton->writes_depth || singleton->prefer_raster_effects || singleton->depth_write_for_bake) {
+		return;
+	}
+	if (!RD::get_singleton()->shader_bake_feature_override_is_active()) {
+		return;
+	}
+	singleton->depth_write.shader.initialize(_depth_write_modes());
+	singleton->depth_write.shader_version = singleton->depth_write.shader.version_create();
+	singleton->depth_write_for_bake = true;
+}
+
 Resolve::Resolve(bool p_prefer_raster_effects) {
+	singleton = this;
+	ShaderRD::add_general_defines_refresh_callback(&Resolve::_create_depth_write_version_for_bake);
 	prefer_raster_effects = p_prefer_raster_effects;
 
 	if (prefer_raster_effects) {
@@ -59,9 +87,28 @@ Resolve::Resolve(bool p_prefer_raster_effects) {
 			resolve.pipelines[i] = RD::get_singleton()->compute_pipeline_create(resolve.shader.version_get_shader(resolve.shader_version, i));
 		}
 	}
+
+	if (!prefer_raster_effects && RD::get_singleton()->depth_sampling_needs_depth_format()) {
+		writes_depth = true;
+
+		depth_write.shader.initialize(_depth_write_modes());
+		depth_write.shader_version = depth_write.shader.version_create();
+
+		RD::PipelineDepthStencilState depth_state;
+		depth_state.enable_depth_test = true;
+		depth_state.depth_compare_operator = RD::COMPARE_OP_ALWAYS;
+		depth_state.enable_depth_write = true;
+		for (int i = 0; i < DEPTH_WRITE_MAX; i++) {
+			depth_write.pipelines[i].setup(depth_write.shader.version_get_shader(depth_write.shader_version, i), RD::RENDER_PRIMITIVE_TRIANGLES, RD::PipelineRasterizationState(), RD::PipelineMultisampleState(), depth_state, RD::PipelineColorBlendState(), 0);
+		}
+	}
 }
 
 Resolve::~Resolve() {
+	singleton = nullptr;
+	if (writes_depth || depth_write_for_bake) {
+		depth_write.shader.version_free(depth_write.shader_version);
+	}
 	if (prefer_raster_effects) {
 		resolve_raster.shader.version_free(resolve_raster.shader_version);
 	} else {
@@ -146,6 +193,38 @@ void Resolve::resolve_depth(RID p_source_depth, RID p_dest_depth, Vector2i p_scr
 	RD::get_singleton()->compute_list_dispatch_threads(compute_list, p_screen_size.x, p_screen_size.y, 1);
 
 	RD::get_singleton()->compute_list_end();
+}
+
+void Resolve::_write_depth(DepthWriteMode p_mode, RID p_source, RID p_dest_depth, int p_samples) {
+	ERR_FAIL_COND(!writes_depth);
+	UniformSetCacheRD *uniform_set_cache = UniformSetCacheRD::get_singleton();
+	ERR_FAIL_NULL(uniform_set_cache);
+	MaterialStorage *material_storage = MaterialStorage::get_singleton();
+	ERR_FAIL_NULL(material_storage);
+
+	ResolvePushConstant push_constant = {};
+	push_constant.samples = p_samples;
+
+	RID sampler = material_storage->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_NEAREST, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);
+	RD::Uniform u_source(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 0, Vector<RID>({ sampler, p_source }));
+	RID shader = depth_write.shader.version_get_shader(depth_write.shader_version, p_mode);
+	ERR_FAIL_COND(shader.is_null());
+
+	RID framebuffer = FramebufferCacheRD::get_singleton()->get_cache(p_dest_depth);
+	RD::DrawListID draw_list = RD::get_singleton()->draw_list_begin(framebuffer);
+	RD::get_singleton()->draw_list_bind_render_pipeline(draw_list, depth_write.pipelines[p_mode].get_render_pipeline(RD::INVALID_ID, RD::get_singleton()->framebuffer_get_format(framebuffer)));
+	RD::get_singleton()->draw_list_bind_uniform_set(draw_list, uniform_set_cache->get_cache(shader, 0, u_source), 0);
+	RD::get_singleton()->draw_list_set_push_constant(draw_list, &push_constant, sizeof(ResolvePushConstant));
+	RD::get_singleton()->draw_list_draw(draw_list, false, 1u, 3u);
+	RD::get_singleton()->draw_list_end();
+}
+
+void Resolve::resolve_depth_to_depth(RID p_source_depth, RID p_dest_depth, int p_samples) {
+	_write_depth(DEPTH_WRITE_AVERAGE_SAMPLES, p_source_depth, p_dest_depth, p_samples);
+}
+
+void Resolve::copy_to_depth(RID p_source, RID p_dest_depth) {
+	_write_depth(DEPTH_WRITE_COPY, p_source, p_dest_depth, 1);
 }
 
 void Resolve::resolve_depth_raster(RID p_source_rd_texture, RID p_dest_framebuffer, int p_samples) {

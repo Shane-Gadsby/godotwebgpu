@@ -1542,7 +1542,24 @@ Error VariantParser::parse_value(Token &r_token, Variant &r_value, Stream *p_str
 	}
 }
 
+// The parser recurses once per level, so input nested without limit overflows the stack.
+struct VariantParserNesting {
+	VariantParser::Stream *stream;
+
+	explicit VariantParserNesting(VariantParser::Stream *p_stream) :
+			stream(p_stream) {
+		stream->nesting++;
+	}
+	~VariantParserNesting() { stream->nesting--; }
+};
+
 Error VariantParser::_parse_array(Array &r_array, Stream *p_stream, int &r_line, String &r_err_str, ResourceParser *p_res_parser) {
+	VariantParserNesting nesting(p_stream);
+	if (p_stream->nesting > Variant::MAX_RECURSION_DEPTH) {
+		r_err_str = "Too many nested arrays and dictionaries";
+		return ERR_PARSE_ERROR;
+	}
+
 	Token token;
 	bool need_comma = false;
 
@@ -1577,6 +1594,12 @@ Error VariantParser::_parse_array(Array &r_array, Stream *p_stream, int &r_line,
 }
 
 Error VariantParser::_parse_dictionary(Dictionary &r_object, Stream *p_stream, int &r_line, String &r_err_str, ResourceParser *p_res_parser) {
+	VariantParserNesting nesting(p_stream);
+	if (p_stream->nesting > Variant::MAX_RECURSION_DEPTH) {
+		r_err_str = "Too many nested arrays and dictionaries";
+		return ERR_PARSE_ERROR;
+	}
+
 	bool at_key = true;
 	Variant key;
 	Token token;

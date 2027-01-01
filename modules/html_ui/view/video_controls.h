@@ -179,6 +179,7 @@ public:
 	// After a layout: which controls fit the width the video got. True when that changed a part (the caller lays out again).
 	bool fit_parts(HtmlView &p_view);
 	// Every frame: the time and the timeline follow playback, the panel hides after a while.
+	bool needs_tick() const { return !states.is_empty(); }
 	void tick(HtmlView &p_view, double p_delta);
 	// A part of a video's controls (or the video with controls itself) under the pointer.
 	bool mouse_press(HtmlView &p_view, NodeId p_hit, const Ref<InputEventMouseButton> &p_event);

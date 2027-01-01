@@ -70,6 +70,7 @@ protected:
 	RendererRD::CameraMotionBlur *camera_motion_blur = nullptr; // Created on first use.
 	RendererRD::CameraMetering *camera_metering = nullptr; // Created on first use.
 	RendererRD::CameraLocalExposure *camera_local_exposure = nullptr; // Created on first use.
+	bool camera_local_exposure_for_bake = false; // Made by the export, to be dropped after it.
 	RendererRD::LightShafts *light_shafts = nullptr; // Created on first use.
 	RendererRD::ColorGrading *color_grading = nullptr; // Created on first use.
 	RendererRD::CopyEffects *copy_effects = nullptr;
@@ -365,6 +366,13 @@ public:
 	bool is_using_radiance_octmap_array() const;
 
 	virtual TypedArray<Image> bake_render_uv2(RID p_base, const TypedArray<RID> &p_material_overrides, const Size2i &p_image_size) override;
+	virtual void bake_render_uv2_async(RID p_base, const TypedArray<RID> &p_material_overrides, const Size2i &p_image_size, const Callable &p_callback) override;
+
+private:
+	// Renders the four BakeChannels into new textures, which the caller reads and frees.
+	bool _bake_uv2_textures(RID p_base, const TypedArray<RID> &p_material_overrides, const Size2i &p_image_size, RID r_textures[4]);
+
+public:
 	virtual PackedByteArray bake_render_area_light_atlas(const TypedArray<RID> &p_area_light_textures, const TypedArray<Rect2> &p_area_light_atlas_texture_rects, const Size2i &p_size, int p_mipmaps) override;
 
 	virtual bool free(RID p_rid) override;
@@ -372,6 +380,10 @@ public:
 	virtual void camera_monitoring_clean_texture_free(RID p_camera) override;
 
 	virtual void update() override;
+
+	// The local exposure effect is made when it is first drawn, so an editor exporting a project holds no version of its
+	// shader to bake. The export makes it with true and drops it again with false (webgpu_notes/TASKS.md, task 1207).
+	void set_local_exposure_for_bake(bool p_create);
 
 	virtual void set_debug_draw_mode(RSE::ViewportDebugDraw p_debug_draw) override;
 	virtual void set_virtual_geometry_settings(bool p_enabled, float p_error_threshold, float p_shadow_error_threshold) override;

@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<meta charset="utf-8">
+<!-- Rounded overflow clips whose content is runs only (task 717, PNT-4): a scrolled list, a card whose picture reaches the corners, a round avatar, a rounded clip inside a plain layer that is moved by a transform. Each was a canvas group (an offscreen pass, a mask draw and a copy of the render target); now the runs' shader clips. -->
+<style>
+body{margin:0;background:#20242c;font:15px/22px sans-serif;color:#fff;height:600px;overflow:hidden}
+.list{position:absolute;left:20px;top:20px;width:340px;height:260px;border-radius:18px;overflow:hidden;background:#2f3542;border:0}
+.list .in{position:relative;top:-37px;padding:0 0 0 0}
+.row{height:48px;box-sizing:border-box;padding:12px 16px;border-bottom:1px solid #4b5365;background:#2f3542}
+.row:nth-child(2n){background:#363d4c}
+.row b{color:#ffd166}
+.row img{float:right;width:40px;height:26px;border-radius:4px}
+.card{position:absolute;left:390px;top:20px;width:200px;height:260px;border-radius:26px;overflow:hidden;background:#fff;color:#222}
+.card img{display:block;width:200px;height:130px}
+.card p{margin:10px 14px}
+.round{position:absolute;left:620px;top:20px;width:130px;height:130px;border-radius:50%;overflow:hidden;background:linear-gradient(135deg,#ef476f,#ffd166)}
+.round span{display:block;margin:48px 0 0 22px;font-weight:bold}
+.moved{position:absolute;left:30px;top:310px;width:300px;height:200px;transform:translate(40px,12px) rotate(3deg)}
+.moved .c{width:300px;height:200px;border-radius:30px 6px 40px 12px;overflow:hidden;background:#06d6a0;color:#073b4c}
+.moved .c div{margin:14px;padding:10px;background:#ffffff80;border:2px solid #073b4c;border-radius:8px}
+.alone{position:absolute;left:420px;top:320px;width:300px;height:150px;border-radius:75px;overflow:hidden;background:#118ab2;border:6px solid #073b4c;box-sizing:border-box}
+.alone i{display:block;position:absolute;left:0;top:70px;width:300px;height:30px;background:#ffd16699}
+</style>
+<div class="list"><div class="in">
+<div class="row"><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAGAAAABACAYAAADlNHIOAAAA8klEQVR4nO3ZW0oDQRBA0VLbTc4Cs0398YUmBJyPK/Y5EGgmqRC4NATqYeZ4eZyZp7fXz/Nx4/n7+fJxPjv/9fnZ+c/z+fnrv+t389+/a80aQgLEBIgJEBMgJkBMgNiaddz5yOXO++bPzLsBMQFiAsQEiAkQEyAmQGzN+tv/k//7vBsQEyAmQEyA2Jrn+ifszQ2ICRCzD7AP2JsAMQFiAsQEiAkQEyBmH2AfsDcBYgLEBIgJEBMgJkDMPsA+YG+W8jE3ICZATICYADEBYvYB9gF7EyAmQEyAmAAxAWICxOwD7AP2JkBMgJgAMQFiAsQs5WOvHrEzr3I5LLIAAAAASUVORK5CYII=">Inventory <b>x12</b></div>
+<div class="row">Quests</div>
+<div class="row"><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAGAAAABACAYAAADlNHIOAAAA8klEQVR4nO3ZW0oDQRBA0VLbTc4Cs0398YUmBJyPK/Y5EGgmqRC4NATqYeZ4eZyZp7fXz/Nx4/n7+fJxPjv/9fnZ+c/z+fnrv+t389+/a80aQgLEBIgJEBMgJkBMgNiaddz5yOXO++bPzLsBMQFiAsQEiAkQEyAmQGzN+tv/k//7vBsQEyAmQEyA2Jrn+ifszQ2ICRCzD7AP2JsAMQFiAsQEiAkQEyBmH2AfsDcBYgLEBIgJEBMgJkDMPsA+YG+W8jE3ICZATICYADEBYvYB9gF7EyAmQEyAmAAxAWICxOwD7AP2JkBMgJgAMQFiAsQs5WOvHrEzr3I5LLIAAAAASUVORK5CYII=">Map and journal <b>new</b></div>
+<div class="row">Skills</div>
+<div class="row"><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAGAAAABACAYAAADlNHIOAAAA8klEQVR4nO3ZW0oDQRBA0VLbTc4Cs0398YUmBJyPK/Y5EGgmqRC4NATqYeZ4eZyZp7fXz/Nx4/n7+fJxPjv/9fnZ+c/z+fnrv+t389+/a80aQgLEBIgJEBMgJkBMgNiaddz5yOXO++bPzLsBMQFiAsQEiAkQEyAmQGzN+tv/k//7vBsQEyAmQEyA2Jrn+ifszQ2ICRCzD7AP2JsAMQFiAsQEiAkQEyBmH2AfsDcBYgLEBIgJEBMgJkDMPsA+YG+W8jE3ICZATICYADEBYvYB9gF7EyAmQEyAmAAxAWICxOwD7AP2JkBMgJgAMQFiAsQs5WOvHrEzr3I5LLIAAAAASUVORK5CYII=">Settings</div>
+<div class="row">Achievements <b>3/40</b></div>
+<div class="row"><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAGAAAABACAYAAADlNHIOAAAA8klEQVR4nO3ZW0oDQRBA0VLbTc4Cs0398YUmBJyPK/Y5EGgmqRC4NATqYeZ4eZyZp7fXz/Nx4/n7+fJxPjv/9fnZ+c/z+fnrv+t389+/a80aQgLEBIgJEBMgJkBMgNiaddz5yOXO++bPzLsBMQFiAsQEiAkQEyAmQGzN+tv/k//7vBsQEyAmQEyA2Jrn+ifszQ2ICRCzD7AP2JsAMQFiAsQEiAkQEyBmH2AfsDcBYgLEBIgJEBMgJkDMPsA+YG+W8jE3ICZATICYADEBYvYB9gF7EyAmQEyAmAAxAWICxOwD7AP2JkBMgJgAMQFiAsQs5WOvHrEzr3I5LLIAAAAASUVORK5CYII=">Credits</div>
+<div class="row">Quit to menu</div>
+</div></div>
+<div class="card"><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAGAAAABACAYAAADlNHIOAAAA8klEQVR4nO3ZW0oDQRBA0VLbTc4Cs0398YUmBJyPK/Y5EGgmqRC4NATqYeZ4eZyZp7fXz/Nx4/n7+fJxPjv/9fnZ+c/z+fnrv+t389+/a80aQgLEBIgJEBMgJkBMgNiaddz5yOXO++bPzLsBMQFiAsQEiAkQEyAmQGzN+tv/k//7vBsQEyAmQEyA2Jrn+ifszQ2ICRCzD7AP2JsAMQFiAsQEiAkQEyBmH2AfsDcBYgLEBIgJEBMgJkDMPsA+YG+W8jE3ICZATICYADEBYvYB9gF7EyAmQEyAmAAxAWICxOwD7AP2JkBMgJgAMQFiAsQs5WOvHrEzr3I5LLIAAAAASUVORK5CYII="><p>A card whose picture reaches both top corners.</p><p>Second line of text.</p></div>
+<div class="round"><span>Avatar</span></div>
+<div class="moved"><div class="c"><div>Under a rotated plain layer</div></div></div>
+<div class="alone"><i></i></div>

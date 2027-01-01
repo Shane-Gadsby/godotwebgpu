@@ -35,6 +35,8 @@
 #include "core/templates/rid_owner.h"
 #include "core/templates/self_list.h"
 #include "drivers/gles3/shaders/particles_copy.glsl.gen.h"
+#include "drivers/gles3/shaders/particles_pyramid.glsl.gen.h"
+#include "drivers/gles3/shaders/particles_sort_keys.glsl.gen.h"
 #include "servers/rendering/storage/particles_storage.h"
 #include "servers/rendering/storage/utilities.h"
 
@@ -59,24 +61,24 @@ private:
 		float custom[2];
 	};
 
-	struct ParticleInstanceData2D {
-		float xform[8];
-		float color[2]; // Color and custom are packed together into one vec4;
-		float custom[2];
-	};
-
-	struct ParticlesViewSort {
-		Vector3 z_dir;
-		bool operator()(const ParticleInstanceData3D &p_a, const ParticleInstanceData3D &p_b) const {
-			return z_dir.dot(Vector3(p_a.xform[3], p_a.xform[7], p_a.xform[11])) < z_dir.dot(Vector3(p_b.xform[3], p_b.xform[7], p_b.xform[11]));
+	// A particle's depth along the view axis. Sorting these leaves the particles themselves where they are.
+	struct ParticleSortKey {
+		float depth;
+		uint32_t index;
+		bool operator<(const ParticleSortKey &p_other) const {
+			return depth == p_other.depth ? index < p_other.index : depth < p_other.depth;
 		}
 	};
+
+	static constexpr uint32_t MAX_TRAIL_BIND_POSES = 256; // As in particles_copy.glsl.
+	static constexpr GLuint TRAIL_BIND_POSES_UNIFORM_LOCATION = 20;
+	static constexpr int TRAIL_FPS = 60; // Of a trail system without a fixed FPS.
 
 	struct ParticlesFrameParams {
 		enum {
 			MAX_ATTRACTORS = 32,
 			MAX_COLLIDERS = 32,
-			MAX_3D_TEXTURES = 0 // GLES3 renderer doesn't support using 3D textures for flow field or collisions.
+			MAX_3D_TEXTURES = 7 // Vector field attractors and SDF colliders together, as in Forward+.
 		};
 
 		enum AttractorType {
@@ -87,7 +89,7 @@ private:
 
 		struct Attractor {
 			float transform[16];
-			float extents[4]; // Extents or radius. w-channel is padding.
+			float extents[4]; // Extents or radius. w-channel is the texture index of a vector field.
 
 			uint32_t type;
 			float strength;
@@ -110,7 +112,7 @@ private:
 
 			uint32_t type;
 			float scale;
-			float pad0;
+			uint32_t texture_index;
 			float pad1;
 		};
 
@@ -145,7 +147,44 @@ private:
 	static_assert(sizeof(ParticlesFrameParams) % 16 == 0, "ParticlesFrameParams size must be a multiple of 16 bytes");
 	static_assert(sizeof(ParticlesFrameParams) < 16384, "ParticlesFrameParams must be 16384 bytes or smaller");
 
+	// One `emit_particle()` call waiting for the next step, as seven texels of the request texture.
+	struct EmissionRequest {
+		float xform[16];
+		float velocity[3];
+		float flags;
+		float color[4];
+		float custom[4];
+	};
+	static constexpr int EMISSION_REQUEST_TEXELS = sizeof(EmissionRequest) / (4 * sizeof(float));
+	static constexpr int EMISSION_REQUESTS_PER_ROW = 128;
+
+	// The positions of every view depth sorted system, one buffer a frame, so that reading them is one call. It is read a
+	// frame or more later, when the GPU is done with it.
+	struct PositionReadback {
+		struct Entry {
+			RID particles;
+			uint32_t offset = 0; // In particles.
+			uint32_t amount = 0;
+		};
+		GLuint buffer = 0;
+		uint32_t capacity = 0; // In particles.
+		uint32_t used = 0;
+		GLsync fence = nullptr; // Set while the positions are on their way.
+		LocalVector<Entry> entries;
+	};
+	static constexpr int POSITION_READBACKS = 2;
+
+	// Sums over particles, four to one a level, in the rows of one R32UI texture (see particles_pyramid.glsl).
+	struct SumPyramid {
+		GLuint texture = 0;
+		GLuint framebuffer = 0;
+		GLuint scratch_texture = 0; // Levels are summed here: a texture cannot be drawn to while it is read.
+		GLuint scratch_framebuffer = 0;
+		uint32_t count = 0; // The particles summed.
+	};
+
 	struct Particles {
+		RID self;
 		RSE::ParticlesMode mode = RSE::PARTICLES_MODE_3D;
 		bool inactive = true;
 		double inactive_time = 0.0;
@@ -181,41 +220,52 @@ private:
 
 		GLuint frame_params_ubo = 0;
 
-		// We may process particles multiple times each frame (if they have a fixed FPS higher than the game FPS).
-		// Unfortunately, this means we can't just use a round-robin system of 3 buffers.
-		// To ensure the sort buffer is accurate, we copy the last frame instance buffer just before processing.
-
-		// Transform Feedback buffer and VAO for rendering.
+		// Transform Feedback buffer and VAO for processing.
 		// Each frame we render to this one.
 		GLuint front_vertex_array = 0; // Binds process buffer. Used for processing.
 		GLuint front_process_buffer = 0; // Transform + color + custom data + userdata + velocity + flags. Only needed for processing.
-		GLuint front_instance_buffer = 0; // Transform + color + custom data. In packed format needed for rendering.
 
 		// VAO for transform feedback, contains last frame's data.
-		// Read from this one for particles process and then copy to last frame buffer.
+		// Read from this one for particles process.
 		GLuint back_vertex_array = 0; // Binds process buffer. Used for processing.
 		GLuint back_process_buffer = 0; // Transform + color + custom data + userdata + velocity + flags. Only needed for processing.
-		GLuint back_instance_buffer = 0; // Transform + color + custom data. In packed format needed for rendering.
 
-		uint64_t last_change = 0;
+		// Transform + color + custom data, in the packed format and in the order they are drawn. Written and then drawn.
+		GLuint instance_buffer = 0;
+		// The frame before's, for motion vectors: only made once a motion vector pass asks for it.
+		GLuint prev_instance_buffer = 0;
+
+		uint64_t last_change = 0; // The frame the instance buffer was last written in.
 
 		uint32_t instance_buffer_size_cache = 0;
 		uint32_t instance_buffer_stride_cache = 0;
 		uint32_t num_attrib_arrays_cache = 0;
 		uint32_t process_buffer_stride_cache = 0;
 
-		// Only ever copied to, holds last frame's instance data, then swaps with sort_buffer.
+		// Reverse lifetime and view depth order: a copy of the process buffer the copy shader can pick particles from.
+		GLuint source_texture = 0;
+		uint32_t source_per_row = 0;
+		bool source_stale = true; // The process buffer has moved on since it was copied.
+
+#ifndef WEB_ENABLED
+		// Native view depth order. Mapping a buffer costs little on desktop GL, so the positions come from copies of the
+		// process buffer: each update copies the newest into `last_frame_buffer`, and the one before is read.
 		GLuint last_frame_buffer = 0;
 		bool last_frame_buffer_filled = false;
-		float last_frame_phase = 0.0;
-
-		// The frame-before-last's instance buffer.
-		// Use this to copy data back for sorting or computing AABB.
-		GLuint sort_buffer = 0;
+		GLuint sort_buffer = 0; // Two updates old.
 		bool sort_buffer_filled = false;
-		float sort_buffer_phase = 0.0;
+		bool history_read = false; // `sort_positions` already holds what is in `sort_buffer`.
+#endif // !WEB_ENABLED
+
+		// View depth order. The positions are a frame or more old: on the web see `PositionReadback`.
+		LocalVector<float> sort_positions; // The newest that arrived, three a particle.
+		uint64_t sort_positions_version = 0;
+		GLuint sort_index_buffer = 0; // The order to draw in, from `sort_positions` and `sorted_axis`.
+		uint64_t sorted_version = 0;
+		Vector3 sorted_axis;
 
 		uint32_t userdata_count = 0;
+		uint32_t userdata_mask = 0;
 
 		bool dirty = false;
 		SelfList<Particles> update_list;
@@ -237,6 +287,42 @@ private:
 
 		bool clear = true;
 
+		// `emit_particle()`: while not emitting, particles start only on request. Each request is offered to one particle, in turn.
+		// Sub-emitter, parent side: the system `emit_subparticle()` spawns in, and what the newest step asked of it, one
+		// record a particle, in the process buffer's layout.
+		RID sub_emitter;
+		GLuint sub_record_buffer = 0;
+		GLuint sub_record_texture = 0;
+		bool sub_record_stale = true;
+		// Child side: the parent whose newest requests are waiting, and the sums that hand them to free particles.
+		RID sub_parent;
+		bool sub_pending = false;
+		SumPyramid sub_requests;
+		SumPyramid sub_free;
+
+		LocalVector<EmissionRequest> emission_requests; // Since the last step, at most `amount`.
+		uint32_t emission_cursor = 0; // The particle the next request goes to.
+		GLuint emission_texture = 0;
+
+		// Emission interpolation: how far back a particle born part way through a step starts from.
+		bool interpolate_emission = false;
+		bool prev_emission_origin_valid = false;
+		Vector3 prev_emission_origin;
+
+		// Trails: every particle is followed by `trail_size - 1` segments, which replay what it did some steps ago. The
+		// buffers hold all the particles (the trails' heads) first, then each segment's.
+		bool trails_enabled = false;
+		double trail_lifetime = 0.3;
+		Vector<Transform3D> trail_bind_poses;
+		bool trail_bind_poses_dirty = false;
+		GLuint trail_bind_pose_buffer = 0;
+		uint32_t trail_size = 1; // Of the buffers as they are now.
+		LocalVector<ParticlesFrameParams> frame_history; // The last `trail_lifetime` of steps, a ring.
+		uint32_t history_newest = 0;
+		GLuint trail_head_texture = 0; // A copy of the heads' records, for the segments' passes.
+		GLuint trail_data_texture = 0; // A copy of the instance buffer, for the trail mesh's vertex shader.
+		uint32_t trail_data_per_row = 0;
+
 		Transform3D emission_transform;
 		Vector3 emitter_velocity;
 		float interp_to_end = 0.0;
@@ -245,9 +331,6 @@ private:
 
 		Dependency dependency;
 
-		double trail_length = 1.0;
-		bool trails_enabled = false;
-
 		Particles() :
 				update_list(this) {
 			random_seed = Math::rand();
@@ -255,10 +338,26 @@ private:
 	};
 
 	void _particles_process(Particles *p_particles, double p_delta);
+	void _particles_upload_emission_requests(Particles *particles);
 	void _particles_free_data(Particles *particles);
+	void _particles_set_process_attributes(const Particles *particles);
 	void _particles_update_buffers(Particles *particles);
-	void _particles_allocate_history_buffers(Particles *particles);
 	void _particles_update_instance_buffer(Particles *particles, const Vector3 &p_axis, const Vector3 &p_up_axis);
+	bool _particles_need_camera(const Particles *particles) const;
+	uint32_t _particles_records_per_row(const Particles *particles) const;
+	void _particles_copy_records(GLuint p_buffer, uint32_t p_stride, uint32_t p_count, GLuint &r_texture, const char *p_name);
+	uint32_t _particles_get_wanted_trail_size(const Particles *particles) const;
+	void _particles_build_pyramid(SumPyramid &r_pyramid, ParticlesPyramidShaderGLES3::ShaderVariant p_first, GLuint p_records, uint32_t p_stride, uint32_t p_per_row, uint32_t p_count);
+	void _particles_free_pyramid(SumPyramid &r_pyramid);
+	void _particles_copy_to_source_texture(Particles *particles);
+#ifdef WEB_ENABLED
+	void _particles_request_positions();
+	void _particles_poll_positions();
+#else
+	void _particles_copy_history(Particles *particles);
+	void _particles_read_history(Particles *particles);
+#endif // WEB_ENABLED
+	void _particles_sort_by_depth(Particles *particles, const Vector3 &p_axis);
 
 	template <typename T>
 	void _particles_reverse_lifetime_sort(Particles *particles);
@@ -270,9 +369,26 @@ private:
 
 		ParticlesCopyShaderGLES3 copy_shader;
 		RID copy_shader_version;
+		ParticlesPyramidShaderGLES3 pyramid_shader;
+		RID pyramid_shader_version;
+		GLint sub_record_unit = 0; // The request pyramid and the free pyramid take the two units below.
+		GLint trail_head_unit = 0;
+		ParticlesSortKeysShaderGLES3 sort_keys_shader;
+		RID sort_keys_shader_version;
+		GLint field_texture_unit = 0; // The highest of the units the 3D field textures bind to.
+		GLint request_texture_unit = 0;
+		GLuint fetch_vertex_array = 0; // For the copy that fetches its particles: only the sort order, if any.
+		LocalVector<ParticleSortKey> sort_keys; // Scratch.
+		LocalVector<uint32_t> sort_order; // Scratch.
 	} particles_shader;
 
 	SelfList<Particles>::List particle_update_list;
+
+	PositionReadback position_readbacks[POSITION_READBACKS];
+	int readback_first = 0; // The oldest on its way.
+	int readback_pending = 0;
+	LocalVector<Particles *> position_requests; // This frame's view depth sorted systems.
+	LocalVector<float> position_scratch;
 
 	mutable RID_Owner<Particles, true> particles_owner;
 
@@ -286,7 +402,7 @@ private:
 		float attractor_strength = 1.0;
 		float attractor_attenuation = 1.0;
 		float attractor_directionality = 0.0;
-		GLuint field_texture = 0;
+		RID field_texture;
 		GLuint heightfield_texture = 0;
 		GLuint heightfield_fb = 0;
 		Size2i heightfield_fb_size;
@@ -341,8 +457,10 @@ public:
 	virtual RID particles_get_process_material(RID p_particles) const override;
 	virtual void particles_set_fixed_fps(RID p_particles, int p_fps) override;
 	virtual void particles_set_interpolate(RID p_particles, bool p_enable) override;
+	virtual void particles_set_emission_interpolation(RID p_particles, bool p_enabled) override;
 	virtual void particles_set_fractional_delta(RID p_particles, bool p_enable) override;
 	virtual void particles_set_subemitter(RID p_particles, RID p_subemitter_particles) override;
+	virtual void particles_set_lights(RID p_particles, int p_count, float p_range, float p_energy, const Color &p_color) override;
 	virtual void particles_set_view_axis(RID p_particles, const Vector3 &p_axis, const Vector3 &p_up_axis) override;
 	virtual void particles_set_collision_base_size(RID p_particles, real_t p_size) override;
 
@@ -395,21 +513,29 @@ public:
 		return particles->amount;
 	}
 
+	// The segments each particle is drawn with: 1 without trails.
+	uint32_t particles_get_trail_size(RID p_particles) const;
+
+	// For the trail mesh's vertex shader. Returns whether the system draws trails: then `r_texture` holds the instances,
+	// all of the particles' for each segment in turn, `r_per_row` to a row.
+	_FORCE_INLINE_ bool particles_get_trail_data(RID p_particles, GLuint &r_texture, uint32_t &r_amount, uint32_t &r_per_row) {
+		Particles *particles = particles_owner.get_or_null(p_particles);
+		if (!particles || particles->trail_size <= 1 || particles->trail_data_texture == 0) {
+			return false;
+		}
+		r_texture = particles->trail_data_texture;
+		r_amount = particles->amount;
+		r_per_row = particles->trail_data_per_row;
+		return true;
+	}
+
 	_FORCE_INLINE_ GLuint particles_get_gl_buffer(RID p_particles) {
 		Particles *particles = particles_owner.get_or_null(p_particles);
 
-		if ((particles->draw_order == RSE::PARTICLES_DRAW_ORDER_VIEW_DEPTH || particles->draw_order == RSE::PARTICLES_DRAW_ORDER_REVERSE_LIFETIME) && particles->sort_buffer_filled) {
-			return particles->sort_buffer;
-		}
-		return particles->back_instance_buffer;
+		return particles->instance_buffer;
 	}
 
-	_FORCE_INLINE_ GLuint particles_get_prev_gl_buffer(RID p_particles) {
-		Particles *particles = particles_owner.get_or_null(p_particles);
-		ERR_FAIL_NULL_V(particles, 0);
-
-		return particles->front_instance_buffer;
-	}
+	GLuint particles_get_prev_gl_buffer(RID p_particles);
 
 	_FORCE_INLINE_ uint64_t particles_get_last_change(RID p_particles) {
 		Particles *particles = particles_owner.get_or_null(p_particles);

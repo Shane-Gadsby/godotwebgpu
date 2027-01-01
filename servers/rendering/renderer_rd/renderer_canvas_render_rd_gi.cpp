@@ -31,13 +31,15 @@
 #include "core/config/engine.h"
 #include "core/config/project_settings.h"
 #include "servers/rendering/canvas_gi_2d.h"
+#include "servers/rendering/canvas_gi_2d_capture.h"
 #include "servers/rendering/renderer_rd/renderer_canvas_render_rd.h"
+#include "servers/rendering/renderer_rd/storage_rd/texture_storage.h"
 
 // 2D global illumination in the canvas renderer (webgpu_site/LIGHTING_2D_DESIGN.md section 6.5, board task 545, phase 8): the
 // capture of the items marked with a gi_mode into the GI target, and the passes (RendererRD::CanvasGI) that trace it. Items read the
 // result in canvas.glsl (phase 9, renderer_canvas_render_rd.cpp). Kept apart from renderer_canvas_render_rd.cpp, which only calls _gi_update().
 
-void RendererCanvasRenderRD::_gi_update(RID p_to_render_target, Item *p_item_list, const Transform2D &p_canvas_transform, RSE::CanvasItemTextureFilter p_default_filter, RSE::CanvasItemTextureRepeat p_default_repeat, bool p_snap_2d_vertices_to_pixel) {
+void RendererCanvasRenderRD::_gi_update(RID p_to_render_target, Item *p_item_list, Light *p_light_list, const Transform2D &p_canvas_transform, RSE::CanvasItemTextureFilter p_default_filter, RSE::CanvasItemTextureRepeat p_default_repeat, bool p_snap_2d_vertices_to_pixel) {
 	if (canvas_gi && canvas_gi->has_targets()) {
 		// A viewport that was freed while it had GI leaves its targets behind: free them now (a walk over the few viewports with GI).
 		canvas_gi->free_stale();
@@ -58,12 +60,18 @@ void RendererCanvasRenderRD::_gi_update(RID p_to_render_target, Item *p_item_lis
 	// clip rectangle in viewport pixels, a canvas group's back buffer, a screen texture, a viewport) are left out for now.
 	LocalVector<Item *> gi_items;
 	for (Item *ci = p_item_list; ci; ci = ci->next) {
-		if (ci->gi_mode == RSE::CANVAS_ITEM_GI_MODE_NONE || ci->use_canvas_group || ci->canvas_group_owner || ci->final_clip_owner || ci->copy_back_buffer || ci->vp_render || ci->beam_light) {
-			continue;
+		if (CanvasGI2D::is_capture_item(ci)) {
+			gi_items.push_back(ci);
 		}
-		gi_items.push_back(ci);
 	}
-	if (gi_items.is_empty()) {
+	// The lights that bounce without an item under them (Light2D.gi_contribute, board task 592).
+	LocalVector<Light *> gi_lights;
+	for (Light *l = p_light_list; l; l = l->next_ptr) {
+		if (CanvasGI2D::is_capture_light(l)) {
+			gi_lights.push_back(l);
+		}
+	}
+	if (gi_items.is_empty() && gi_lights.is_empty()) {
 		// Another canvas of the viewport may have been traced this frame already (the last canvas with GI items wins): keep that.
 		canvas_gi->mark_empty(p_to_render_target, frame);
 		return;
@@ -76,32 +84,92 @@ void RendererCanvasRenderRD::_gi_update(RID p_to_render_target, Item *p_item_lis
 		return;
 	}
 
-	// Relink the items into a list of their own for the capture, and put the engine's list back after.
-	LocalVector<Item *> saved_next;
-	saved_next.resize(gi_items.size());
-	for (uint32_t i = 0; i < gi_items.size(); i++) {
-		saved_next[i] = gi_items[i]->next;
-	}
-	for (uint32_t i = 0; i < gi_items.size(); i++) {
-		gi_items[i]->next = i + 1 < gi_items.size() ? gi_items[i + 1] : nullptr;
-	}
-
-	// The items are placed in viewport pixels (their transforms hold the canvas transform: the shader's canvas transform and the
-	// renderer's inverse of it cancel), so the capture only changes the screen transform (gi_capture_scale).
+	// The capture is drawn lights first, then the LightOccluder2Ds over them, then the items over both.
 	bool sdf_used = false;
 	gi_capture_pass = true;
 	gi_capture_bounce = settings.occluder_bounce;
 	gi_capture_scale = capture.scale;
-	canvas_render_items(capture.render_target, gi_items[0], Color(1, 1, 1, 1), nullptr, nullptr, p_canvas_transform, p_default_filter, p_default_repeat, p_snap_2d_vertices_to_pixel, sdf_used, nullptr);
+
+	if (!gi_lights.is_empty()) {
+		// Each light has an item of its own: a rectangle over its texture, lit by that light alone (as a volumetric beam's item
+		// is), so its color, energy, texture and shadows are the ones the light draws with.
+		while (gi_light_items.size() < gi_lights.size()) {
+			gi_light_items.push_back(memnew(Item));
+		}
+		LocalVector<Light *> saved_light_next;
+		saved_light_next.resize(gi_lights.size());
+		LocalVector<Transform2D> saved_shader_xform;
+		saved_shader_xform.resize(gi_lights.size());
+		for (uint32_t i = 0; i < gi_lights.size(); i++) {
+			Light *light = gi_lights[i];
+			Item *ci = gi_light_items[i];
+			saved_shader_xform[i] = light->light_shader_xform;
+			CanvasGI2D::setup_light_item(light, ci);
+			if (i > 0) {
+				gi_light_items[i - 1]->next = ci;
+			}
+			saved_light_next[i] = gi_lights[i]->next_ptr;
+		}
+		for (uint32_t i = 0; i < gi_lights.size(); i++) {
+			gi_lights[i]->next_ptr = i + 1 < gi_lights.size() ? gi_lights[i + 1] : nullptr;
+		}
+		canvas_render_items(capture.render_target, gi_light_items[0], Color(1, 1, 1, 1), gi_lights[0], nullptr, p_canvas_transform, p_default_filter, p_default_repeat, p_snap_2d_vertices_to_pixel, sdf_used, nullptr);
+		for (uint32_t i = 0; i < gi_lights.size(); i++) {
+			gi_lights[i]->next_ptr = saved_light_next[i];
+			gi_lights[i]->light_shader_xform = saved_shader_xform[i];
+		}
+	}
+
+	_gi_draw_occluders(p_to_render_target, p_canvas_transform);
+
+	if (!gi_items.is_empty()) {
+		// Relink the items into a list of their own for the capture, and put the engine's list back after.
+		LocalVector<Item *> saved_next;
+		saved_next.resize(gi_items.size());
+		for (uint32_t i = 0; i < gi_items.size(); i++) {
+			saved_next[i] = gi_items[i]->next;
+		}
+		for (uint32_t i = 0; i < gi_items.size(); i++) {
+			gi_items[i]->next = i + 1 < gi_items.size() ? gi_items[i + 1] : nullptr;
+		}
+
+		// The items are placed in viewport pixels (their transforms hold the canvas transform: the shader's canvas transform and the
+		// renderer's inverse of it cancel), so the capture only changes the screen transform (gi_capture_scale).
+		canvas_render_items(capture.render_target, gi_items[0], Color(1, 1, 1, 1), nullptr, nullptr, p_canvas_transform, p_default_filter, p_default_repeat, p_snap_2d_vertices_to_pixel, sdf_used, nullptr);
+
+		for (uint32_t i = 0; i < gi_items.size(); i++) {
+			gi_items[i]->next = saved_next[i];
+		}
+	}
+
 	gi_capture_pass = false;
 	gi_capture_bounce = 0.0f;
 	gi_capture_scale = 1.0f;
 
-	for (uint32_t i = 0; i < gi_items.size(); i++) {
-		gi_items[i]->next = saved_next[i];
-	}
-
 	canvas_gi->trace(p_to_render_target, frame);
+}
+
+void RendererCanvasRenderRD::_gi_draw_occluders(RID p_to_render_target, const Transform2D &p_canvas_transform) {
+	if (!canvas_gi_occluders || canvas_gi_occluders->is_empty()) {
+		return;
+	}
+	LocalVector<RendererRD::CanvasGI::Occluder> occluders;
+	for (const LightOccluderInstance *instance : *canvas_gi_occluders) {
+		RendererRD::CanvasGI::Occluder occluder;
+		if (!CanvasGI2D::occluder_from_instance(instance, occluder)) {
+			continue;
+		}
+		const OccluderPolygon *polygon = occluder_polygon_owner.get_or_null(instance->occluder);
+		if (!polygon) {
+			continue;
+		}
+		occluder.shape_version = polygon->gi_version;
+		occluder.points = &polygon->gi_points;
+		occluder.triangles = &polygon->gi_triangles;
+		occluder.segments = &polygon->gi_segments;
+		occluders.push_back(occluder);
+	}
+	canvas_gi->draw_occluders(p_to_render_target, occluders, p_canvas_transform, gi_capture_bounce);
 }
 
 Dictionary RendererCanvasRenderRD::canvas_gi_get_info(RID p_render_target) {

@@ -29,7 +29,7 @@ func _run_actions(view: Control, source: String) -> void:
 	var manual: bool = m.get_string(1).contains("tick ")
 	if manual:
 		view.call("update_now")
-		view.call("set_manual_clock", true)
+		view.call("_set_manual_clock", true)
 	for step in m.get_string(1).split(";"):
 		var a := step.strip_edges().split(" ", false)
 		if a.is_empty():
@@ -60,7 +60,7 @@ func _run_actions(view: Control, source: String) -> void:
 					var left := float(a[1]) / 1000.0
 					while left > 0.0001:
 						var dt := minf(left, 1.0 / 60.0)
-						view.call("process_frame_for_test", dt)
+						view.call("_process_frame_for_test", dt * 1000.0)
 						left -= dt
 					view.call("update_now")
 				else:
@@ -113,7 +113,7 @@ func _run() -> void:
 			failed += 1
 			continue
 		var view: Control = ClassDB.instantiate("HtmlView")
-		view.set("content_minimum_size", false)
+		view.set("fit_content", false)
 		if n.begins_with("sb_"):
 			view.set("scrollbar_style", 2) # classic: bars that take room, as Chrome draws them without --hide-scrollbars
 		root.add_child(view)
@@ -199,10 +199,14 @@ func _apply_states(view: Control) -> void:
 				e.focus()
 				e.set_selection_range(0, 100000)
 			"focusvisible":
-				# Focus reached from the keyboard: a step forward and one back (Tab, Shift+Tab) ends on the element with the ring showing.
+				# Focus with the keyboard in use: Shift on the focused element, which shows its ring (chrome_shot.mjs presses Shift, then focuses;
+				# here the view hears keys only once focus() has given it Godot's focus). A step of Tab has nowhere to go on a page of one element.
 				e.focus()
-				view.call("focus_next_element", false)
-				view.call("focus_next_element", true)
+				for pressed in [true, false]:
+					var shift := InputEventKey.new()
+					shift.keycode = KEY_SHIFT
+					shift.pressed = pressed
+					Input.parse_input_event(shift)
 	# Transitions the state starts (a switch's thumb slides in 150 ms) are over before the shot: the Chrome shot is of the settled page.
 	await create_timer(0.4).timeout
 	for k in 4:

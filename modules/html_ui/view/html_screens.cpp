@@ -30,6 +30,8 @@
 
 #include "html_screens.h"
 
+#include "html_api_check.h"
+
 #include "core/input/input_map.h"
 #include "core/io/resource_loader.h"
 #include "core/object/class_db.h"
@@ -44,29 +46,29 @@ void HtmlScreenStack::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("replace", "screen", "options"), &HtmlScreenStack::replace, DEFVAL(Dictionary()));
 	ClassDB::bind_method(D_METHOD("pop", "result"), &HtmlScreenStack::pop, DEFVAL(Variant()));
 	ClassDB::bind_method(D_METHOD("back"), &HtmlScreenStack::back);
-	ClassDB::bind_method(D_METHOD("route_action", "action", "pressed", "strength"), &HtmlScreenStack::route_action, DEFVAL(true), DEFVAL(1.0f));
+	ClassDB::bind_method(D_METHOD("route_action", "action", "pressed", "strength", "echo", "player"), &HtmlScreenStack::route_action, DEFVAL(true), DEFVAL(1.0f), DEFVAL(false), DEFVAL(0));
 	ClassDB::bind_method(D_METHOD("clear"), &HtmlScreenStack::clear);
 	ClassDB::bind_method(D_METHOD("get_top"), &HtmlScreenStack::get_top);
 	ClassDB::bind_method(D_METHOD("get_depth"), &HtmlScreenStack::get_depth);
 	ClassDB::bind_method(D_METHOD("get_screens"), &HtmlScreenStack::get_screens);
 	ClassDB::bind_method(D_METHOD("get_screen_state", "screen"), &HtmlScreenStack::get_screen_state);
-	ClassDB::bind_method(D_METHOD("set_transition_timeout", "seconds"), &HtmlScreenStack::set_transition_timeout);
-	ClassDB::bind_method(D_METHOD("get_transition_timeout"), &HtmlScreenStack::get_transition_timeout);
+	ClassDB::bind_method(D_METHOD("set_transition_timeout", "msec"), &HtmlScreenStack::set_transition_timeout_msec);
+	ClassDB::bind_method(D_METHOD("get_transition_timeout"), &HtmlScreenStack::get_transition_timeout_msec);
 	ClassDB::bind_method(D_METHOD("set_allow_pop_root", "allow"), &HtmlScreenStack::set_allow_pop_root);
 	ClassDB::bind_method(D_METHOD("get_allow_pop_root"), &HtmlScreenStack::get_allow_pop_root);
 	ClassDB::bind_method(D_METHOD("set_handle_back", "handle"), &HtmlScreenStack::set_handle_back);
 	ClassDB::bind_method(D_METHOD("get_handle_back"), &HtmlScreenStack::get_handle_back);
 	ClassDB::bind_method(D_METHOD("set_stylesheets", "stylesheets"), &HtmlScreenStack::set_stylesheets);
 	ClassDB::bind_method(D_METHOD("get_stylesheets"), &HtmlScreenStack::get_stylesheets);
-	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "transition_timeout", PROPERTY_HINT_RANGE, "0,10,0.05,or_greater,suffix:s"), "set_transition_timeout", "get_transition_timeout");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "transition_timeout", PROPERTY_HINT_RANGE, "0,10000,1,or_greater,suffix:ms"), "set_transition_timeout", "get_transition_timeout");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "allow_pop_root"), "set_allow_pop_root", "get_allow_pop_root");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "handle_back"), "set_handle_back", "get_handle_back");
 	ADD_PROPERTY(PropertyInfo(Variant::ARRAY, "stylesheets", PROPERTY_HINT_ARRAY_TYPE, MAKE_RESOURCE_TYPE_HINT("CssStyleSheet")), "set_stylesheets", "get_stylesheets");
 
-	ADD_SIGNAL(MethodInfo("screen_pushed", PropertyInfo(Variant::OBJECT, "screen", PROPERTY_HINT_NODE_TYPE, "HtmlView")));
-	ADD_SIGNAL(MethodInfo("screen_popped", PropertyInfo(Variant::OBJECT, "screen", PROPERTY_HINT_NODE_TYPE, "HtmlView"), PropertyInfo(Variant::NIL, "result", PROPERTY_HINT_NONE, "", PROPERTY_USAGE_NIL_IS_VARIANT)));
-	ADD_SIGNAL(MethodInfo("screen_removed", PropertyInfo(Variant::OBJECT, "screen", PROPERTY_HINT_NODE_TYPE, "HtmlView")));
-	ADD_SIGNAL(MethodInfo("back_requested", PropertyInfo(Variant::OBJECT, "screen", PROPERTY_HINT_NODE_TYPE, "HtmlView")));
+	ADD_SIGNAL(MethodInfo("screen_pushed", PropertyInfo(Variant::OBJECT, "screen", PROPERTY_HINT_NODE_TYPE, "HtmlView", PROPERTY_USAGE_DEFAULT, "HtmlView")));
+	ADD_SIGNAL(MethodInfo("screen_popped", PropertyInfo(Variant::OBJECT, "screen", PROPERTY_HINT_NODE_TYPE, "HtmlView", PROPERTY_USAGE_DEFAULT, "HtmlView"), PropertyInfo(Variant::NIL, "result", PROPERTY_HINT_NONE, "", PROPERTY_USAGE_NIL_IS_VARIANT)));
+	ADD_SIGNAL(MethodInfo("screen_removed", PropertyInfo(Variant::OBJECT, "screen", PROPERTY_HINT_NODE_TYPE, "HtmlView", PROPERTY_USAGE_DEFAULT, "HtmlView")));
+	ADD_SIGNAL(MethodInfo("back_requested", PropertyInfo(Variant::OBJECT, "screen", PROPERTY_HINT_NODE_TYPE, "HtmlView", PROPERTY_USAGE_DEFAULT, "HtmlView")));
 
 	BIND_ENUM_CONSTANT(STATE_ENTERING);
 	BIND_ENUM_CONSTANT(STATE_ACTIVE);
@@ -260,12 +262,24 @@ void HtmlScreenStack::_activate_top() {
 	_fire(view, "screen-enter");
 }
 
-// The screens under the topmost one that is past its enter transition and `hide_below` are hidden (not drawn, not updated); the others show.
+// The screens under the topmost one that is past its enter transition and covers them are hidden (not drawn, not updated); the others
+// show. A screen covers them when it was pushed with `hide_below: true`, or, when it did not say, when it takes input and paints an opaque
+// page over the whole stack (`hide_below: false` keeps the screens below in either case).
 void HtmlScreenStack::_apply_hide_below() {
 	int cover = -1;
+	const Rect2 area(Point2(), get_size());
 	for (int i = screens.size() - 1; i >= 0 && cover < 0; i--) {
-		if (screens[i].hides_below && screens[i].state != STATE_ENTERING) {
+		const Screen &s = screens[i];
+		if (s.state == STATE_ENTERING) {
+			continue;
+		}
+		if (s.hide_mode == 1) {
 			cover = i;
+		} else if (s.hide_mode < 0 && s.blocks_input && i > 0) {
+			const HtmlView *v = s.view();
+			if (v && (v->is_visible() || s.hidden) && v->covers_opaquely(area)) { // (a screen the stack hid still covers: its page is as it was)
+				cover = i;
+			}
 		}
 	}
 	for (int i = 0; i < screens.size(); i++) {
@@ -280,7 +294,14 @@ void HtmlScreenStack::_apply_hide_below() {
 	}
 }
 
+// The keys push() and replace() read from their options (task 650: anything else is a misspelling, and used to be ignored without a word).
+static const Vector<String> &_option_names() {
+	static const Vector<String> names = { "blocks_input", "hide_below" };
+	return names;
+}
+
 HtmlView *HtmlScreenStack::push(const Variant &p_screen, const Dictionary &p_options) {
+	HtmlUI::api_check_option_keys("push", p_options, _option_names());
 	_prune(false);
 	HtmlView *view = _make_view(p_screen);
 	ERR_FAIL_NULL_V(view, nullptr);
@@ -322,7 +343,7 @@ HtmlView *HtmlScreenStack::push(const Variant &p_screen, const Dictionary &p_opt
 	Screen s;
 	s.id = view_id;
 	s.blocks_input = blocks;
-	s.hides_below = p_options.get("hide_below", false);
+	s.hide_mode = p_options.has("hide_below") ? ((bool)p_options["hide_below"] ? 1 : 0) : -1;
 	screens.push_back(s);
 	_set_state(screens.write[screens.size() - 1], STATE_ENTERING);
 	view->update_now(); // the entering style is computed before the active one replaces it, so the transition has a start
@@ -375,8 +396,9 @@ HtmlView *HtmlScreenStack::pop(const Variant &p_result) {
 HtmlView *HtmlScreenStack::replace(const Variant &p_screen, const Dictionary &p_options) {
 	_prune(false);
 	if (screens.is_empty()) {
-		return push(p_screen, p_options);
+		return push(p_screen, p_options); // which checks the options
 	}
+	HtmlUI::api_check_option_keys("replace", p_options, _option_names());
 	HtmlView *view = _make_view(p_screen);
 	ERR_FAIL_NULL_V(view, nullptr);
 	const ObjectID view_id = view->get_instance_id();
@@ -395,7 +417,7 @@ HtmlView *HtmlScreenStack::replace(const Variant &p_screen, const Dictionary &p_
 	Screen s;
 	s.id = view_id;
 	s.blocks_input = p_options.get("blocks_input", true);
-	s.hides_below = p_options.get("hide_below", false);
+	s.hide_mode = p_options.has("hide_below") ? ((bool)p_options["hide_below"] ? 1 : 0) : -1;
 	screens.push_back(s);
 	_set_state(screens.write[screens.size() - 1], STATE_ENTERING);
 	view->update_now();
@@ -432,9 +454,9 @@ bool HtmlScreenStack::back() {
 	return true;
 }
 
-bool HtmlScreenStack::route_action(const StringName &p_action, bool p_pressed, float p_strength) {
+bool HtmlScreenStack::route_action(const StringName &p_action, bool p_pressed, float p_strength, bool p_echo, int p_player) {
 	actions_down[p_action] = p_pressed;
-	return _route(p_action, p_pressed, false, p_strength, Ref<InputEvent>());
+	return _route(p_action, p_pressed, p_echo, p_strength, Ref<InputEvent>(), p_player);
 }
 
 // A screen is cleared from the handler of one of its own buttons (the click that starts the game), so it must not be freed under that
@@ -589,7 +611,7 @@ void HtmlScreenStack::process_for_test(double p_delta) {
 // the ones below inert), until a handler stops one. What nobody took and is ui_cancel goes back. A handler may change the stack (a
 // click that starts the game clears it): the screens are the ones there were when the action came, and one that has left the stack
 // since is not asked.
-bool HtmlScreenStack::_route(const StringName &p_action, bool p_pressed, bool p_echo, float p_strength, const Ref<InputEvent> &p_event) {
+bool HtmlScreenStack::_route(const StringName &p_action, bool p_pressed, bool p_echo, float p_strength, const Ref<InputEvent> &p_event, int p_player) {
 	_prune(true);
 	Vector<ObjectID> order;
 	for (int i = screens.size() - 1; i >= 0; i--) {
@@ -603,7 +625,7 @@ bool HtmlScreenStack::_route(const StringName &p_action, bool p_pressed, bool p_
 		if (view->is_inert()) {
 			break;
 		}
-		if (view->dispatch_action(p_action, p_pressed, p_echo, p_strength, p_event)) {
+		if (p_player == 0 ? view->dispatch_action(p_action, p_pressed, p_echo, p_strength, p_event) : view->route_action(p_action, p_pressed, p_strength, p_echo, p_player)) {
 			return true;
 		}
 	}
@@ -616,6 +638,9 @@ bool HtmlScreenStack::_route(const StringName &p_action, bool p_pressed, bool p_
 void HtmlScreenStack::input(const Ref<InputEvent> &p_event) {
 	if (p_event.is_null()) {
 		return;
+	}
+	if (HtmlView::input_tap) {
+		HtmlView::input_tap(this, p_event);
 	}
 	_prune(true);
 	InputMap *map = InputMap::get_singleton();

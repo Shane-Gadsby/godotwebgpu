@@ -84,8 +84,18 @@ bool is_put_down(const Ref<InputEvent> &p_event) {
 }
 } // namespace
 
+bool DragDrop::is_pick_up_input(const Ref<InputEvent> &p_event) {
+	if (Object::cast_to<InputEventMouse>(p_event.ptr()) || Object::cast_to<InputEventScreenTouch>(p_event.ptr()) || Object::cast_to<InputEventScreenDrag>(p_event.ptr()) || !InputMap::get_singleton()) {
+		return false; // (the ones nav_input() leaves alone)
+	}
+	return is_pick_up(p_event);
+}
+
 DragDrop::~DragDrop() {
-	ghost_painter.clear();
+	if (ghost_image) {
+		ghost_image->painter.clear();
+		memdelete(ghost_image);
+	}
 }
 
 NodeId DragDrop::draggable_for(HtmlView &p_view, NodeId p_node) {
@@ -97,6 +107,22 @@ NodeId DragDrop::draggable_for(HtmlView &p_view, NodeId p_node) {
 		}
 	}
 	return INVALID_NODE;
+}
+
+// The element itself, else the draggable it sits in, else the first draggable inside it.
+NodeId DragDrop::pickable_for(HtmlView &p_view, NodeId p_node) {
+	NodeId d = draggable_for(p_view, p_node);
+	if (d == INVALID_NODE) {
+		static const AttrName draggable("draggable");
+		for (NodeId n = p_view.dom.next_in_tree_order(p_node, p_node); n != INVALID_NODE; n = p_view.dom.next_in_tree_order(n, p_node)) {
+			const String *a = p_view.dom.get_attribute(n, draggable);
+			if (a && a->strip_edges().to_lower() == "true") {
+				d = n;
+				break;
+			}
+		}
+	}
+	return d;
 }
 
 NodeId DragDrop::_hit(HtmlView &p_view, const Vector2 &p_pos) const {
@@ -825,7 +851,7 @@ void DragDrop::_pad_repeat(HtmlView &p_view, double p_delta) {
 	}
 	pad_repeat_wait -= p_delta;
 	if (pad_repeat_wait <= 0.0) {
-		pad_repeat_wait += interaction_setting("html_ui/drag/pad_repeat_interval", 0.18f);
+		pad_repeat_wait += interaction_setting("html_ui/drag/gamepad_repeat_interval", 180.0f) / 1000.0;
 		_kbd_navigate(p_view, directions[pad_repeat_dir]);
 	}
 }
@@ -908,7 +934,7 @@ bool DragDrop::_autoscroll(HtmlView &p_view, double p_delta) {
 		return false;
 	}
 	const NodeId hit = _hit(p_view, pos);
-	HashMap<NodeId, BoxId>::ConstIterator it = p_view.layout_tree.node_to_box.find(hit);
+	NodeBoxMap::ConstIterator it = p_view.layout_tree.node_to_box.find(hit);
 	BoxId b = it ? it->value : 0;
 	for (; b != INVALID_BOX && b < p_view.layout_tree.boxes.size(); b = p_view.layout_tree.boxes[b].parent) {
 		const Box &box = p_view.layout_tree.boxes[b];
@@ -967,7 +993,7 @@ Rect2 DragDrop::capture_element(HtmlView &p_view, NodeId p_node, bool p_drag_ima
 		p_view.dom.set_state(p_node, STATE_DRAG_IMAGE, true);
 	}
 	p_view.update_now();
-	HashMap<NodeId, BoxId>::ConstIterator it = p_view.layout_tree.node_to_box.find(p_node);
+	NodeBoxMap::ConstIterator it = p_view.layout_tree.node_to_box.find(p_node);
 	Rect2 rect;
 	r_list.clear();
 	Rect2 visual;
@@ -999,12 +1025,12 @@ Rect2 DragDrop::capture_element(HtmlView &p_view, NodeId p_node, bool p_drag_ima
 				case PAINT_PUSH_CLIP:
 				case PAINT_PUSH_LAYER:
 				default: {
-					if (op.type == PAINT_PUSH_LAYER && ancestor_layers.has(op.box) && (op.viewport_index >= 0 || op.transform != Transform2D())) {
+					if (op.type == PAINT_PUSH_LAYER && ancestor_layers.has(op.box) && (op.x().viewport_index >= 0 || op.x().transform != Transform2D())) {
 						PaintOp bare = op;
-						bare.opacity = 1.0f;
-						bare.ancestor_alpha = 1.0f;
-						bare.filter_index = -1;
-						bare.mask_index = -1;
+						bare.xw().opacity = 1.0f;
+						bare.xw().ancestor_alpha = 1.0f;
+						bare.xw().filter_index = -1;
+						bare.xw().mask_index = -1;
 						bare.resource_index = -1;
 						included.push_back(true);
 						r_list.ops.push_back(bare);
@@ -1057,14 +1083,15 @@ void DragDrop::_build_ghost(HtmlView &p_view, NodeId p_source, const Vector2 &p_
 		img = transfer->get_image_node();
 		offset = transfer->get_image_offset();
 	}
-	const Rect2 visual = capture_element(p_view, img, true, ghost_list);
-	ghost_ops = ghost_list.ops.size();
+	GhostImage &ghost = _ghost_image();
+	const Rect2 visual = capture_element(p_view, img, true, ghost.list);
+	ghost_ops = ghost.list.ops.size();
 	ghost_offset = offset;
 	ghost_size = visual.size;
 	ghost_origin = visual.position;
 
 	RenderingServer *rs = RenderingServer::get_singleton();
-	if (!rs || !p_view.is_inside_tree() || ghost_list.ops.is_empty() || !ghost_painter.is_available()) {
+	if (!rs || !p_view.is_inside_tree() || ghost.list.ops.is_empty() || !ghost.painter.is_available()) {
 		return;
 	}
 	Viewport *vp = p_view.get_viewport();
@@ -1085,7 +1112,7 @@ void DragDrop::_build_ghost(HtmlView &p_view, NodeId p_source, const Vector2 &p_
 	ghost_holder = rs->canvas_item_create();
 	rs->canvas_item_set_parent(ghost_holder, g->get_canvas_item());
 	rs->canvas_item_set_transform(ghost_holder, Transform2D(0.0f, -visual.position));
-	ghost_painter.replay(p_view.layout_tree, ghost_list, ghost_holder, true);
+	ghost.painter.replay(p_view.layout_tree, ghost.list, ghost_holder, true);
 	ghost_at = canvas_pos;
 	ghost_tilt = 0.0f;
 	has_land_at = false;
@@ -1231,7 +1258,9 @@ void DragDrop::_step_glides(HtmlView &p_view, double p_delta) {
 }
 
 void DragDrop::_free_ghost(HtmlView &p_view) {
-	ghost_painter.clear();
+	if (ghost_image) {
+		ghost_image->painter.clear();
+	}
 	RenderingServer *rs = RenderingServer::get_singleton();
 	if (ghost_holder.is_valid() && rs) {
 		rs->free_rid(ghost_holder);
@@ -1246,7 +1275,8 @@ void DragDrop::_free_ghost(HtmlView &p_view) {
 	}
 	ghost_id = ObjectID();
 	ghost_ops = 0;
-	ghost_list.clear();
+	memdelete(ghost_image);
+	ghost_image = nullptr;
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -1257,18 +1287,7 @@ bool DragDrop::pick_up(HtmlView &p_view, NodeId p_node) {
 	if (phase == PHASE_ACTIVE || p_node == INVALID_NODE || !p_view.dom.is_alive(p_node)) {
 		return false;
 	}
-	// The element itself, else the draggable it sits in, else the first draggable inside it.
-	NodeId d = draggable_for(p_view, p_node);
-	if (d == INVALID_NODE) {
-		static const AttrName draggable("draggable");
-		for (NodeId n = p_view.dom.next_in_tree_order(p_node, p_node); n != INVALID_NODE; n = p_view.dom.next_in_tree_order(n, p_node)) {
-			const String *a = p_view.dom.get_attribute(n, draggable);
-			if (a && a->strip_edges().to_lower() == "true") {
-				d = n;
-				break;
-			}
-		}
-	}
+	const NodeId d = pickable_for(p_view, p_node);
 	if (d == INVALID_NODE) {
 		return false;
 	}
@@ -1329,7 +1348,7 @@ bool DragDrop::nav_input(HtmlView &p_view, const Ref<InputEvent> &p_event) {
 				// A key repeats by itself (echo events); a pad's button or stick does not, so it is repeated here while it is held.
 				if (!p_event->is_echo() && (p_event->is_class("InputEventJoypadButton") || p_event->is_class("InputEventJoypadMotion"))) {
 					pad_repeat_dir = i;
-					pad_repeat_wait = interaction_setting("html_ui/drag/pad_repeat_delay", 0.4f);
+					pad_repeat_wait = interaction_setting("html_ui/drag/gamepad_repeat_delay", 400.0f) / 1000.0;
 				}
 				return true;
 			}
@@ -1600,7 +1619,7 @@ bool DragDrop::hand_over(HtmlView &p_view) {
 // The same snapshot the page draws under the pointer, drawn again into another viewport at its top left.
 GhostCopy *DragDrop::make_ghost_copy(HtmlView &p_view, Viewport *p_into) const {
 	RenderingServer *rs = RenderingServer::get_singleton();
-	if (!rs || !p_into || ghost_list.ops.is_empty() || ghost_size.x < 1.0f || ghost_size.y < 1.0f) {
+	if (!rs || !p_into || !ghost_image || ghost_image->list.ops.is_empty() || ghost_size.x < 1.0f || ghost_size.y < 1.0f) {
 		return nullptr;
 	}
 	GhostCopy *copy = memnew(GhostCopy);
@@ -1621,7 +1640,7 @@ GhostCopy *DragDrop::make_ghost_copy(HtmlView &p_view, Viewport *p_into) const {
 	copy->holder = rs->canvas_item_create();
 	rs->canvas_item_set_parent(copy->holder, g->get_canvas_item());
 	rs->canvas_item_set_transform(copy->holder, Transform2D(0.0f, -ghost_origin));
-	copy->painter.replay(p_view.layout_tree, ghost_list, copy->holder, true);
+	copy->painter.replay(p_view.layout_tree, ghost_image->list, copy->holder, true);
 	return copy;
 }
 

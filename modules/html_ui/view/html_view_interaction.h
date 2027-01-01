@@ -54,6 +54,10 @@ namespace HtmlUI {
 
 // A project setting as a float, or the default when it is not registered.
 float interaction_setting(const char *p_name, float p_default);
+// The same for an integer or a flag (an enum setting, a bool): 0 when it is not registered.
+int interaction_setting_int(const char *p_name, int p_default = 0);
+// Tests: how many times a project setting was actually read from ProjectSettings by interaction_setting() and interaction_setting_int().
+uint64_t interaction_setting_reads_for_test();
 
 // A node and the generation it had when it was remembered.
 struct DomRef {
@@ -114,8 +118,19 @@ private:
 
 	// The ghost: a top-level Control in the view's viewport that replays the source's part of the display list.
 	ObjectID ghost_id;
-	CanvasPainter ghost_painter;
-	DisplayList ghost_list;
+	// The snapshot the ghost replays and the painter that draws it (a painter and a display list are over a kilobyte): made when a drag begins,
+	// let go of when it ends, so a view that never drags carries a pointer.
+	struct GhostImage {
+		CanvasPainter painter;
+		DisplayList list;
+	};
+	GhostImage *ghost_image = nullptr;
+	GhostImage &_ghost_image() {
+		if (!ghost_image) {
+			ghost_image = memnew(GhostImage);
+		}
+		return *ghost_image;
+	}
 	RID ghost_holder;
 	Vector2 ghost_offset;
 	Size2 ghost_size;
@@ -181,6 +196,8 @@ private:
 
 public:
 	static NodeId draggable_for(HtmlView &p_view, NodeId p_node); // the draggable element at or above p_node, or none
+	static NodeId pickable_for(HtmlView &p_view, NodeId p_node); // what pick_up() carries for p_node: draggable_for(), else the first draggable inside it
+	static bool is_pick_up_input(const Ref<InputEvent> &p_event); // the key or button that picks the focused element up (ui_html_pick_up, else accept)
 	int get_glide_count() const { return glides.size(); }
 	bool is_active() const { return phase == PHASE_ACTIVE; }
 	bool is_pending() const { return phase == PHASE_PENDING; }
@@ -195,7 +212,10 @@ public:
 	ObjectID get_control_target() const { return ctrl_target; } // keyboard and gamepad: the Control the drag is over
 	Ref<HtmlDataTransfer> get_transfer() const { return transfer; }
 	int get_ghost_op_count() const { return ghost_ops; } // tests
-	const DisplayList &get_ghost_list() const { return ghost_list; } // tests
+	const DisplayList &get_ghost_list() const { // tests
+		static const DisplayList none;
+		return ghost_image ? ghost_image->list : none;
+	}
 	bool has_ghost() const { return ghost_id.is_valid(); }
 	Control *get_ghost(HtmlView &p_view) const;
 	Control::CursorShape cursor() const { return accepting ? Control::CURSOR_CAN_DROP : Control::CURSOR_FORBIDDEN; }
@@ -215,6 +235,7 @@ public:
 	bool put_down(HtmlView &p_view);
 	void cancel(HtmlView &p_view);
 
+	bool needs_tick() const { return phase != PHASE_IDLE || !glides.is_empty(); }
 	void tick(HtmlView &p_view, double p_delta);
 	void notification(HtmlView &p_view, int p_what);
 	void mouse_exit(HtmlView &p_view);
@@ -336,6 +357,7 @@ public:
 	// A drag took the pointer: pointercancel, capture released.
 	void cancel_pointer(HtmlView &p_view, int p_pointer_id);
 	bool gesture_input(HtmlView &p_view, const Ref<InputEvent> &p_event);
+	bool needs_tick() const { return !requested.is_empty() || !touches.is_empty() || magnify_started; }
 	void tick(HtmlView &p_view, double p_delta);
 	void clear();
 	void node_removed(HtmlView &p_view, NodeId p_node);

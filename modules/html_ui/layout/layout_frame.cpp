@@ -186,8 +186,14 @@ void relabel_style(ComputedStyle &r_dst, const ComputedStyle &p_src, uint8_t p_f
 		r_dst.border_width[i] = p_src.border_width[map[i]];
 		r_dst.border_style[i] = p_src.border_style[map[i]];
 		r_dst.border_color[i] = p_src.border_color[map[i]];
-		r_dst.scroll_margin[i] = p_src.scroll_margin[map[i]];
-		r_dst.scroll_padding[i] = p_src.scroll_padding[map[i]];
+		r_dst.set_rare_at(&scroll_anchor_record::scroll_margin, i, p_src.scroll_anchor().scroll_margin[map[i]]);
+	}
+	if (p_src.scroll_anchor_box.is_valid() || r_dst.scroll_anchor_box.is_valid()) {
+		ScrollPaddingSides sides;
+		for (int i = 0; i < 4; i++) {
+			sides.v[i] = p_src.scroll_anchor().scroll_padding.v[map[i]];
+		}
+		r_dst.set_rare(&ScrollAnchorStyle::scroll_padding, sides);
 	}
 	if (frame_vertical(p_from) != frame_vertical(p_to)) {
 		SWAP(r_dst.width, r_dst.height);
@@ -328,8 +334,10 @@ bool FlowCtx::assign_frames() {
 			bx.establishes_bfc = true; // a box of another flow is an independent formatting context
 		}
 		bx.rel_done = false;
-		bx.cached_cross_min = -1.0f;
-		bx.cached_cross_max = -1.0f;
+		if (bx.has_rare()) {
+			bx.rare_mut().cached_cross_min = -1.0f;
+			bx.rare_mut().cached_cross_max = -1.0f;
+		}
 		if (vf != FRAME_H) {
 			bx.style = frame_view_style(tree, bx.pstyle, vf);
 			if (frame_vertical(vf)) {
@@ -360,8 +368,10 @@ uint8_t FlowCtx::seat_in_page_frame(BoxId p_box) {
 		bx.establishes_bfc = true;
 	}
 	bx.rel_done = false;
-	bx.cached_cross_min = -1.0f;
-	bx.cached_cross_max = -1.0f;
+	if (bx.has_rare()) {
+		bx.rare_mut().cached_cross_min = -1.0f;
+		bx.rare_mut().cached_cross_max = -1.0f;
+	}
 	return was;
 }
 
@@ -399,17 +409,19 @@ void FlowCtx::map_frame_subtree(BoxId p_root, const FrameXf &p_xf) {
 		bx.border = p_xf.edges(bx.border);
 		bx.padding = p_xf.edges(bx.padding);
 		bx.scrollbar = p_xf.edges(bx.scrollbar);
-		bx.border_override = p_xf.edges(bx.border_override);
-		bx.rel_shift = p_xf.vec(bx.rel_shift);
+		if (bx.has_rare()) { // (a box with none holds the defaults, which the map leaves as they are)
+			bx.rare_mut().border_override = p_xf.edges(bx.rare().border_override);
+			bx.rare_mut().rel_shift = p_xf.vec(bx.rare().rel_shift);
+		}
 		bx.anchor = bx.border_rect.position; // the cache keeps a box's geometry at its anchor: it goes where the map put the box
 		if (bx.cross_valid) {
-			bx.cross_rect = p_xf.rect(bx.cross_rect);
+			bx.rare_mut().cross_rect = p_xf.rect(bx.rare().cross_rect);
 		}
 		if (bx.has_static_area) {
-			bx.static_area = p_xf.rect(bx.static_area);
+			bx.rare_mut().static_area = p_xf.rect(bx.rare().static_area);
 		}
 		if (bx.has_abspos_cb) {
-			bx.abspos_cb = p_xf.rect(bx.abspos_cb);
+			bx.rare_mut().abspos_cb = p_xf.rect(bx.rare().abspos_cb);
 		}
 		bx.first_baseline = NAN; // a baseline is along the block axis of the frame it was measured in
 		bx.last_baseline = NAN;
@@ -419,9 +431,13 @@ void FlowCtx::map_frame_subtree(BoxId p_root, const FrameXf &p_xf) {
 			const bool was_x = f.baseline_x;
 			if (f.central) {
 				bool unused = false;
-				p_xf.baseline(f.alpha_baseline, was_x, f.alpha_baseline, unused);
+				float alpha = f.alpha_baseline();
+				p_xf.baseline(alpha, was_x, alpha, unused);
+				f.set_alpha_baseline(alpha);
 			}
-			p_xf.baseline(f.baseline, was_x, f.baseline, f.baseline_x);
+			bool now_x = f.baseline_x;
+			p_xf.baseline(f.baseline, was_x, f.baseline, now_x);
+			f.baseline_x = now_x;
 		}
 		for (int i = 0; i < bx.hidden_text.size(); i++) {
 			bx.hidden_text.write[i].rect = p_xf.rect(bx.hidden_text[i].rect);
@@ -529,12 +545,12 @@ void LayoutEngine::layout_cross(BoxId p_box, const AvailableSpace &p_space, floa
 			bx0.style = own;
 		}
 	}
-	if (cache_enabled && bx0.cross_valid && bx0.cross_pf == pf && bx0.cross_cf == cf) {
+	if (cache_enabled && bx0.cross_valid && bx0.rare().cross_pf == pf && bx0.rare().cross_cf == cf) {
 		// An incremental layout: what is below was left in the parent's frame, and the cache holds it as it was in this box's own.
 		// Turn it back (the map layout_cross() applied last time, undone), so the boxes that did not change can be kept.
-		const FrameXf was_to_page = frame_to_physical(cf, bx0.cross_size);
-		const FrameXf was_xf = was_to_page.then(physical_to_frame(pf, was_to_page.size(bx0.cross_size)));
-		ctx.shift_subtree(p_box, -bx0.cross_rect.position, false);
+		const FrameXf was_to_page = frame_to_physical(cf, bx0.rare().cross_size);
+		const FrameXf was_xf = was_to_page.then(physical_to_frame(pf, was_to_page.size(bx0.rare().cross_size)));
+		ctx.shift_subtree(p_box, -bx0.rare().cross_rect.position, false);
 		ctx.map_frame_subtree(p_box, was_xf.inverse());
 		tree->boxes[p_box].lazy_origin = false;
 	}
@@ -542,7 +558,9 @@ void LayoutEngine::layout_cross(BoxId p_box, const AvailableSpace &p_space, floa
 	// The box is laid out again (what is below can still be kept): its own cache entries describe a size in its own frame, which
 	// is not what it holds now, and a summary of it would be mapped with a size the geometry below does not have.
 	bx1.cache_cur.valid = false;
-	bx1.cache_prev.valid = false;
+	if (bx1.has_cache_prev()) {
+		bx1.cache_prev_mut().valid = false;
+	}
 	bx1.summary_state = false;
 	const uint32_t summary_start = summary_boxes.size();
 	bx1.view_frame = cf;
@@ -577,15 +595,15 @@ void LayoutEngine::layout_cross(BoxId p_box, const AvailableSpace &p_space, floa
 	}
 	Box &done = tree->boxes[p_box];
 	done.cross_valid = true;
-	done.cross_rect = done.border_rect;
-	done.cross_size = own_size;
-	done.cross_pf = pf;
-	done.cross_cf = cf;
+	done.rare_mut().cross_rect = done.border_rect;
+	done.rare_mut().cross_size = own_size;
+	done.rare_mut().cross_pf = pf;
+	done.rare_mut().cross_cf = cf;
 }
 
 float FlowCtx::intrinsic_cross(BoxId p_box, IntrinsicMode p_mode) {
 	Box &bx = b(p_box);
-	float &cache = p_mode == INTRINSIC_MIN ? bx.cached_cross_min : bx.cached_cross_max;
+	const float cache = p_mode == INTRINSIC_MIN ? bx.rare().cached_cross_min : bx.rare().cached_cross_max;
 	if (cache >= 0.0f) {
 		return cache;
 	}
@@ -627,7 +645,7 @@ float FlowCtx::intrinsic_cross(BoxId p_box, IntrinsicMode p_mode) {
 	}
 	result = snap_lu(result);
 	Box &out = b(p_box);
-	(p_mode == INTRINSIC_MIN ? out.cached_cross_min : out.cached_cross_max) = result;
+	(p_mode == INTRINSIC_MIN ? out.rare_mut().cached_cross_min : out.rare_mut().cached_cross_max) = result;
 	return result;
 }
 

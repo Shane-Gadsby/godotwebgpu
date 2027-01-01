@@ -14,7 +14,11 @@
 # 3. real-GPU Chrome runs both with no WebGPU validation error, reports is_shadow_clipmap_supported() and the largest
 #    fragment stage texture count; the clipmap's memory is read back from the engine
 # 4. native vs web stills (near, far), written as scratch/shots/<mode>_native_left_web_right.png, with pixel numbers; the
-#    web picture must be closer to native than to the web's own cascades (the control), and must differ from the cascades
+#    web picture must be within NW_MAX (RMSE, default 0.008) of native, closer to native than to the web's own cascades
+#    (the control), and must differ from the cascades
+# The web template must be built from the editor's sources: a different commit that changes engine code between the two
+# fails the run (task 1177: a day-old template drew a sized sun's clipmap shadows hard, while the fresh one had been
+# built in another flavour)
 # 5. VIDEO=1 also records ~8 s H.264 videos of the camera flying down the road, native and web
 # Takes the GPU: hold `pb lock gpu` first. Prints SHADOW_CLIPMAP_WEB OK / SHADOW_CLIPMAP_WEB FAILED as its last line.
 set -uo pipefail
@@ -28,6 +32,10 @@ SCRATCH="${1:-$(mktemp -d)}"
 mkdir -p "$SCRATCH"
 SCRATCH="$(cd "$SCRATCH" && pwd)"
 Q="${Q:-2}"
+# How far the web picture may be from native. A matching template gives 0.0001 to 0.005; a stale one gave 0.011.
+NW_MAX="${NW_MAX:-0.008}"
+# The sun's angular size in degrees; above 0 the maps are traced (task 1131).
+SIZE="${SIZE:-0}"
 [[ -x "$EDITOR" ]] || { echo "no editor at $EDITOR"; exit 1; }
 [[ -f "$TEMPLATE" ]] || { echo "no web template at $TEMPLATE"; exit 1; }
 command -v xvfb-run >/dev/null || { echo "SKIP -- xvfb-run not installed"; exit 2; }
@@ -91,11 +99,20 @@ grep -rlaq "shadow_clipmap_depth_texture" "$SCRATCH/export_noclipmap" && fail "t
 
 mkdir -p "$SCRATCH/shots/cascades"
 for v in clipmap noclipmap; do
-	out="$(node "$HERE/web_check.mjs" --dir "$SCRATCH/export_$v" --query "?mode=near&q=$Q" --wait FROZEN 2>&1)"
+	out="$(node "$HERE/web_check.mjs" --dir "$SCRATCH/export_$v" --query "?mode=near&q=$Q&size=$SIZE" --wait FROZEN 2>&1)"
 	echo "== $v (web)"; echo "$out"
 	grep -q "^errors 0" <<<"$out" || fail "$v: errors in Chrome"
 done
-out="$(node "$HERE/web_check.mjs" --dir "$SCRATCH/export_clipmap" --query "?mode=near&q=$Q" --wait FROZEN 2>&1)"
+# Both banners end in the commit they were built from: "... custom_build.<hash>".
+editor_hash="$("$EDITOR" --version | sed -nE 's/.*\.([0-9a-f]{9}).*/\1/p')"
+template_hash="$(sed -nE 's/^Godot Engine v.*custom_build\.([0-9a-f]{9}).*/\1/p' <<<"$out" | head -1)"
+echo "BUILD editor $editor_hash, web template $template_hash"
+if [[ -z "$editor_hash" || -z "$template_hash" ]]; then
+	fail "no build commit for the editor or the web template"
+elif [[ "$editor_hash" != "$template_hash" ]] && ! git -C "$REPO" diff --quiet "$template_hash" "$editor_hash" -- core scene servers drivers modules platform/web; then
+	fail "the web template ($template_hash) is not built from the editor's engine sources ($editor_hash): rebuild it ($TEMPLATE)"
+fi
+out="$(node "$HERE/web_check.mjs" --dir "$SCRATCH/export_clipmap" --query "?mode=near&q=$Q&size=$SIZE" --wait FROZEN 2>&1)"
 grep -q "SHADOWCLIPMAP supported=true quality=$Q setting=8" <<<"$out" || fail "the clipmap export does not report supported=true quality=$Q setting=8"
 out="$(node "$HERE/web_check.mjs" --dir "$SCRATCH/export_noclipmap" --query "?mode=near" --wait FROZEN 2>&1)"
 grep -q "SHADOWCLIPMAP_SCENE setting=0" <<<"$out" || fail "the control export's setting is not 0"
@@ -112,14 +129,14 @@ echo "PHONE CAP: High under an Android user agent $phone_bytes bytes, on the des
 [[ -n "$desk_bytes" && "$desk_bytes" -gt 200000000 ]] || fail "the phone cap: High on the desktop took ${desk_bytes:-no} bytes, so it is capped there too"
 
 # Native vs web stills. The control's web picture is the cascades, which the clipmap must not look like.
-nat="$("$EDITOR" --path "$C" --rendering-driver vulkan --resolution 1280x720 --fixed-fps 60 -- --mode=near --q=$Q --out="$SCRATCH/shots" 2>&1)"
+nat="$("$EDITOR" --path "$C" --rendering-driver vulkan --resolution 1280x720 --fixed-fps 60 -- --mode=near --q=$Q --size=$SIZE --out="$SCRATCH/shots" 2>&1)"
 grep -q "SHADER ERROR" <<<"$nat" && fail "native shader error"
 for m in near far; do
-	"$EDITOR" --path "$C" --rendering-driver vulkan --resolution 1280x720 --fixed-fps 60 -- --mode=$m --q=$Q --out="$SCRATCH/shots" >"$SCRATCH/native_$m.log" 2>&1
+	"$EDITOR" --path "$C" --rendering-driver vulkan --resolution 1280x720 --fixed-fps 60 -- --mode=$m --q=$Q --size=$SIZE --out="$SCRATCH/shots" >"$SCRATCH/native_$m.log" 2>&1
 	grep -q "SHADER ERROR" "$SCRATCH/native_$m.log" && fail "native $m: shader error"
-	node "$HERE/web_check.mjs" --dir "$SCRATCH/export_clipmap" --query "?mode=$m&q=$Q" --wait FROZEN --png "$SCRATCH/shots/web_${m}_q$Q.png" >"$SCRATCH/web_$m.log" 2>&1 || fail "web $m (see $SCRATCH/web_$m.log)"
-	node "$HERE/web_check.mjs" --dir "$SCRATCH/export_noclipmap" --query "?mode=$m" --wait FROZEN --png "$SCRATCH/shots/web_${m}_cascades.png" >"$SCRATCH/web_${m}_cascades.log" 2>&1 || fail "web $m cascades (see $SCRATCH/web_${m}_cascades.log)"
-	"$EDITOR" --path "$N" --rendering-driver vulkan --resolution 1280x720 --fixed-fps 60 -- --mode=$m --out="$SCRATCH/shots/cascades" >"$SCRATCH/native_${m}_cascades.log" 2>&1
+	node "$HERE/web_check.mjs" --dir "$SCRATCH/export_clipmap" --query "?mode=$m&q=$Q&size=$SIZE" --wait FROZEN --png "$SCRATCH/shots/web_${m}_q$Q.png" >"$SCRATCH/web_$m.log" 2>&1 || fail "web $m (see $SCRATCH/web_$m.log)"
+	node "$HERE/web_check.mjs" --dir "$SCRATCH/export_noclipmap" --query "?mode=$m&size=$SIZE" --wait FROZEN --png "$SCRATCH/shots/web_${m}_cascades.png" >"$SCRATCH/web_${m}_cascades.log" 2>&1 || fail "web $m cascades (see $SCRATCH/web_${m}_cascades.log)"
+	"$EDITOR" --path "$N" --rendering-driver vulkan --resolution 1280x720 --fixed-fps 60 -- --mode=$m --size=$SIZE --out="$SCRATCH/shots/cascades" >"$SCRATCH/native_${m}_cascades.log" 2>&1
 	nf="$SCRATCH/shots/native_${m}_q$Q.png"
 	wf="$SCRATCH/shots/web_${m}_q$Q.png"
 	if [[ -f "$nf" && -f "$wf" ]]; then
@@ -127,6 +144,7 @@ for m in near far; do
 		cmp_nw="$(rmse "$nf" "$wf")"
 		cmp_wc="$(rmse "$wf" "$SCRATCH/shots/web_${m}_cascades.png")"
 		echo "PIXELS $m: native vs web clipmap $cmp_nw, web clipmap vs web cascades $cmp_wc (RMSE as a fraction of full scale)"
+		lt "$cmp_nw" "$NW_MAX" || fail "$m: the web picture is $cmp_nw from native, over $NW_MAX"
 		lt "$cmp_nw" "$cmp_wc" || fail "$m: the web clipmap picture is no closer to native than to the web's cascades"
 	else
 		fail "$m: a picture is missing ($nf, $wf)"
@@ -135,8 +153,8 @@ done
 
 if [[ "${VIDEO:-0}" = 1 ]]; then
 	mkdir -p "$SCRATCH/video"
-	"$EDITOR" --path "$C" --rendering-driver vulkan --resolution 1280x720 --fixed-fps 30 --write-movie "$SCRATCH/video/native.avi" --quit-after 240 -- --mode=video --q=$Q --fixed >"$SCRATCH/native_video.log" 2>&1
-	node "$HERE/web_check.mjs" --dir "$SCRATCH/export_clipmap" --query "?mode=video&q=$Q" --wait VIDEO_START --video "$SCRATCH/video/web_raw" --seconds 8 >"$SCRATCH/web_video.log" 2>&1 || fail "web video (see $SCRATCH/web_video.log)"
+	"$EDITOR" --path "$C" --rendering-driver vulkan --resolution 1280x720 --fixed-fps 30 --write-movie "$SCRATCH/video/native.avi" --quit-after 240 -- --mode=video --q=$Q --size=$SIZE --fixed >"$SCRATCH/native_video.log" 2>&1
+	node "$HERE/web_check.mjs" --dir "$SCRATCH/export_clipmap" --query "?mode=video&q=$Q&size=$SIZE" --wait VIDEO_START --video "$SCRATCH/video/web_raw" --seconds 8 >"$SCRATCH/web_video.log" 2>&1 || fail "web video (see $SCRATCH/web_video.log)"
 	ffmpeg -y -loglevel error -i "$SCRATCH/video/native.avi" -c:v libx264 -pix_fmt yuv420p -movflags +faststart "$SCRATCH/video/native.mp4"
 	raw="$(ls "$SCRATCH"/video/web_raw/*.webm 2>/dev/null | head -1)"
 	# The recording starts when the page opens; keep the 8 s from the engine's first frames.

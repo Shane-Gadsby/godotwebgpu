@@ -32,6 +32,7 @@
 
 #ifdef GLES3_ENABLED
 
+#include "drivers/gles3/rasterizer_util_gles3.h"
 #include "drivers/gles3/storage/texture_storage.h"
 #include "drivers/gles3/storage/utilities.h"
 
@@ -54,23 +55,12 @@ CameraFinish::CameraFinish() {
 }
 
 CameraFinish::~CameraFinish() {
-	_free_scratch();
 	for (KeyValue<RID, CameraCleanFrame> &E : camera_clean_frames) {
 		_free_clean_frame(E.value);
 	}
 	glDeleteBuffers(1, &screen_triangle);
 	glDeleteVertexArrays(1, &screen_triangle_array);
 	shader.version_free(shader_version);
-}
-
-void CameraFinish::_free_scratch() {
-	if (scratch_fbos[0] != 0) {
-		glDeleteFramebuffers(2, scratch_fbos);
-		glDeleteTextures(2, scratch_textures);
-	}
-	scratch_fbos[0] = scratch_fbos[1] = 0;
-	scratch_textures[0] = scratch_textures[1] = 0;
-	scratch_size = Size2i();
 }
 
 void CameraFinish::_free_clean_frame(CameraCleanFrame &p_clean) {
@@ -137,7 +127,7 @@ void CameraFinish::_copy_clean_frame(const RendererSceneRender::CameraMonitoring
 	glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
 }
 
-void CameraFinish::process(RID p_render_target, const Settings &p_settings) {
+void CameraFinish::process(RID p_render_target, const Settings &p_settings, Ref<ScratchBuffers> &r_scratch) {
 	if (!is_active(p_settings)) {
 		return;
 	}
@@ -147,25 +137,44 @@ void CameraFinish::process(RID p_render_target, const Settings &p_settings) {
 	if (rt->view_count > 1 || rt->fbo == 0) {
 		return; // Single view only, as in the RD renderers.
 	}
+	if (rt->direct_to_screen && (rt->position.x != 0 || rt->get_screen_gl_y(rt->position.y, rt->size.y) != 0)) {
+		return; // The passes work from the window's corner: a direct-to-screen viewport placed elsewhere is left as drawn.
+	}
 	const Size2i size = rt->size;
-	const bool linear_input = texture_storage->render_target_is_using_hdr(p_render_target);
 
 	const RendererCameraAttributes::CameraFinishSettings &camera = p_settings.camera;
 	const RendererSceneRender::CameraMonitoring &monitoring = p_settings.monitoring;
 
-	LocalVector<CameraFinishShaderGLES3::ShaderVariant> passes;
+	// The effects in order. A separable one is drawn as a horizontal pass into an intermediate and a vertical pass: taps
+	// per side as cf_taps() in camera_finish_inc.glsl, and the square kernel where that is one.
+	struct Effect {
+		CameraFinishShaderGLES3::ShaderVariant mode;
+		CameraFinishShaderGLES3::ShaderVariant horizontal;
+		bool separable = false;
+	};
+	auto taps = [](float p_sigma) { return CLAMP(int(Math::ceil(2.0f * p_sigma)), 1, 4); };
+	LocalVector<Effect> effects;
 	if (camera.noise_reduction) {
-		passes.push_back(CameraFinishShaderGLES3::MODE_NOISE_REDUCTION);
+		if (taps(MAX(camera.nr_spatial_sigma_px, 0.1f)) > 1) {
+			effects.push_back({ CameraFinishShaderGLES3::MODE_NOISE_REDUCTION_V, CameraFinishShaderGLES3::MODE_NOISE_REDUCTION_H, true });
+		} else {
+			effects.push_back({ CameraFinishShaderGLES3::MODE_NOISE_REDUCTION, CameraFinishShaderGLES3::MODE_NOISE_REDUCTION, false });
+		}
 	}
 	if (camera.sharpening) {
-		passes.push_back(CameraFinishShaderGLES3::MODE_SHARPEN);
+		if (taps(MAX(camera.sharpen_sigma_px, 0.1f)) > 1) {
+			effects.push_back({ CameraFinishShaderGLES3::MODE_SHARPEN_V, CameraFinishShaderGLES3::MODE_SHARPEN_H, true });
+		} else {
+			effects.push_back({ CameraFinishShaderGLES3::MODE_SHARPEN, CameraFinishShaderGLES3::MODE_SHARPEN, false });
+		}
 	}
 	const bool overlay = monitoring.zebras || monitoring.zebras_second || monitoring.focus_peaking || monitoring.false_color;
 	if (overlay) {
-		passes.push_back(CameraFinishShaderGLES3::MODE_OVERLAY);
+		effects.push_back({ CameraFinishShaderGLES3::MODE_OVERLAY, CameraFinishShaderGLES3::MODE_OVERLAY, false });
 	}
 	const bool clean_frame = monitoring.clean_texture.is_valid();
-	if (passes.is_empty()) {
+	if (effects.is_empty()) {
+		r_scratch.unref();
 		// Only the clean frame: the render target is it, no scratch copies.
 		if (clean_frame) {
 			_copy_clean_frame(monitoring, rt->fbo, p_render_target);
@@ -174,37 +183,45 @@ void CameraFinish::process(RID p_render_target, const Settings &p_settings) {
 		return;
 	}
 
-	if (scratch_size != size || scratch_internal_format != rt->color_internal_format) {
-		_free_scratch();
-		glGenTextures(2, scratch_textures);
-		glGenFramebuffers(2, scratch_fbos);
-		for (int i = 0; i < 2; i++) {
-			glBindTexture(GL_TEXTURE_2D, scratch_textures[i]);
-			glTexImage2D(GL_TEXTURE_2D, 0, rt->color_internal_format, size.x, size.y, 0, rt->color_format, rt->color_type, nullptr);
-			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, 0);
-			glBindFramebuffer(GL_FRAMEBUFFER, scratch_fbos[i]);
-			glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, scratch_textures[i], 0);
+	// Buffer 0 is the render target, the rest are scratch. Each pass writes a buffer nothing still has to read, the last
+	// one the render target. The first effect reads the render target itself unless it is also the last (it would read
+	// what it writes) or there is no color texture to read, and then its copy.
+	const bool target_readable = rt->color != 0 && !rt->direct_to_screen;
+	const bool copy = !target_readable || effects.size() == 1;
+	const int scratch_count = target_readable ? 2 : 3;
+	static const char *const label = "Camera finish scratch";
+	static const char *const label_unreadable = "Camera finish scratch (3)";
+	const char *const scratch_label = target_readable ? label : label_unreadable;
+	if (r_scratch.is_null() || !r_scratch->matches(scratch_label, size, rt->color_internal_format)) {
+		r_scratch.unref(); // First, so a resize does not hold both.
+		r_scratch = ScratchBuffers::acquire(scratch_label, scratch_count, size, rt->color_internal_format, rt->color_format, rt->color_type, rt->color_format_size);
+		if (r_scratch.is_null()) {
+			return;
 		}
-		glBindTexture(GL_TEXTURE_2D, 0);
-		scratch_size = size;
-		scratch_internal_format = rt->color_internal_format;
 	}
+	const GLuint textures[4] = { rt->color, r_scratch->textures[0], r_scratch->textures[1], r_scratch->textures[2] };
+	const GLuint fbos[4] = { rt->fbo, r_scratch->fbos[0], r_scratch->fbos[1], r_scratch->fbos[2] };
+
+	// The render target's color texture is filtered by the canvas's choice: the passes sample between texels.
+	GLSamplers::Scope samplers;
+	Texture *color_texture = texture_storage->get_texture(rt->overridden.color.is_valid() ? rt->overridden.color : rt->texture);
+	ERR_FAIL_NULL(color_texture);
 
 	glDisable(GL_DEPTH_TEST);
 	glDepthMask(GL_FALSE);
 	glDisable(GL_BLEND);
 	glDisable(GL_SCISSOR_TEST);
 
-	// Copy the render target into the first scratch texture.
-	glBindFramebuffer(GL_READ_FRAMEBUFFER, rt->fbo);
-	glReadBuffer(GL_COLOR_ATTACHMENT0);
-	glBindFramebuffer(GL_DRAW_FRAMEBUFFER, scratch_fbos[0]);
-	glBlitFramebuffer(0, 0, size.x, size.y, 0, 0, size.x, size.y, GL_COLOR_BUFFER_BIT, GL_NEAREST);
-	glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
+	int current = 0;
+	if (copy) {
+		glBindFramebuffer(GL_READ_FRAMEBUFFER, rt->fbo);
+		glReadBuffer(GL_COLOR_ATTACHMENT0);
+		glBindFramebuffer(GL_DRAW_FRAMEBUFFER, fbos[1]);
+		RasterizerUtilGLES3::invalidate_framebuffer(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0); // Written whole by the blit.
+		glBlitFramebuffer(0, 0, size.x, size.y, 0, 0, size.x, size.y, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+		glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
+		current = 1;
+	}
 
 	int flags = 0;
 	if (camera.nr_chroma_only) {
@@ -222,63 +239,106 @@ void CameraFinish::process(RID p_render_target, const Settings &p_settings) {
 	if (monitoring.false_color) {
 		flags |= 32;
 	}
-	const uint64_t specialization = linear_input ? uint64_t(CameraFinishShaderGLES3::LINEAR_INPUT) : uint64_t(0);
+	// How the horizontal sharpening pass splits its result over two channels, see the shader.
+	const float pack_levels = rt->color_internal_format == GL_RGB10_A2 ? 1023.0f : (rt->color_internal_format == GL_RGBA8 ? 255.0f : 1.0f);
 
-	int current = 0;
-	for (uint32_t i = 0; i < passes.size(); i++) {
-		const CameraFinishShaderGLES3::ShaderVariant mode = passes[i];
-		const bool last = i == passes.size() - 1;
-		if (clean_frame && mode == CameraFinishShaderGLES3::MODE_OVERLAY) {
-			// The overlays are the last pass: what it reads is the finished image without them.
-			_copy_clean_frame(monitoring, scratch_fbos[current], p_render_target);
-		}
-		glBindFramebuffer(GL_FRAMEBUFFER, last ? rt->fbo : scratch_fbos[current ^ 1]);
+	// Draws p_mode from buffer p_source (and, for a vertical pass, p_intermediate) into buffer p_destination.
+	auto draw = [&](CameraFinishShaderGLES3::ShaderVariant mode, int p_source, int p_intermediate, int p_destination) -> bool {
+		glBindFramebuffer(GL_FRAMEBUFFER, fbos[p_destination]);
 		glViewport(0, 0, size.x, size.y);
 
-		if (!shader.version_bind_shader(shader_version, mode, specialization)) {
-			break;
+		if (!shader.version_bind_shader(shader_version, mode)) {
+			return false;
 		}
+		if (p_intermediate >= 0) {
+			glActiveTexture(GL_TEXTURE1);
+			if (p_intermediate == 0) {
+				color_texture->gl_bind(GL_TEXTURE_2D, RSE::CANVAS_ITEM_TEXTURE_FILTER_LINEAR, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);
+			} else {
+				glBindTexture(GL_TEXTURE_2D, textures[p_intermediate]);
+			}
+		}
+		// Each pass writes the whole image from other buffers, so there is nothing to load first.
+		RasterizerUtilGLES3::invalidate_framebuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0);
 		glActiveTexture(GL_TEXTURE0);
-		glBindTexture(GL_TEXTURE_2D, scratch_textures[current]);
+		if (p_source == 0) {
+			color_texture->gl_bind(GL_TEXTURE_2D, RSE::CANVAS_ITEM_TEXTURE_FILTER_LINEAR, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);
+		} else {
+			glBindTexture(GL_TEXTURE_2D, textures[p_source]);
+		}
 
 		// The same parameters as RendererRD::CameraFinish::process(), see there for their sources.
-		shader.version_set_uniform(CameraFinishShaderGLES3::PIXEL_SIZE, 1.0f / size.x, 1.0f / size.y, shader_version, mode, specialization);
-		shader.version_set_uniform(CameraFinishShaderGLES3::FLAGS, int32_t(flags), shader_version, mode, specialization);
-		if (mode == CameraFinishShaderGLES3::MODE_NOISE_REDUCTION) {
-			shader.version_set_uniform(CameraFinishShaderGLES3::NR_SPATIAL_SIGMA, MAX(camera.nr_spatial_sigma_px, 0.1f), shader_version, mode, specialization);
-			shader.version_set_uniform(CameraFinishShaderGLES3::NR_RANGE_SIGMA, MAX(camera.nr_range_sigma, 1e-4f), shader_version, mode, specialization);
-		} else if (mode == CameraFinishShaderGLES3::MODE_SHARPEN) {
-			shader.version_set_uniform(CameraFinishShaderGLES3::SHARPEN_AMOUNT, camera.sharpen_amount, shader_version, mode, specialization);
-			shader.version_set_uniform(CameraFinishShaderGLES3::SHARPEN_SIGMA, MAX(camera.sharpen_sigma_px, 0.1f), shader_version, mode, specialization);
-			shader.version_set_uniform(CameraFinishShaderGLES3::SHARPEN_HALO, camera.sharpen_halo, shader_version, mode, specialization);
+		shader.version_set_uniform(CameraFinishShaderGLES3::PIXEL_SIZE, 1.0f / size.x, 1.0f / size.y, shader_version, mode);
+		shader.version_set_uniform(CameraFinishShaderGLES3::FLAGS, int32_t(flags), shader_version, mode);
+		if (mode == CameraFinishShaderGLES3::MODE_NOISE_REDUCTION || mode == CameraFinishShaderGLES3::MODE_NOISE_REDUCTION_H || mode == CameraFinishShaderGLES3::MODE_NOISE_REDUCTION_V) {
+			shader.version_set_uniform(CameraFinishShaderGLES3::NR_SPATIAL_SIGMA, MAX(camera.nr_spatial_sigma_px, 0.1f), shader_version, mode);
+			shader.version_set_uniform(CameraFinishShaderGLES3::NR_RANGE_SIGMA, MAX(camera.nr_range_sigma, 1e-4f), shader_version, mode);
+		} else if (mode == CameraFinishShaderGLES3::MODE_SHARPEN || mode == CameraFinishShaderGLES3::MODE_SHARPEN_H || mode == CameraFinishShaderGLES3::MODE_SHARPEN_V) {
+			shader.version_set_uniform(CameraFinishShaderGLES3::PACK_LEVELS, pack_levels, shader_version, mode);
+			shader.version_set_uniform(CameraFinishShaderGLES3::SHARPEN_AMOUNT, camera.sharpen_amount, shader_version, mode);
+			shader.version_set_uniform(CameraFinishShaderGLES3::SHARPEN_SIGMA, MAX(camera.sharpen_sigma_px, 0.1f), shader_version, mode);
+			shader.version_set_uniform(CameraFinishShaderGLES3::SHARPEN_HALO, camera.sharpen_halo, shader_version, mode);
 		} else {
-			shader.version_set_uniform(CameraFinishShaderGLES3::TIME, float(Math::fmod(p_settings.time, 3600.0)), shader_version, mode, specialization);
-			shader.version_set_uniform(CameraFinishShaderGLES3::STRIPE_PERIOD, MAX(size.y / 90.0f, 4.0f), shader_version, mode, specialization);
-			shader.version_set_uniform(CameraFinishShaderGLES3::ZEBRAS_LEVEL, monitoring.zebras_level * 0.01f, shader_version, mode, specialization);
-			shader.version_set_uniform(CameraFinishShaderGLES3::ZEBRAS_SECOND_LEVEL, monitoring.zebras_second_level * 0.01f, shader_version, mode, specialization);
-			shader.version_set_uniform(CameraFinishShaderGLES3::PEAKING_THRESHOLD, 0.4f - 0.37f * monitoring.focus_peaking_sensitivity, shader_version, mode, specialization);
+			shader.version_set_uniform(CameraFinishShaderGLES3::TIME, float(Math::fmod(p_settings.time, 3600.0)), shader_version, mode);
+			shader.version_set_uniform(CameraFinishShaderGLES3::STRIPE_PERIOD, MAX(size.y / 90.0f, 4.0f), shader_version, mode);
+			shader.version_set_uniform(CameraFinishShaderGLES3::ZEBRAS_LEVEL, monitoring.zebras_level * 0.01f, shader_version, mode);
+			shader.version_set_uniform(CameraFinishShaderGLES3::ZEBRAS_SECOND_LEVEL, monitoring.zebras_second_level * 0.01f, shader_version, mode);
+			shader.version_set_uniform(CameraFinishShaderGLES3::PEAKING_THRESHOLD, 0.4f - 0.37f * monitoring.focus_peaking_sensitivity, shader_version, mode);
 			const Color &c = monitoring.focus_peaking_color;
-			shader.version_set_uniform(CameraFinishShaderGLES3::PEAKING_COLOR, Vector3(c.r, c.g, c.b), shader_version, mode, specialization);
+			shader.version_set_uniform(CameraFinishShaderGLES3::PEAKING_COLOR, Vector3(c.r, c.g, c.b), shader_version, mode);
 			const Color &zc = monitoring.zebras_color;
-			shader.version_set_uniform(CameraFinishShaderGLES3::ZEBRAS_COLOR, Vector3(zc.r, zc.g, zc.b), shader_version, mode, specialization);
+			shader.version_set_uniform(CameraFinishShaderGLES3::ZEBRAS_COLOR, Vector3(zc.r, zc.g, zc.b), shader_version, mode);
 			const Color &zc2 = monitoring.zebras_second_color;
-			shader.version_set_uniform(CameraFinishShaderGLES3::ZEBRAS_SECOND_COLOR, Vector3(zc2.r, zc2.g, zc2.b), shader_version, mode, specialization);
+			shader.version_set_uniform(CameraFinishShaderGLES3::ZEBRAS_SECOND_COLOR, Vector3(zc2.r, zc2.g, zc2.b), shader_version, mode);
 		}
 
 		glBindVertexArray(screen_triangle_array);
 		glDrawArrays(GL_TRIANGLES, 0, 3);
 		glBindVertexArray(0);
-		current ^= 1;
+		return true;
+	};
+
+	const int buffers = 1 + scratch_count;
+	for (uint32_t i = 0; i < effects.size(); i++) {
+		const Effect &effect = effects[i];
+		const bool last = i == effects.size() - 1;
+		if (clean_frame && effect.mode == CameraFinishShaderGLES3::MODE_OVERLAY) {
+			// The overlays are the last pass: what it reads is the finished image without them.
+			_copy_clean_frame(monitoring, fbos[current], p_render_target);
+		}
+		int destination = 0;
+		if (!last) {
+			for (destination = 1; destination == current; destination++) {
+			}
+		}
+		if (effect.separable) {
+			// A scratch buffer if one is left, the render target (whose content is no longer needed) if not.
+			int intermediate = target_readable ? 0 : -1;
+			for (int b = 1; b < buffers; b++) {
+				if (b != current && b != destination) {
+					intermediate = b;
+					break;
+				}
+			}
+			if (!draw(effect.horizontal, current, -1, intermediate) || !draw(effect.mode, current, intermediate, destination)) {
+				break;
+			}
+		} else if (!draw(effect.mode, current, -1, destination)) {
+			break;
+		}
+		current = destination;
 	}
 
 	if (clean_frame && !overlay) {
 		_copy_clean_frame(monitoring, rt->fbo, p_render_target); // After noise reduction and sharpening.
 	}
 
+	glActiveTexture(GL_TEXTURE1);
+	glBindTexture(GL_TEXTURE_2D, 0);
+	glActiveTexture(GL_TEXTURE0);
 	glBindTexture(GL_TEXTURE_2D, 0);
 	glEnable(GL_DEPTH_TEST);
 	glDepthMask(GL_TRUE);
-	ShaderGLES3::use_program(0);
 	glBindFramebuffer(GL_FRAMEBUFFER, GLES3::TextureStorage::system_fbo);
 }
 

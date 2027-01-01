@@ -74,13 +74,13 @@ func _initialize() -> void:
 		t.start_state_machine()
 		if steps[i][1] != "":
 			t.fire_state_machine_event(steps[i][1])
-		t.advance(0.05)
+		t.advance(50)
 		_panel(t, Vector2(10 + i * 150, 412), Vector2(120, 120))
 		_label(steps[i][0], Vector2(10 + i * 150, 518), 12)
 
 	# A rotated <lottie>
 	var view = ClassDB.instantiate("HtmlView")
-	view.set("content_minimum_size", false)
+	view.set("fit_content", false)
 	root.add_child(view)
 	view.position = Vector2(630, 400)
 	view.size = Vector2(320, 140)
@@ -96,7 +96,7 @@ func _initialize() -> void:
 	root.push_input(m)
 	await create_timer(0.3).timeout
 	var el = view.call("get_element_by_id", "a")
-	_label("mode input: %s" % el.call("state_machine_get_input", "mode"), Vector2(634, 384), 13, Color(0.55, 0.1, 0.1))
+	_label("mode input: %s" % el.call("get_state_machine_input", "mode"), Vector2(634, 384), 13, Color(0.55, 0.1, 0.1))
 	await RenderingServer.frame_post_draw
 	await RenderingServer.frame_post_draw
 	if still >= 0 and still + 1 < args.size():

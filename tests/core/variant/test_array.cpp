@@ -600,6 +600,40 @@ TEST_CASE("[Array] Nested dictionary comparison") {
 	CHECK_FALSE(a1 == other_a);
 }
 
+TEST_CASE("[Array] Ordering nested arrays") {
+	const Array low = { { { 1 }, 2 }, 3 };
+	const Array high = { { { 1 }, 3 }, 0 };
+	const Array shorter = { { { 1 }, 2 } };
+
+	CHECK(low < high);
+	CHECK(high > low);
+	CHECK_FALSE(high < low);
+	CHECK(shorter < low);
+	CHECK(low <= low.duplicate(true));
+	CHECK_FALSE(low < low.duplicate(true));
+
+	// Walking each nested pair twice made this exponential in the depth.
+	Array deep_a = { 1 };
+	Array deep_b = { 2 };
+	for (int i = 0; i < 1000; i++) {
+		deep_a = Array({ deep_a });
+		deep_b = Array({ deep_b });
+	}
+	CHECK(deep_a < deep_b);
+	CHECK_FALSE(deep_b < deep_a);
+	CHECK_FALSE(deep_a < deep_a.duplicate(true));
+
+	// Deeper than the limit, which used to overflow the stack.
+	for (int i = 0; i < 100000; i++) {
+		deep_a = Array({ deep_a });
+		deep_b = Array({ deep_b });
+	}
+	ERR_PRINT_OFF;
+	CHECK_FALSE(deep_a < deep_b);
+	CHECK_FALSE(deep_b < deep_a);
+	ERR_PRINT_ON;
+}
+
 TEST_CASE("[Array] Recursive comparison") {
 	Array a1;
 	a1.push_back(a1);

@@ -87,7 +87,7 @@ func _on_html_event(e) -> void:
 	_show_logs()
 
 func _process_frame_labels() -> void:
-	html_state.text = "state: %s (%s)   count %s   mode %s" % [element.call("get_state_machine_state"), element.call("get_state_machine_status"), element.call("state_machine_get_input", "count"), element.call("state_machine_get_input", "mode")]
+	html_state.text = "state: %s (%s)   count %s   mode %s" % [element.call("get_state_machine_state"), element.call("get_state_machine_status"), element.call("get_state_machine_input", "count"), element.call("get_state_machine_input", "mode")]
 	tex_state.text = "state: %s (%s)   count %s   mode %s" % [tex.get_state_machine_state(), tex.get_state_machine_status(), tex.get_state_machine_input("count"), tex.get_state_machine_input("mode")]
 
 func _initialize() -> void:
@@ -98,7 +98,7 @@ func _initialize() -> void:
 	root.add_child(bg)
 
 	view = ClassDB.instantiate("HtmlView")
-	view.set("content_minimum_size", false)
+	view.set("fit_content", false)
 	root.add_child(view)
 	view.position = Vector2.ZERO
 	view.size = Vector2(480, 540)
@@ -186,13 +186,13 @@ func _initialize() -> void:
 				"hover", "leave", "press", "release":
 					_both(s[2])
 				"restart":
-					element.call("state_machine_start")
+					element.call("start_state_machine")
 					tex.start_state_machine()
 				"fire":
-					element.call("state_machine_fire", "go")
+					element.call("fire_state_machine_event", "go")
 					tex.fire_state_machine_event("go")
 				"back":
-					element.call("state_machine_set_input", "mode", "back")
+					element.call("set_state_machine_input", "mode", "back")
 					tex.set_state_machine_input("mode", "back")
 				"end":
 					quit()

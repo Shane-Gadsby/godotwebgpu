@@ -204,13 +204,13 @@ void HtmlView::_on_root_font_scale_changed(float p_scale) {
 
 // The variant in force is the data-theme of the root element, so the page's own `[data-theme="dark"]` rules answer to it with the
 // Theme's. The page's own value comes back when no variant is set.
-void HtmlView::_sync_theme_variant_attribute() {
+String HtmlView::_sync_theme_variant_attribute() {
+	const String want = _get_effective_theme_variant();
 	const NodeId root = dom.get_document_element();
 	if (root == INVALID_NODE) {
-		return;
+		return want;
 	}
 	static const StringName attribute("data-theme");
-	const String want = _get_effective_theme_variant();
 	seen_theme_variant = want;
 	if (want.is_empty()) {
 		if (variant_attr_applied) {
@@ -221,7 +221,7 @@ void HtmlView::_sync_theme_variant_attribute() {
 			}
 			variant_attr_applied = false;
 		}
-		return;
+		return want;
 	}
 	const String *current = dom.get_attribute(root, attribute);
 	if (!variant_attr_applied) {
@@ -232,6 +232,7 @@ void HtmlView::_sync_theme_variant_attribute() {
 	if (!current || *current != want) {
 		dom.set_attribute(root, attribute, want);
 	}
+	return want;
 }
 
 void HtmlView::_on_style_variable_changed(const String &p_name, const Ref<Theme> &p_theme) {
@@ -248,7 +249,7 @@ void HtmlView::_on_style_variable_changed(const String &p_name, const Ref<Theme>
 			return;
 		}
 	}
-	sheets_dirty = true;
+	sheets_dirty.note_edit(); // the two sheets of values are made again; the rules that differ say what restyles
 	queue_update();
 }
 
@@ -342,6 +343,7 @@ void HtmlView::_sync_theme_variables() {
 		}
 		StyleSheetEntry e;
 		e.sheet = &theme_variables_sheet->get_data();
+		e.owner = theme_variables_sheet->get_data_owner();
 		e.origin = ORIGIN_USER_AGENT;
 		e.order = -1;
 		sheet_entries.push_back(e);
@@ -355,6 +357,7 @@ void HtmlView::_sync_theme_variables() {
 		}
 		StyleSheetEntry e;
 		e.sheet = &style_overrides_sheet->get_data();
+		e.owner = style_overrides_sheet->get_data_owner();
 		e.origin = ORIGIN_AUTHOR;
 		e.order = 1 << 30;
 		sheet_entries.push_back(e);

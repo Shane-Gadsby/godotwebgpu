@@ -76,7 +76,9 @@
 			Threshold at which antialiasing will be applied on the alpha channel.
 		</member>
 		<member name="alpha_antialiasing_mode" type="int" setter="set_alpha_antialiasing" getter="get_alpha_antialiasing" enum="BaseMaterial3D.AlphaAntiAliasing">
-			The type of alpha antialiasing to apply.
+			The type of alpha antialiasing to apply. Coverage from alpha needs [member Viewport.msaa_3d]; without it, the soft edge is only blended.
+			While FSR 2 or FSR 3 upscales a viewport with an opaque background (Forward+ only), a material using Alpha Scissor or Alpha Hash is drawn as a plain cut-out instead: the upscaler smooths its edges over time, the surface gets motion vectors, and it is not treated as see-through, which made it flicker with a still camera. The same applies to a shader that writes both [code]ALPHA_ANTIALIASING_EDGE[/code] and [code]ALPHA_SCISSOR_THRESHOLD[/code] or [code]ALPHA_HASH_SCALE[/code], unless it reads the screen, depth or normal-roughness texture, or changes the depth test or depth drawing.
+			In Forward+, a cut-out with alpha antialiasing is in the depth pre-pass and receives SSAO, SSIL, screen-space reflections and contact shadows as an opaque surface does, unless it is fading out. A shader needs [code]render_mode alpha_to_coverage[/code] (or [code]alpha_to_coverage_and_one[/code]), [code]ALPHA_ANTIALIASING_EDGE[/code] and an alpha scissor or hash for this. Other transparent surfaces do not receive these effects.
 		</member>
 		<member name="alpha_hash_scale" type="float" setter="set_alpha_hash_scale" getter="get_alpha_hash_scale">
 			The hashing scale for Alpha Hash. Recommended values between [code]0[/code] and [code]2[/code].
@@ -147,11 +149,26 @@
 			If [code]true[/code], clearcoat rendering is enabled. Adds a secondary transparent pass to the lighting calculation resulting in an added specular blob. This makes materials appear as if they have a clear layer on them that can be either glossy or rough.
 			[b]Note:[/b] Clearcoat rendering is not visible if the material's [member shading_mode] is [constant SHADING_MODE_UNSHADED].
 		</member>
+		<member name="clearcoat_normal_enabled" type="bool" setter="set_feature" getter="get_feature" default="false">
+			If [code]true[/code], the clear coat has a normal map of its own, [member clearcoat_normal_texture]. Otherwise the coat follows the mesh's normals and ignores [member normal_texture], as a smooth lacquer over a rough surface does.
+		</member>
+		<member name="clearcoat_normal_scale" type="float" setter="set_clearcoat_normal_scale" getter="get_clearcoat_normal_scale" default="1.0">
+			Strength of [member clearcoat_normal_texture].
+		</member>
+		<member name="clearcoat_normal_texture" type="Texture2D" setter="set_texture" getter="get_texture">
+			Normal map of the clear coat alone, for orange peel on paint, the waves of brushed lacquer or a film of water. Read as [member normal_texture] is.
+		</member>
 		<member name="clearcoat_roughness" type="float" setter="set_clearcoat_roughness" getter="get_clearcoat_roughness" default="0.5">
 			Sets the roughness of the clearcoat pass. A higher value results in a rougher clearcoat while a lower value results in a smoother clearcoat.
 		</member>
 		<member name="clearcoat_texture" type="Texture2D" setter="set_texture" getter="get_texture">
 			Texture that defines the strength of the clearcoat effect and the glossiness of the clearcoat. Strength is specified in the red channel while glossiness is specified in the green channel.
+		</member>
+		<member name="clearcoat_thickness" type="float" setter="set_clearcoat_thickness" getter="get_clearcoat_thickness" default="0.0">
+			Above [code]0[/code] the clear coat is a layer over the rest of the material: what is under it is seen through [member clearcoat_tint] (deeper colour at grazing angles, as the path through the coat is longer), dimmed by the coat's reflection both on the way in and on the way out, and blurred by a rough coat. [code]1[/code] is the thickness at which a surface seen head on takes exactly the tint. [code]0[/code] is the plain clear coat: a second highlight over the material.
+		</member>
+		<member name="clearcoat_tint" type="Color" setter="set_clearcoat_tint" getter="get_clearcoat_tint" default="Color(1, 1, 1, 1)">
+			Colour of the clear coat. Only has an effect while [member clearcoat_thickness] is above [code]0[/code].
 		</member>
 		<member name="cull_mode" type="int" setter="set_cull_mode" getter="get_cull_mode" enum="BaseMaterial3D.CullMode" default="0">
 			Determines which side of the triangle to cull depending on whether the triangle faces towards or away from the camera.
@@ -197,6 +214,9 @@
 		</member>
 		<member name="disable_specular_occlusion" type="bool" setter="set_flag" getter="get_flag" default="false">
 			If [code]true[/code], disables specular occlusion even if [member ProjectSettings.rendering/reflections/specular_occlusion/enabled] is [code]false[/code].
+		</member>
+		<member name="disable_wetness" type="bool" setter="set_flag" getter="get_flag" default="false">
+			If [code]true[/code], the weather's wetness (see [method RenderingServer.weather_set_parameter]) does not touch surfaces with this material: they are never darkened, made shinier or given puddles. For everything indoors, see [code skip-lint]WeatherExclusion3D[/code] instead. Same as [code]render_mode no_wetness;[/code] in a shader.
 		</member>
 		<member name="distance_fade_max_distance" type="float" setter="set_distance_fade_max_distance" getter="get_distance_fade_max_distance" default="10.0">
 			Distance at which the object appears fully opaque.
@@ -244,8 +264,16 @@
 		<member name="grow_amount" type="float" setter="set_grow" getter="get_grow" default="0.0">
 			Grows object vertices in the direction of their normals. Only effective if [member grow] is [code]true[/code].
 		</member>
+		<member name="heightmap_clip_edges" type="bool" setter="set_heightmap_clip_edges" getter="is_heightmap_clip_edges_enabled" default="false">
+			If [code]true[/code], pixels whose view ray leaves the UV range 0 to 1 through the height field are discarded, which gives a patch of relief a ragged silhouette. Only for textures which do not tile. Like any discard, it costs the early depth test.
+		</member>
 		<member name="heightmap_deep_parallax" type="bool" setter="set_heightmap_deep_parallax" getter="is_heightmap_deep_parallax_enabled" default="false">
 			If [code]true[/code], uses parallax occlusion mapping to represent depth in the material instead of simple offset mapping (see [member heightmap_enabled]). This results in a more convincing depth effect, but is much more expensive on the GPU. Only enable this on materials where it makes a significant visual difference.
+		</member>
+		<member name="heightmap_depth_offset" type="bool" setter="set_heightmap_depth_offset" getter="is_heightmap_depth_offset_enabled" default="false">
+			If [code]true[/code], the depth buffer is written with the point found in the height field, instead of the flat surface, and decals are projected onto that point. Screen-space effects, intersections with other meshes and depth-based effects then follow the relief. Shadows cast by other objects are looked up where the ray from that point to the main directional light leaves the surface, so they bend with the relief without the surface shadowing itself. Shadows cast [i]by[/i] the mesh keep its flat shape.
+			The world size of the relief is worked out on screen from [member heightmap_scale] and how densely the texture is mapped.
+			[b]Performance:[/b] A material which writes depth cannot be rejected by the early depth test, so hidden pixels of it are shaded as well.
 		</member>
 		<member name="heightmap_enabled" type="bool" setter="set_feature" getter="get_feature" default="false">
 			If [code]true[/code], height mapping is enabled (also called "parallax mapping" or "depth mapping"). See also [member normal_enabled]. Height mapping is a demanding feature on the GPU, so it should only be used on materials where it makes a significant visual difference.
@@ -269,14 +297,42 @@
 			The number of layers to use for parallax occlusion mapping when the camera is far away from the material. Higher values result in a more convincing depth effect, especially in materials that have steep height changes. Higher values have a significant cost on the GPU, so it should only be increased on materials where it makes a significant visual difference.
 			[b]Note:[/b] Only effective if [member heightmap_deep_parallax] is [code]true[/code].
 		</member>
+		<member name="heightmap_refine_steps" type="int" setter="set_heightmap_refine_steps" getter="get_heightmap_refine_steps" default="0">
+			The number of binary search steps made after the layers of [member heightmap_deep_parallax], to find where the view ray meets the height field more exactly. [code]4[/code] or [code]5[/code] removes the visible layering at low [member heightmap_min_layers] and [member heightmap_max_layers], at one texture read a step. [code]0[/code] disables it. Has no effect without [member heightmap_deep_parallax].
+		</member>
 		<member name="heightmap_scale" type="float" setter="set_heightmap_scale" getter="get_heightmap_scale" default="5.0">
 			The heightmap scale to use for the parallax effect (see [member heightmap_enabled]). The default value is tuned so that the highest point (value = 255) appears to be 5 cm higher than the lowest point (value = 0). Higher values result in a deeper appearance, but may result in artifacts appearing when looking at the material from oblique angles, especially when the camera moves. Negative values can be used to invert the parallax effect, but this is different from inverting the texture using [member heightmap_flip_texture] as the material will also appear to be "closer" to the camera. In most cases, [member heightmap_scale] should be kept to a positive value.
 			[b]Note:[/b] If the height map effect looks strange regardless of this value, try adjusting [member heightmap_flip_binormal] and [member heightmap_flip_tangent]. See also [member heightmap_texture] for recommendations on authoring heightmap textures, as the way the heightmap texture is authored affects how [member heightmap_scale] behaves.
+		</member>
+		<member name="heightmap_self_shadow" type="bool" setter="set_heightmap_self_shadow" getter="is_heightmap_self_shadow_enabled" default="false">
+			If [code]true[/code], the height field casts soft shadows on itself from the main directional light (the first one, which a scene with a single sun always uses). Positional lights and further directional lights are not affected, and neither are unshaded or per-vertex shaded materials. Expects a positive [member heightmap_scale].
+			[b]Performance:[/b] Costs up to [member heightmap_self_shadow_steps] texture reads per pixel.
+		</member>
+		<member name="heightmap_self_shadow_steps" type="int" setter="set_heightmap_self_shadow_steps" getter="get_heightmap_self_shadow_steps" default="16">
+			The number of samples taken towards the light by [member heightmap_self_shadow]. More samples catch thinner features and give smoother shadow edges at a higher cost.
 		</member>
 		<member name="heightmap_texture" type="Texture2D" setter="set_texture" getter="get_texture">
 			The texture to use as a height map. See also [member heightmap_enabled].
 			For best results, the texture should be normalized (with [member heightmap_scale] reduced to compensate). In [url=https://gimp.org]GIMP[/url], this can be done using [b]Colors &gt; Auto &gt; Equalize[/b]. If the texture only uses a small part of its available range, the parallax effect may look strange, especially when the camera moves.
 			[b]Note:[/b] To reduce memory usage and improve loading times, you may be able to use a lower-resolution heightmap texture as most heightmaps are only comprised of low-frequency data.
+		</member>
+		<member name="iridescence" type="float" setter="set_iridescence" getter="get_iridescence" default="1.0">
+			The strength of the thin film, multiplied by the red channel of [member iridescence_texture].
+		</member>
+		<member name="iridescence_enabled" type="bool" setter="set_feature" getter="get_feature" default="false">
+			If [code]true[/code], a thin film lies over the surface, as on soap bubbles, oil, beetle shells and coated lenses. The color of its reflections changes with the viewing angle. It replaces the Fresnel term of direct lights and of reflections from the sky, reflection probes and screen-space or ray-traced reflections, and dims the diffuse part by what it reflects. The model is that of the glTF [code]KHR_materials_iridescence[/code] specification, after Belcour and Barla (2017).
+		</member>
+		<member name="iridescence_ior" type="float" setter="set_iridescence_ior" getter="get_iridescence_ior" default="1.3">
+			The index of refraction of the thin film. The further it is from the index of the surface under it, the stronger the colors.
+		</member>
+		<member name="iridescence_texture" type="Texture2D" setter="set_texture" getter="get_texture">
+			Texture whose red channel multiplies [member iridescence] and whose green channel chooses the film's thickness, from [member iridescence_thickness_min] at 0 to [member iridescence_thickness_max] at 1.
+		</member>
+		<member name="iridescence_thickness_max" type="float" setter="set_iridescence_thickness_max" getter="get_iridescence_thickness_max" default="400.0">
+			The film's thickness in nanometers where the green channel of [member iridescence_texture] is 1, which is everywhere without a texture.
+		</member>
+		<member name="iridescence_thickness_min" type="float" setter="set_iridescence_thickness_min" getter="get_iridescence_thickness_min" default="100.0">
+			The film's thickness in nanometers where the green channel of [member iridescence_texture] is 0. It may be larger than [member iridescence_thickness_max].
 		</member>
 		<member name="metallic" type="float" setter="set_metallic" getter="get_metallic" default="0.0">
 			A high value makes the material appear more like a metal. Non-metals use their albedo as the diffuse color and add diffuse to the specular reflection. With non-metals, the reflection appears on top of the albedo color. Metals use their albedo as a multiplier to the specular reflection and set the diffuse color to black resulting in a tinted reflection. Materials work better when fully metal or fully non-metal, values between [code]0[/code] and [code]1[/code] should only be used for blending between metal and non-metal sections. To alter the amount of reflection use [member roughness].
@@ -340,6 +396,12 @@
 		<member name="proximity_fade_enabled" type="bool" setter="set_proximity_fade_enabled" getter="is_proximity_fade_enabled" default="false">
 			If [code]true[/code], the proximity fade effect is enabled. The proximity fade effect fades out each pixel based on its distance to another object.
 		</member>
+		<member name="refraction_attenuation_color" type="Color" setter="set_refraction_attenuation_color" getter="get_refraction_attenuation_color" default="Color(1, 1, 1, 1)">
+			The color white light has after traveling [member refraction_attenuation_distance] inside the material (Beer-Lambert law). Only used with [member refraction_enabled] and a [member refraction_thickness] above 0.
+		</member>
+		<member name="refraction_attenuation_distance" type="float" setter="set_refraction_attenuation_distance" getter="get_refraction_attenuation_distance" default="1.0">
+			The distance in world units over which light takes on [member refraction_attenuation_color]. Use infinity for no absorption.
+		</member>
 		<member name="refraction_enabled" type="bool" setter="set_feature" getter="get_feature" default="false">
 			If [code]true[/code], the refraction effect is enabled. Distorts transparency based on light from behind the object.
 			[b]Note:[/b] Refraction is implemented using the screen texture. Only opaque materials will appear in the refraction, since transparent materials do not appear in the screen texture.
@@ -352,6 +414,12 @@
 		</member>
 		<member name="refraction_texture_channel" type="int" setter="set_refraction_texture_channel" getter="get_refraction_texture_channel" enum="BaseMaterial3D.TextureChannel" default="0">
 			Specifies the channel of the [member refraction_texture] in which the refraction information is stored. This is useful when you store the information for multiple effects in a single texture. For example if you stored refraction in the red channel, roughness in the blue, and ambient occlusion in the green you could reduce the number of textures you use.
+		</member>
+		<member name="refraction_thickness" type="float" setter="set_refraction_thickness" getter="get_refraction_thickness" default="0.0">
+			The thickness of the volume under the surface, in the mesh's own units, so it grows with the node's scale. Above 0, what is seen through a refracting material is tinted by [member refraction_attenuation_color] according to the thickness. It does not change how far the light bends (see [member refraction_scale]).
+		</member>
+		<member name="refraction_thickness_texture" type="Texture2D" setter="set_texture" getter="get_texture">
+			Texture whose green channel multiplies [member refraction_thickness].
 		</member>
 		<member name="rim" type="float" setter="set_rim" getter="get_rim" default="1.0">
 			Sets the strength of the rim lighting effect.
@@ -380,6 +448,22 @@
 		</member>
 		<member name="shadow_to_opacity" type="bool" setter="set_flag" getter="get_flag" default="false">
 			If [code]true[/code], enables the "shadow to opacity" render mode where lighting modifies the alpha so shadowed areas are opaque and non-shadowed areas are transparent. Useful for overlaying shadows onto a camera feed in AR.
+		</member>
+		<member name="sheen" type="float" setter="set_sheen" getter="get_sheen" default="1.0">
+			How much of the sheen lobe there is, multiplying [member sheen_color]. At [code]0[/code] the material looks as it does with [member sheen_enabled] off.
+		</member>
+		<member name="sheen_color" type="Color" setter="set_sheen_color" getter="get_sheen_color" default="Color(1, 1, 1, 1)">
+			The color the sheen reflects, multiplied by the color of [member sheen_texture]. White is the strongest; dark fabrics usually want a color close to the cloth's, a little lighter.
+		</member>
+		<member name="sheen_enabled" type="bool" setter="set_feature" getter="get_feature" default="false">
+			If [code]true[/code], adds a sheen lobe for cloth, velvet, moss and dust: fine fibres standing off the surface, which give it a soft bright edge that a highlight from [member roughness] cannot. The layers below are dimmed by what the sheen reflects, so the material never reflects more light than reaches it. The lobe is that of glTF's [code]KHR_materials_sheen[/code] extension (the "Charlie" distribution of Estevez and Kulla, with Neubelt's visibility term). Under [constant SHADING_MODE_PER_VERTEX] only ambient light reaches the sheen.
+			[b]Note:[/b] Sheen is part of a light's specular reflection, so [member Light3D.light_specular] scales it. Unlike [member rim_enabled], which is an artistic effect, it is a reflection model.
+		</member>
+		<member name="sheen_roughness" type="float" setter="set_sheen_roughness" getter="get_sheen_roughness" default="0.5">
+			How far the fibres lean away from the surface normal, multiplied by the alpha of [member sheen_texture]. Low values keep the sheen to the grazing edges, high values spread it over the surface. Values below [code]0.07[/code] render as [code]0.07[/code].
+		</member>
+		<member name="sheen_texture" type="Texture2D" setter="set_texture" getter="get_texture">
+			Texture multiplying [member sheen_color] (RGB, sRGB) and [member sheen_roughness] (alpha), the layout glTF's sheen textures use.
 		</member>
 		<member name="specular_mode" type="int" setter="set_specular_mode" getter="get_specular_mode" enum="BaseMaterial3D.SpecularMode" default="0">
 			The method for rendering the specular blob.
@@ -417,7 +501,8 @@
 			Texture used to control the subsurface scattering strength. Stored in the red texture channel. Multiplied by [member subsurf_scatter_strength].
 		</member>
 		<member name="subsurf_scatter_transmittance_boost" type="float" setter="set_transmittance_boost" getter="get_transmittance_boost" default="0.0">
-			The intensity of the subsurface scattering transmittance effect.
+			The intensity of the subsurface scattering transmittance effect. The light that comes through is scaled by this value minus the cosine of the angle between the surface's normal and the direction to the light, clamped to [code]0.0[/code] to [code]1.0[/code]: at [code]0.0[/code] only a surface that faces away from the light receives any.
+			[b]Note:[/b] In official Godot, an [AreaLight3D] lets light through only if this value is above [code]0.0[/code]. Here it behaves like the other lights, so a material raised above [code]0.0[/code] for area lights in official Godot looks brighter.
 		</member>
 		<member name="subsurf_scatter_transmittance_color" type="Color" setter="set_transmittance_color" getter="get_transmittance_color" default="Color(1, 1, 1, 1)">
 			The color to multiply the subsurface scattering transmittance effect with. Ignored if [member subsurf_scatter_skin_mode] is [code]true[/code].
@@ -516,6 +601,18 @@
 		<constant name="TEXTURE_BENT_NORMAL" value="18" enum="TextureParam">
 			Texture specifying per-pixel bent normal vector.
 		</constant>
+		<constant name="TEXTURE_SHEEN" value="19" enum="TextureParam">
+			Texture multiplying the sheen's colour (RGB) and roughness (alpha).
+		</constant>
+		<constant name="TEXTURE_CLEARCOAT_NORMAL" value="20" enum="TextureParam">
+			Texture specifying the clear coat's normal map.
+		</constant>
+		<constant name="TEXTURE_IRIDESCENCE" value="21" enum="TextureParam">
+			Texture specifying the thin film's amount (red channel) and thickness (green channel).
+		</constant>
+		<constant name="TEXTURE_REFRACTION_THICKNESS" value="22" enum="TextureParam">
+			Texture specifying the thickness of the refracting volume (green channel).
+		</constant>
 		<constant name="TEXTURE_RIM" value="5" enum="TextureParam">
 			Texture specifying per-pixel rim value.
 		</constant>
@@ -555,7 +652,7 @@
 		<constant name="TEXTURE_ORM" value="17" enum="TextureParam">
 			Texture holding ambient occlusion, roughness, and metallic.
 		</constant>
-		<constant name="TEXTURE_MAX" value="19" enum="TextureParam">
+		<constant name="TEXTURE_MAX" value="23" enum="TextureParam">
 			Represents the size of the [enum TextureParam] enum.
 		</constant>
 		<constant name="TEXTURE_FILTER_NEAREST" value="0" enum="TextureFilter">
@@ -596,6 +693,7 @@
 		</constant>
 		<constant name="TRANSPARENCY_ALPHA_HASH" value="3" enum="Transparency">
 			The material will cut off all values below a spatially-deterministic threshold, the rest will remain opaque. This is faster to render than alpha blending, but slower than opaque rendering. This also supports casting shadows. Alpha hashing is suited for hair rendering.
+			With a temporal method on (TAA, FSR 2, FSR 3, DLSS), the threshold also changes every frame, so that the method averages the noise into the alpha. Without one the pattern stays still.
 		</constant>
 		<constant name="TRANSPARENCY_ALPHA_DEPTH_PRE_PASS" value="4" enum="Transparency">
 			The material will use the texture's alpha value for transparency, but will discard fragments with an alpha of less than 0.99 during the depth prepass and fragments with an alpha less than 0.1 during the shadow pass. This also supports casting shadows.
@@ -657,7 +755,16 @@
 		<constant name="FEATURE_PARTICLES_ANIMATION" value="13" enum="Feature">
 			Constant for setting [member particles_anim_enabled].
 		</constant>
-		<constant name="FEATURE_MAX" value="14" enum="Feature">
+		<constant name="FEATURE_SHEEN" value="14" enum="Feature">
+			Constant for setting [member sheen_enabled].
+		</constant>
+		<constant name="FEATURE_CLEARCOAT_NORMAL_MAPPING" value="15" enum="Feature">
+			Constant for setting [member clearcoat_normal_enabled].
+		</constant>
+		<constant name="FEATURE_IRIDESCENCE" value="16" enum="Feature">
+			Constant for setting [member iridescence_enabled].
+		</constant>
+		<constant name="FEATURE_MAX" value="17" enum="Feature">
 			Represents the size of the [enum Feature] enum.
 		</constant>
 		<constant name="BLEND_MODE_MIX" value="0" enum="BlendMode">
@@ -683,6 +790,7 @@
 		</constant>
 		<constant name="ALPHA_ANTIALIASING_ALPHA_TO_COVERAGE_AND_TO_ONE" value="2" enum="AlphaAntiAliasing">
 			Enables AlphaToCoverage and forces all non-zero alpha values to [code]1[/code]. Alpha values in the material are passed to the AntiAliasing sample mask.
+			[b]Note:[/b] The Compatibility rendering method draws the covered samples unblended instead, which gives the same colors. In a transparent viewport, the edge keeps the material's alpha.
 		</constant>
 		<constant name="DEPTH_DRAW_OPAQUE_ONLY" value="0" enum="DepthDrawMode">
 			Default depth draw mode. Depth is drawn only for opaque objects during the opaque prepass (if any) and during the opaque pass.
@@ -785,7 +893,10 @@
 		<constant name="FLAG_USE_FOV_OVERRIDE" value="24" enum="Flags">
 			Enables using [member fov_override].
 		</constant>
-		<constant name="FLAG_MAX" value="25" enum="Flags">
+		<constant name="FLAG_DISABLE_WETNESS" value="25" enum="Flags">
+			The weather's wetness does not touch the surface. See [member disable_wetness].
+		</constant>
+		<constant name="FLAG_MAX" value="26" enum="Flags">
 			Represents the size of the [enum Flags] enum.
 		</constant>
 		<constant name="DIFFUSE_BURLEY" value="0" enum="DiffuseMode">
@@ -800,10 +911,13 @@
 		<constant name="DIFFUSE_TOON" value="3" enum="DiffuseMode">
 			Uses a hard cut for lighting, with smoothing affected by roughness.
 		</constant>
+		<constant name="DIFFUSE_OREN_NAYAR" value="4" enum="DiffuseMode">
+			Rough matte surfaces such as plaster, concrete, dry earth or chalk: the energy preserving Oren-Nayar model (EON, Portsmouth, Kutz and Hill, 2025), driven by [member roughness]. A rough surface looks flatter and brighter toward its edges than with [constant DIFFUSE_BURLEY] or [constant DIFFUSE_LAMBERT], and no light is lost between its microfacets. At a roughness of [code]0[/code] it is the same as [constant DIFFUSE_LAMBERT]. Costs more shader work than either.
+			[b]Note:[/b] With per-vertex shading, direct light is Lambert's. An area light's diffuse part is approximated.
+		</constant>
 		<constant name="SPECULAR_SCHLICK_GGX" value="0" enum="SpecularMode">
 			Default specular blob.
-			[b]Note:[/b] Forward+ uses multiscattering for more accurate reflections, although the impact of multiscattering is more noticeable on rough metallic surfaces than on smooth, non-metallic surfaces.
-			[b]Note:[/b] Mobile and Compatibility don't perform multiscattering for performance reasons. Instead, they perform single scattering, which means rough metallic surfaces may look slightly darker than intended.
+			[b]Note:[/b] All rendering methods compensate for multiple scattering, so that rough metallic surfaces keep their brightness. The impact is more noticeable on rough metallic surfaces than on smooth, non-metallic surfaces. Forward+ reads a precomputed table for this, while Mobile and Compatibility use an analytic approximation of it, so colored metals and highlights can differ slightly between them.
 		</constant>
 		<constant name="SPECULAR_TOON" value="1" enum="SpecularMode">
 			Toon blob which changes size based on roughness.

@@ -36,6 +36,7 @@
 #include "core/templates/hash_map.h"
 #include "core/templates/local_vector.h"
 #include "core/templates/rid_owner.h"
+#include "servers/rendering/rendering_server_enums.h"
 #include "servers/rendering/rendering_server_types.h"
 
 #include <platform_gl.h>
@@ -106,6 +107,10 @@ public:
 			bool ok = false;
 			// Compile and link were issued but their results have not been read yet (`_compile_begin()`).
 			bool pending = false;
+			// The frame a draw last found it not done: the browser is asked once a frame.
+			uint64_t unready_frame = 0;
+			// Started by a list (or added to the one kept for the next start): not one to remember.
+			bool listed = false;
 			Specialization() {
 				id = 0;
 				vert_id = 0;
@@ -113,13 +118,102 @@ public:
 			}
 		};
 
-		LocalVector<AHashMap<uint64_t, Specialization>> variants;
+		// The programs built from one piece of code. Versions with the same key (materials that differ only in render
+		// state, which have their own Shader resources) share one set, which goes when its last version lets go.
+		struct Programs {
+			LocalVector<AHashMap<uint64_t, Specialization>> variants;
+			String key;
+			uint32_t users = 0;
+			// One of them has been bound: what uses this code is on screen.
+			uint32_t drawn_variants = 0; // A bit for each variant a draw has used.
+			// The native program cache: the file's name, and whether programs were built since it was last written.
+			String cache_sha1;
+			ShaderGLES3 *cache_owner = nullptr;
+			bool cache_dirty = false;
+		};
+		Programs *programs = nullptr; // Null until the version is first needed (`_acquire_programs()`).
 
 		// Identity of the code this version was built from (`_version_get_key()`), computed on demand. Only compared
 		// between runs by `ShaderWarmupGLES3`, which lists the shader variants a project uses.
 		String key;
 		bool key_valid = false;
 	};
+
+public:
+	// What a finished program of the same version and variant may differ in from the one a draw asks for, to stand in for
+	// it until that one is done. Bits of the specialization.
+	struct Fallback {
+		uint64_t must_match = ~uint64_t(0); // The same in both.
+		uint64_t not_added = 0; // Set in the stand-in only if set in the one asked for.
+		uint64_t not_removed = 0; // Set in the stand-in if set in the one asked for.
+	};
+
+	// Set while a viewport that is drawn again next frame renders (`RasterizerGLES3::set_draws_repeat()`): a draw whose
+	// program is not done is then left out, or drawn with a stand-in, instead of waiting for the compile.
+	static inline bool hold_draws = false;
+	// The browser compiles in parallel and the project has not asked to wait: programs can be started ahead.
+	static inline bool compile_ahead = false;
+	static inline uint64_t hold_frame = 1;
+	// Deletes the programs let go while linking whose link has finished. Called once a frame.
+	static void delete_linked_programs();
+	// Draws left out so far.
+	static inline uint64_t held_count = 0;
+
+	// Programs built from source, by what asked for them, for the pipeline compilation monitors. One count a program:
+	// those a draw stopped to build, those built while loading, and those started ahead of the draw that needs them.
+	static inline uint32_t compilations[RSE::PIPELINE_SOURCE_MAX] = {};
+	// Set for the shaders of the 2D canvas, whose programs all count as canvas ones.
+	bool canvas_programs = false;
+	void count_compilation(RSE::PipelineSource p_source) { compilations[canvas_programs ? RSE::PIPELINE_SOURCE_CANVAS : p_source]++; }
+
+private:
+	// The specialization a held draw can use now: the one asked for when its program is done, else the closest finished
+	// stand-in. Starts the program if nothing has. False (and a redraw is requested) when there is nothing to draw with
+	// and the draw may be left out: code already on screen is not taken off it, so its draw waits instead (shadows are
+	// left out all the same).
+	bool _find_ready(Version *p_version, uint32_t p_variant, uint64_t &r_specialization, const Fallback *p_fallback, uint32_t p_on_screen);
+	// Changes `r_specialization` to the closest finished program the fallback allows, if there is one.
+	static bool _find_stand_in(const Version *p_version, uint32_t p_variant, uint64_t &r_specialization, const Fallback *p_fallback);
+	// Whether this very program can be bound without waiting. Starts it if nothing has.
+	bool _poll_program(Version *p_version, uint32_t p_variant, uint64_t p_specialization);
+
+	// The programs that draws of a game's own shaders used lately: a new shader is likely to need the same ones.
+	struct RecentProgram {
+		uint32_t variant = 0;
+		uint64_t specialization = 0;
+		uint64_t frame = 0;
+	};
+	static constexpr uint32_t RECENT_PROGRAMS = 6;
+	static constexpr uint64_t RECENT_FRAMES = 120;
+	LocalVector<RecentProgram> recent_programs;
+	void _note_recent(uint32_t p_variant, uint64_t p_specialization);
+
+public:
+	// Specialization bits of the programs that draw shadows. Few shaders have their own, so they are not started ahead for
+	// a new one, and a shadow may be left out for a few frames even when its shader is on screen.
+	uint64_t shadow_specializations = 0;
+
+	// `version_bind_shader()` for a draw that may be left out (see `hold_draws`), which then returns false.
+	// `r_specialization` becomes the stand-in's when one is bound.
+	// `p_on_screen` has a bit for each variant which, once drawn, means this draw may be of something already on screen.
+	bool version_bind_or_hold(RID p_version, int p_variant, uint64_t &r_specialization, const Fallback *p_fallback = nullptr, uint32_t p_on_screen = UINT32_MAX);
+	// Whether this program, or a stand-in for it, can be bound without waiting (it is started if nothing has).
+	bool version_is_ready(RID p_version, int p_variant, uint64_t p_specialization, const Fallback *p_fallback = nullptr);
+	// Whether something of this version's code has been drawn with one of these variants.
+	bool version_was_drawn(RID p_version, uint32_t p_variants = UINT32_MAX) {
+		Version *version = version_owner.get_or_null(p_version);
+		return version && version->programs && (version->programs->drawn_variants & p_variants);
+	}
+	// Whether `version_bind_or_hold()` would bind: for a pass that must leave out what a later pass will leave out.
+	// True if this very program was built and did not link (or compile): no bind of it will ever succeed.
+	bool version_has_failed(RID p_version, int p_variant, uint64_t p_specialization);
+
+	bool version_can_draw(RID p_version, int p_variant, uint64_t p_specialization, const Fallback *p_fallback = nullptr, uint32_t p_on_screen = UINT32_MAX);
+
+public:
+	// Every version's programs, by `_version_get_key()`.
+	HashMap<String, Version::Programs *> shared_programs;
+	Version::Programs *_acquire_programs(Version *p_version);
 
 	void _get_uniform_locations(Version::Specialization &spec, Version *p_version);
 	void _compile_specialization(Version::Specialization &spec, uint32_t p_variant, Version *p_version, uint64_t p_specialization);
@@ -132,10 +226,15 @@ public:
 	// KHR_parallel_shader_compile).
 	bool _compile_is_complete(const Version::Specialization &spec) const;
 	void _delete_specialization(Version::Specialization &spec);
+	// Programs let go while the browser was still linking them, deleted once it is done (see `_delete_specialization()`).
+	static inline LocalVector<GLuint> linking_programs;
 	String _version_get_key(Version *p_version);
 	// Set while a run is recorded (`--gl-shader-record`): every program the game binds is listed.
 	static inline bool record_binds = false;
 	void _record_bind(Version *p_version, uint32_t p_variant, uint64_t p_specialization);
+	// Set where the programs compiled during play are remembered for the next start (`ShaderWarmupGLES3`).
+	static inline bool remember_binds = false;
+	void _remember_bind(Version *p_version, uint32_t p_variant, uint64_t p_specialization);
 	// A program compiled on the spot because nothing warmed it: counted and timed.
 	uint64_t _miss_begin(Version *p_version, uint32_t p_variant, uint64_t p_specialization);
 	void _miss_end(uint32_t p_variant, uint64_t p_specialization, uint64_t p_begin);
@@ -183,13 +282,33 @@ public:
 
 	StageTemplate stage_templates[STAGE_TYPE_MAX];
 
+	// The source of one stage as the pieces `glShaderSource()` takes: what is stored is pointed at, not copied, and
+	// only the few lines that depend on the program are written here.
+	struct SourcePieces {
+		CharString defines;
+		CharString prelude;
+		LocalVector<const char *> strings;
+		LocalVector<GLint> lengths;
+
+		void add(const char *p_string, int p_length) {
+			if (p_length > 0) {
+				strings.push_back(p_string);
+				lengths.push_back(p_length);
+			}
+		}
+		void add(const CharString &p_string) { add(p_string.get_data(), p_string.length()); }
+	};
+	void _get_variant_source(SourcePieces &r_source, uint32_t p_variant, const Version *p_version, StageType p_stage_type, uint64_t p_specialization);
+	// The same source joined into one string, for error messages and `version_get_native_source_code()`.
 	void _build_variant_code(StringBuilder &p_builder, uint32_t p_variant, const Version *p_version, StageType p_stage_type, uint64_t p_specialization);
 
 	void _add_stage(const char *p_code, StageType p_stage_type);
 
 	String _version_get_sha1(Version *p_version) const;
 	bool _load_from_cache(Version *p_version);
-	void _save_to_cache(Version *p_version);
+	void _save_to_cache(Version::Programs *p_programs);
+	void _mark_cache_dirty(Version *p_version);
+	static inline LocalVector<Version::Programs *> dirty_programs;
 
 	const char **uniform_names = nullptr;
 	int uniform_count = 0;
@@ -220,41 +339,49 @@ protected:
 		Version *version = version_owner.get_or_null(p_version);
 		ERR_FAIL_NULL_V(version, false);
 
-		if (version->variants.is_empty()) {
+		if (!version->programs || version->programs->variants.is_empty()) {
 			_initialize_version(version); //may lack initialization
 		}
+		LocalVector<AHashMap<uint64_t, Version::Specialization>> &variants = version->programs->variants;
 
 		if (record_binds) {
 			_record_bind(version, p_variant, p_specialization);
 		}
 
-		Version::Specialization *spec = version->variants[p_variant].getptr(p_specialization);
+		Version::Specialization *spec = variants[p_variant].getptr(p_specialization);
 		if (!spec) {
 			if (false) {
 				// Queue load this specialization and use defaults in the meantime (TODO)
 
-				spec = version->variants[p_variant].getptr(specialization_default_mask);
+				spec = variants[p_variant].getptr(specialization_default_mask);
 			} else {
 				// Compile on the spot
 				const uint64_t miss_begin = _miss_begin(version, p_variant, p_specialization);
 				Version::Specialization s;
 				_compile_specialization(s, p_variant, version, p_specialization);
+				count_compilation(RSE::PIPELINE_SOURCE_DRAW);
 				_miss_end(p_variant, p_specialization, miss_begin);
-				version->variants[p_variant].insert(p_specialization, s);
-				spec = version->variants[p_variant].getptr(p_specialization);
+				variants[p_variant].insert(p_specialization, s);
+				spec = variants[p_variant].getptr(p_specialization);
 				if (shader_cache_dir_valid) {
-					_save_to_cache(version);
+					_mark_cache_dirty(version);
 				}
 			}
 		} else if (spec->build_queued) {
 			// Still queued, wait
-			spec = version->variants[p_variant].getptr(specialization_default_mask);
+			spec = variants[p_variant].getptr(specialization_default_mask);
 			p_specialization = specialization_default_mask;
 		}
 
 		if (spec && spec->pending) {
-			// Started when the version was initialized, read now that the program is needed.
+			// Started when the version was initialized, read now that the program is needed. A draw that may not be left out
+			// waits here for one the browser has not finished.
+			const bool waits = !_compile_is_complete(*spec);
+			const uint64_t wait_begin = waits ? _miss_begin(version, p_variant, p_specialization) : 0;
 			_compile_finish(*spec, p_variant, version, p_specialization);
+			if (waits) {
+				_miss_end(p_variant, p_specialization, wait_begin);
+			}
 		}
 
 		if (!spec || !spec->ok) {
@@ -262,8 +389,16 @@ protected:
 			return false;
 		}
 
+		if (unlikely(remember_binds && !spec->listed)) {
+			spec->listed = true;
+			_remember_bind(version, p_variant, p_specialization);
+		}
+
 		use_program(spec->id);
 		current_shader = spec;
+		if (!(p_specialization & shadow_specializations)) {
+			version->programs->drawn_variants |= 1u << p_variant;
+		}
 		return true;
 	}
 
@@ -284,8 +419,9 @@ protected:
 		ERR_FAIL_INDEX_V(p_which, uniform_count, -1);
 		Version *version = version_owner.get_or_null(p_version);
 		ERR_FAIL_NULL_V(version, -1);
-		ERR_FAIL_INDEX_V(p_variant, int(version->variants.size()), -1);
-		Version::Specialization *spec = version->variants[p_variant].getptr(p_specialization);
+		ERR_FAIL_NULL_V(version->programs, -1);
+		ERR_FAIL_INDEX_V(p_variant, int(version->programs->variants.size()), -1);
+		Version::Specialization *spec = version->programs->variants[p_variant].getptr(p_specialization);
 		ERR_FAIL_NULL_V(spec, -1);
 		if (spec->pending) {
 			_compile_finish(*spec, p_variant, version, p_specialization);
@@ -314,8 +450,9 @@ protected:
 		ERR_FAIL_INDEX_V(p_which, uniform_count, -1);
 		Version *version = version_owner.get_or_null(p_version);
 		ERR_FAIL_NULL_V(version, -1);
-		ERR_FAIL_INDEX_V(p_variant, int(version->variants.size()), -1);
-		Version::Specialization *spec = version->variants[p_variant].getptr(p_specialization);
+		ERR_FAIL_NULL_V(version->programs, -1);
+		ERR_FAIL_INDEX_V(p_variant, int(version->programs->variants.size()), -1);
+		Version::Specialization *spec = version->programs->variants[p_variant].getptr(p_specialization);
 		ERR_FAIL_NULL_V(spec, -1);
 		if (spec->pending) {
 			_compile_finish(*spec, p_variant, version, p_specialization);
@@ -333,17 +470,17 @@ public:
 
 	bool version_is_valid(RID p_version);
 
-	// Hands every variant of a version to the driver now, for a program the game is sure to need. On the web the results are
-	// not read here: each program is read when it is first bound (`_version_bind_shader()`), so the browser compiles them in
-	// parallel while the engine goes on with its start-up. Elsewhere it compiles and reads them all, then binds `p_variant`,
-	// as a plain `version_bind_shader()` does.
-	void version_initialize(RID p_version, int p_variant = 0, uint64_t p_specialization = 0);
-	// Starts the compiles of a version the game will probably use, early, so a browser compiles them while the engine
-	// starts up. Nothing is read, and nothing happens off the web (where a version compiles at its first bind).
-	void version_begin_compile(RID p_version);
+	// Builds one program of a version now, for one a pass is sure to bind. On the web its result is not read here: it is
+	// read when the program is first bound (`_version_bind_shader()`), so the browser compiles it while the engine goes on
+	// with its start-up. Elsewhere it is compiled, read and bound, as a plain `version_bind_shader()` does.
+	void version_initialize(RID p_version, int p_variant, uint64_t p_specialization = 0);
+	// The same compile, started early on the web only (off the web a program is built at its first bind).
+	void version_begin_compile(RID p_version, int p_variant, uint64_t p_specialization);
 
 	bool version_free(RID p_version);
 
+	// Writes the program cache files of the versions that built programs since the last call (native builds).
+	static void flush_shader_cache();
 	static void set_shader_cache_dir(const String &p_dir);
 	static void set_shader_cache_save_compressed(bool p_enable);
 	static void set_shader_cache_save_compressed_zstd(bool p_enable);

@@ -129,7 +129,7 @@ TEST_CASE("[HtmlUI][EditorTools][Hover] an alias says what it stands for, a dial
 		}
 	}
 
-	const LangDocEntry ignored = LangDocs::get_property("will-change");
+	const LangDocEntry ignored = LangDocs::get_property("reading-flow");
 	REQUIRE(ignored.found);
 	CHECK_EQ(ignored.support, LANG_SUPPORT_UNSUPPORTED);
 	CHECK_FALSE(ignored.support_note.is_empty());
@@ -189,7 +189,8 @@ TEST_CASE("[HtmlUI][EditorTools][Hover] every pseudo-class, pseudo-element, at-r
 		INFO(fn);
 		CHECK_FALSE(LangDocs::get_function(fn).description.is_empty());
 	}
-	CHECK_EQ(LangDocs::get_function("image-set").support, LANG_SUPPORT_UNSUPPORTED);
+	CHECK_EQ(LangDocs::get_function("image-set").support, LANG_SUPPORT_SUPPORTED); // css_gradient.cpp parses it (task 743)
+	CHECK_EQ(LangDocs::get_function("element").support, LANG_SUPPORT_UNSUPPORTED);
 	CHECK_FALSE(LangDocs::get_attribute("div", "class").description.is_empty());
 	CHECK_FALSE(LangDocs::get_attribute("div", "data-score").description.is_empty());
 	CHECK_EQ(LangDocs::get_attribute("godot-slot", "name").support, LANG_SUPPORT_EXTENSION);
@@ -211,7 +212,7 @@ TEST_CASE("[HtmlUI][EditorTools][Hover] a keyword means what its property says, 
 // ---- The cards ----
 
 TEST_CASE("[HtmlUI][EditorTools][Hover] a property card: words, syntax, initial value, inheritance, animation, status and the wiki page") {
-	const String css = ".a { display: flex; margin: 0 auto; word-wrap: normal; will-change: transform; -godot-stylebox: none; -webkit-line-clamp: 2; }\n";
+	const String css = ".a { display: flex; margin: 0 auto; word-wrap: normal; reading-flow: normal; -godot-stylebox: none; -webkit-line-clamp: 2; }\n";
 	const LangHoverCard display = hover("res://t.css", css, "display");
 	REQUIRE_EQ(display.kind, LANG_HOVER_PROPERTY);
 	CHECK_EQ(display.title, String("display"));
@@ -234,7 +235,7 @@ TEST_CASE("[HtmlUI][EditorTools][Hover] a property card: words, syntax, initial 
 	CHECK(margin.get_fact("Sets").contains("margin-top"));
 	CHECK_EQ(hover("res://t.css", css, "word-wrap").get_fact("Alias of"), String("`overflow-wrap`"));
 
-	const LangHoverCard will_change = hover("res://t.css", css, "will-change");
+	const LangHoverCard will_change = hover("res://t.css", css, "reading-flow");
 	CHECK_EQ(will_change.support, LANG_SUPPORT_UNSUPPORTED);
 	CHECK_FALSE(will_change.support_note.is_empty());
 	const LangHoverCard godot = hover("res://t.css", css, "-godot-stylebox");
@@ -655,6 +656,30 @@ TEST_CASE("[HtmlUI][EditorTools][Hover] almost every keyword the engine takes fo
 	const LangHoverCard card = hover("res://t.css", ".a { cursor: ns-resize; mix-blend-mode: darken }\n", "ns-resize");
 	REQUIRE_EQ(card.kind, LANG_HOVER_VALUE);
 	CHECK(card.description.contains("north and south"));
+}
+
+TEST_CASE("[HtmlUI][EditorTools][Hover] an attribute that sets a component's exported variable shows the variable's type and default (task 636)") {
+	HashMap<String, String> files;
+	files["res://components/stat-bar.html"] = "<b></b>\n";
+	files["res://components/stat-bar.gd"] = "extends HtmlComponent\n@export var max_hp: int = 3\n@export var tint := Color.WHITE\n";
+	files["res://page.html"] = "<stat-bar max-hp=\"5\" tint=\"red\" other=\"1\"></stat-bar>\n";
+	Ref<ProjectIndex> index;
+	const LangHoverContext context = context_of(files, index);
+	const String html = files["res://page.html"];
+	const LangHoverCard card = hover("res://page.html", html, "max-hp", 0, 0, context);
+	REQUIRE_EQ(card.kind, LANG_HOVER_ATTRIBUTE);
+	CHECK_EQ(card.kind_label, String("Component property"));
+	CHECK_EQ(card.get_fact("Type"), String("int"));
+	CHECK_EQ(card.get_fact("Default"), String("3"));
+	CHECK_EQ(card.get_fact("Script"), String("res://components/stat-bar.gd"));
+	CHECK(card.description.contains("max_hp"));
+	CHECK_EQ(hover("res://page.html", html, "tint", 0, 0, context).get_fact("Type"), String("Color"));
+	// An attribute the script does not export is as it was.
+	CHECK_NE(hover("res://page.html", html, "other", 0, 0, context).kind_label, String("Component property"));
+	// The component's own card lists the attributes with their types.
+	const LangHoverCard component = hover("res://page.html", html, "stat-bar", 0, 0, context);
+	REQUIRE_EQ(component.kind, LANG_HOVER_COMPONENT);
+	CHECK(component.get_fact("Attributes").contains("max-hp: int"));
 }
 
 } // namespace TestHtmlUIHover

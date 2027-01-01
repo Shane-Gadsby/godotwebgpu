@@ -81,9 +81,11 @@ void SceneShaderForwardClustered::ShaderData::set_code(const String &p_code) {
 	uses_vertex = false;
 	uses_position = false;
 	uses_sss = false;
+	uses_sss_world_radius = false;
 	uses_transmittance = false;
 	uses_time = false;
 	writes_modelview_or_projection = false;
+	writes_depth = false;
 	uses_world_coordinates = false;
 	uses_particle_trails = false;
 	uses_z_clip_scale = false;
@@ -124,6 +126,7 @@ void SceneShaderForwardClustered::ShaderData::set_code(const String &p_code) {
 	actions.render_mode_flags["unshaded"] = &unshaded;
 	actions.render_mode_flags["wireframe"] = &wireframe;
 	actions.render_mode_flags["particle_trails"] = &uses_particle_trails;
+	actions.render_mode_flags["sss_world_radius"] = &uses_sss_world_radius;
 	actions.render_mode_flags["world_vertex_coords"] = &uses_world_coordinates;
 
 	actions.usage_flag_pointers["ALPHA"] = &uses_alpha;
@@ -151,9 +154,11 @@ void SceneShaderForwardClustered::ShaderData::set_code(const String &p_code) {
 	actions.usage_flag_pointers["BINORMAL"] = &uses_tangent;
 	actions.usage_flag_pointers["ANISOTROPY"] = &uses_tangent;
 	actions.usage_flag_pointers["ANISOTROPY_FLOW"] = &uses_tangent;
+	actions.usage_flag_pointers["CLEARCOAT_NORMAL_MAP"] = &uses_tangent;
 
 	actions.write_flag_pointers["MODELVIEW_MATRIX"] = &writes_modelview_or_projection;
 	actions.write_flag_pointers["PROJECTION_MATRIX"] = &writes_modelview_or_projection;
+	actions.write_flag_pointers["DEPTH"] = &writes_depth;
 	actions.write_flag_pointers["VERTEX"] = &uses_vertex;
 	actions.write_flag_pointers["POSITION"] = &uses_position;
 	actions.write_flag_pointers["TANGENT"] = &writes_tangent;
@@ -236,6 +241,12 @@ void SceneShaderForwardClustered::ShaderData::set_code(const String &p_code) {
 	print_line("\n**vertex_globals:\n" + gen_code.stage_globals[ShaderCompiler::STAGE_VERTEX]);
 	print_line("\n**fragment_globals:\n" + gen_code.stage_globals[ShaderCompiler::STAGE_FRAGMENT]);
 #endif
+	if (is_temporal_cutout()) {
+		gen_code.defines.push_back("\n#define TEMPORAL_CUTOUT\n");
+	}
+
+	SceneShaderForwardClustered::singleton->sss_shader_loaded |= uses_sss;
+	SceneShaderForwardClustered::singleton->sss_world_radius_shader_loaded |= uses_sss && uses_sss_world_radius;
 	SceneShaderForwardClustered::singleton->shader.version_set_code(version, gen_code.code, gen_code.uniforms, gen_code.stage_globals[ShaderCompiler::STAGE_VERTEX], gen_code.stage_globals[ShaderCompiler::STAGE_FRAGMENT], gen_code.defines);
 
 	ubo_size = gen_code.uniform_total_size;
@@ -350,11 +361,18 @@ void SceneShaderForwardClustered::ShaderData::_create_pipeline(PipelineKey p_pip
 			"WIREFRAME:", p_pipeline_key.wireframe);
 #endif
 
-	// Color pass -> attachment 0: Color/Diffuse, attachment 1: Separate Specular, attachment 2: Motion Vectors
+	// Color pass -> attachment 0: Color/Diffuse, attachment 1: Separate Specular, attachment 2: Motion Vectors,
+	// attachment 3: base colour for sss_world_radius scattering.
 	RD::PipelineColorBlendState::Attachment blend_attachment = blend_mode_to_blend_attachment(BlendMode(blend_mode));
 	RD::PipelineColorBlendState blend_state_color_blend;
 	blend_state_color_blend.attachments = { blend_attachment, RD::PipelineColorBlendState::Attachment(), RD::PipelineColorBlendState::Attachment() };
-	RD::PipelineColorBlendState blend_state_color_opaque = RD::PipelineColorBlendState::create_disabled(3);
+	RD::PipelineColorBlendState blend_state_color_opaque = RD::PipelineColorBlendState::create_disabled(4);
+	// Only a sss_world_radius shader has an output for the base colour; the others must leave it alone.
+	RD::PipelineColorBlendState::Attachment &sss_albedo_attachment = blend_state_color_opaque.attachments.write[3];
+	sss_albedo_attachment.write_r = uses_sss_world_radius;
+	sss_albedo_attachment.write_g = uses_sss_world_radius;
+	sss_albedo_attachment.write_b = uses_sss_world_radius;
+	sss_albedo_attachment.write_a = uses_sss_world_radius;
 	RD::PipelineColorBlendState blend_state_depth_normal_roughness = RD::PipelineColorBlendState::create_disabled(1);
 	RD::PipelineColorBlendState blend_state_depth_normal_roughness_giprobe = RD::PipelineColorBlendState::create_disabled(2);
 
@@ -461,6 +479,11 @@ void SceneShaderForwardClustered::ShaderData::_create_pipeline(PipelineKey p_pip
 				// In addition we can use COMPARE_OP_EQUAL instead of COMPARE_OP_LESS_OR_EQUAL.
 				// This way we can use the early depth test to discard transparent fragments before the fragment shader even starts.
 				depth_stencil_state.depth_compare_operator = RD::COMPARE_OP_EQUAL;
+				if (writes_depth && depth_test == DEPTH_TEST_ENABLED) {
+					// DEPTH is computed again here and need not match the pre-pass to the last bit: the shader
+					// brings it a hair closer and this test keeps the fragment.
+					depth_stencil_state.depth_compare_operator = RD::COMPARE_OP_GREATER_OR_EQUAL;
+				}
 				depth_stencil_state.enable_depth_write = false;
 			}
 		}
@@ -871,8 +894,20 @@ void SceneShaderForwardClustered::init(const String p_defines) {
 		actions.renames["RIM_TINT"] = "rim_tint";
 		actions.renames["CLEARCOAT"] = "clearcoat";
 		actions.renames["CLEARCOAT_ROUGHNESS"] = "clearcoat_roughness";
+		actions.renames["CLEARCOAT_NORMAL"] = "clearcoat_normal";
+		actions.renames["CLEARCOAT_NORMAL_MAP"] = "clearcoat_normal_map";
+		actions.renames["CLEARCOAT_NORMAL_MAP_DEPTH"] = "clearcoat_normal_map_depth";
+		actions.renames["CLEARCOAT_TINT"] = "clearcoat_tint";
+		actions.renames["CLEARCOAT_THICKNESS"] = "clearcoat_thickness";
+		actions.renames["SHEEN"] = "sheen";
+		actions.renames["SHEEN_COLOR"] = "sheen_color";
+		actions.renames["SHEEN_ROUGHNESS"] = "sheen_roughness";
+		actions.renames["IRIDESCENCE"] = "iridescence";
+		actions.renames["IRIDESCENCE_IOR"] = "iridescence_ior";
+		actions.renames["IRIDESCENCE_THICKNESS"] = "iridescence_thickness";
 		actions.renames["ANISOTROPY"] = "anisotropy";
 		actions.renames["ANISOTROPY_FLOW"] = "anisotropy_flow";
+		actions.renames["SPECULAR_LOBES"] = "specular_lobes";
 		actions.renames["SSS_STRENGTH"] = "sss_strength";
 		actions.renames["SSS_TRANSMITTANCE_COLOR"] = "transmittance_color";
 		actions.renames["SSS_TRANSMITTANCE_DEPTH"] = "transmittance_depth";
@@ -895,6 +930,9 @@ void SceneShaderForwardClustered::init(const String p_defines) {
 		actions.renames["CUSTOM2"] = "custom2_attrib";
 		actions.renames["CUSTOM3"] = "custom3_attrib";
 		actions.renames["LIGHT_VERTEX"] = "light_vertex";
+		actions.renames["DECAL_VERTEX"] = "decal_vertex";
+		actions.renames["MAIN_LIGHT_DIRECTION"] = "main_light_direction";
+		actions.renames["MAIN_LIGHT_VISIBILITY"] = "main_light_visibility";
 
 		actions.renames["NODE_POSITION_WORLD"] = "read_model_matrix[3].xyz";
 		actions.renames["CAMERA_POSITION_WORLD"] = "inv_view_matrix[3].xyz";
@@ -914,8 +952,11 @@ void SceneShaderForwardClustered::init(const String p_defines) {
 		actions.renames["LIGHT_COLOR"] = "light_color_highp";
 		actions.renames["LIGHT_IS_DIRECTIONAL"] = "is_directional";
 		actions.renames["LIGHT_IS_AREA"] = "is_area";
+		actions.renames["LIGHT_SPECULAR_ALPHA_WIDENING"] = "specular_alpha_widening";
 		actions.renames["LIGHT_AREA_DIFFUSE_MULTIPLIER"] = "area_diffuse";
 		actions.renames["LIGHT_AREA_SPECULAR_MULTIPLIER"] = "area_specular";
+		actions.renames["LIGHT_AREA_VECTOR"] = "area_vector";
+		actions.renames["LIGHT_AREA_COLOR"] = "area_color";
 		actions.renames["LIGHT"] = "light_highp";
 		actions.renames["ATTENUATION"] = "attenuation_highp";
 		actions.renames["DIFFUSE_LIGHT"] = "diffuse_light_highp";
@@ -928,6 +969,17 @@ void SceneShaderForwardClustered::init(const String p_defines) {
 		actions.usage_defines["RIM_TINT"] = "@RIM";
 		actions.usage_defines["CLEARCOAT"] = "#define LIGHT_CLEARCOAT_USED\n";
 		actions.usage_defines["CLEARCOAT_ROUGHNESS"] = "@CLEARCOAT";
+		actions.usage_defines["CLEARCOAT_NORMAL"] = "#define LIGHT_CLEARCOAT_USED\n#define LIGHT_CLEARCOAT_NORMAL_USED\n";
+		actions.usage_defines["CLEARCOAT_NORMAL_MAP"] = "#define LIGHT_CLEARCOAT_USED\n#define LIGHT_CLEARCOAT_NORMAL_USED\n#define TANGENT_USED\n#define CLEARCOAT_NORMAL_MAP_USED\n";
+		actions.usage_defines["CLEARCOAT_NORMAL_MAP_DEPTH"] = "@CLEARCOAT_NORMAL_MAP";
+		actions.usage_defines["CLEARCOAT_TINT"] = "#define LIGHT_CLEARCOAT_USED\n#define LIGHT_CLEARCOAT_LAYER_USED\n";
+		actions.usage_defines["CLEARCOAT_THICKNESS"] = "@CLEARCOAT_TINT";
+		actions.usage_defines["SHEEN"] = "#define LIGHT_SHEEN_USED\n";
+		actions.usage_defines["SHEEN_COLOR"] = "@SHEEN";
+		actions.usage_defines["SHEEN_ROUGHNESS"] = "@SHEEN";
+		actions.usage_defines["IRIDESCENCE"] = "#define LIGHT_IRIDESCENCE_USED\n";
+		actions.usage_defines["IRIDESCENCE_IOR"] = "@IRIDESCENCE";
+		actions.usage_defines["IRIDESCENCE_THICKNESS"] = "@IRIDESCENCE";
 		actions.usage_defines["ANISOTROPY"] = "#define LIGHT_ANISOTROPY_USED\n";
 		actions.usage_defines["ANISOTROPY_FLOW"] = "@ANISOTROPY";
 		actions.usage_defines["AO"] = "#define AO_USED\n";
@@ -947,9 +999,14 @@ void SceneShaderForwardClustered::init(const String p_defines) {
 		actions.usage_defines["INSTANCE_CUSTOM"] = "#define ENABLE_INSTANCE_CUSTOM\n";
 		actions.usage_defines["POSITION"] = "#define OVERRIDE_POSITION\n";
 		actions.usage_defines["LIGHT_VERTEX"] = "#define LIGHT_VERTEX_USED\n";
+		actions.usage_defines["DECAL_VERTEX"] = "#define DECAL_VERTEX_USED\n";
+		actions.usage_defines["MAIN_LIGHT_DIRECTION"] = "#define MAIN_LIGHT_DIRECTION_USED\n";
+		actions.usage_defines["MAIN_LIGHT_VISIBILITY"] = "#define MAIN_LIGHT_VISIBILITY_USED\n";
 		actions.usage_defines["Z_CLIP_SCALE"] = "#define Z_CLIP_SCALE_USED\n";
 		actions.usage_defines["LIGHT_AREA_DIFFUSE_MULTIPLIER"] = "#define AREA_LIGHT_CODE_USED\n";
 		actions.usage_defines["LIGHT_AREA_SPECULAR_MULTIPLIER"] = "@LIGHT_AREA_DIFFUSE_MULTIPLIER";
+		actions.usage_defines["LIGHT_AREA_VECTOR"] = "@LIGHT_AREA_DIFFUSE_MULTIPLIER";
+		actions.usage_defines["LIGHT_AREA_COLOR"] = "@LIGHT_AREA_DIFFUSE_MULTIPLIER";
 		actions.usage_defines["LIGHT_IS_AREA"] = "@LIGHT_AREA_DIFFUSE_MULTIPLIER";
 
 		actions.usage_defines["ALPHA_SCISSOR_THRESHOLD"] = "#define ALPHA_SCISSOR_USED\n";
@@ -958,6 +1015,7 @@ void SceneShaderForwardClustered::init(const String p_defines) {
 		actions.usage_defines["ALPHA_TEXTURE_COORDINATE"] = "@ALPHA_ANTIALIASING_EDGE";
 		actions.usage_defines["PREMUL_ALPHA_FACTOR"] = "#define PREMUL_ALPHA_USED\n";
 
+		actions.usage_defines["SPECULAR_LOBES"] = "#define SPECULAR_LOBES_USED\n";
 		actions.usage_defines["SSS_STRENGTH"] = "#define ENABLE_SSS\n";
 		actions.usage_defines["SSS_TRANSMITTANCE_DEPTH"] = "#define ENABLE_TRANSMITTANCE\n";
 		actions.usage_defines["BACKLIGHT"] = "#define LIGHT_BACKLIGHT_USED\n";
@@ -988,6 +1046,9 @@ void SceneShaderForwardClustered::init(const String p_defines) {
 		actions.render_mode_defines["depth_draw_never"] = "#define DEPTH_DRAW_NEVER_USED\n";
 		actions.render_mode_defines["depth_draw_always"] = "#define DEPTH_DRAW_ALWAYS_USED\n";
 		actions.render_mode_defines["depth_test_disabled"] = "#define DEPTH_TEST_DISABLED_USED\n";
+		actions.render_mode_defines["depth_test_inverted"] = "#define DEPTH_TEST_INVERTED_USED\n";
+		actions.render_mode_defines["alpha_to_coverage"] = "#define ALPHA_TO_COVERAGE_USED\n";
+		actions.render_mode_defines["alpha_to_coverage_and_one"] = "#define ALPHA_TO_COVERAGE_USED\n";
 		actions.stencil_mode_defines["write"] = "#define STENCIL_WRITE_USED\n";
 		actions.stencil_mode_defines["write_depth_fail"] = "#define STENCIL_WRITE_USED\n";
 
@@ -999,8 +1060,10 @@ void SceneShaderForwardClustered::init(const String p_defines) {
 
 		actions.render_mode_defines["diffuse_lambert_wrap"] = "#define DIFFUSE_LAMBERT_WRAP\n";
 		actions.render_mode_defines["diffuse_toon"] = "#define DIFFUSE_TOON\n";
+		actions.render_mode_defines["diffuse_oren_nayar"] = "#define DIFFUSE_OREN_NAYAR\n";
 
 		actions.render_mode_defines["sss_mode_skin"] = "#define SSS_MODE_SKIN\n";
+		actions.render_mode_defines["sss_world_radius"] = "#define SSS_MODE_WORLD_RADIUS\n";
 
 		actions.render_mode_defines["specular_schlick_ggx"] = "#define SPECULAR_SCHLICK_GGX\n";
 
@@ -1139,11 +1202,10 @@ void fragment() {
 }
 
 void SceneShaderForwardClustered::set_default_specialization(const ShaderSpecialization &p_specialization) {
+	// Pipelines are not thrown away here. Their keys carry the specialization constants, so one made with the old values
+	// is simply never asked for again, and the ubershaders take theirs as push constants and stay valid. Clearing made
+	// this call wait for every background compile (seconds on a first run) and the next frame build its ubershaders again.
 	default_specialization = p_specialization;
-
-	for (ShaderData &shader_data : shader_list) {
-		shader_data.pipeline_hash_map.clear_pipelines();
-	}
 }
 
 void SceneShaderForwardClustered::enable_multiview_shader_group() {
@@ -1155,6 +1217,14 @@ void SceneShaderForwardClustered::enable_advanced_shader_group(bool p_needs_mult
 		shader.enable_group(SHADER_GROUP_ADVANCED_MULTIVIEW);
 	}
 	shader.enable_group(SHADER_GROUP_ADVANCED);
+}
+
+bool SceneShaderForwardClustered::enable_advanced_shader_group_when_available(bool p_needs_multiview) {
+	bool ready = true;
+	if (p_needs_multiview || RendererCompositorRD::get_singleton()->is_xr_enabled()) {
+		ready = shader.enable_group_when_available(SHADER_GROUP_ADVANCED_MULTIVIEW);
+	}
+	return shader.enable_group_when_available(SHADER_GROUP_ADVANCED) && ready;
 }
 
 void SceneShaderForwardClustered::enable_raytracing_guides_shader_group() {

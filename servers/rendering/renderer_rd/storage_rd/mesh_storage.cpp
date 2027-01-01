@@ -37,6 +37,7 @@
 #include "servers/rendering/renderer_viewport.h"
 #include "servers/rendering/rendering_server.h"
 #include "servers/rendering/rendering_server_types.h"
+#include "servers/rendering/storage/skinned_normals.h"
 #include "servers/rendering/virtual_geometry_data.h"
 
 using namespace RendererRD;
@@ -202,6 +203,9 @@ MeshStorage::~MeshStorage() {
 	}
 
 	skeleton_shader.shader.version_free(skeleton_shader.version);
+	if (skeleton_normals_shader.version.is_valid()) {
+		skeleton_normals_shader.shader.version_free(skeleton_normals_shader.version);
+	}
 
 	if (skeleton_atlas_buffer.is_valid()) {
 		RD::get_singleton()->free_rid(skeleton_atlas_buffer);
@@ -737,6 +741,10 @@ void MeshStorage::mesh_add_surface(RID p_mesh, const RenderingServerTypes::Surfa
 		s->uniform_set = RD::get_singleton()->uniform_set_create(uniforms, skeleton_shader.version_shader[0], SkeletonShader::UNIFORM_SET_SURFACE);
 	}
 
+	if (use_as_storage && (s->format & RSE::ARRAY_FLAG_RECOMPUTE_SKINNED_NORMALS)) {
+		_skinned_normals_surface_setup(s, new_surface);
+	}
+
 	if (mesh->surface_count == 0) {
 		mesh->aabb = new_surface.aabb;
 	} else {
@@ -749,6 +757,15 @@ void MeshStorage::mesh_add_surface(RID p_mesh, const RenderingServerTypes::Surfa
 	mesh->surfaces = (Mesh::Surface **)memrealloc(mesh->surfaces, sizeof(Mesh::Surface *) * (mesh->surface_count + 1));
 	mesh->surfaces[mesh->surface_count] = s;
 	mesh->surface_count++;
+#ifdef WEB_ENABLED
+	if (p_surface.built_from_arrays) {
+		s->kept_arrays = memnew(RenderingServerTypes::SurfaceData(p_surface));
+		s->kept_frame = kept_arrays_frame;
+		if (kept_meshes.is_empty() || kept_meshes[kept_meshes.size() - 1] != p_mesh) {
+			kept_meshes.push_back(p_mesh);
+		}
+	}
+#endif
 
 	for (MeshInstance *mi : mesh->instances) {
 		_mesh_instance_add_surface(mi, mesh, mesh->surface_count - 1);
@@ -836,8 +853,69 @@ void MeshStorage::_mesh_surface_make_buffers(Mesh::Surface *s) {
 	d->buffers_made.set();
 }
 
+void MeshStorage::_skinned_normals_surface_setup(Mesh::Surface *s, const RenderingServerTypes::SurfaceData &p_surface) {
+	const uint64_t unsupported = RSE::ARRAY_FLAG_USE_2D_VERTICES | RSE::ARRAY_FLAG_COMPRESS_ATTRIBUTES;
+	if (s->primitive != RSE::PRIMITIVE_TRIANGLES || !(s->format & RSE::ARRAY_FORMAT_NORMAL) || (s->format & unsupported) || s->vertex_count == 0 || s->vertex_buffer.is_null()) {
+		return;
+	}
+
+	const SkinnedNormals::Data data = SkinnedNormals::build(p_surface.vertex_data, p_surface.index_data, s->vertex_count);
+	if (data.words.is_empty()) {
+		return;
+	}
+
+	if (skeleton_normals_shader.version.is_null()) {
+		Vector<String> modes;
+		modes.push_back("");
+		skeleton_normals_shader.shader.initialize(modes);
+		skeleton_normals_shader.version = skeleton_normals_shader.shader.version_create();
+		skeleton_normals_shader.version_shader = skeleton_normals_shader.shader.version_get_shader(skeleton_normals_shader.version, 0);
+		skeleton_normals_shader.pipeline = RD::get_singleton()->compute_pipeline_create(skeleton_normals_shader.version_shader);
+	}
+
+	s->normals_buffer = RD::get_singleton()->storage_buffer_create(data.words.size() * sizeof(uint32_t), data.words.span().reinterpret<uint8_t>());
+	s->normals_packed_neighbors = data.packed_neighbors;
+
+	const RID buffers[3] = { s->vertex_buffer, s->skin_buffer.is_valid() ? s->skin_buffer : default_rd_storage_buffer, s->normals_buffer };
+	Vector<RD::Uniform> uniforms;
+	for (int i = 0; i < 3; i++) {
+		RD::Uniform u;
+		u.binding = i;
+		u.uniform_type = RD::UNIFORM_TYPE_STORAGE_BUFFER;
+		u.append_id(buffers[i]);
+		uniforms.push_back(u);
+	}
+	s->normals_uniform_set = RD::get_singleton()->uniform_set_create(uniforms, skeleton_normals_shader.version_shader, SkeletonShader::UNIFORM_SET_SURFACE);
+}
+
+void MeshStorage::_mesh_surface_drop_kept_arrays(Mesh::Surface *s) const {
+	if (s->kept_arrays) {
+		memdelete(s->kept_arrays);
+		s->kept_arrays = nullptr;
+	}
+}
+
+void MeshStorage::release_kept_mesh_arrays() {
+	kept_arrays_frame++;
+	for (int64_t i = (int64_t)kept_meshes.size() - 1; i >= 0; i--) {
+		Mesh *mesh = mesh_owner.get_or_null(kept_meshes[i]);
+		bool left = false;
+		for (uint32_t j = 0; mesh && j < mesh->surface_count; j++) {
+			Mesh::Surface *s = mesh->surfaces[j];
+			if (s->kept_arrays && kept_arrays_frame - s->kept_frame >= 2) {
+				_mesh_surface_drop_kept_arrays(s);
+			}
+			left = left || s->kept_arrays;
+		}
+		if (!left) {
+			kept_meshes.remove_at_unordered(i);
+		}
+	}
+}
+
 void MeshStorage::_mesh_surface_clear(Mesh *p_mesh, int p_surface) {
 	Mesh::Surface &s = *p_mesh->surfaces[p_surface];
+	_mesh_surface_drop_kept_arrays(&s);
 
 	if (s.vertex_buffer.is_valid()) {
 		RD::get_singleton()->free_rid(s.vertex_buffer); // Clears arrays as dependency automatically, including all versions.
@@ -867,6 +945,9 @@ void MeshStorage::_mesh_surface_clear(Mesh *p_mesh, int p_surface) {
 
 	if (s.blend_shape_buffer.is_valid()) {
 		RD::get_singleton()->free_rid(s.blend_shape_buffer);
+	}
+	if (s.normals_buffer.is_valid()) {
+		RD::get_singleton()->free_rid(s.normals_buffer); // Frees the uniform sets that use it.
 	}
 
 	VirtualGeometryRD::free_surface_data(s.virtual_geometry_gpu); // Waits for its reads of the page file.
@@ -1206,6 +1287,7 @@ void MeshStorage::mesh_surface_update_vertex_region(RID p_mesh, int p_surface, i
 	uint64_t data_size = p_data.size();
 	const uint8_t *r = p_data.ptr();
 
+	_mesh_surface_drop_kept_arrays(mesh->surfaces[p_surface]);
 	RD::get_singleton()->buffer_update(mesh->surfaces[p_surface]->vertex_buffer, p_offset, data_size, r);
 	mesh->surfaces[p_surface]->geometry_version++;
 }
@@ -1221,6 +1303,7 @@ void MeshStorage::mesh_surface_update_attribute_region(RID p_mesh, int p_surface
 	uint64_t data_size = p_data.size();
 	const uint8_t *r = p_data.ptr();
 
+	_mesh_surface_drop_kept_arrays(mesh->surfaces[p_surface]);
 	RD::get_singleton()->buffer_update(mesh->surfaces[p_surface]->attribute_buffer, p_offset, data_size, r);
 }
 
@@ -1234,6 +1317,7 @@ void MeshStorage::mesh_surface_update_skin_region(RID p_mesh, int p_surface, int
 	uint64_t data_size = p_data.size();
 	const uint8_t *r = p_data.ptr();
 
+	_mesh_surface_drop_kept_arrays(mesh->surfaces[p_surface]);
 	RD::get_singleton()->buffer_update(mesh->surfaces[p_surface]->skin_buffer, p_offset, data_size, r);
 }
 
@@ -1248,6 +1332,7 @@ void RendererRD::MeshStorage::mesh_surface_update_index_region(RID p_mesh, int p
 	uint64_t data_size = p_data.size();
 	const uint8_t *r = p_data.ptr();
 
+	_mesh_surface_drop_kept_arrays(mesh->surfaces[p_surface]);
 	RD::get_singleton()->buffer_update(mesh->surfaces[p_surface]->index_buffer, p_offset, data_size, r);
 }
 
@@ -1256,6 +1341,7 @@ RID MeshStorage::mesh_surface_get_vertex_buffer_rd_rid(RID p_mesh, int p_surface
 	ERR_FAIL_NULL_V(mesh, RID());
 	ERR_FAIL_UNSIGNED_INDEX_V((uint32_t)p_surface, mesh->surface_count, RID());
 	_mesh_surface_ensure_buffers(mesh->surfaces[p_surface]);
+	_mesh_surface_drop_kept_arrays(mesh->surfaces[p_surface]); // Who holds the buffer may write it.
 	return mesh->surfaces[p_surface]->vertex_buffer;
 }
 
@@ -1264,6 +1350,7 @@ RID MeshStorage::mesh_surface_get_attribute_buffer_rd_rid(RID p_mesh, int p_surf
 	ERR_FAIL_NULL_V(mesh, RID());
 	ERR_FAIL_UNSIGNED_INDEX_V((uint32_t)p_surface, mesh->surface_count, RID());
 	_mesh_surface_ensure_buffers(mesh->surfaces[p_surface]);
+	_mesh_surface_drop_kept_arrays(mesh->surfaces[p_surface]); // Who holds the buffer may write it.
 	return mesh->surfaces[p_surface]->attribute_buffer;
 }
 
@@ -1271,6 +1358,7 @@ RID MeshStorage::mesh_surface_get_skin_buffer_rd_rid(RID p_mesh, int p_surface) 
 	Mesh *mesh = mesh_owner.get_or_null(p_mesh);
 	ERR_FAIL_NULL_V(mesh, RID());
 	ERR_FAIL_UNSIGNED_INDEX_V((uint32_t)p_surface, mesh->surface_count, RID());
+	_mesh_surface_drop_kept_arrays(mesh->surfaces[p_surface]); // Who holds the buffer may write it.
 	return mesh->surfaces[p_surface]->skin_buffer;
 }
 
@@ -1279,6 +1367,7 @@ RID MeshStorage::mesh_surface_get_index_buffer_rd_rid(RID p_mesh, int p_surface)
 	ERR_FAIL_NULL_V(mesh, RID());
 	ERR_FAIL_UNSIGNED_INDEX_V((uint32_t)p_surface, mesh->surface_count, RID());
 	_mesh_surface_ensure_buffers(mesh->surfaces[p_surface]);
+	_mesh_surface_drop_kept_arrays(mesh->surfaces[p_surface]); // Who holds the buffer may write it.
 	return mesh->surfaces[p_surface]->index_buffer;
 }
 
@@ -1350,6 +1439,16 @@ RenderingServerTypes::SurfaceData MeshStorage::mesh_get_surface(RID p_mesh, int 
 			}
 			sd.lods.push_back(lod);
 		}
+		sd.bone_aabbs = s.bone_aabbs;
+		sd.mesh_to_skeleton_xform = s.mesh_to_skeleton_xform;
+		return sd;
+	}
+	if (s.kept_arrays) {
+		// Built from arrays a frame or two ago: what it was made from, at once.
+		sd = *s.kept_arrays;
+		sd.format = s.format;
+		sd.aabb = s.aabb;
+		sd.material = RID();
 		sd.bone_aabbs = s.bone_aabbs;
 		sd.mesh_to_skeleton_xform = s.mesh_to_skeleton_xform;
 		return sd;
@@ -1802,6 +1901,14 @@ void MeshStorage::_mesh_instance_add_surface_buffer(MeshInstance *mi, Mesh *mesh
 		uniforms.push_back(u);
 	}
 	s->uniform_set[p_buffer_index] = RD::get_singleton()->uniform_set_create(uniforms, skeleton_shader.version_shader[0], SkeletonShader::UNIFORM_SET_INSTANCE);
+
+	if (mesh->surfaces[p_surface]->normals_buffer.is_valid()) {
+		RD::Uniform u;
+		u.binding = 0;
+		u.uniform_type = RD::UNIFORM_TYPE_STORAGE_BUFFER;
+		u.append_id(s->vertex_buffer[p_buffer_index]);
+		s->normals_uniform_set[p_buffer_index] = RD::get_singleton()->uniform_set_create({ u }, skeleton_normals_shader.version_shader, SkeletonShader::UNIFORM_SET_INSTANCE);
+	}
 }
 
 void MeshStorage::_mesh_instance_remove_surface(MeshInstance *mi, int p_surface) {
@@ -1885,6 +1992,15 @@ void MeshStorage::update_mesh_instances() {
 	RENDER_TIMESTAMP("Skin Mesh Instances");
 	RD::ComputeListID compute_list = RD::get_singleton()->compute_list_begin();
 
+	// The surfaces that also need their normals turned, once every position is written.
+	struct NormalsDispatch {
+		RID instance_set;
+		RID surface_set;
+		RID skeleton_set;
+		SkeletonNormalsShader::PushConstant push_constant;
+	};
+	LocalVector<NormalsDispatch> normals_dispatches;
+
 	while (dirty_mesh_instance_arrays.first()) {
 		MeshInstance *mi = dirty_mesh_instance_arrays.first()->self();
 
@@ -1924,13 +2040,13 @@ void MeshStorage::update_mesh_instances() {
 
 			RD::get_singleton()->compute_list_bind_uniform_set(compute_list, mi_surface_uniform_set, SkeletonShader::UNIFORM_SET_INSTANCE);
 			RD::get_singleton()->compute_list_bind_uniform_set(compute_list, mi->mesh->surfaces[i]->uniform_set, SkeletonShader::UNIFORM_SET_SURFACE);
+			RID skeleton_set = skeleton_shader.default_skeleton_uniform_set;
 			if (use_skeleton_atlas && skeleton_atlas_uniform_set.is_valid()) {
-				RD::get_singleton()->compute_list_bind_uniform_set(compute_list, skeleton_atlas_uniform_set, SkeletonShader::UNIFORM_SET_SKELETON);
+				skeleton_set = skeleton_atlas_uniform_set;
 			} else if (sk && sk->uniform_set_mi.is_valid()) {
-				RD::get_singleton()->compute_list_bind_uniform_set(compute_list, sk->uniform_set_mi, SkeletonShader::UNIFORM_SET_SKELETON);
-			} else {
-				RD::get_singleton()->compute_list_bind_uniform_set(compute_list, skeleton_shader.default_skeleton_uniform_set, SkeletonShader::UNIFORM_SET_SKELETON);
+				skeleton_set = sk->uniform_set_mi;
 			}
+			RD::get_singleton()->compute_list_bind_uniform_set(compute_list, skeleton_set, SkeletonShader::UNIFORM_SET_SKELETON);
 
 			SkeletonShader::PushConstant push_constant;
 
@@ -1973,6 +2089,22 @@ void MeshStorage::update_mesh_instances() {
 
 			//dispatch without barrier, so all is done at the same time
 			RD::get_singleton()->compute_list_dispatch_threads(compute_list, push_constant.vertex_count, 1, 1);
+
+			if (mi->surfaces[i].normals_uniform_set[mi->surfaces[i].current_buffer].is_valid()) {
+				NormalsDispatch dispatch;
+				dispatch.instance_set = mi->surfaces[i].normals_uniform_set[mi->surfaces[i].current_buffer];
+				dispatch.surface_set = mi->mesh->surfaces[i]->normals_uniform_set;
+				dispatch.skeleton_set = skeleton_set;
+				dispatch.push_constant.vertex_count = push_constant.vertex_count;
+				dispatch.push_constant.skin_stride = push_constant.skin_stride;
+				dispatch.push_constant.skin_weight_offset = push_constant.skin_weight_offset;
+				dispatch.push_constant.bone_offset = push_constant.bone_offset;
+				dispatch.push_constant.normal_tangent_stride = push_constant.normal_tangent_stride;
+				dispatch.push_constant.has_tangent = push_constant.has_tangent != 0;
+				dispatch.push_constant.has_skeleton = push_constant.has_skeleton;
+				dispatch.push_constant.packed_neighbors = mi->mesh->surfaces[i]->normals_packed_neighbors;
+				normals_dispatches.push_back(dispatch);
+			}
 		}
 
 		mi->dirty = false;
@@ -1980,6 +2112,18 @@ void MeshStorage::update_mesh_instances() {
 			mi->skeleton_version = sk->version;
 		}
 		dirty_mesh_instance_arrays.remove(&mi->array_update_list);
+	}
+
+	if (!normals_dispatches.is_empty()) {
+		RD::get_singleton()->compute_list_add_barrier(compute_list);
+		RD::get_singleton()->compute_list_bind_compute_pipeline(compute_list, skeleton_normals_shader.pipeline);
+		for (const NormalsDispatch &dispatch : normals_dispatches) {
+			RD::get_singleton()->compute_list_bind_uniform_set(compute_list, dispatch.instance_set, SkeletonShader::UNIFORM_SET_INSTANCE);
+			RD::get_singleton()->compute_list_bind_uniform_set(compute_list, dispatch.surface_set, SkeletonShader::UNIFORM_SET_SURFACE);
+			RD::get_singleton()->compute_list_bind_uniform_set(compute_list, dispatch.skeleton_set, SkeletonShader::UNIFORM_SET_SKELETON);
+			RD::get_singleton()->compute_list_set_push_constant(compute_list, &dispatch.push_constant, sizeof(SkeletonNormalsShader::PushConstant));
+			RD::get_singleton()->compute_list_dispatch_threads(compute_list, dispatch.push_constant.vertex_count, 1, 1);
+		}
 	}
 
 	RD::get_singleton()->compute_list_end();

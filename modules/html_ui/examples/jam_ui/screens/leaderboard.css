@@ -52,12 +52,14 @@
 	list-style: none;
 }
 
+/* bind:virtual needs a row height in px, and the rows must keep it. */
 .rows .cols {
-	height: 2.5rem;
+	height: 40px;
+	box-sizing: border-box;
 	transition: background-color 0.12s ease-out;
 }
 
-.rows .cols:nth-child(even) {
+.rows .cols.odd {
 	background-color: rgba(255, 255, 255, 0.04);
 }
 

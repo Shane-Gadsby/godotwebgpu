@@ -314,6 +314,18 @@ class TextServerAdvanced : public TextServerExtension {
 		double baseline_offset = 0.0;
 	};
 
+#ifdef MODULE_FREETYPE_ENABLED
+	// The bytes of a WOFF2 font once unpacked, shared by the faces opened from it (_open_face()). Made and dropped with ft_mutex locked.
+	class UnpackedFont : public RefCounted {
+	public:
+		HashMap<String, UnpackedFont *> *owner = nullptr;
+		String key;
+		Vector<uint8_t> bytes;
+		~UnpackedFont();
+	};
+	mutable HashMap<String, UnpackedFont *> unpacked_fonts; // By a hash of the packed bytes.
+#endif
+
 	struct FontAdvanced {
 		Mutex mutex;
 
@@ -377,6 +389,7 @@ class TextServerAdvanced : public TextServerExtension {
 		FT_Face face = nullptr;
 		int8_t digits_shaping = 0; // What shaping does to the digits of this face (DigitsState).
 		FT_StreamRec stream;
+		Ref<UnpackedFont> unpacked; // What `face` reads, for a WOFF2 font: dropped after it.
 #endif
 
 		~FontAdvanced() {
@@ -402,7 +415,12 @@ class TextServerAdvanced : public TextServerExtension {
 
 	_FORCE_INLINE_ FontTexturePosition find_texture_pos_for_glyph(FontForSizeAdvanced *p_data, int p_color_size, Image::Format p_image_format, int p_width, int p_height, bool p_msdf) const;
 #ifdef MODULE_MSDFGEN_ENABLED
-	_FORCE_INLINE_ FontGlyph rasterize_msdf(FontAdvanced *p_font_data, FontForSizeAdvanced *p_data, int p_pixel_range, int p_rect_margin, FT_Outline *p_outline, const Vector2 &p_advance) const;
+	struct MSDFJob;
+	static void msdf_prepare(MSDFJob &r_job, int p_pixel_range, int p_rect_margin, FT_Outline *p_outline, const Vector2 &p_advance);
+	static void msdf_generate(MSDFJob &r_job, bool p_split);
+	static void _msdf_generate_threaded(void *p_jobs, uint32_t p_index);
+	FontGlyph msdf_store(FontForSizeAdvanced *p_data, const MSDFJob &p_job, int p_rect_margin) const;
+	_FORCE_INLINE_ FontGlyph rasterize_msdf(FontForSizeAdvanced *p_data, int p_pixel_range, int p_rect_margin, FT_Outline *p_outline, const Vector2 &p_advance) const;
 #endif
 #ifdef MODULE_FREETYPE_ENABLED
 	_FORCE_INLINE_ FontGlyph rasterize_bitmap(FontForSizeAdvanced *p_data, int p_rect_margin, FT_Bitmap p_bitmap, int p_yofs, int p_xofs, const Vector2 &p_advance, bool p_bgra) const;
@@ -410,9 +428,30 @@ class TextServerAdvanced : public TextServerExtension {
 	_FORCE_INLINE_ FontGlyph rasterize_hb_bitmap(FontForSizeAdvanced *p_data, int p_rect_margin, hb_raster_image_t *p_image, const hb_raster_extents_t &p_ext, const Vector2 &p_advance, bool p_bgra) const;
 #endif
 #endif
+#ifdef MODULE_FREETYPE_ENABLED
+	int _open_face(FontAdvanced *p_font_data) const;
+	bool _load_glyph_slot(FontAdvanced *p_font_data, const Vector2i &p_size, int32_t p_glyph, FT_Fixed &r_advance_h, FT_Fixed &r_advance_v) const;
+#endif
 	bool _ensure_glyph(FontAdvanced *p_font_data, const Vector2i &p_size, int32_t p_glyph, FontGlyph &r_glyph, uint32_t p_oversampling = 0) const;
 	bool _ensure_cache_for_size(FontAdvanced *p_font_data, const Vector2i &p_size, FontForSizeAdvanced *&r_cache_for_size, bool p_silent = false, uint32_t p_oversampling = 0) const;
 	_FORCE_INLINE_ void _font_clear_cache(FontAdvanced *p_font_data);
+
+	mutable SafeNumeric<uint64_t> glyph_quads_generation{ 1 };
+	// Put first in every function that changes or drops a font's glyphs. It counts at both ends: another thread that looks a
+	// glyph up while the change is under way may keep the old one, and the second count drops that.
+	struct GlyphQuadsChange {
+		SafeNumeric<uint64_t> &generation;
+		GlyphQuadsChange(SafeNumeric<uint64_t> &p_generation) :
+				generation(p_generation) { generation.increment(); }
+		~GlyphQuadsChange() { generation.increment(); }
+	};
+
+public:
+	virtual uint64_t font_get_glyph_quads_generation() const override { return glyph_quads_generation.get(); }
+	virtual int font_get_glyph_quad_shifts(const RID &p_font_rid, int64_t p_size) const override;
+	virtual bool font_get_glyph_quad(const RID &p_font_rid, int64_t p_size, int64_t p_glyph, GlyphQuad &r_quad) const override;
+
+private:
 	static void _generateMTSDF_threaded(void *p_td, uint32_t p_y);
 
 	_FORCE_INLINE_ Vector2i _get_size(const FontAdvanced *p_font_data, int p_size) const {
@@ -861,12 +900,23 @@ class TextServerAdvanced : public TextServerExtension {
 	};
 
 protected:
-	static void _bind_methods() {}
+	static void _bind_methods();
 
 	void full_copy(ShapedTextDataAdvanced *p_shaped);
 	void invalidate(ShapedTextDataAdvanced *p_shaped, bool p_text = false);
 
 public:
+#ifdef MODULE_MSDFGEN_ENABLED
+	// The MSDF glyphs of a font kept between runs (html_ui, task 799): what a glyph depends on as one string, the glyphs and atlas pages the
+	// font has made as bytes, and those bytes put back into a font that has made none. Not part of the TextServer interface.
+	String msdf_cache_key(const RID &p_font_rid) const;
+	// Font RID -> PackedInt32Array of glyphs: those not made yet, of all the fonts, made together on the worker threads (task 1222).
+	int64_t msdf_make_glyphs(const Dictionary &p_glyphs);
+	int64_t msdf_cache_glyph_count(const RID &p_font_rid) const;
+	TypedArray<PackedByteArray> msdf_cache_export(const RID &p_font_rid) const;
+	int64_t msdf_cache_import(const RID &p_font_rid, const PackedByteArray &p_data);
+#endif
+
 	MODBIND1RC(bool, has_feature, Feature);
 	MODBIND0RC(String, get_name);
 	MODBIND0RC(String, get_short_name);
@@ -1091,6 +1141,12 @@ public:
 	MODBIND1(shaped_text_clear, const RID &);
 	MODBIND1R(RID, shaped_text_duplicate, const RID &);
 	virtual RID shaped_text_duplicate_with_digits(const RID &p_shaped, const String &p_text) override;
+	virtual bool shaped_text_set_digits(const RID &p_shaped, const String &p_text) override;
+	struct DigitChange {
+		uint32_t glyph = 0;
+		int32_t index = 0;
+	};
+	bool _digits_changed(const ShapedTextDataAdvanced *p_sd, const String &p_text, LocalVector<DigitChange> &r_changes) const;
 
 	MODBIND2(shaped_text_set_direction, const RID &, Direction);
 	MODBIND1RC(Direction, shaped_text_get_direction, const RID &);

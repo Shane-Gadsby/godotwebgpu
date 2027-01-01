@@ -1,0 +1,4 @@
+{
+ "mean": 1.2,
+ "why": "a bar and a card blurred by 4, 8 and 16 px: mean 1.06 against headed Chrome on the card (chrome_gpu.txt, task 801), whose blur is the one a user sees (1.85 against the headless software shot, which task 749 had to allow 2.0 for)"
+}

@@ -28,9 +28,10 @@ default target; WebGL 2 (Compatibility) is the fallback. It is complete enough t
 4. **A synchronous GPU readback returns nothing on the web.** `Texture2D.get_image()` of a viewport or `Texture2DRD` returns `null`;
    `RenderingDevice.texture_get_data()` and `buffer_get_data()` return an empty array. Use the awaitable and async variants, which
    work on every platform (section 5).
-5. **Export from a window, not `--headless`, or the shaders are not baked.** A headless editor has no rendering device, bakes
-   nothing, writes no `.shaders.pck` and exits successfully, with one warning in the log. The game then converts shaders in the
-   browser at first use (about 5 s to the first frame in a small game, against 1.6 s baked).
+5. **Export from a window, not `--headless`: a WebGPU export that bakes no shaders is refused.** A headless editor has no
+   rendering device (nor has a Compatibility one), so the export fails with a non-zero exit code. Setting
+   `shader_baker/allow_unbaked=true` in the preset lets it through with a warning; the game then converts shaders in the browser at
+   first use (about 5 s to the first frame in a small game, against 1.6 s baked). Do that only for checks, not for a release.
 6. **Editor and templates come from the same build.** A baked shader cache is keyed on the shader sources and the converter. Templates
    from another build make the export warn and the game convert in the browser; a template older than the separate shader pack loads
    no baked shaders at all.
@@ -86,6 +87,8 @@ Options that matter, by what they do:
 | `vram_texture_compression/separate_packs` | `true` | each family in its own `<name>.textures_*.pck`; the page downloads the one the device can sample. No effect on an encrypted export |
 | `shader_baker/enabled` | `true` | convert shaders to WGSL at export time (WebGPU builds only) |
 | `shader_baker/separate_pack` | `true` | write them to `<name>.shaders.pck`. Off automatically with an encrypted pck |
+| `shader_warmup/compile_shaders_while_loading` | `false` | WebGL 2 builds: list the shaders the game uses and compile them as it loads. The export plays the scenes in a small window to make the list (needs a display; a headless export warns and goes on). Only the main scene's first frames are waited for |
+| `shader_warmup/wait_for_all_shaders` | `false` | with the above: do not start the game until every listed shader is compiled |
 | `rendering/occlusion_culling` | `true` | per-export switch; turn off to drop its CPU cost when little is hidden |
 | `html/canvas_resize_policy` | `2` Adaptive | Adaptive matches device pixels and lets stretch settings decide; Project scales the canvas to fit and blurs pixel art |
 | `html/fullscreen_on_first_tap` | `true` | touchscreens only |
@@ -94,6 +97,10 @@ Options that matter, by what they do:
 | `threads/godot_pool_size` | `4` | engine `WorkerThreadPool` size. Keep it **smaller** than the browser's or the game can deadlock |
 | `progressive_web_app/enabled` | `false` | service worker, offline play, home-screen icons |
 | `progressive_web_app/ensure_cross_origin_isolation_headers` | `true` | with the PWA on, supplies COOP/COEP when the host cannot, so a threaded export works anywhere |
+
+On WebGL 2 the game also remembers which shader programs it had to compile while it ran (`user://gl_shader_memory.bin`)
+and compiles them behind itself at the next start (project setting `rendering/gl_compatibility/remember_shaders`, on by
+default; only where the browser has `KHR_parallel_shader_compile`).
 
 Also in the preset: `html/custom_html_shell`, `html/head_include`, `html/export_icon`, `html/orientation`, `html/embed_fullscreen/*`,
 `loading_screen/*`, `custom_template/*` and `html/experimental_virtual_keyboard`.
@@ -118,7 +125,7 @@ Box3D 0.25 MB; build your own template without a module you do not use if size m
 ### 2.3 From the command line
 
 ```bash
-# A window is required for baking: use a virtual display. `--headless` exports without baking.
+# A window is required for baking: use a virtual display. A `--headless` export is refused.
 xvfb-run -a -s "-screen 0 1920x1080x24" \
   godot --path my_game --rendering-driver vulkan --export-release "Web" build/web/index.html
 ls build/web   # index.html  index.js  index.wasm  index.pck  index.shaders.pck  index.shaders_extra.bin  ...
@@ -129,9 +136,13 @@ A software Vulkan device (lavapipe) is enough for baking. Files written beside `
 | File | Contents | Loaded |
 | --- | --- | --- |
 | `<name>.pck` | the game | at start |
-| `<name>.shaders.pck` | baked shaders (with separate pack) | with the main pack |
-| `<name>.shaders_extra.bin` | shader groups variant pruning deferred (motion vectors, lightmaps, VoxelGI, SDFGI passes) | in the background while the engine starts |
+| `<name>.shaders.pck` | baked shaders, each file Zstandard-compressed (with separate pack) | with the main pack |
+| `<name>.shaders_extra.bin` | shader groups variant pruning deferred (motion vectors, lightmaps, VoxelGI, SDFGI passes) | in the background, the first time a shader in it is needed (never for a game that does not draw one) |
 | `<name>.textures_*.pck` | VRAM-compressed textures, one per family | the one the device supports |
+
+While the file is on its way, a Forward+ 3D view that needs the advanced group (TAA turned on at run time, say) is not
+drawn: the clear colour shows under the 2D until the file arrives (at most 30 seconds, and not at all if the fetch
+fails), rather than the page freezing to compile it.
 
 Variant pruning (`shader_baker/variant_pruning`) defers the advanced Forward+ group unless the project uses TAA, FSR 2,
 `LightmapGI`, `VoxelGI`, SDFGI, subsurface scattering, camera motion blur or a compositor effect that needs motion vectors. If a
@@ -354,11 +365,17 @@ for a feature's tier.
   render thread help when the CPU is the limit.
 - **Time to first frame:** keep shader baking on, keep the shader pack separate, put materials in resources, and keep the project's
   textures VRAM-compressed. The first frame uses few of the renderer's compute pipelines; the rest compile in the background, so an
-  effect switched on later can hitch once.
+  effect switched on later can hitch once. On Forward+ a viewport's first 3D frame waits (at most 30 s) for the scene's background
+  pipelines while the 2D keeps drawing, so 2D can be on screen before 3D. `UPDATE_ONCE` viewports, and frames somebody awaits with
+  `frame_post_draw`, do not wait.
 - **WebGL 2 stalls on first draw** because it cannot take precompiled shaders. For a WebGL 2 export, `Shader Warmup > Compile Shaders
   While Loading` moves them to the loading screen (off by default; it records the scenes in a small second editor window, so the
   exporting machine needs a display and OpenGL).
 - A feature that is unused costs nothing: shader code for it is compiled out, not branched around.
+- **Measuring with Chrome's frame-rate limit off** (`--disable-gpu-vsync --disable-frame-rate-limit`): report frames per second and GPU
+  milliseconds only. The page runs ahead of the card, about 30 frames queue up, then Chrome blocks it until they are drawn, so
+  `requestAnimationFrame` shows a median of 4 ms and a p99 of 300 ms, and neither is real. Judge stutter with the limit on, on a display
+  with a real refresh rate (a hidden Xvfb display gives about 15 fps with it on).
 - A performance problem you find in passing becomes a board task with numbers and a way to reproduce it.
 
 ## 10. Traps

@@ -82,6 +82,33 @@ String key_for(const String &p_url, const String &p_base_path);
 // it is not one of those. A sandboxed page's files are loaded only this way.
 Ref<Image> load_plain(const String &p_path);
 
+// Whether the browser's decoder (the web export's, task 740) would give the pixels the engine's decoders give for these bytes of
+// p_mime (image/png, image/jpeg or image/webp): not for a file that is not what its type says (the engine's loader is picked by the
+// extension and refuses it), a CMYK jpeg (the engine refuses it), a picture with an EXIF orientation (the browser turns it, the
+// engine does not), or a 16-bit png (the two round to 8 bits differently). The web build asks before it hands a file to the browser; it is plain C++ so a native test can ask too.
+bool browser_matches_engine(const Vector<uint8_t> &p_bytes, const String &p_mime);
+bool browser_matches_engine(const uint8_t *p_bytes, int64_t p_size, const String &p_mime);
+
+// An imported 2D texture (a .ctex holding a PNG or WebP stream for the picture and one for each mipmap, lossless or lossy compression
+// mode) whose streams the browser can decode (task 741). Plain C++, so a native test can ask which .ctex go to the browser.
+struct CtexPlan {
+	String mime; // image/png or image/webp: what each stream is
+	int width = 0; // the header's size, which every stream's first has to match
+	int height = 0;
+	Image::Format format = Image::FORMAT_RGBA8; // the format the engine converts each stream to after decoding it
+	Vector<int64_t> offsets; // each stream in the file: where it starts and how long it is
+	Vector<int64_t> sizes;
+};
+// Fills r_plan and returns true when p_file is a .ctex of the kind above whose every stream browser_matches_engine() accepts. Not for a
+// VRAM compressed, uncompressed or Basis Universal one, a format other than L8, LA8, RGB8 or RGBA8, a header that disagrees with
+// itself, or a file that is too new or truncated: the engine loads those.
+bool ctex_browser_plan(const Vector<uint8_t> &p_file, CtexPlan &r_plan);
+// What CompressedTexture2D::load_image_from_file() makes of the streams, from the browser's RGBA8 pixels of them (p_rgba: the levels one
+// after the other as an Image with mipmaps holds them, or one picture where there are none): converted in place to the format of the
+// header, which is all the engine does to each stream after decoding it. Null when the pixels are not the picture the header describes
+// (the caller lets the engine load the file).
+Ref<Image> ctex_finish(const CtexPlan &p_plan, const Ref<Image> &p_rgba);
+
 // Whether a job for p_key is running (or finished and waiting for tick() to take it).
 bool is_pending(const String &p_key);
 int pending_count();

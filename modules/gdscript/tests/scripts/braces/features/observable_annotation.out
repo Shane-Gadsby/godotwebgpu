@@ -1,0 +1,5 @@
+GDTEST_OK
+[&"gold", &"gold", &"items"]
+7 14 [1, 2, 3]
+[&"seen", &"typed"]
+2 2 2.5

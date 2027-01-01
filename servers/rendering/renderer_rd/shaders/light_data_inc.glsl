@@ -25,7 +25,7 @@ struct LightData { //this structure needs to be as packed as possible
 	float flicker_depth;
 	float flicker_phase; // Radians.
 	uint rt_shadow_index; // Layer of the screen space shadow texture holding this light's ray traced shadow, 0xFFFFFFFF for none.
-	float pad;
+	uint sscs_index; // Layer of the screen space shadow texture holding this light's contact shadow, 0xFFFFFFFF for none.
 
 	vec4 atlas_rect; // rect in the shadow atlas
 	mat4 shadow_matrix;

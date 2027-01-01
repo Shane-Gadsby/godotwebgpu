@@ -224,20 +224,31 @@ void RendererCanvasCull::_attach_canvas_item_for_draw(RendererCanvasCull::Item *
 			// If nothing has been drawn, we just take it over and draw it ourselves.
 			if (ci->canvas_group->fit_empty && (ci->commands == nullptr || (ci->commands->next == nullptr && ci->commands->type == RendererCanvasCull::Item::Command::TYPE_RECT && (static_cast<RendererCanvasCull::Item::CommandRect *>(ci->commands)->flags & RendererCanvasRender::CANVAS_RECT_IS_GROUP)))) {
 				// No commands, or sole command is the one used to draw, so we (re)create the draw command.
-				ci->clear();
-
 				if (rect_accum == Rect2()) {
 					rect_accum.size = Size2(1, 1);
 				}
 
 				rect_accum = rect_accum.grow(ci->canvas_group->fit_margin);
 
-				//draw it?
-				RendererCanvasRender::Item::CommandRect *crect = ci->alloc_command<RendererCanvasRender::Item::CommandRect>();
+				const Rect2 rect = p_transform.affine_inverse().xform(rect_accum);
+				const RendererCanvasRender::Item::CommandRect *drawn = static_cast<const RendererCanvasRender::Item::CommandRect *>(ci->commands);
+				if (drawn && drawn->rect == rect && drawn->flags == RendererCanvasRender::CANVAS_RECT_IS_GROUP && drawn->modulate == Color(1, 1, 1, 1) && drawn->texture.is_null()) {
+					// Already that: the command is left as it is, so a renderer which keeps what it made of it still can.
+					// The rest of what clear() resets is reset all the same.
+					ci->clip = false;
+					ci->final_clip_owner = nullptr;
+					ci->material_owner = nullptr;
+					ci->light_masked = false;
+				} else {
+					ci->clear();
 
-				crect->flags = RendererCanvasRender::CANVAS_RECT_IS_GROUP; // so we can recognize it later
-				crect->rect = p_transform.affine_inverse().xform(rect_accum);
-				crect->modulate = Color(1, 1, 1, 1);
+					//draw it?
+					RendererCanvasRender::Item::CommandRect *crect = ci->alloc_command<RendererCanvasRender::Item::CommandRect>();
+
+					crect->flags = RendererCanvasRender::CANVAS_RECT_IS_GROUP; // so we can recognize it later
+					crect->rect = rect;
+					crect->modulate = Color(1, 1, 1, 1);
+				}
 
 				//the global rect is used to do the copying, so update it
 				p_global_rect = rect_accum.grow(ci->canvas_group->clear_margin); //grow again by clear margin
@@ -535,7 +546,9 @@ void RendererCanvasCull::render_canvas(RID p_render_target, Canvas *p_canvas, co
 	// HUD on its own CanvasLayer would otherwise take the world's corner shadows. Looked for only while the effect is on.
 	RSG::canvas_render->set_canvas_has_sdf_occluders(!RSG::canvas_render->get_lighting_environment().ambient_occlusion || _canvas_has_sdf_occluders(p_canvas));
 
+	RSG::canvas_render->set_canvas_gi_occluders(&p_canvas->occluders, p_transform);
 	_render_canvas_item_tree(p_render_target, ci, l, p_transform, p_clip_rect, p_canvas->modulate, p_lights, p_directional_lights, p_default_filter, p_default_repeat, p_snap_2d_vertices_to_pixel, canvas_cull_mask, r_render_info);
+	RSG::canvas_render->set_canvas_gi_occluders(nullptr, Transform2D());
 }
 
 bool RendererCanvasCull::was_sdf_used() {
@@ -2368,6 +2381,12 @@ void RendererCanvasCull::canvas_light_set_shadow_source(RID p_light, float p_siz
 	clight->shadow_softness_max = MAX(p_softness_max, 0.0f);
 }
 
+void RendererCanvasCull::canvas_light_set_gi_contribute(RID p_light, bool p_contribute) {
+	RendererCanvasRender::Light *clight = canvas_light_owner.get_or_null(p_light);
+	ERR_FAIL_NULL(clight);
+	clight->gi_contribute = p_contribute;
+}
+
 void RendererCanvasCull::canvas_light_set_interpolated(RID p_light, bool p_interpolated) {
 	RendererCanvasRender::Light *clight = canvas_light_owner.get_or_null(p_light);
 	ERR_FAIL_NULL(clight);
@@ -2455,6 +2474,13 @@ void RendererCanvasCull::canvas_light_occluder_set_as_sdf_collision(RID p_occlud
 	ERR_FAIL_NULL(occluder);
 
 	occluder->sdf_collision = p_enable;
+}
+
+void RendererCanvasCull::canvas_light_occluder_set_gi_color(RID p_occluder, const Color &p_color) {
+	RendererCanvasRender::LightOccluderInstance *occluder = canvas_light_occluder_owner.get_or_null(p_occluder);
+	ERR_FAIL_NULL(occluder);
+
+	occluder->gi_color = p_color;
 }
 
 void RendererCanvasCull::canvas_light_occluder_set_transform(RID p_occluder, const Transform2D &p_xform) {

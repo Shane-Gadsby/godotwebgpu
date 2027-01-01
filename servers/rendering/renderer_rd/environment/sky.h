@@ -197,6 +197,8 @@ public:
 			float atmosphere_moon_enabled; // 4 - 464
 			float atmosphere_night[4]; // 16 - 480
 			float atmosphere_star_rotation[12]; // 48 - 528
+			float atmosphere_overcast[4]; // 16 - 544
+			float atmosphere_overcast_ground[4]; // 16 - 560
 		};
 
 		UBO ubo;
@@ -260,6 +262,9 @@ public:
 
 		void clear_reflection_data();
 		void update_reflection_data(int p_size, int p_mipmaps, bool p_use_array, RID p_base_oct, int p_base_layer, bool p_low_quality, int p_roughness_layers, RD::DataFormat p_texture_format, float p_border_size);
+		// Points the views of a non-array entry at another base texture, keeping its own filtering texture and what was
+		// already computed into it (a probe can be half way through filtering). The old views go with the old base.
+		void change_base_texture(RID p_base_oct, int p_base_layer);
 		void create_reflection_fast_filter(bool p_use_arrays);
 		void create_reflection_importance_sample(bool p_use_arrays, int p_base_layer, uint32_t p_sky_ggx_samples_quality);
 		void update_reflection_mipmaps(int p_start, int p_end);
@@ -367,7 +372,9 @@ public:
 	~SkyRD();
 
 	void setup_sky(const RenderDataRD *p_render_data, const Size2i p_screen_size);
-	void update_radiance_buffers(Ref<RenderSceneBuffersRD> p_render_buffers, RID p_env, const Vector3 &p_global_pos, double p_time, float p_luminance_multiplier = 1.0, float p_brightness_multiplier = 1.0);
+	// p_baked_exposure is the part of p_brightness_multiplier that IBL_exposure_normalization takes out again: the
+	// background intensity times the camera exposure.
+	void update_radiance_buffers(Ref<RenderSceneBuffersRD> p_render_buffers, RID p_env, const Vector3 &p_global_pos, double p_time, float p_luminance_multiplier = 1.0, float p_brightness_multiplier = 1.0, float p_baked_exposure = 1.0);
 	void update_res_buffers(Ref<RenderSceneBuffersRD> p_render_buffers, RID p_env, double p_time, float p_luminance_multiplier = 1.0, float p_brightness_multiplier = 1.0);
 	void draw_sky(RD::DrawListID p_draw_list, Ref<RenderSceneBuffersRD> p_render_buffers, RID p_env, RID p_fb, double p_time, float p_luminance_multiplier = 1.0, float p_brightness_multiplier = 1.0, float p_debanding_strength = 1.0);
 	// Whether the environment draws a sky whose shader asks for debanding (render_mode use_debanding).

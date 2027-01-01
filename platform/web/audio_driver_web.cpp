@@ -401,6 +401,9 @@ void AudioDriverWeb::start_sample_playback(const Ref<AudioSamplePlayback> &p_pla
 	playback->hrtf_enabled = false;
 	playback->occlusion_gain = 1.0;
 	playback->occlusion_cutoff_hz = 0.0;
+	playback->occlusion_low_gain = 1.0;
+	playback->reflections = AudioReflections::Taps();
+	playback->reflection_bus = 0;
 	playback->buses.resize(1);
 	playback->buses[0] = bus;
 	playback->volumes.resize(real_max_channels);
@@ -560,17 +563,37 @@ void AudioDriverWeb::set_sample_playback_hrtf(const Ref<AudioSamplePlayback> &p_
 	godot_audio_sample_set_hrtf(playback->id, p_enabled, p_direction.x, p_direction.y, p_direction.z);
 }
 
-void AudioDriverWeb::set_sample_playback_occlusion(const Ref<AudioSamplePlayback> &p_playback, float p_gain, float p_cutoff_hz) {
+void AudioDriverWeb::set_sample_playback_occlusion(const Ref<AudioSamplePlayback> &p_playback, float p_gain, float p_cutoff_hz, float p_low_gain) {
 	ERR_FAIL_COND_MSG(p_playback.is_null(), "Parameter p_playback is null.");
 	SamplePlayback *playback = sample_playbacks.getptr(p_playback->get_instance_id());
 	// The tracer rounds what it sends (AudioOcclusion::quantize_*), so a result that has settled is equal to the last
 	// one and does not cross into JS.
-	if (!playback || (playback->occlusion_gain == p_gain && playback->occlusion_cutoff_hz == p_cutoff_hz)) {
+	if (!playback || (playback->occlusion_gain == p_gain && playback->occlusion_cutoff_hz == p_cutoff_hz && playback->occlusion_low_gain == p_low_gain)) {
 		return;
 	}
 	playback->occlusion_gain = p_gain;
 	playback->occlusion_cutoff_hz = p_cutoff_hz;
-	godot_audio_sample_set_occlusion(playback->id, p_gain, p_cutoff_hz);
+	playback->occlusion_low_gain = p_low_gain;
+	godot_audio_sample_set_occlusion(playback->id, p_gain, p_cutoff_hz, p_low_gain);
+}
+
+void AudioDriverWeb::set_sample_playback_reflections(const Ref<AudioSamplePlayback> &p_playback, const AudioReflections::Taps &p_taps, int p_bus) {
+	ERR_FAIL_COND_MSG(p_playback.is_null(), "Parameter p_playback is null.");
+	SamplePlayback *playback = sample_playbacks.getptr(p_playback->get_instance_id());
+	if (!playback || (playback->reflection_bus == p_bus && playback->reflections == p_taps)) {
+		return;
+	}
+	playback->reflections = p_taps;
+	playback->reflection_bus = p_bus;
+	constexpr int channels = AudioReflections::CHANNEL_PAIRS * 2;
+	float volumes[AudioReflections::MAX_TAPS * channels];
+	for (int tap = 0; tap < AudioReflections::MAX_TAPS; tap++) {
+		for (int i = 0; i < AudioReflections::CHANNEL_PAIRS; i++) {
+			volumes[tap * channels + i * 2] = p_taps.volume[tap][i].left;
+			volumes[tap * channels + i * 2 + 1] = p_taps.volume[tap][i].right;
+		}
+	}
+	godot_audio_sample_set_reflections(playback->id, p_bus, p_taps.delay, volumes, AudioReflections::MAX_TAPS);
 }
 
 bool AudioDriverWeb::is_reverb_supported() const {
@@ -591,17 +614,18 @@ void AudioDriverWeb::set_sample_reverb_bus(int p_bus) {
 	godot_audio_sample_reverb_set_bus(p_bus);
 }
 
-void AudioDriverWeb::set_sample_playback_reverb_send(const Ref<AudioSamplePlayback> &p_playback, float p_send, int p_zone, float p_listener_send) {
+void AudioDriverWeb::set_sample_playback_reverb_send(const Ref<AudioSamplePlayback> &p_playback, float p_send, int p_zone, float p_listener_send, int p_bus) {
 	ERR_FAIL_COND_MSG(p_playback.is_null(), "Parameter p_playback is null.");
 	SamplePlayback *playback = sample_playbacks.getptr(p_playback->get_instance_id());
 	// A send that has settled is the same as the last one and does not cross into JS.
-	if (!playback || (playback->reverb_send == p_send && playback->reverb_zone == p_zone && playback->reverb_listener_send == p_listener_send)) {
+	if (!playback || (playback->reverb_send == p_send && playback->reverb_zone == p_zone && playback->reverb_listener_send == p_listener_send && playback->reverb_bus == p_bus)) {
 		return;
 	}
 	playback->reverb_send = p_send;
 	playback->reverb_zone = p_zone;
 	playback->reverb_listener_send = p_listener_send;
-	godot_audio_sample_set_reverb_send(playback->id, p_send, p_zone, p_listener_send);
+	playback->reverb_bus = p_bus;
+	godot_audio_sample_set_reverb_send(playback->id, p_send, p_zone, p_listener_send, p_bus);
 }
 
 void AudioDriverWeb::set_sample_bus_count(int p_count) {

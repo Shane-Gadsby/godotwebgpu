@@ -118,6 +118,16 @@ inline float length_to_border_box(LayoutEngine &e, BoxId p_box, const Length &p_
 	}
 }
 
+// An auto height the content gave (p_content_border: the border box height it makes): the box's own height when it has a calc-size() on a
+// keyword, the sum over what the content gave, within min-height and max-height.
+inline float container_auto_height(LayoutEngine &e, BoxId p_box, float p_content_border, float p_pbv, float p_cb_h) {
+	const ComputedStyle &s = *e.box(p_box).style;
+	if (s.height.kind == Length::FIXED || s.height.calc.is_null()) {
+		return p_content_border;
+	}
+	return e.clamp_height(p_box, LayoutEngine::apply_calc_size(s.height, p_content_border, p_pbv, s.box_sizing == BOX_SIZING_BORDER_BOX, p_cb_h), p_cb_h, p_content_border);
+}
+
 // The preferred aspect ratio (width / height) of the box, 0 when it has none.
 inline float effective_ratio(const Box &p_box) {
 	const ComputedStyle &s = *p_box.style;
@@ -182,11 +192,13 @@ struct ContainerSizes {
 	float content_h = -1.0f;
 	float pbh = 0.0f;
 	float pbv = 0.0f;
+	float cb_h = -1.0f; // the containing block's height the box's own percentage min-height and max-height resolve against (-1 = indefinite)
 };
 
 inline ContainerSizes resolve_container_sizes(LayoutEngine &e, BoxId p_box, const AvailableSpace &p_space, float p_cb_w, float p_cb_h, bool p_grid) {
 	e.resolve_box_edges(p_box, p_cb_w);
 	ContainerSizes r;
+	r.cb_h = p_cb_h;
 	{
 		const Box &b = e.box(p_box);
 		r.pbh = pb_horizontal(b);
@@ -205,18 +217,26 @@ inline ContainerSizes resolve_container_sizes(LayoutEngine &e, BoxId p_box, cons
 		const float avail = p_space.width_kind == AvailableSpace::DEFINITE ? MAX(0.0f, p_space.width - margins) : -1.0f;
 		w = length_to_border_box(e, p_box, s.width, true, p_cb_w, avail);
 		if (w < 0.0f) {
+			// The widths the box keeps (task 704): the parent that measured it has asked already, and one question gives both. A subgrid takes the
+			// tracks of its parent, which the kept widths were not made with, and a box of another flow has its widths worked out in its own frame.
+			const bool direct = e.get_tree().has_flows || (p_grid && (s.grid().grid_template_columns.subgrid || s.grid().grid_template_rows.subgrid));
+			auto min_w = [&]() { return direct ? (p_grid ? e.grid_intrinsic_width(p_box, false) : e.flex_intrinsic_width(p_box, false)) : e.min_content_width(p_box); };
+			auto max_w = [&]() { return direct ? (p_grid ? e.grid_intrinsic_width(p_box, true) : e.flex_intrinsic_width(p_box, true)) : e.max_content_width(p_box); };
 			if (p_space.width_kind == AvailableSpace::MIN_CONTENT) {
-				w = p_grid ? e.grid_intrinsic_width(p_box, false) : e.flex_intrinsic_width(p_box, false);
+				w = min_w();
 			} else if (p_space.width_kind == AvailableSpace::MAX_CONTENT) {
-				w = p_grid ? e.grid_intrinsic_width(p_box, true) : e.flex_intrinsic_width(p_box, true);
+				w = max_w();
 			} else if (s.is_inline_level() || s.position == POSITION_ABSOLUTE || s.position == POSITION_FIXED || s.float_side != 0) {
 				// Shrink-to-fit: min(max(min-content, available), max-content).
-				const float mn = p_grid ? e.grid_intrinsic_width(p_box, false) : e.flex_intrinsic_width(p_box, false);
-				const float mx = p_grid ? e.grid_intrinsic_width(p_box, true) : e.flex_intrinsic_width(p_box, true);
+				const float mn = min_w();
+				const float mx = max_w();
 				w = MIN(MAX(mn, avail < 0.0f ? mx : avail), mx);
 			} else {
 				w = avail;
 			}
+		}
+		if (s.width.kind != Length::FIXED && s.width.calc.is_valid()) {
+			w = LayoutEngine::apply_calc_size(s.width, w, r.pbh, s.box_sizing == BOX_SIZING_BORDER_BOX, p_cb_w); // calc-size() on a keyword
 		}
 		w = e.clamp_width(p_box, w, p_cb_w);
 	}

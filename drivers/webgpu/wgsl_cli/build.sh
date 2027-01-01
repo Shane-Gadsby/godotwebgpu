@@ -23,7 +23,8 @@ SHIM_DIR="drivers/webgpu/wgsl_cli"
 SPIRV_CROSS_DIR="thirdparty/spirv-cross-wgsl"
 
 # JOBS=<n> caps parallel compiles (several worktrees building at once share the cores and memory).
-JOBS="${JOBS:-$(nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 4)}"
+# Leaves one core for the OS.
+JOBS="${JOBS:-$(( $(nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 5) - 1 ))}"
 
 case "$(uname -s)" in
     MINGW* | MSYS* | CYGWIN*) IS_WINDOWS=true ;;

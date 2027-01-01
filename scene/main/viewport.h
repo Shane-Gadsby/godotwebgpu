@@ -332,6 +332,10 @@ public:
 private:
 	friend class ViewportTexture;
 
+	// The size of the picture the viewport renders into, which its texture reports. (`size` under a stretch is already in those
+	// pixels: multiplying it by the stretch again, as upstream does, reports the stretch applied twice, godotengine/godot#110922.)
+	virtual Size2i _get_texture_size() const { return size; }
+
 	Viewport *parent = nullptr;
 	Viewport *gui_parent = nullptr; // Whose gui.tooltip_popup it is.
 
@@ -414,6 +418,7 @@ private:
 
 	Scaling3DMode scaling_3d_mode = SCALING_3D_MODE_BILINEAR;
 	float scaling_3d_scale = 1.0;
+	float scaling_3d_history_scale = 1.0;
 	bool scaling_3d_dynamic = false;
 	float scaling_3d_dynamic_target_fps = 60.0;
 	float scaling_3d_dynamic_min_scale = 0.5;
@@ -830,6 +835,8 @@ public:
 	Scaling3DMode get_scaling_3d_mode() const;
 
 	void set_scaling_3d_scale(float p_scaling_3d_scale);
+	void set_scaling_3d_history_scale(float p_history_scale);
+	float get_scaling_3d_history_scale() const;
 	float get_scaling_3d_scale() const;
 
 	void set_scaling_3d_dynamic(bool p_enabled);

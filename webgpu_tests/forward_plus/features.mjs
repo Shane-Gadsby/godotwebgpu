@@ -231,10 +231,14 @@ export const FEATURES = [
   { id: 'veiling_glare_diffusion', cat: 'camera', label: 'Veiling glare and diffusion filter (Environment)', minDelta: 2.06 },
   { id: 'camera_lut', cat: 'camera', label: 'Camera 3D LUT (CameraAttributes)', minDelta: 3.62 },
   { id: 'in_camera_processing', cat: 'camera', label: 'In-camera noise reduction and sharpening (CameraAttributes)', minDelta: 0.175 },
+  // BaseMaterial3D parallax occlusion (engine addition, task 1105): a cobble surface under a low sun with a decal and a
+  // flat sheet just below it; on, refinement, depth offset, self shadow and clipped edges.
+  { id: 'parallax_relief', cat: 'material', label: 'Parallax refinement, depth offset, self shadow, clipped edges', minDelta: 1.0 },
   // GTAO (engine addition): the ssao arm's settings with rendering/environment/ssao/method = GTAO.
   { id: 'gtao', cat: 'environment', label: 'GTAO ambient occlusion (ssao method GTAO)', minDelta: 1.39 },
   // Custom tonemapper (engine addition): non-default slope/toe/shoulder/clips against the fixture's Filmic.
   { id: 'tonemap_custom', cat: 'environment', label: 'Custom tonemapper (toe, shoulder, slope, clips)', minDelta: 9.8 },
+  { id: 'tonemap_custom_acescg', cat: 'environment', label: 'Custom tonemapper in ACEScg', minDelta: 1.0 },
   // CameraAttributes local exposure (engine addition, work task 57): highlight contrast 0.4, shadow 0.6, the bright
   // sphere in both frames. Measured 11.39 on WebGPU with --parity (native diff 0.002 off / 0.004 on, so native's delta is
   // the same), RTX 4080 SUPER, 2026-10-28; floor at a third.

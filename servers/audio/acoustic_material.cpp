@@ -69,6 +69,24 @@ float AcousticMaterial::get_high_frequency_absorption() const {
 	return high_frequency_absorption;
 }
 
+void AcousticMaterial::set_low_frequency_transmission(float p_transmission) {
+	low_frequency_transmission = p_transmission < 0.0f ? SAME : MIN(p_transmission, 1.0f);
+	emit_changed();
+}
+
+float AcousticMaterial::get_low_frequency_transmission() const {
+	return low_frequency_transmission;
+}
+
+void AcousticMaterial::set_mid_frequency_absorption(float p_absorption) {
+	mid_frequency_absorption = p_absorption < 0.0f ? SAME : MIN(p_absorption, 1.0f);
+	emit_changed();
+}
+
+float AcousticMaterial::get_mid_frequency_absorption() const {
+	return mid_frequency_absorption;
+}
+
 void AcousticMaterial::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_transmission", "transmission"), &AcousticMaterial::set_transmission);
 	ClassDB::bind_method(D_METHOD("get_transmission"), &AcousticMaterial::get_transmission);
@@ -80,8 +98,15 @@ void AcousticMaterial::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_high_frequency_absorption", "absorption"), &AcousticMaterial::set_high_frequency_absorption);
 	ClassDB::bind_method(D_METHOD("get_high_frequency_absorption"), &AcousticMaterial::get_high_frequency_absorption);
 
+	ClassDB::bind_method(D_METHOD("set_low_frequency_transmission", "transmission"), &AcousticMaterial::set_low_frequency_transmission);
+	ClassDB::bind_method(D_METHOD("get_low_frequency_transmission"), &AcousticMaterial::get_low_frequency_transmission);
+	ClassDB::bind_method(D_METHOD("set_mid_frequency_absorption", "absorption"), &AcousticMaterial::set_mid_frequency_absorption);
+	ClassDB::bind_method(D_METHOD("get_mid_frequency_absorption"), &AcousticMaterial::get_mid_frequency_absorption);
+
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "transmission", PROPERTY_HINT_RANGE, "0,1,0.01"), "set_transmission", "get_transmission");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "low_frequency_transmission", PROPERTY_HINT_RANGE, "-1,1,0.01"), "set_low_frequency_transmission", "get_low_frequency_transmission");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "cutoff_frequency", PROPERTY_HINT_RANGE, "40,20000,1,exp,suffix:Hz"), "set_cutoff_frequency", "get_cutoff_frequency");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "absorption", PROPERTY_HINT_RANGE, "0,1,0.01"), "set_absorption", "get_absorption");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "mid_frequency_absorption", PROPERTY_HINT_RANGE, "-1,1,0.01"), "set_mid_frequency_absorption", "get_mid_frequency_absorption");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "high_frequency_absorption", PROPERTY_HINT_RANGE, "0,1,0.01"), "set_high_frequency_absorption", "get_high_frequency_absorption");
 }

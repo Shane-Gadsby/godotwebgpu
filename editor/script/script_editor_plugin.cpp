@@ -1672,7 +1672,7 @@ void DocumentEditorContainer::trigger_live_script_reload(const String &p_script_
 			reloaded_script = ResourceLoader::load(p_script_path);
 		}
 		if (reloaded_script.is_valid()) {
-			if (!reloaded_script->get_language()->get_editor_language()->validate(reloaded_script->get_source_code(), p_script_path, nullptr, nullptr, nullptr, nullptr)) {
+			if (!reloaded_script->get_language()->get_editor_language()->validate(reloaded_script->get_source_code(), p_script_path, nullptr, nullptr, nullptr)) {
 				// Script has errors, don't live reload.
 				return;
 			}
@@ -2596,7 +2596,7 @@ Ref<TextFile> DocumentEditorContainer::_load_text_file(const String &p_path, Err
 
 	text_file->set_file_path(local_path);
 	const String resource_type = ResourceLoader::get_resource_type(local_path);
-	if (resource_type == "CssStyleSheet" || resource_type == "HtmlDocument") {
+	if (resource_type == "CssStyleSheet" || resource_type == "HtmlDocument" || resource_type == "DialogueResource") {
 		// A style sheet or an HTML document is also a resource loaded from this path by HtmlViews, Themes and the inspector's
 		// pickers: it keeps the cache slot. Taking it would hand them this TextFile, so a picker refuses the file and an edit
 		// here never reaches them. (Other text files, .json included, keep upstream's behaviour.)
@@ -4990,7 +4990,7 @@ ScriptEditorPlugin::ScriptEditorPlugin() {
 	script_editor = memnew(ScriptEditor);
 	script_editor->set_name(TTRC("Script"));
 	script_editor->set_icon_name("Script");
-	script_editor->set_available_layouts(EditorDock::DOCK_LAYOUT_MAIN_SCREEN | EditorDock::DOCK_LAYOUT_FLOATING);
+	script_editor->set_available_layouts(EditorDock::DOCK_LAYOUT_MAIN_SCREEN | EditorDock::DOCK_LAYOUT_HORIZONTAL | EditorDock::DOCK_LAYOUT_FLOATING);
 	script_editor->set_default_slot(EditorDock::DOCK_SLOT_MAIN_SCREEN);
 	script_editor->set_dock_shortcut(ED_GET_SHORTCUT("editor/editor_script"));
 

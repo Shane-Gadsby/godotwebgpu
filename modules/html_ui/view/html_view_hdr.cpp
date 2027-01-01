@@ -141,6 +141,7 @@ void HtmlView::set_paper_white(float p_nits) {
 
 void HtmlView::set_hdr_test_environment(bool p_active, bool p_enabled, float p_reference_nits) {
 	hdr_test.active = p_active;
+	_rouse();
 	hdr_test.enabled = p_enabled;
 	hdr_test.reference_nits = p_reference_nits;
 	hdr_poll_time = 1e9;
@@ -151,7 +152,7 @@ void HtmlView::_bind_hdr_methods() {
 	ClassDB::bind_method(D_METHOD("set_paper_white", "nits"), &HtmlView::set_paper_white);
 	ClassDB::bind_method(D_METHOD("get_paper_white"), &HtmlView::get_paper_white);
 	ClassDB::bind_method(D_METHOD("get_hdr_multiplier"), &HtmlView::get_hdr_multiplier);
-	ClassDB::bind_static_method("HtmlView", D_METHOD("compute_hdr_multiplier", "paper_white_nits", "reference_nits", "hdr_output"), &HtmlView::compute_hdr_multiplier);
+	ClassDB::bind_static_method("HtmlView", D_METHOD("_compute_hdr_multiplier", "paper_white_nits", "reference_nits", "hdr_output"), &HtmlView::compute_hdr_multiplier);
 	ADD_GROUP("HDR", "");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "paper_white", PROPERTY_HINT_RANGE, "0,10000,1,or_greater,suffix:nits"), "set_paper_white", "get_paper_white");
 	ADD_SIGNAL(MethodInfo("painted"));

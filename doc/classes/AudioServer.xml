@@ -124,6 +124,12 @@
 				Returns the name of the current audio driver. The default usually depends on the operating system, but may be overridden via the [code]--audio-driver[/code] [url=$DOCS_URL/tutorials/editor/command_line_tutorial.html]command line argument[/url]. [code]--headless[/code] also automatically sets the audio driver to [code]Dummy[/code]. See also [member ProjectSettings.audio/driver/driver].
 			</description>
 		</method>
+		<method name="get_early_reflection_stats" qualifiers="const">
+			<return type="Dictionary" />
+			<description>
+				Returns what the early reflection tracer did in its last update, as a [Dictionary] with the keys [code]"sounds"[/code] (how many sounds it looked for echoes of), [code]"taps"[/code] (how many echoes it found for them), [code]"rays"[/code] and [code]"usec"[/code] (how long the update took, in microseconds). All are [code]0[/code] before the first update.
+			</description>
+		</method>
 		<method name="get_input_buffer_length_frames" experimental="">
 			<return type="int" />
 			<description>
@@ -174,7 +180,7 @@
 		<method name="get_occlusion_stats" qualifiers="const">
 			<return type="Dictionary" />
 			<description>
-				Returns what the occlusion tracer did in its last update, as a [Dictionary] with the keys [code]"sources"[/code] (how many sounds it traced), [code]"rays"[/code] (how many rays that took) and [code]"usec"[/code] (how long the update took, in microseconds, including waiting for the worker threads). All are [code]0[/code] before the first update and while occlusion is not active. Updates come once per physics frame and only trace the sounds that are due at the rate of [member occlusion_quality], so read it over several frames.
+				Returns what the occlusion tracer did in its last update, as a [Dictionary] with the keys [code]"sources"[/code] (how many sounds it traced), [code]"rays"[/code] (how many rays that took), [code]"searches"[/code] (for how many of them it looked for a way round, see [member diffraction_enabled]) and [code]"usec"[/code] (how long the update took, in microseconds, including waiting for the worker threads). All are [code]0[/code] before the first update and while occlusion is not active. Updates come once per physics frame and only trace the sounds that are due at the rate of [member occlusion_quality], so read it over several frames.
 			</description>
 		</method>
 		<method name="get_output_device_list">
@@ -248,6 +254,18 @@
 			<param index="0" name="bus_idx" type="int" />
 			<description>
 				If [code]true[/code], the bus at index [param bus_idx] is in solo mode.
+			</description>
+		</method>
+		<method name="is_early_reflections_active" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Returns [code]true[/code] if early reflections are enabled and supported.
+			</description>
+		</method>
+		<method name="is_early_reflections_supported" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Returns [code]true[/code] if the audio driver can play early reflections.
 			</description>
 		</method>
 		<method name="is_hrtf_active" qualifiers="const">
@@ -450,6 +468,16 @@
 		<member name="bus_count" type="int" setter="set_bus_count" getter="get_bus_count" default="1">
 			Number of available audio buses.
 		</member>
+		<member name="diffraction_enabled" type="bool" setter="set_diffraction_enabled" getter="is_diffraction_enabled" default="true">
+			If [code]true[/code], a sound that occlusion finds something in the way of also gets to the listener round it: over a shelf, past the end of a wall, through a doorway. It has no effect while occlusion is not active (see [member occlusion_enabled]), and costs nothing for a sound in plain sight. Set the default for new runs of the game with [member ProjectSettings.audio/general/3d_diffraction].
+			The engine looks for points to each side of, above and below whatever is in the way that see both the listener and the sound, over one edge or two, no further than [member ProjectSettings.audio/acoustics/diffraction_max_distance] from the straight line. Each way found loses more the longer it is than the straight line and the higher the frequency (the barrier formula of Maekawa, Kurze and Anderson), and what arrives by it is added to what comes through the wall, as one level and one low-pass cutoff. The sound is panned from the edge it comes round, as far as that edge carries it (see [method AudioStreamPlayer3D.get_diffraction_direction]). Ways are looked for 10 times a second while the listener or the sound moves, twice a second while both stand still, for at most four sounds a physics frame, and changes are smoothed over time.
+			[b]Note:[/b] Every collider that sound is blocked by (see [member ProjectSettings.audio/acoustics/collision_mask]) stops a way round, whatever its material lets through. A way with more than two bends, such as through two doorways that are not in line and then over a screen, is not found.
+		</member>
+		<member name="early_reflections_enabled" type="bool" setter="set_early_reflections_enabled" getter="is_early_reflections_enabled" default="false">
+			If [code]true[/code], each [AudioStreamPlayer3D] is also heard as its first echoes off the surfaces round the listener: up to six, each delayed by the longer way it went, quieter by what the surface absorbed, and panned from the direction it arrives from (see [method AudioStreamPlayer3D.get_early_reflections]). Set the default for new runs of the game with [member ProjectSettings.audio/general/3d_early_reflections].
+			The echoes are image sources (Allen and Berkeley, Borish): the sound mirrored in a surface, kept when the point it bounces at is on the surface and both legs of the way are clear. Only one bounce is followed, and only echoes that arrive within 100 ms of the sound itself. The surfaces are those that 48 rays from the listener find, so a small one can be missed. They are looked for 15 times a second, for the [member ProjectSettings.audio/acoustics/early_reflections_max_sounds] sounds nearest the listener. The echoes go to the sound's bus, and are not changed by occlusion, which is about the straight line.
+			[b]Note:[/b] For [constant AudioServer.PLAYBACK_TYPE_STREAM] playback, echoes still on their way are cut off when the stream ends.
+		</member>
 		<member name="hrtf_enabled" type="bool" setter="set_hrtf_enabled" getter="is_hrtf_enabled" default="false">
 			If [code]true[/code], [AudioStreamPlayer3D] nodes are panned with HRTF filters instead of the stereo pan, as long as the output is stereo (see [method is_hrtf_active]). Set the default for new runs of the game with [member ProjectSettings.audio/general/3d_hrtf]. A node can opt out with [member AudioStreamPlayer3D.use_hrtf]. Switching it on or off while sounds play crossfades over one mixing block (about 10 ms).
 			HRTF (head-related transfer function) panning gives each ear its own filtered and delayed copy of a 3D sound, so a sound seems to come from a direction around the head, including above, below and behind, which plain stereo panning cannot do. It is meant for headphones. The filters are built in (the SADIE II database, subject D1, a Neumann KU100 dummy head), and every platform uses the same ones, so a sound pans the same natively and in a web export.
@@ -481,7 +509,7 @@
 			Scales the rate at which audio is played (i.e. setting it to [code]0.5[/code] will make the audio be played at half its speed). See also [member Engine.time_scale] to affect the general simulation speed, which is independent from [member AudioServer.playback_speed_scale].
 		</member>
 		<member name="reverb_bus" type="StringName" setter="set_reverb_bus" getter="get_reverb_bus" default="&amp;&quot;Master&quot;">
-			The bus the reverb is mixed into. It is [code]Master[/code] unless you choose another, and then the effects, the volume, the mute and the send of that bus apply to the reverb alone, so a game can have a reverb volume slider or put a low-pass filter on the wet signal. The dry sound keeps going to the bus of its node. A name that no bus has means [code]Master[/code], and the reverb finds its bus again by name when buses are added, moved or renamed. Works the same for Stream and Sample playback, but a bus effect on this bus does not reach a Sample playback's reverb on the web, which has no effects (the volume, mute and send do).
+			The bus the reverb is mixed into. It is [code]Master[/code] unless you choose another, and then the effects, the volume, the mute and the send of that bus apply to the reverb alone, so a game can have a reverb volume slider or put a low-pass filter on the wet signal. The dry sound keeps going to the bus of its node. Each node's send also follows the volume, mute and solo of its own bus chain, up to the first bus this one goes through; the effects of those buses do not reach the reverb. A name that no bus has means [code]Master[/code], and the reverb finds its bus again by name when buses are added, moved or renamed. Works the same for Stream and Sample playback, but a bus effect on this bus does not reach a Sample playback's reverb on the web, which has no effects (the volume, mute and send do).
 		</member>
 		<member name="reverb_enabled" type="bool" setter="set_reverb_enabled" getter="is_reverb_enabled" default="false">
 			If [code]true[/code], [AudioStreamPlayer3D] nodes get the reverb of the room the listener is in. Rays from the listener bounce off the colliders (with the absorption of their [AcousticMaterial], the same lookup occlusion uses), and what they find becomes an impulse response that the sounds are convolved with: a small tiled room rings brightly for a second, a hall for several, open ground not at all. It is recomputed a few times a second (see [member reverb_quality]) and crossfaded when it changes, and a listener who stands still costs a trace and nothing else.

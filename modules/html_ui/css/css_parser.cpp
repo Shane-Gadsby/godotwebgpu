@@ -29,6 +29,7 @@
 /**************************************************************************/
 
 #include "../dom/html_limits.h"
+#include "css_stats.h"
 #include "css_types.h"
 #include "selector_parser.h"
 
@@ -44,6 +45,22 @@
 // "\r\n" as one newline and NUL themselves.
 
 namespace HtmlUI {
+
+const CssAtRuleFields &css_empty_at_rule() {
+	static const CssAtRuleFields none;
+	return none;
+}
+
+CssWorkCounters g_css_work;
+
+void css_build_delimiter_strings(String r_chars[128]) {
+	// Index 0 is not made with String::chr(0): that prints "Unexpected NUL character" (once, on the first page with a delimiter).
+	// A NUL in a style sheet is U+FFFD, as the CSS preprocessing says, which is what _delimiter_string() returns for it.
+	r_chars[0] = String::chr((char32_t)0xFFFD);
+	for (int i = 1; i < 128; i++) {
+		r_chars[i] = String::chr((char32_t)i);
+	}
+}
 
 namespace {
 
@@ -80,6 +97,33 @@ static String _lower_ascii(const String &p_s) {
 		}
 	}
 	return p_s;
+}
+
+// True when String::to_lower() could change the name: an ASCII capital, or a letter outside ASCII (which may have a lower case form).
+static bool _may_need_lowering(const String &p_s) {
+	const char32_t *s = p_s.get_data();
+	for (int i = 0; i < p_s.length(); i++) {
+		if ((s[i] >= 'A' && s[i] <= 'Z') || s[i] >= 0x80) {
+			return true;
+		}
+	}
+	return false;
+}
+
+// The one-character Strings of the ASCII delimiters, made once and shared (a String is copy on write): a delimiter token then
+// allocates nothing.
+struct DelimiterStrings {
+	String chars[128];
+	DelimiterStrings() { css_build_delimiter_strings(chars); }
+};
+
+static const DelimiterStrings &_delimiter_strings() {
+	static const DelimiterStrings table;
+	return table;
+}
+
+static _FORCE_INLINE_ String _delimiter_string(char32_t p_c) {
+	return p_c < 128 ? _delimiter_strings().chars[p_c] : String::chr(p_c);
 }
 
 // Collects "line:col: message" for the stylesheet's error list.
@@ -231,9 +275,12 @@ class Tokenizer {
 		return result;
 	}
 
-	// 4.3.12; returns the number and whether it is an integer, r_repr the text.
-	double consume_number(bool &r_integer, String &r_repr) {
+	// 4.3.12; returns the number and whether it is an integer. The text it was written as is s[r_start, pos), which only a NUMBER
+	// and a PERCENTAGE keep (a dimension throws it away).
+	double consume_number(bool &r_integer, int &r_start) {
 		const int start = pos;
+		r_start = start;
+		bool exponent_seen = false;
 		r_integer = true;
 		if (peek() == '+' || peek() == '-') {
 			pos++;
@@ -253,17 +300,29 @@ class Tokenizer {
 			if (_is_digit(c1) || ((c1 == '+' || c1 == '-') && _is_digit(peek(2)))) {
 				pos += (c1 == '+' || c1 == '-') ? 3 : 2;
 				r_integer = false;
+				exponent_seen = true;
 				while (_is_digit(peek())) {
 					pos++;
 				}
 			}
 		}
-		r_repr = String::utf32(Span(s + start, pos - start));
+		const int length = pos - start;
+		css_work_add(g_css_work.number_parses);
+		if (!exponent_seen && length < 40) {
+			// The ordinary number: parsed from a copy on the stack, the text String::to_float() would have been given.
+			char32_t text[40];
+			for (int i = 0; i < length; i++) {
+				text[i] = s[start + i];
+			}
+			text[length] = 0;
+			return CLAMP(String::to_float(text), -3.4e38, 3.4e38);
+		}
+		const String repr = String::utf32(Span(s + start, length));
 		// String::to_float() adds up the exponent's digits in an int: `1e777777777` overflowed it. Anything past four digits is
 		// infinity or zero already, so it is cut to four.
-		const int e = MAX(r_repr.find_char('e'), r_repr.find_char('E'));
+		const int e = MAX(repr.find_char('e'), repr.find_char('E'));
 		if (e >= 0) {
-			String exponent = r_repr.substr(e + 1);
+			String exponent = repr.substr(e + 1);
 			const bool negative = exponent.begins_with("-");
 			if (negative || exponent.begins_with("+")) {
 				exponent = exponent.substr(1);
@@ -272,10 +331,10 @@ class Tokenizer {
 				exponent = exponent.substr(1);
 			}
 			if (exponent.length() > 4) {
-				return CLAMP((r_repr.substr(0, e) + (negative ? "e-9999" : "e9999")).to_float(), -3.4e38, 3.4e38);
+				return CLAMP((repr.substr(0, e) + (negative ? "e-9999" : "e9999")).to_float(), -3.4e38, 3.4e38);
 			}
 		}
-		return CLAMP(r_repr.to_float(), -3.4e38, 3.4e38); // 1e400 is infinity to strtod; CSS numbers are floats
+		return CLAMP(repr.to_float(), -3.4e38, 3.4e38); // 1e400 is infinity to strtod; CSS numbers are floats
 	}
 
 	// 4.3.5, after the opening quote has been consumed. Returns false for a bad string.
@@ -412,18 +471,19 @@ class Tokenizer {
 
 	// 4.3.3
 	void consume_numeric(CssToken &r_token) {
-		String repr;
-		r_token.number = consume_number(r_token.number_is_integer, repr);
+		int start = 0;
+		r_token.number = consume_number(r_token.number_is_integer, start);
 		if (would_start_ident(pos)) {
 			r_token.type = CSS_TOKEN_DIMENSION;
 			r_token.value = _lower_ascii(consume_name());
 		} else if (peek() == '%') {
+			const int end = pos;
 			pos++;
 			r_token.type = CSS_TOKEN_PERCENTAGE;
-			r_token.value = repr;
+			r_token.value = String::utf32(Span(s + start, end - start));
 		} else {
 			r_token.type = CSS_TOKEN_NUMBER;
-			r_token.value = repr;
+			r_token.value = String::utf32(Span(s + start, pos - start));
 		}
 	}
 
@@ -469,7 +529,7 @@ class Tokenizer {
 				token.value = consume_name();
 			} else {
 				token.type = CSS_TOKEN_DELIM;
-				token.value = String::chr('#');
+				token.value = _delimiter_string('#');
 			}
 		} else if (c == '(') {
 			pos++;
@@ -504,7 +564,7 @@ class Tokenizer {
 			} else {
 				pos++;
 				token.type = CSS_TOKEN_DELIM;
-				token.value = String::chr((char32_t)c);
+				token.value = _delimiter_string((char32_t)c);
 			}
 		} else if (c == '-') {
 			if (would_start_number(pos)) {
@@ -517,7 +577,7 @@ class Tokenizer {
 			} else {
 				pos++;
 				token.type = CSS_TOKEN_DELIM;
-				token.value = String::chr('-');
+				token.value = _delimiter_string('-');
 			}
 		} else if (c == '<') {
 			if (peek(1) == '!' && peek(2) == '-' && peek(3) == '-') {
@@ -526,7 +586,7 @@ class Tokenizer {
 			} else {
 				pos++;
 				token.type = CSS_TOKEN_DELIM;
-				token.value = String::chr('<');
+				token.value = _delimiter_string('<');
 			}
 		} else if (c == '@') {
 			if (would_start_ident(pos + 1)) {
@@ -536,7 +596,7 @@ class Tokenizer {
 			} else {
 				pos++;
 				token.type = CSS_TOKEN_DELIM;
-				token.value = String::chr('@');
+				token.value = _delimiter_string('@');
 			}
 		} else if (c == '\\') {
 			if (valid_escape(pos)) {
@@ -545,7 +605,7 @@ class Tokenizer {
 				error(pos, "invalid escape");
 				pos++;
 				token.type = CSS_TOKEN_DELIM;
-				token.value = String::chr('\\');
+				token.value = _delimiter_string('\\');
 			}
 		} else if (_is_digit(c)) {
 			consume_numeric(token);
@@ -554,10 +614,10 @@ class Tokenizer {
 		} else {
 			pos++;
 			token.type = CSS_TOKEN_DELIM;
-			token.value = String::chr((char32_t)c);
+			token.value = _delimiter_string((char32_t)c);
 		}
 		token.span.end = pos;
-		tokens.push_back(token);
+		tokens.push_back(std::move(token));
 		return true;
 	}
 
@@ -566,8 +626,11 @@ public:
 			s(p_source.get_data()), n(p_source.length()), tokens(r_tokens), errors(p_errors) {}
 
 	void run() {
+		const int before = tokens.size();
 		while (consume_token()) {
 		}
+		css_work_add(g_css_work.tokenize_runs);
+		css_work_add(g_css_work.tokens_made, (uint64_t)(tokens.size() - before));
 	}
 };
 
@@ -591,6 +654,32 @@ static _FORCE_INLINE_ bool _is_opener(CssTokenType p_type) {
 static _FORCE_INLINE_ bool _is_closer(CssTokenType p_type) {
 	return p_type == CSS_TOKEN_CLOSE_CURLY || p_type == CSS_TOKEN_CLOSE_SQUARE || p_type == CSS_TOKEN_CLOSE_PAREN;
 }
+
+// The closers a scan is waiting for, innermost last. Blocks nest to 32 levels in a stylesheet that is parsed, and almost always to 3 or 4 in a
+// scan: the first 32 live in the object, so a scan makes no heap block (only a deeper one does).
+class CloserStack {
+	CssTokenType inline_items[32];
+	LocalVector<CssTokenType> overflow;
+	uint32_t count = 0;
+
+public:
+	_FORCE_INLINE_ bool is_empty() const { return count == 0; }
+	_FORCE_INLINE_ void push(CssTokenType p_type) {
+		if (count < 32) {
+			inline_items[count] = p_type;
+		} else {
+			overflow.push_back(p_type);
+		}
+		count++;
+	}
+	_FORCE_INLINE_ CssTokenType top() const { return count <= 32 ? inline_items[count - 1] : overflow[count - 33]; }
+	_FORCE_INLINE_ void pop() {
+		if (count > 32) {
+			overflow.resize(count - 33);
+		}
+		count--;
+	}
+};
 
 class StyleSheetParser {
 	CssStyleSheetData &sheet;
@@ -669,14 +758,14 @@ class StyleSheetParser {
 
 	// Index of the token that ends the block opened at p_open, or p_end when the input ends first.
 	int find_block_end(int p_open, int p_end) const {
-		LocalVector<CssTokenType> expected;
-		expected.push_back(_closer_of(T[p_open].type));
+		CloserStack expected;
+		expected.push(_closer_of(T[p_open].type));
 		for (int j = p_open + 1; j < p_end; j++) {
 			const CssTokenType type = T[j].type;
 			if (_is_opener(type)) {
-				expected.push_back(_closer_of(type));
-			} else if (_is_closer(type) && type == expected[expected.size() - 1]) {
-				expected.resize(expected.size() - 1);
+				expected.push(_closer_of(type));
+			} else if (_is_closer(type) && type == expected.top()) {
+				expected.pop();
 				if (expected.is_empty()) {
 					return j;
 				}
@@ -687,7 +776,7 @@ class StyleSheetParser {
 
 	// The first '{' (or, when p_stop_at_semicolon, ';') outside any nested block from i on; p_end if there is none.
 	int scan_prelude(int i, int p_end, bool p_stop_at_semicolon) const {
-		LocalVector<CssTokenType> expected;
+		CloserStack expected;
 		for (int j = i; j < p_end; j++) {
 			const CssTokenType type = T[j].type;
 			if (expected.is_empty()) {
@@ -696,9 +785,9 @@ class StyleSheetParser {
 				}
 			}
 			if (_is_opener(type)) {
-				expected.push_back(_closer_of(type));
-			} else if (_is_closer(type) && !expected.is_empty() && type == expected[expected.size() - 1]) {
-				expected.resize(expected.size() - 1);
+				expected.push(_closer_of(type));
+			} else if (_is_closer(type) && !expected.is_empty() && type == expected.top()) {
+				expected.pop();
 			}
 		}
 		return p_end;
@@ -706,16 +795,16 @@ class StyleSheetParser {
 
 	// The ';' ending a declaration that starts at i, or p_end.
 	int declaration_end(int i, int p_end) const {
-		LocalVector<CssTokenType> expected;
+		CloserStack expected;
 		for (int j = i; j < p_end; j++) {
 			const CssTokenType type = T[j].type;
 			if (expected.is_empty() && type == CSS_TOKEN_SEMICOLON) {
 				return j;
 			}
 			if (_is_opener(type)) {
-				expected.push_back(_closer_of(type));
-			} else if (_is_closer(type) && !expected.is_empty() && type == expected[expected.size() - 1]) {
-				expected.resize(expected.size() - 1);
+				expected.push(_closer_of(type));
+			} else if (_is_closer(type) && !expected.is_empty() && type == expected.top()) {
+				expected.pop();
 			}
 		}
 		return p_end;
@@ -772,14 +861,18 @@ class StyleSheetParser {
 
 		CssDeclaration decl;
 		const bool custom = T[name_token].value.begins_with("--");
-		decl.name = StringName(custom ? T[name_token].value : T[name_token].value.to_lower());
+		decl.name = StringName(custom || !_may_need_lowering(T[name_token].value) ? T[name_token].value : T[name_token].value.to_lower());
 		if (value_begin >= value_end && !custom) {
 			errors.add(begin_of(name_token), "expected a value for '" + String(decl.name) + "'");
 			return false;
 		}
 		decl.important = important;
-		for (int k = value_begin; k < value_end; k++) {
-			decl.value.push_back(T[k]);
+		if (value_end > value_begin) {
+			decl.value.resize(value_end - value_begin); // one block, not one growth per token
+			CssToken *out = decl.value.ptrw();
+			for (int k = value_begin; k < value_end; k++) {
+				out[k - value_begin] = T[k];
+			}
 		}
 		decl.span.begin = begin_of(name_token);
 		if (p_semicolon >= 0) {
@@ -797,7 +890,7 @@ class StyleSheetParser {
 		} else {
 			decl.value_span.begin = decl.value_span.end = end_of(j);
 		}
-		r_out.push_back(decl);
+		r_out.push_back(std::move(decl));
 		return true;
 	}
 
@@ -885,7 +978,11 @@ class StyleSheetParser {
 			return after;
 		}
 		if (!css_parse_selector_list_range(tokens, prelude_begin, prelude_end, rule.selectors, p_parent)) {
-			errors.add(begin_of(prelude_begin), "invalid selector, rule ignored");
+			if (const int32_t too_complex = css_selector_complexity_failure()) {
+				errors.add(begin_of(prelude_begin), vformat("invalid selector: it has more than %d parts (html_ui/limits/max_selector_complexity), so the rule is ignored. Split it into shorter selectors, or put a class on the element and select on that.", too_complex));
+			} else {
+				errors.add(begin_of(prelude_begin), "invalid selector, rule ignored. Check the spelling of the selector, its brackets and its pseudo-classes.");
+			}
 			CssDroppedRule dropped;
 			dropped.span.begin = begin_of(prelude_begin);
 			dropped.span.end = block_span(stop, close, p_end).end;
@@ -903,7 +1000,7 @@ class StyleSheetParser {
 
 		const int index = new_rule();
 		parse_block_contents(stop + 1, close, rule.declarations, &rule.nested_rules, &rule.selectors);
-		sheet.rules.write[index] = rule;
+		sheet.rules.write[index] = std::move(rule);
 		r_out.push_back(index);
 		return after;
 	}
@@ -925,7 +1022,7 @@ class StyleSheetParser {
 				}
 				if (p_top_level && at != "import" && at != "charset") {
 					// An @layer statement (a list of names, no block) does not end the place for @import; a layer block does.
-					const bool layer_statement = at == "layer" && r_out.size() > before && sheet.rules[r_out[r_out.size() - 1]].type == CSS_RULE_LAYER && !sheet.rules[r_out[r_out.size() - 1]].layer_names.is_empty();
+					const bool layer_statement = at == "layer" && r_out.size() > before && sheet.rules[r_out[r_out.size() - 1]].type == CSS_RULE_LAYER && !sheet.rules[r_out[r_out.size() - 1]].at().layer_names.is_empty();
 					imports_allowed = imports_allowed && layer_statement && !imports_seen;
 				}
 			} else if (type == CSS_TOKEN_SEMICOLON) {
@@ -1048,7 +1145,8 @@ class StyleSheetParser {
 		int after = has_block ? (close < p_end ? close + 1 : p_end) : (stop < p_end ? stop + 1 : p_end);
 
 		CssRule rule;
-		rule.at_name = StringName(name);
+		CssAtRuleFields &at = rule.at_mut();
+		at.at_name = StringName(name);
 		rule.span.begin = begin_of(i);
 		if (has_block) {
 			rule.block_span = block_span(stop, close, p_end);
@@ -1060,7 +1158,7 @@ class StyleSheetParser {
 			rule.prelude_span.begin = begin_of(prelude_begin);
 			rule.prelude_span.end = end_of(prelude_end - 1);
 			for (int k = prelude_begin; k < prelude_end; k++) {
-				rule.prelude.push_back(T[k]);
+				at.prelude.push_back(T[k]);
 			}
 		} else {
 			rule.prelude_span.begin = rule.prelude_span.end = end_of(i);
@@ -1072,7 +1170,7 @@ class StyleSheetParser {
 
 		if (name == "layer" && !has_block) {
 			rule.type = CSS_RULE_LAYER;
-			if (!layer_names_in(prelude_begin, prelude_end, rule.layer_names) || p_parent) {
+			if (!layer_names_in(prelude_begin, prelude_end, at.layer_names) || p_parent) {
 				errors.add(begin_of(i), "@layer needs a list of layer names");
 				keep = false;
 			}
@@ -1111,7 +1209,7 @@ class StyleSheetParser {
 			bool ok = true;
 			if (k < prelude_end) {
 				if (T[k].type == CSS_TOKEN_OPEN_PAREN) {
-					ok = group(k, rule.scope_start);
+					ok = group(k, at.scope_start);
 				}
 				if (ok && k < prelude_end) {
 					ok = T[k].type == CSS_TOKEN_IDENT && T[k].value.to_lower() == "to";
@@ -1120,13 +1218,13 @@ class StyleSheetParser {
 						while (k < prelude_end && T[k].type == CSS_TOKEN_WHITESPACE) {
 							k++;
 						}
-						ok = group(k, rule.scope_end) && k >= prelude_end;
-						rule.has_scope_end = ok;
+						ok = group(k, at.scope_end) && k >= prelude_end;
+						at.has_scope_end = ok;
 					}
 				}
 			}
-			if (ok && p_parent && rule.scope_start.selectors.is_empty()) {
-				css_parse_selector_list(":not(*)", rule.scope_start); // no root: nothing is in the scope
+			if (ok && p_parent && at.scope_start.selectors.is_empty()) {
+				css_parse_selector_list(":not(*)", at.scope_start); // no root: nothing is in the scope
 			}
 			if (!ok) {
 				errors.add(begin_of(i), "@scope needs (<start>) and optionally to (<end>)");
@@ -1143,7 +1241,7 @@ class StyleSheetParser {
 				const int inner_index = new_rule();
 				parse_block_contents(stop + 1, body_end, inner.declarations, &inner.nested_rules, &inner.selectors);
 				sheet.rules.write[inner_index] = inner;
-				rule.child_rules.push_back(inner_index);
+				at.child_rules.push_back(inner_index);
 			}
 		} else if (name == "view-transition") {
 			rule.type = CSS_RULE_VIEW_TRANSITION;
@@ -1156,8 +1254,8 @@ class StyleSheetParser {
 		} else if (is_conditional_group(name) || (name == "layer" && has_block)) {
 			rule.type = name == "media" ? CSS_RULE_MEDIA : (name == "container" ? CSS_RULE_CONTAINER : (name == "layer" ? CSS_RULE_LAYER : (name == "starting-style" ? CSS_RULE_STARTING_STYLE : CSS_RULE_SUPPORTS)));
 			if (name == "layer") {
-				rule.name = layer_name_in(prelude_begin, prelude_end); // Empty: an anonymous layer.
-				if (prelude_begin < prelude_end && rule.name.is_empty()) {
+				at.name = layer_name_in(prelude_begin, prelude_end); // Empty: an anonymous layer.
+				if (prelude_begin < prelude_end && at.name.is_empty()) {
 					errors.add(begin_of(i), "@layer needs a valid layer name");
 					keep = false;
 				}
@@ -1167,16 +1265,16 @@ class StyleSheetParser {
 				errors.add(begin_of(i), "@" + name + " needs a block");
 				keep = false;
 			} else {
-				if (rule.type == CSS_RULE_CONTAINER && !rule.prelude.is_empty()) {
+				if (rule.type == CSS_RULE_CONTAINER && !at.prelude.is_empty()) {
 					// <container-name>? <container-condition>
-					const CssToken &first = rule.prelude[0];
+					const CssToken &first = at.prelude[0];
 					if (first.type == CSS_TOKEN_IDENT && first.value.to_lower() != "not") {
 						int next = 1;
-						while (next < rule.prelude.size() && rule.prelude[next].type == CSS_TOKEN_WHITESPACE) {
+						while (next < at.prelude.size() && at.prelude[next].type == CSS_TOKEN_WHITESPACE) {
 							next++;
 						}
-						if (next < rule.prelude.size() && next > 1 && (rule.prelude[next].type == CSS_TOKEN_OPEN_PAREN || rule.prelude[next].type == CSS_TOKEN_FUNCTION)) {
-							rule.name = first.value;
+						if (next < at.prelude.size() && next > 1 && (at.prelude[next].type == CSS_TOKEN_OPEN_PAREN || at.prelude[next].type == CSS_TOKEN_FUNCTION)) {
+							at.name = first.value;
 						}
 					}
 				}
@@ -1190,19 +1288,19 @@ class StyleSheetParser {
 					const int inner_index = new_rule();
 					parse_block_contents(stop + 1, body_end, inner.declarations, &inner.nested_rules, &inner.selectors);
 					sheet.rules.write[inner_index] = inner;
-					rule.child_rules.push_back(inner_index);
+					at.child_rules.push_back(inner_index);
 				} else {
-					parse_rule_list(stop + 1, body_end, false, rule.child_rules);
+					parse_rule_list(stop + 1, body_end, false, at.child_rules);
 				}
 			}
 		} else if (name == "keyframes" || name == "-webkit-keyframes") {
 			rule.type = CSS_RULE_KEYFRAMES;
-			if (!has_block || rule.prelude.size() != 1 || (rule.prelude[0].type != CSS_TOKEN_IDENT && rule.prelude[0].type != CSS_TOKEN_STRING)) {
+			if (!has_block || at.prelude.size() != 1 || (at.prelude[0].type != CSS_TOKEN_IDENT && at.prelude[0].type != CSS_TOKEN_STRING)) {
 				errors.add(begin_of(i), "@keyframes needs a name and a block");
 				keep = false;
 			} else {
-				rule.name = rule.prelude[0].value;
-				parse_keyframes(stop + 1, body_end, rule.keyframes);
+				at.name = at.prelude[0].value;
+				parse_keyframes(stop + 1, body_end, at.keyframes);
 			}
 		} else if (name == "font-face") {
 			rule.type = CSS_RULE_FONT_FACE;
@@ -1214,29 +1312,29 @@ class StyleSheetParser {
 			}
 		} else if (name == "property") {
 			rule.type = CSS_RULE_PROPERTY;
-			if (!has_block || rule.prelude.size() != 1 || rule.prelude[0].type != CSS_TOKEN_IDENT || !rule.prelude[0].value.begins_with("--")) {
+			if (!has_block || at.prelude.size() != 1 || at.prelude[0].type != CSS_TOKEN_IDENT || !at.prelude[0].value.begins_with("--")) {
 				errors.add(begin_of(i), "@property needs a custom property name and a block");
 				keep = false;
 			} else {
-				rule.name = rule.prelude[0].value;
+				at.name = at.prelude[0].value;
 				parse_block_contents(stop + 1, body_end, rule.declarations, nullptr, nullptr);
 			}
 		} else if (name == "counter-style") {
 			rule.type = CSS_RULE_COUNTER_STYLE;
-			if (!has_block || rule.prelude.size() != 1 || rule.prelude[0].type != CSS_TOKEN_IDENT) {
+			if (!has_block || at.prelude.size() != 1 || at.prelude[0].type != CSS_TOKEN_IDENT) {
 				errors.add(begin_of(i), "@counter-style needs a name and a block");
 				keep = false;
 			} else {
-				rule.name = rule.prelude[0].value;
+				at.name = at.prelude[0].value;
 				parse_block_contents(stop + 1, body_end, rule.declarations, nullptr, nullptr);
 			}
 		} else if (name == "position-try") {
 			rule.type = CSS_RULE_POSITION_TRY;
-			if (!has_block || rule.prelude.size() != 1 || rule.prelude[0].type != CSS_TOKEN_IDENT || !rule.prelude[0].value.begins_with("--")) {
+			if (!has_block || at.prelude.size() != 1 || at.prelude[0].type != CSS_TOKEN_IDENT || !at.prelude[0].value.begins_with("--")) {
 				errors.add(begin_of(i), "@position-try needs a dashed name and a block");
 				keep = false;
 			} else {
-				rule.name = rule.prelude[0].value;
+				at.name = at.prelude[0].value;
 				parse_block_contents(stop + 1, body_end, rule.declarations, nullptr, nullptr);
 			}
 		} else if (name == "import") {
@@ -1245,7 +1343,7 @@ class StyleSheetParser {
 			// The url, then the layer, then the supports condition, in that order, each once; what follows is the media query list (an
 			// invalid one makes the import match nothing, see StyleEngine::Impl::import_conditions_match). A rule that comes after
 			// other rules, sits inside another rule, has a block, or names an invalid layer is dropped, as Chrome does.
-			const int pn = rule.prelude.size();
+			const int pn = at.prelude.size();
 			int k = 0;
 			if (has_block || pn == 0) {
 				errors.add(begin_of(i), "@import needs a url or a string");
@@ -1253,20 +1351,20 @@ class StyleSheetParser {
 			} else if (!imports_allowed || p_parent || nest_depth > 1) {
 				errors.add(begin_of(i), "@import must come before every rule except @charset and @layer statements");
 				keep = false;
-			} else if (rule.prelude[0].type == CSS_TOKEN_URL || rule.prelude[0].type == CSS_TOKEN_STRING) {
-				rule.name = rule.prelude[0].value;
+			} else if (at.prelude[0].type == CSS_TOKEN_URL || at.prelude[0].type == CSS_TOKEN_STRING) {
+				at.name = at.prelude[0].value;
 				k = 1;
-			} else if (rule.prelude[0].type == CSS_TOKEN_FUNCTION && rule.prelude[0].value.to_lower() == "url") {
+			} else if (at.prelude[0].type == CSS_TOKEN_FUNCTION && at.prelude[0].value.to_lower() == "url") {
 				// url("...") with a quoted string: the argument is the next token.
 				int depth = 0;
 				for (; k < pn; k++) {
-					if (rule.prelude[k].type == CSS_TOKEN_FUNCTION || rule.prelude[k].type == CSS_TOKEN_OPEN_PAREN) {
+					if (at.prelude[k].type == CSS_TOKEN_FUNCTION || at.prelude[k].type == CSS_TOKEN_OPEN_PAREN) {
 						depth++;
-					} else if (rule.prelude[k].type == CSS_TOKEN_CLOSE_PAREN && --depth == 0) {
+					} else if (at.prelude[k].type == CSS_TOKEN_CLOSE_PAREN && --depth == 0) {
 						k++;
 						break;
-					} else if (depth == 1 && rule.prelude[k].type == CSS_TOKEN_STRING && rule.name.is_empty()) {
-						rule.name = rule.prelude[k].value;
+					} else if (depth == 1 && at.prelude[k].type == CSS_TOKEN_STRING && at.name.is_empty()) {
+						at.name = at.prelude[k].value;
 					}
 				}
 			} else {
@@ -1274,15 +1372,15 @@ class StyleSheetParser {
 				keep = false;
 			}
 			if (keep) {
-				while (k < pn && rule.prelude[k].type == CSS_TOKEN_WHITESPACE) {
+				while (k < pn && at.prelude[k].type == CSS_TOKEN_WHITESPACE) {
 					k++;
 				}
 				// `layer` or `layer(name)` right after the url: the imported sheet's rules go into that layer.
-				if (k < pn && rule.prelude[k].type == CSS_TOKEN_IDENT && rule.prelude[k].value.to_lower() == "layer") {
-					rule.import_has_layer = true;
-				} else if (k < pn && rule.prelude[k].type == CSS_TOKEN_FUNCTION && rule.prelude[k].value.to_lower() == "layer") {
+				if (k < pn && at.prelude[k].type == CSS_TOKEN_IDENT && at.prelude[k].value.to_lower() == "layer") {
+					at.import_has_layer = true;
+				} else if (k < pn && at.prelude[k].type == CSS_TOKEN_FUNCTION && at.prelude[k].value.to_lower() == "layer") {
 					int close_at = k + 1;
-					while (close_at < pn && rule.prelude[close_at].type != CSS_TOKEN_CLOSE_PAREN) {
+					while (close_at < pn && at.prelude[close_at].type != CSS_TOKEN_CLOSE_PAREN) {
 						close_at++;
 					}
 					const String layer = layer_name_in(prelude_begin + k + 1, prelude_begin + close_at);
@@ -1290,8 +1388,8 @@ class StyleSheetParser {
 						errors.add(begin_of(i), "@import layer() needs a layer name");
 						keep = false;
 					} else {
-						rule.import_has_layer = true;
-						rule.import_layer = layer;
+						at.import_has_layer = true;
+						at.import_layer = layer;
 					}
 				}
 			}
@@ -1300,7 +1398,7 @@ class StyleSheetParser {
 		}
 
 		if (keep) {
-			sheet.rules.write[index] = rule;
+			sheet.rules.write[index] = std::move(rule);
 			r_out.push_back(index);
 		} else {
 			// Every rejection happens before any child rule is parsed, so the reserved slot is the last one.
@@ -1309,7 +1407,7 @@ class StyleSheetParser {
 			dropped.prelude_span = rule.prelude_span;
 			dropped.block_span = rule.block_span;
 			dropped.at_rule = true;
-			dropped.at_name = rule.at_name;
+			dropped.at_name = at.at_name;
 			sheet.dropped_rules.push_back(dropped);
 			sheet.rules.resize(index);
 		}

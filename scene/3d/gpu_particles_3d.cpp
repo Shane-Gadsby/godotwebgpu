@@ -223,6 +223,7 @@ bool GPUParticles3D::is_raytracing_enabled() const {
 void GPUParticles3D::set_particle_lights_enabled(bool p_enabled) {
 	particle_lights_enabled = p_enabled;
 	_update_particle_lights();
+	update_configuration_warnings();
 }
 
 bool GPUParticles3D::is_particle_lights_enabled() const {
@@ -495,13 +496,10 @@ PackedStringArray GPUParticles3D::get_configuration_warnings() const {
 		if ((dp_count || skin.is_valid()) && (missing_trails || no_materials)) {
 			warnings.push_back(RTR("Trails enabled, but one or more mesh materials are either missing or not set for trails rendering."));
 		}
-		if (OS::get_singleton()->get_current_rendering_method() == "gl_compatibility" || OS::get_singleton()->get_current_rendering_method() == "dummy") {
-			warnings.push_back(RTR("Particle trails are only available when using the Forward+ or Mobile renderer."));
-		}
 	}
 
-	if (sub_emitter != NodePath() && (OS::get_singleton()->get_current_rendering_method() == "gl_compatibility" || OS::get_singleton()->get_current_rendering_method() == "dummy")) {
-		warnings.push_back(RTR("Particle sub-emitters are only available when using the Forward+ or Mobile renderer."));
+	if (particle_lights_enabled && !RenderingServer::get_singleton()->is_particle_lights_supported()) {
+		warnings.push_back(RTR("Particle lights are only drawn by the Forward+ renderer."));
 	}
 
 	return warnings;

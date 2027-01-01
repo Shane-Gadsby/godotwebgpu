@@ -30,6 +30,8 @@
 
 #include "html_input_glyphs.h"
 
+#include "html_deprecation.h"
+
 #ifdef HTML_UI_INPUT_GLYPHS
 #include "input_glyphs/input_glyph_data.gen.h"
 #endif
@@ -39,6 +41,7 @@
 #include "core/input/input.h"
 #include "core/input/input_map.h"
 #include "core/io/resource_loader.h"
+#include "core/object/callable_mp.h"
 #include "core/object/class_db.h"
 #include "core/os/keyboard.h"
 #include "core/os/os.h"
@@ -60,6 +63,7 @@ HtmlInputDevice::Family g_family = HtmlInputDevice::FAMILY_GENERIC;
 int g_joypad = -1;
 uint32_t g_serial = 1;
 bool g_locked = false;
+void (*g_changed_callback)() = nullptr;
 // Motion that is not yet a switch (see note_event()).
 float g_mouse_accum = 0.0f;
 uint64_t g_mouse_last_msec = 0;
@@ -71,9 +75,43 @@ uint64_t g_last_motion_frame = UINT64_MAX;
 Vector2 g_last_motion_relative;
 Vector2 g_last_motion_position;
 
+uint64_t g_setting_reads = 0;
+
 float setting_float(const char *p_name, float p_default) {
+	g_setting_reads++;
 	ProjectSettings *ps = ProjectSettings::get_singleton();
 	return ps && ps->has_setting(p_name) ? (float)(double)ps->get_setting(p_name) : p_default;
+}
+
+// What the device switch reads from the project settings. A stick held over sends an event at the device's report rate, and each one asked
+// the settings three times by name (an interned name and a locked lookup each); now they are read once and again when the settings change
+// (ProjectSettings::settings_changed, which a game that sets one at run time causes at the end of that frame).
+struct SwitchSettings {
+	float axis_engage = 0.5f;
+	float axis_release = 0.25f;
+	float mouse_distance = 12.0f;
+	bool fresh = false;
+	bool watching = false;
+};
+SwitchSettings g_switch;
+
+void on_settings_changed() {
+	g_switch.fresh = false;
+}
+
+const SwitchSettings &switch_settings() {
+	if (!g_switch.fresh) {
+		g_switch.axis_engage = setting_float("html_ui/input/device_switch/axis_engage", 0.5f);
+		g_switch.axis_release = setting_float("html_ui/input/device_switch/axis_release", 0.25f);
+		g_switch.mouse_distance = setting_float("html_ui/input/device_switch/mouse_distance", 12.0f);
+		g_switch.fresh = true;
+		ProjectSettings *ps = ProjectSettings::get_singleton();
+		if (ps && !g_switch.watching) {
+			ps->connect("settings_changed", callable_mp_static(&on_settings_changed));
+			g_switch.watching = true;
+		}
+	}
+	return g_switch;
 }
 } // namespace
 
@@ -87,6 +125,10 @@ HtmlInputDevice::Family HtmlInputDevice::get_family() {
 
 int HtmlInputDevice::get_joypad() {
 	return g_joypad;
+}
+
+uint64_t HtmlInputDevice::get_setting_reads_for_test() {
+	return g_setting_reads;
 }
 
 uint32_t HtmlInputDevice::get_serial() {
@@ -150,7 +192,14 @@ void HtmlInputDevice::set_device(Device p_device, Family p_family, int p_joypad)
 			g_joypad = p_joypad;
 		}
 		g_serial++;
+		if (g_changed_callback) {
+			g_changed_callback();
+		}
 	}
+}
+
+void HtmlInputDevice::set_changed_callback(void (*p_callback)()) {
+	g_changed_callback = p_callback;
 }
 
 static bool action_has_gamepad_event(const StringName &p_action) {
@@ -332,8 +381,8 @@ bool HtmlInputDevice::note_event(const Ref<InputEvent> &p_event, uint64_t p_now_
 	if (jm.is_valid()) {
 		// A Schmitt trigger per axis: the stick counts as moved when it goes past `engage` after it was back under `release`, so
 		// one that rests off centre, or drifts around the threshold, switches the device once at most.
-		const float engage = setting_float("html_ui/input/device_switch/axis_engage", 0.5f);
-		const float release = MIN(setting_float("html_ui/input/device_switch/axis_release", 0.25f), engage);
+		const float engage = switch_settings().axis_engage;
+		const float release = MIN(switch_settings().axis_release, engage);
 		const float v = Math::abs(jm->get_axis_value());
 		const uint32_t key = (uint32_t(jm->get_device() + 2) << 8) | uint32_t(jm->get_axis());
 		if (v <= release) {
@@ -363,7 +412,7 @@ bool HtmlInputDevice::note_event(const Ref<InputEvent> &p_event, uint64_t p_now_
 		}
 		g_mouse_last_msec = p_now_msec;
 		g_mouse_accum += mm->get_relative().length();
-		if (g_mouse_accum >= setting_float("html_ui/input/device_switch/mouse_distance", 12.0f)) {
+		if (g_mouse_accum >= switch_settings().mouse_distance) {
 			g_mouse_accum = 0.0f;
 			set_device(DEVICE_KEYBOARD, g_family);
 		}
@@ -438,9 +487,27 @@ static const char *mouse_labels[][2] = {
 	{ "mouse_wheel_down", "Wheel Down" },
 };
 
+// The character a punctuation key has on its cap, for the engine's name of it (the token stays the name: "BracketLeft" is "[").
+// Any other token is returned as it is.
+static String key_cap(const String &p_token) {
+	static const HashMap<String, String> caps = [] {
+		static const Key punctuation[] = { Key::EXCLAM, Key::QUOTEDBL, Key::NUMBERSIGN, Key::DOLLAR, Key::PERCENT, Key::AMPERSAND, Key::APOSTROPHE,
+			Key::PARENLEFT, Key::PARENRIGHT, Key::ASTERISK, Key::PLUS, Key::COMMA, Key::MINUS, Key::PERIOD, Key::SLASH, Key::COLON, Key::SEMICOLON,
+			Key::LESS, Key::EQUAL, Key::GREATER, Key::QUESTION, Key::AT, Key::BRACKETLEFT, Key::BACKSLASH, Key::BRACKETRIGHT, Key::ASCIICIRCUM,
+			Key::UNDERSCORE, Key::QUOTELEFT, Key::BRACELEFT, Key::BAR, Key::BRACERIGHT, Key::ASCIITILDE };
+		HashMap<String, String> m;
+		for (Key k : punctuation) {
+			m[keycode_get_string(k)] = String::chr((char32_t)k); // a printable key's code is its character
+		}
+		return m;
+	}();
+	const String *cap = caps.getptr(p_token);
+	return cap ? *cap : p_token;
+}
+
 String HtmlInputGlyphs::builtin_label(const String &p_family, const String &p_token) {
 	if (p_family == "keyboard") {
-		return p_token; // key names are the label
+		return key_cap(p_token); // key names are the label, punctuation is its character
 	}
 	if (p_family == "mouse") {
 		for (const auto &m : mouse_labels) {
@@ -480,8 +547,8 @@ void HtmlInputGlyphs::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_texture", "family", "token"), &HtmlInputGlyphs::get_texture);
 	ClassDB::bind_method(D_METHOD("set_label", "family", "token", "label"), &HtmlInputGlyphs::set_label);
 	ClassDB::bind_method(D_METHOD("get_label", "family", "token"), &HtmlInputGlyphs::get_label);
-	ClassDB::bind_method(D_METHOD("describe_action", "action", "device", "family"), &HtmlInputGlyphs::describe_action);
-	ClassDB::bind_method(D_METHOD("describe_bindings", "action", "device", "family", "all"), &HtmlInputGlyphs::describe_bindings, DEFVAL(true));
+	ClassDB::bind_method(D_METHOD("describe_action", "action", "device", "family"), &HtmlInputGlyphs::_describe_action_bind);
+	ClassDB::bind_method(D_METHOD("describe_bindings", "action", "device", "family", "all"), &HtmlInputGlyphs::_describe_bindings_bind, DEFVAL(true));
 	ClassDB::bind_static_method("HtmlInputGlyphs", D_METHOD("get_default"), &HtmlInputGlyphs::get_default);
 	ClassDB::bind_static_method("HtmlInputGlyphs", D_METHOD("get_active"), &HtmlInputGlyphs::get_active);
 	ClassDB::bind_static_method("HtmlInputGlyphs", D_METHOD("token_for_event", "event"), &HtmlInputGlyphs::token_for_event);
@@ -815,7 +882,7 @@ String HtmlInputGlyphs::builtin_svg(const String &p_family, const String &p_toke
 		return m;
 	}();
 	// A pad that is none of the three families (SDL's standard layout, named after the Xbox one) draws the Xbox art.
-	HashMap<String, int>::ConstIterator it = index.find((p_family == "generic" ? String("xbox") : p_family) + "/" + p_token);
+	HashMap<String, int>::ConstIterator it = index.find((p_family == "generic" ? String("xbox") : p_family) + "/" + (p_family == "keyboard" ? key_cap(p_token) : p_token));
 	if (!it) {
 		return String();
 	}
@@ -971,6 +1038,39 @@ Dictionary HtmlInputGlyphs::describe_action(const String &p_action, const String
 	none["family"] = String();
 	none["modifiers"] = Array();
 	return none;
+}
+
+// The name of an HtmlUI.InputDevice (p_family false) or HtmlUI.GamepadFamily value. A String is the old form: it warns and passes
+// as written, so a family only a game's own glyph set knows still works.
+static bool glyph_argument(const Variant &p_value, bool p_family, const char *p_method, String &r_name) {
+	if (p_value.get_type() == Variant::STRING || p_value.get_type() == Variant::STRING_NAME) {
+		HtmlUI::warn_deprecated(vformat("HtmlInputGlyphs.%s() with a String device or family", p_method).utf8().get_data(), "the HtmlUI.INPUT_DEVICE_* and HtmlUI.GAMEPAD_FAMILY_* values");
+		r_name = p_value;
+		return true;
+	}
+	ERR_FAIL_COND_V_MSG(p_value.get_type() != Variant::INT, false, vformat("%s(): the device and family are HtmlUI.INPUT_DEVICE_* and HtmlUI.GAMEPAD_FAMILY_* values.", p_method));
+	const int value = p_value;
+	ERR_FAIL_INDEX_V(value, p_family ? HtmlInputDevice::FAMILY_SWITCH + 1 : HtmlInputDevice::DEVICE_TOUCH + 1, false);
+	r_name = p_family ? HtmlInputDevice::family_name((HtmlInputDevice::Family)value) : HtmlInputDevice::device_name((HtmlInputDevice::Device)value);
+	return true;
+}
+
+Dictionary HtmlInputGlyphs::_describe_action_bind(const String &p_action, const Variant &p_device, const Variant &p_family) const {
+	String device;
+	String family;
+	if (!glyph_argument(p_device, false, "describe_action", device) || !glyph_argument(p_family, true, "describe_action", family)) {
+		return Dictionary();
+	}
+	return describe_action(p_action, device, family);
+}
+
+Array HtmlInputGlyphs::_describe_bindings_bind(const String &p_action, const Variant &p_device, const Variant &p_family, bool p_all) const {
+	String device;
+	String family;
+	if (!glyph_argument(p_device, false, "describe_bindings", device) || !glyph_argument(p_family, true, "describe_bindings", family)) {
+		return Array();
+	}
+	return describe_bindings(p_action, device, family, p_all);
 }
 
 uint32_t HtmlInputGlyphs::bindings_signature(const StringName &p_action) {

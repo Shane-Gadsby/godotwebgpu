@@ -273,7 +273,7 @@ TEST_CASE("[HtmlUI][Clip] a clip-path is a stacking context and puts a clip in t
 	int rounded = 0, plain = 0, polygon = 0;
 	for (const PaintOp &op : list.ops) {
 		if (op.type == PAINT_PUSH_CLIP) {
-			if (op.polygon_index >= 0) {
+			if (op.x().polygon_index >= 0) {
 				polygon++;
 			} else if (op.shape.is_rounded()) {
 				rounded++;
@@ -473,9 +473,9 @@ static String layer_trace(const DisplayList &p_list) {
 	String out;
 	for (const PaintOp &op : p_list.ops) {
 		if (op.type == PAINT_PUSH_CLIP) {
-			out += op.shape.is_rounded() || op.polygon_index >= 0 ? "C" : "";
+			out += op.shape.is_rounded() || op.x().polygon_index >= 0 ? "C" : "";
 		} else if (op.type == PAINT_PUSH_LAYER) {
-			out += op.mask_index >= 0 ? "M" : (op.viewport_index >= 0 ? "V" : (op.filter_index >= 0 ? "F" : (op.resource_index >= 0 ? "S" : "")));
+			out += op.x().mask_index >= 0 ? "M" : (op.x().viewport_index >= 0 ? "V" : (op.x().filter_index >= 0 ? "F" : (op.resource_index >= 0 ? "S" : "")));
 		}
 	}
 	return out;
@@ -644,17 +644,17 @@ TEST_CASE("[HtmlUI][Mask] text stroke and fill colour reach the text ops, paint-
 		}
 	}
 	REQUIRE(text.size() == 4);
-	CHECK(text[0].stroke_width == doctest::Approx(3.0f));
-	CHECK(text[0].stroke_color == Color(1, 0, 0));
+	CHECK(text[0].x().stroke_width == doctest::Approx(3.0f));
+	CHECK(text[0].x().stroke_color == Color(1, 0, 0));
 	CHECK_FALSE(text[0].stroke_first);
 	CHECK(text[0].color == Color(0, 0, 1));
 	CHECK(text[1].stroke_first);
 	CHECK(text[1].color == Color(0, 1, 0)); // -webkit-text-fill-color, not color
-	CHECK(text[2].stroke_width == 0.0f); // a width of 0: no stroke
-	CHECK(text[3].stroke_width == 0.0f); // a transparent stroke is none
+	CHECK(text[2].x().stroke_width == 0.0f); // a width of 0: no stroke
+	CHECK(text[3].x().stroke_width == 0.0f); // a transparent stroke is none
 	// The stroke is part of what a run's key is made of: the same text without it is another run.
 	HtmlView *plain = make_view("<p style='margin:0;font-size:40px;color:#00f'>AB</p>");
-	CHECK(plain->get_display_list().ops[plain->get_display_list().ops.size() - 1].stroke_width == 0.0f);
+	CHECK(plain->get_display_list().ops[plain->get_display_list().ops.size() - 1].x().stroke_width == 0.0f);
 	memdelete(plain);
 	String error;
 	CHECK(view->get_painter().check_integrity(error));
@@ -674,16 +674,16 @@ TEST_CASE("[HtmlUI][Mask] box-reflect paints the element again, mirrored and fad
 		if (op.type != PAINT_PUSH_LAYER) {
 			continue;
 		}
-		if (op.viewport_index >= 0) {
+		if (op.x().viewport_index >= 0) {
 			viewports++;
-		} else if (op.mask_index >= 0) {
+		} else if (op.x().mask_index >= 0) {
 			masked++;
-		} else if (op.transform.columns[1] == Vector2(0, -1)) {
+		} else if (op.x().transform.columns[1] == Vector2(0, -1)) {
 			flips++;
-			below += op.transform.columns[2] == Vector2(0, 106.0f) ? 1 : 0; // a; the other vertical flip is d's, about its top edge
-		} else if (op.transform.columns[0] == Vector2(-1, 0)) {
+			below += op.x().transform.columns[2] == Vector2(0, 106.0f) ? 1 : 0; // a; the other vertical flip is d's, about its top edge
+		} else if (op.x().transform.columns[0] == Vector2(-1, 0)) {
 			flips++;
-			CHECK(op.transform.columns[2] == Vector2(2.0f * 110.0f + 4.0f, 0));
+			CHECK(op.x().transform.columns[2] == Vector2(2.0f * 110.0f + 4.0f, 0));
 		}
 	}
 	CHECK(flips == 3);

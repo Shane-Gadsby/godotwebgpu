@@ -87,6 +87,9 @@ public:
 		bool uses_fragment_time = false;
 		bool uses_vertex_time = false;
 		bool uses_screen_texture_mipmaps = false;
+		// How the screen texture is sampled, defaults resolved. With several uniforms, the one that asks for most.
+		ShaderLanguage::TextureFilter screen_texture_filter = ShaderLanguage::FILTER_NEAREST;
+		ShaderLanguage::TextureRepeat screen_texture_repeat = ShaderLanguage::REPEAT_DISABLE;
 		bool uses_screen_texture = false;
 		bool uses_depth_texture = false;
 		bool uses_normal_roughness_texture = false;
@@ -104,17 +107,34 @@ public:
 		int texture_layout_set = 0;
 		String base_uniform_string;
 		String global_buffer_array_variable;
+		// For a low end renderer without sRGB texture views: when set, a sample of a source_color texture is passed to this
+		// function, with a test of the texture's bit (its texture_order) in the uniform "source_color_mask".
+		String source_color_decode_function;
+		// Built-in textures read the same way, by name, each with the GLSL test that stands for its bit.
+		HashMap<StringName, String> source_color_builtins;
 		bool global_buffer_array_is_texture = false;
 		String instance_uniform_index_variable;
 		uint32_t base_varying_index = 0;
 		bool apply_luminance_multiplier = false;
 		bool check_multiview_samplers = false;
+		// When set, a matrix stored whole (an assignment, an initialiser, an element of an array constructor, the copy back
+		// from an `out` or `inout` parameter) is passed through this function, for a driver whose compiler loses writes
+		// through whole-matrix copies.
+		String matrix_store_function;
 	};
 
 private:
 	ShaderLanguage parser;
 
 	String _get_sampler_name(ShaderLanguage::TextureFilter p_filter, ShaderLanguage::TextureRepeat p_repeat);
+
+	bool dumping_constant = false; // A constant expression cannot call `matrix_store_function`.
+
+	String _wrap_matrix_store(const ShaderLanguage::Node *p_value, ShaderLanguage::DataType p_type, const String &p_code) const;
+	bool _is_matrix_copy_out(const ShaderLanguage::FunctionNode::Argument &p_argument) const;
+	String _matrix_copy_out_stores(const ShaderLanguage::FunctionNode *p_function, int p_level) const;
+	String _wrap_matrix_copy_out(const ShaderLanguage::FunctionNode *p_function, const String &p_body, int p_level) const;
+	String _source_color_flag(const ShaderLanguage::Node *p_sampler) const;
 
 	void _dump_function_deps(const ShaderLanguage::ShaderNode *p_node, const StringName &p_for_func, const HashMap<StringName, String> &p_func_code, String &r_to_add, HashSet<StringName> &added);
 	String _dump_node_code(const ShaderLanguage::Node *p_node, int p_level, GeneratedCode &r_gen_code, IdentifierActions &p_actions, const DefaultIdentifierActions &p_default_actions, bool p_assigning, bool p_scope = true);

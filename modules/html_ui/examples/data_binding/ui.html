@@ -7,7 +7,7 @@
 	{
 		"player": { "name": "Sample", "health": 40, "max_health": 100 },
 		"inventory": [ { "id": 1, "name": "Sample item", "count": 2, "rarity": "rare" } ],
-		"selected_id": 1, "volume": 0.5, "show_help": true
+		"selected_id": 1, "selected_name": "Sample item", "volume": 0.5, "show_help": true
 	}
 	</script>
 </head>
@@ -30,7 +30,7 @@
 		<ul class="inventory">
 			<!-- One <li> per entry. bind:key keeps a row's element when the list is sorted or an entry is added. -->
 			<template bind:for="item in inventory" bind:key="item.id">
-				<li class="slot" tabindex="0" on:click="_on_slot_clicked"
+				<li class="slot" tabindex="0" on:click="select(item.id)"
 						bind:class="item.rarity" bind:class.selected="item.id == selected_id">
 					<span class="name" bind:text="item.name"></span>
 					<b class="count" bind:text="'x' + str(item.count)" bind:show="item.count > 1"></b>
@@ -38,7 +38,7 @@
 			</template>
 		</ul>
 		<p class="empty" bind:if="inventory.is_empty()">Nothing here.</p>
-		<p class="selected" bind:text="'Selected: ' + selected_name()"></p>
+		<p class="selected-note" bind:text="'Selected: ' + selected_name"></p>
 		<div class="buttons">
 			<button on:click="_on_add_item">Add</button>
 			<button on:click="_on_sort">Sort</button>

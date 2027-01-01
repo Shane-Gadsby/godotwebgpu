@@ -80,6 +80,7 @@
 			<description>
 				Returns the specified layer from the depth texture we are rendering 3D content to.
 				If [param msaa] is [code]true[/code] and MSAA is enabled, this returns the MSAA variant of the buffer.
+				[b]Note:[/b] On the web with the WebGPU renderer and MSAA, the resolved depth has the same depth format as without MSAA (elsewhere it is [code]R32_SFLOAT[/code] in Forward+), so sample it, and do not bind it as an image.
 			</description>
 		</method>
 		<method name="get_depth_texture">
@@ -88,6 +89,7 @@
 			<description>
 				Returns the depth texture we are rendering 3D content to. If multiview is used this will be a texture array with all views.
 				If [param msaa] is [code]true[/code] and MSAA is enabled, this returns the MSAA variant of the buffer.
+				[b]Note:[/b] On the web with the WebGPU renderer and MSAA, the resolved depth has the same depth format as without MSAA (elsewhere it is [code]R32_SFLOAT[/code] in Forward+), so sample it, and do not bind it as an image.
 			</description>
 		</method>
 		<method name="get_fsr_sharpness" qualifiers="const">

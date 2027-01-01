@@ -31,6 +31,7 @@
 #include "svg_raster.h"
 
 #include "../dom/html_limits.h"
+#include "../layout/image_source.h"
 #include "../style/computed_style.h"
 #include "../style/css_values.h"
 #include "../style/style_engine.h"
@@ -318,6 +319,8 @@ struct RasterCache {
 	int64_t bytes = 0;
 	uint64_t clock = 0;
 	int64_t rasterisations = 0;
+	int64_t serialisations = 0;
+	int64_t source_hashes = 0;
 };
 
 // Never destroyed: the textures must not be released after the engine's own teardown. svg_cache_clear() empties it.
@@ -328,12 +331,17 @@ RasterCache &cache() {
 
 } // namespace
 
-Ref<Texture2D> svg_raster_texture(const String &p_source, const Vector2i &p_pixels, const Vector2 &p_view_box_size, int p_max_dimension, int64_t p_budget_bytes) {
+uint64_t svg_source_hash(const String &p_source) {
+	cache().source_hashes++;
+	return p_source.hash64();
+}
+
+Ref<Texture2D> svg_raster_texture(const String &p_source, const Vector2i &p_pixels, const Vector2 &p_view_box_size, int p_max_dimension, int64_t p_budget_bytes, uint64_t p_source_hash) {
 	RasterCache &c = cache();
 	const int max_dim = p_max_dimension > 0 ? MIN(p_max_dimension, 16384) : 16384;
 	Vector2i px(CLAMP(p_pixels.x, 1, max_dim), CLAMP(p_pixels.y, 1, max_dim));
 	auto mix = [](uint64_t p_h, uint64_t p_v) { return (p_h ^ (p_v + 0x9E3779B97F4A7C15ull + (p_h << 6) + (p_h >> 2))) * 0xFF51AFD7ED558CCDull; };
-	uint64_t key = mix(p_source.hash64(), ((uint64_t)px.x << 32) | (uint32_t)px.y);
+	uint64_t key = mix(p_source_hash ? p_source_hash : svg_source_hash(p_source), ((uint64_t)px.x << 32) | (uint32_t)px.y);
 	key = mix(key, ((uint64_t)hash_murmur3_one_float(p_view_box_size.x) << 32) | hash_murmur3_one_float(p_view_box_size.y));
 	if (RasterEntry *e = c.entries.getptr(key)) {
 		e->last_use = ++c.clock;
@@ -356,22 +364,27 @@ Ref<Texture2D> svg_raster_texture(const String &p_source, const Vector2i &p_pixe
 	e.last_use = ++c.clock;
 	c.entries[key] = e;
 	c.bytes += e.bytes;
-	// Over budget: the least recently used go, but never the one just made.
+	// Over budget: the least recently used go, but never the one just made. One pass over the entries puts them in order of use, and the
+	// oldest are let go until it fits (a scan for each one let go cost the entries it was let go from).
 	const int64_t budget = MAX((int64_t)0, p_budget_bytes);
-	while (c.bytes > budget && c.entries.size() > 1) {
-		uint64_t oldest_key = 0;
-		uint64_t oldest = UINT64_MAX;
+	if (c.bytes > budget && c.entries.size() > 1) {
+		struct Use {
+			uint64_t last_use;
+			uint64_t key;
+			bool operator<(const Use &p_other) const { return last_use < p_other.last_use; }
+		};
+		LocalVector<Use> by_use;
+		by_use.reserve(c.entries.size());
 		for (const KeyValue<uint64_t, RasterEntry> &kv : c.entries) {
-			if (kv.key != key && kv.value.last_use < oldest) {
-				oldest = kv.value.last_use;
-				oldest_key = kv.key;
+			if (kv.key != key) {
+				by_use.push_back({ kv.value.last_use, kv.key });
 			}
 		}
-		if (oldest == UINT64_MAX) {
-			break;
+		by_use.sort();
+		for (uint32_t i = 0; i < by_use.size() && c.bytes > budget; i++) {
+			c.bytes -= c.entries[by_use[i].key].bytes;
+			c.entries.erase(by_use[i].key);
 		}
-		c.bytes -= c.entries[oldest_key].bytes;
-		c.entries.erase(oldest_key);
 	}
 	return e.texture;
 }
@@ -387,6 +400,8 @@ SvgCacheStats svg_cache_stats() {
 	s.entries = cache().entries.size();
 	s.bytes = cache().bytes;
 	s.rasterisations = cache().rasterisations;
+	s.serialisations = cache().serialisations;
+	s.source_hashes = cache().source_hashes;
 	return s;
 }
 
@@ -478,13 +493,14 @@ static const SvgFile *svg_load_file_unchecked(const String &p_url, const String 
 				file = memnew(SvgFile);
 				file->path = url;
 				file->source = text;
+				file->hash = text.hash64();
 				file->info = info;
 			}
 		}
 		dc[url] = file;
 		return file;
 	}
-	if (url.is_empty() || url.begins_with("http:") || url.begins_with("https:")) {
+	if (url.is_empty() || is_web_address(url)) {
 		return nullptr;
 	}
 	String path = url;
@@ -494,7 +510,7 @@ static const SvgFile *svg_load_file_unchecked(const String &p_url, const String 
 	// The gate runs before the cache: another view may have read the file, which does not make it this view's to read.
 	if (p_gate) {
 		if (!p_gate->allows_path(path)) {
-			p_gate->warn_once("path:" + path, vformat("HtmlView: '%s' is outside the folders this page may read (html_ui/security/allowed_roots).", path));
+			p_gate->warn_once("path:" + path, vformat("HtmlView: '%s' is outside the folders this page may read (html_ui/security/allowed_roots). Move the file into an allowed folder, or add its folder to that setting.", path));
 			return nullptr;
 		}
 		if (!p_gate->allows_file_kind(ResourceGate::FILE_IMAGE, path)) {
@@ -518,6 +534,7 @@ static const SvgFile *svg_load_file_unchecked(const String &p_url, const String 
 				file = memnew(SvgFile);
 				file->path = path;
 				file->source = text;
+				file->hash = text.hash64();
 				file->info = info;
 			}
 		}
@@ -746,13 +763,14 @@ struct Serializer {
 			}
 		}
 		out += "<" + tag;
-		if (lower == "mask" && cs && cs->mask_type == 1 && !dom.has_attribute(p_node, SNAME("mask-type"))) {
+		if (lower == "mask" && cs && cs->mask().mask_type == 1 && !dom.has_attribute(p_node, SNAME("mask-type"))) {
 			out += " mask-type=\"alpha\""; // the mask-type property (CSS) of the element: the SVG attribute is what the renderer reads
 		}
 		if (p_root) {
 			out += " xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\"";
 		}
 		const Color current = cs ? cs->color : Color(0, 0, 0, 1);
+		dom.materialize_style_text(p_node);
 		for (const Attribute &a : n.attributes) {
 			const String name = String(a.name);
 			if (is_resolved_property(name) || name == "xmlns" || (p_root && name == "xmlns:xlink") || (name == "color" && lower == "use" && cs)) {
@@ -777,62 +795,62 @@ struct Serializer {
 			if (cs->fill.kind == SvgPaint::PAINT_URL) {
 				include_external(reference_id(cs->fill.url));
 			}
-			if (cs->stroke.kind == SvgPaint::PAINT_URL) {
-				include_external(reference_id(cs->stroke.url));
+			if (cs->svg().stroke.kind == SvgPaint::PAINT_URL) {
+				include_external(reference_id(cs->svg().stroke.url));
 			}
 			float fa = 1.0f, sa = 1.0f;
 			const String fill = paint_text(cs->fill, current, fa, in_external > 0);
-			const String stroke = paint_text(cs->stroke, current, sa, in_external > 0);
+			const String stroke = paint_text(cs->svg().stroke, current, sa, in_external > 0);
 			float pfa = 1.0f, psa = 1.0f;
 			const String pfill = p_parent_style ? paint_text(p_parent_style->fill, p_parent_style->color, pfa) : String();
-			const String pstroke = p_parent_style ? paint_text(p_parent_style->stroke, p_parent_style->color, psa) : String();
+			const String pstroke = p_parent_style ? paint_text(p_parent_style->svg().stroke, p_parent_style->color, psa) : String();
 			// The paint's own alpha (a colour with alpha, currentColor of one) and fill-opacity multiply.
-			const bool paint_changed = p_root || fill != pfill || cs->fill_opacity != (p_parent_style ? p_parent_style->fill_opacity : 1.0f);
+			const bool paint_changed = p_root || fill != pfill || cs->svg().fill_opacity != (p_parent_style ? p_parent_style->svg().fill_opacity : 1.0f);
 			if (paint_changed) {
 				out += " fill=\"" + escape_xml(fill, true) + "\"";
-				const float alpha = fa * cs->fill_opacity;
+				const float alpha = fa * cs->svg().fill_opacity;
 				if (alpha < 1.0f) {
 					out += " fill-opacity=\"" + css_format_number(alpha) + "\"";
 				}
 			}
-			if (p_root || stroke != pstroke || cs->stroke_opacity != (p_parent_style ? p_parent_style->stroke_opacity : 1.0f)) {
+			if (p_root || stroke != pstroke || cs->svg().stroke_opacity != (p_parent_style ? p_parent_style->svg().stroke_opacity : 1.0f)) {
 				out += " stroke=\"" + escape_xml(stroke, true) + "\"";
-				const float alpha = sa * cs->stroke_opacity;
+				const float alpha = sa * cs->svg().stroke_opacity;
 				if (alpha < 1.0f) {
 					out += " stroke-opacity=\"" + css_format_number(alpha) + "\"";
 				}
 			}
-			if (p_root || !p_parent_style || cs->stroke_width != p_parent_style->stroke_width) {
-				out += " stroke-width=\"" + css_format_number(cs->stroke_width) + "\"";
+			if (p_root || !p_parent_style || cs->svg().stroke_width != p_parent_style->svg().stroke_width) {
+				out += " stroke-width=\"" + css_format_number(cs->svg().stroke_width) + "\"";
 			}
-			const ComputedStyle initial;
-			const ComputedStyle &base = p_parent_style ? *p_parent_style : initial;
-			if (cs->stroke_linecap != base.stroke_linecap || (p_root && cs->stroke_linecap != 0)) {
+			static const ComputedStyle *initial_style = memnew(ComputedStyle); // (built once: a style is a kilobyte, and this ran for every element)
+			const ComputedStyle &base = p_parent_style ? *p_parent_style : *initial_style;
+			if (cs->svg().stroke_linecap != base.svg().stroke_linecap || (p_root && cs->svg().stroke_linecap != 0)) {
 				static const char *caps[] = { "butt", "round", "square" };
-				out += String(" stroke-linecap=\"") + caps[MIN((int)cs->stroke_linecap, 2)] + "\"";
+				out += String(" stroke-linecap=\"") + caps[MIN((int)cs->svg().stroke_linecap, 2)] + "\"";
 			}
-			if (cs->stroke_linejoin != base.stroke_linejoin || (p_root && cs->stroke_linejoin != 0)) {
+			if (cs->svg().stroke_linejoin != base.svg().stroke_linejoin || (p_root && cs->svg().stroke_linejoin != 0)) {
 				static const char *joins[] = { "miter", "round", "bevel", "miter-clip", "arcs" };
-				out += String(" stroke-linejoin=\"") + joins[MIN((int)cs->stroke_linejoin, 4)] + "\"";
+				out += String(" stroke-linejoin=\"") + joins[MIN((int)cs->svg().stroke_linejoin, 4)] + "\"";
 			}
-			if (cs->stroke_miterlimit != base.stroke_miterlimit || (p_root && cs->stroke_miterlimit != 4.0f)) {
-				out += " stroke-miterlimit=\"" + css_format_number(cs->stroke_miterlimit) + "\"";
+			if (cs->svg().stroke_miterlimit != base.svg().stroke_miterlimit || (p_root && cs->svg().stroke_miterlimit != 4.0f)) {
+				out += " stroke-miterlimit=\"" + css_format_number(cs->svg().stroke_miterlimit) + "\"";
 			}
-			if (cs->stroke_dasharray != base.stroke_dasharray) {
+			if (cs->svg().stroke_dasharray != base.svg().stroke_dasharray) {
 				String dashes;
-				for (int i = 0; i < cs->stroke_dasharray.size(); i++) {
-					dashes += (i ? "," : "") + css_format_number(cs->stroke_dasharray[i]);
+				for (int i = 0; i < cs->svg().stroke_dasharray.size(); i++) {
+					dashes += (i ? "," : "") + css_format_number(cs->svg().stroke_dasharray[i]);
 				}
 				out += " stroke-dasharray=\"" + (dashes.is_empty() ? String("none") : dashes) + "\"";
 			}
-			if (cs->stroke_dashoffset != base.stroke_dashoffset) {
-				out += " stroke-dashoffset=\"" + css_format_number(cs->stroke_dashoffset) + "\"";
+			if (cs->svg().stroke_dashoffset != base.svg().stroke_dashoffset) {
+				out += " stroke-dashoffset=\"" + css_format_number(cs->svg().stroke_dashoffset) + "\"";
 			}
-			if (cs->fill_rule != base.fill_rule || (p_root && cs->fill_rule != 0)) {
-				out += String(" fill-rule=\"") + (cs->fill_rule ? "evenodd" : "nonzero") + "\"";
+			if (cs->svg().fill_rule != base.svg().fill_rule || (p_root && cs->svg().fill_rule != 0)) {
+				out += String(" fill-rule=\"") + (cs->svg().fill_rule ? "evenodd" : "nonzero") + "\"";
 			}
-			if (cs->clip_rule != base.clip_rule || (p_root && cs->clip_rule != 0)) {
-				out += String(" clip-rule=\"") + (cs->clip_rule ? "evenodd" : "nonzero") + "\"";
+			if (cs->svg().clip_rule != base.svg().clip_rule || (p_root && cs->svg().clip_rule != 0)) {
+				out += String(" clip-rule=\"") + (cs->svg().clip_rule ? "evenodd" : "nonzero") + "\"";
 			}
 		}
 		out += ">";
@@ -885,7 +903,7 @@ String svg_serialize_reference(const Dom &p_dom, const StyleResult &p_styles, co
 				cs_owned = nullptr;
 			}
 		}
-		const bool alpha = (cs && cs->mask_type == 1) || (p_dom.get_attribute(target, SNAME("mask-type")) && p_dom.get_attribute(target, SNAME("mask-type"))->strip_edges().to_lower() == "alpha");
+		const bool alpha = (cs && cs->mask().mask_type == 1) || (p_dom.get_attribute(target, SNAME("mask-type")) && p_dom.get_attribute(target, SNAME("mask-type"))->strip_edges().to_lower() == "alpha");
 		if (cs_owned) {
 			memdelete(cs_owned);
 		}
@@ -1014,13 +1032,20 @@ String svg_external_reference(const String &p_source, const String &p_id, bool p
 	return root + "<defs>" + inner + "</defs><rect width=\"" + w + "\" height=\"" + h + "\" fill=\"#fff\" " + (p_mask ? "mask" : "clip-path") + "=\"url(#" + p_id + ")\"/></svg>";
 }
 
-String svg_serialize_inline(const Dom &p_dom, NodeId p_node, const StyleResult &p_styles) {
+String svg_serialize_inline(const Dom &p_dom, NodeId p_node, const StyleResult &p_styles, bool *r_self_contained) {
+	cache().serialisations++;
+	if (r_self_contained) {
+		*r_self_contained = false;
+	}
 	if (p_node == INVALID_NODE || !p_dom.is_alive(p_node)) {
 		return String();
 	}
 	Serializer s{ p_dom, p_styles, 0, String(), INVALID_NODE, String(), 0, HashSet<String>() };
 	s.root = p_node;
 	s.element(p_node, nullptr, true);
+	if (r_self_contained) {
+		*r_self_contained = s.external.is_empty();
+	}
 	if (!s.external.is_empty()) {
 		return s.out.substr(0, s.external_insert_at) + "<defs>" + s.external + "</defs>" + s.out.substr(s.external_insert_at);
 	}

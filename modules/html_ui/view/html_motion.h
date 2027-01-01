@@ -45,7 +45,10 @@ class ElementMotions {
 public:
 	struct Follower {
 		Ref<HtmlElement> element;
+		uint64_t id = 0; // given by follow(): a step finds its follower by this after anything that may have run a script
 		ObjectID target;
+		Ref<HtmlElement> target_element; // an element as the target is held, so that the script need not keep its handle
+		bool target_left = false; // the target element left the page: the follow ends as for a freed node
 		Vector2 offset;
 		Vector3 offset_3d;
 		Vector2 anchor = Vector2(0.5, 1); // the point of the element that sits on the target, 0 to 1
@@ -63,6 +66,8 @@ public:
 private:
 	static LocalVector<Follower> followers;
 	static LocalVector<ObjectID> touched; // views
+	static uint64_t last_id;
+	static int _find(uint64_t p_id); // -1: stopped or replaced
 
 	static bool _locate(Object *p_object, Vector2 &r_position, Window **r_window);
 	static bool _locate_rect(Object *p_object, Rect2 &r_rect);
@@ -79,6 +84,8 @@ public:
 	static Transform2D get_view_to_window(const HtmlView *p_view);
 	static CanvasItemMotion::Body *make_picture(HtmlView *p_view, NodeId p_node);
 
+	// The view's element left the page (removed, replaced or its row dropped): what follows with it lets go.
+	static void element_removed(const HtmlView *p_view, NodeId p_node);
 	static void follow(const Follower &p_follower);
 	static bool stop_following(const HtmlElement *p_element);
 	static bool is_following(const HtmlElement *p_element);

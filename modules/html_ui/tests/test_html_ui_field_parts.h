@@ -30,9 +30,13 @@
 
 #pragma once
 
+#include "core/io/dir_access.h"
+#include "core/object/message_queue.h"
 #include "core/variant/dictionary.h"
+#include "scene/gui/file_dialog.h"
 #include "scene/main/scene_tree.h"
 #include "scene/main/window.h"
+#include "servers/display/display_server.h"
 #include "tests/test_macros.h"
 
 #include "modules/html_ui/tests/test_html_ui_formparts.h"
@@ -813,6 +817,146 @@ TEST_CASE("[HtmlUI][FileInput] files dropped on a file input: one file for a sin
 	CHECK_FALSE(forms.drop_files(*view, el(view, "l")->get_node(), one));
 	CHECK(el(view, "h")->get_files().is_empty());
 	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][FileInput][SaveFolder] file-mode and webkitdirectory make a save or a folder field, with their own words (task 644)") {
+	HtmlView *view = make_view(String(FILE_PAGE) + "<input id='o' type='file'><input id='s' type='file' file-mode='save' style='top:40px'><input id='f' type='file' file-mode='folder' style='top:80px'><input id='w' type='file' webkitdirectory style='top:120px'><input id='x' type='file' file-mode='bogus' style='top:160px'>");
+	// The text of an internal part is in its own text node, which get_text_content() leaves out.
+	auto text = [&](const char *p_id, const char *p_part) {
+		const Dom &dom = view->get_dom();
+		String t;
+		for (NodeId c = dom.get(part_of(view, p_id, p_part)).first_child; c != INVALID_NODE; c = dom.get(c).next_sibling) {
+			if (dom.get(c).type == NODE_TEXT) {
+				t += dom.get(c).text;
+			}
+		}
+		return t;
+	};
+	CHECK(text("o", "file-selector-button") == "Choose File");
+	CHECK(text("o", "file-label") == "No file chosen");
+	CHECK(text("s", "file-selector-button") == "Save As");
+	CHECK(text("s", "file-label") == "No file chosen");
+	CHECK(text("f", "file-selector-button") == "Choose Folder");
+	CHECK(text("f", "file-label") == "No folder chosen");
+	CHECK(text("w", "file-selector-button") == "Choose Folder");
+	CHECK(text("x", "file-selector-button") == "Choose File"); // an unknown mode is the default one
+	// A folder is named by its last part, with or without the closing slash.
+	view->get_forms().set_files(*view, el(view, "f")->get_node(), { "/home/me/saves/" }, true);
+	view->get_forms().set_files(*view, el(view, "s")->get_node(), { "/home/me/saves/slot1.save" }, true);
+	view->update_now();
+	view->update_now();
+	CHECK(text("f", "file-label") == "saves");
+	CHECK(text("s", "file-label") == "slot1.save");
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][FileInput][SaveFolder] a sandboxed page is given no path outside its allowed roots, from a dialog, a drop or its own call (task 644)") {
+	const String user_root = ProjectSettings::get_singleton()->globalize_path("user://w644_mods/a");
+	const String page = String(FILE_PAGE) + "<input id='f' type='file' file-mode='folder'><input id='m' type='file' multiple style='top:40px'>";
+	// The control: a page that is not sandboxed takes any path (so the refusals below are the sandbox's).
+	{
+		HtmlView *view = make_view(page);
+		FormControls &forms = view->get_forms();
+		CHECK(forms.drop_files(*view, el(view, "f")->get_node(), { "/etc/hosts" }));
+		CHECK(el(view, "f")->get_files() == PackedStringArray({ "/etc/hosts" }));
+		memdelete(view);
+	}
+	HtmlView *view = make_view(page);
+	view->set_sandbox(true);
+	view->set_allowed_roots(PackedStringArray({ "/tmp/w644_mod", "user://w644_mods/a" }));
+	FormControls &forms = view->get_forms();
+	Log log;
+	Ref<HtmlElement> f = el(view, "f");
+	Ref<HtmlElement> m = el(view, "m");
+	f->add_event_listener("change", callable_mp(&log, &Log::on).bind("change"));
+	// Outside every root: nothing is taken and nothing fires.
+	forms.drop_files(*view, f->get_node(), { "/etc/hosts" });
+	forms.files_chosen(view->get_instance_id(), f->get_node(), view->get_dom().get(f->get_node()).generation, { "/home/me/Documents" });
+	f->set_files(PackedStringArray({ "/tmp/w644_other/x.png" }));
+	m->set_files(PackedStringArray({ "/tmp/w644_mod/../secret.txt" })); // climbs out of the root
+	m->set_files(PackedStringArray({ "relative.txt" })); // no base to say where it is
+	m->set_files(PackedStringArray({ "/tmp/w644_mod_evil/x.txt" })); // a longer name is not inside the root
+	CHECK(f->get_files().is_empty());
+	CHECK(m->get_files().is_empty());
+	CHECK(log.count("change") == 0);
+	// Inside a root, as the file system names it or as the game wrote it: taken.
+	f->set_files(PackedStringArray({ "/tmp/w644_mod/saves" }));
+	CHECK(f->get_files() == PackedStringArray({ "/tmp/w644_mod/saves" }));
+	CHECK(log.count("change") == 1);
+	m->set_files(PackedStringArray({ user_root + "/one.txt", "/tmp/w644_mod/two.txt" }));
+	CHECK(m->get_files().size() == 2);
+	// One outside path among several is dropped, the others stay; the root's own folder is allowed.
+	m->set_files(PackedStringArray({ "/tmp/w644_mod/ok.txt", "/etc/passwd" }));
+	CHECK(m->get_files() == PackedStringArray({ "/tmp/w644_mod/ok.txt" }));
+	f->set_files(PackedStringArray({ "/tmp/w644_mod" }));
+	CHECK(f->get_files() == PackedStringArray({ "/tmp/w644_mod" }));
+	// Clearing the field is always allowed.
+	m->set_files(PackedStringArray());
+	CHECK(m->get_files().is_empty());
+	// A sandboxed page with no roots may be given no path at all.
+	view->set_allowed_roots(PackedStringArray());
+	f->set_files(PackedStringArray({ "/tmp/w644_mod/saves" }));
+	CHECK(f->get_files() == PackedStringArray({ "/tmp/w644_mod" })); // unchanged
+	memdelete(view);
+}
+
+TEST_CASE("[SceneTree][HtmlUI][FileInput][SaveFolder] the dialog opens in the field's mode, in the first allowed root for a sandboxed page, and its answer is checked") {
+	const String root_dir = "/tmp";
+	DirAccess::make_dir_recursive_absolute(root_dir + "/w644_mod");
+	HtmlView *view = make_view(String(FILE_PAGE) + "<input id='o' type='file'><input id='s' type='file' file-mode='save' style='top:40px'><input id='f' type='file' webkitdirectory style='top:80px'>");
+	Window *root = SceneTree::get_singleton()->get_root();
+	root->add_child(view);
+	view->set_position(Vector2());
+	view->set_size(Size2(400, 300));
+	view->update_now();
+	if (DisplayServer::get_singleton() && DisplayServer::get_singleton()->has_feature(DisplayServerEnums::FEATURE_NATIVE_DIALOG_FILE)) {
+		// A native dialog answers to the display server: the scene's own dialog is the fallback this test looks at.
+		root->remove_child(view);
+		memdelete(view);
+		return;
+	}
+	auto dialog_of = [&]() {
+		FileDialog *found = nullptr;
+		for (int i = 0; i < root->get_child_count(); i++) {
+			FileDialog *d = Object::cast_to<FileDialog>(root->get_child(i));
+			if (d && !d->is_queued_for_deletion()) {
+				found = d;
+			}
+		}
+		return found;
+	};
+	auto open_dialog = [&](const char *p_id, FileDialog::FileMode p_mode) {
+		el(view, p_id)->get_files(); // (the element exists)
+		const Rect2 r = el(view, p_id)->get_bounding_rect();
+		click_at(view, r.position + Vector2(20, 8));
+		FileDialog *d = dialog_of();
+		REQUIRE(d != nullptr);
+		CHECK(d->get_file_mode() == p_mode);
+		return d;
+	};
+	FileDialog *d = open_dialog("o", FileDialog::FILE_MODE_OPEN_FILE);
+	d->emit_signal("canceled");
+	d->hide(); // one exclusive dialog at a time
+	d = open_dialog("s", FileDialog::FILE_MODE_SAVE_FILE);
+	d->emit_signal("file_selected", "/tmp/save_me.save");
+	CHECK(el(view, "s")->get_files() == PackedStringArray({ "/tmp/save_me.save" }));
+	d->hide();
+	d = open_dialog("f", FileDialog::FILE_MODE_OPEN_DIR);
+	d->emit_signal("dir_selected", "/tmp");
+	CHECK(el(view, "f")->get_files() == PackedStringArray({ "/tmp" }));
+	d->hide();
+	// A sandboxed page: the dialog starts in the first root, and a path the player picks outside the roots is refused.
+	view->set_sandbox(true);
+	view->set_allowed_roots(PackedStringArray({ root_dir + "/w644_mod" }));
+	d = open_dialog("s", FileDialog::FILE_MODE_SAVE_FILE);
+	CHECK(d->get_current_dir() == root_dir + "/w644_mod");
+	d->emit_signal("file_selected", "/tmp/elsewhere/x.save");
+	d->hide();
+	CHECK(el(view, "s")->get_files() == PackedStringArray({ "/tmp/save_me.save" })); // not replaced
+	MessageQueue::get_singleton()->flush();
+	root->remove_child(view);
+	memdelete(view);
+	DirAccess::remove_absolute(root_dir + "/w644_mod");
 }
 
 TEST_CASE("[SceneTree][HtmlUI][FileInput] files dropped on the window reach the field under the pointer") {

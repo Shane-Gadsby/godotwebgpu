@@ -43,6 +43,7 @@
 #include "drivers/webgpu/spirv_preprocess.h"
 #include "drivers/webgpu/spirv_spec_constants.h"
 #include "drivers/webgpu/spirv_to_wgsl.h"
+#include "drivers/webgpu/wgsl_needles.h"
 #include "drivers/webgpu/wgsl_text_scan.h"
 
 #include <emscripten/emscripten.h>
@@ -904,6 +905,16 @@ RenderingDeviceDriverWebGPU::~RenderingDeviceDriverWebGPU() {
 		wgpuBindGroupLayoutRelease(empty_bind_group_layout);
 		empty_bind_group_layout = nullptr;
 	}
+	// The layout caches' own references (see bind_group_layout_cache), pipeline layouts first.
+	print_verbose(vformat("WebGPU: %d bind group layouts asked for, %d made; %d pipeline layouts asked for, %d made.", (int)bind_group_layout_requests, (int)bind_group_layout_cache.size(), (int)pipeline_layout_requests, (int)pipeline_layout_cache.size()));
+	for (KeyValue<WGLayoutKey, WGPUPipelineLayout> &kv : pipeline_layout_cache) {
+		wgpuPipelineLayoutRelease(kv.value);
+	}
+	pipeline_layout_cache.clear();
+	for (KeyValue<WGLayoutKey, WGPUBindGroupLayout> &kv : bind_group_layout_cache) {
+		wgpuBindGroupLayoutRelease(kv.value);
+	}
+	bind_group_layout_cache.clear();
 
 	// Release fallback textures and views.
 	if (fallback_float_array_view) {
@@ -983,6 +994,12 @@ RenderingDeviceDriverWebGPU::~RenderingDeviceDriverWebGPU() {
 		clear_zero_buffer = nullptr;
 		clear_zero_buffer_size = 0;
 	}
+	for (ClearPattern &pattern : clear_patterns) {
+		if (pattern.buffer) {
+			wgpuBufferRelease(pattern.buffer);
+		}
+		pattern = ClearPattern();
+	}
 	if (aliasing_stub_buffer) {
 		wgpuBufferRelease(aliasing_stub_buffer);
 		aliasing_stub_buffer = nullptr;
@@ -1051,7 +1068,7 @@ Error RenderingDeviceDriverWebGPU::initialize(uint32_t p_device_index, uint32_t 
 		WGPUBindGroupLayoutDescriptor layout_desc = {};
 		layout_desc.entryCount = 1;
 		layout_desc.entries = &pc_entry;
-		push_constant_bind_group_layout = wgpuDeviceCreateBindGroupLayout(device, &layout_desc);
+		push_constant_bind_group_layout = _bind_group_layout_create_cached(layout_desc);
 		ERR_FAIL_COND_V(push_constant_bind_group_layout == nullptr, ERR_CANT_CREATE);
 
 		// Create the bind group (backed by the ring buffer).
@@ -1076,7 +1093,7 @@ Error RenderingDeviceDriverWebGPU::initialize(uint32_t p_device_index, uint32_t 
 	{
 		WGPUBindGroupLayoutDescriptor empty_desc = {};
 		empty_desc.entryCount = 0;
-		empty_bind_group_layout = wgpuDeviceCreateBindGroupLayout(device, &empty_desc);
+		empty_bind_group_layout = _bind_group_layout_create_cached(empty_desc);
 		ERR_FAIL_COND_V(empty_bind_group_layout == nullptr, ERR_CANT_CREATE);
 
 		WGPUBindGroupDescriptor bg_desc = {};
@@ -1521,6 +1538,9 @@ RDD::BufferID RenderingDeviceDriverWebGPU::buffer_create(uint64_t p_size, BitFie
 	buf->usage = _buffer_usage_to_wgpu(p_usage);
 	buf->usage |= WGPUBufferUsage_CopyDst; // Always allow writes.
 	buf->size = aligned_size;
+	// The upload staging blocks and the transfer workers' staging buffers (RenderingDevice) are the CPU buffers made for
+	// TRANSFER_FROM alone; see WGBuffer::upload_staging.
+	buf->upload_staging = (p_allocation_type == MEMORY_ALLOCATION_TYPE_CPU && p_usage == BitField<BufferUsageBits>(BUFFER_USAGE_TRANSFER_FROM_BIT));
 
 	// Don't add MapRead to generic CPU buffers — it conflicts with CopySrc.
 	// Compute readback uses buffer_get_data_direct() which creates its own
@@ -1799,7 +1819,11 @@ uint8_t *RenderingDeviceDriverWebGPU::buffer_map(BufferID p_buffer) {
 	// Mark dirty so buffer_unmap() will flush to GPU.
 	if (!buf->shadow_map) {
 		buf->shadow_map = (uint8_t *)memalloc(buf->size);
-		memset(buf->shadow_map, 0, buf->size);
+		// An upload staging block is written before it is copied from, so zero-filling it only touches (and page-faults) its
+		// whole size for nothing: 256 KB to 32 MB a block, 2.1 ms of the kit menu's first frames (task 793).
+		if (!buf->upload_staging) {
+			memset(buf->shadow_map, 0, buf->size);
+		}
 	}
 	buf->map_dirty = true;
 	return buf->shadow_map;
@@ -1808,6 +1832,16 @@ uint8_t *RenderingDeviceDriverWebGPU::buffer_map(BufferID p_buffer) {
 void RenderingDeviceDriverWebGPU::buffer_unmap(BufferID p_buffer) {
 	WGBuffer *buf = (WGBuffer *)(p_buffer.id);
 	ERR_FAIL_NULL(buf);
+	if (buf->upload_staging) {
+		// Nothing to write now: the only reader is a copy command, which queues the bytes it reads out of the shadow for
+		// _flush_pending_staging() before the submit. RenderingDevice::_end_frame() unmaps every block before the draw
+		// graph records those copies, so flushing the whole block here wrote every staged byte twice (the block, then the
+		// region): 2.6 MB of the kit menu's first frame, all the staging a Label's glyph atlas takes in a Control scene.
+		buf->map_dirty = false;
+		buf->dirty_offset = 0;
+		buf->dirty_end = 0;
+		return;
+	}
 	if (buf->shadow_map && buf->map_dirty) {
 		// Flush only the dirty range if one was set, otherwise fall back to the
 		// full buffer. command_copy_buffer_to_texture and command_copy_buffer
@@ -1831,7 +1865,9 @@ uint8_t *RenderingDeviceDriverWebGPU::buffer_persistent_map_advance(BufferID p_b
 	ERR_FAIL_NULL_V(buf, nullptr);
 	if (!buf->shadow_map) {
 		buf->shadow_map = (uint8_t *)memalloc(buf->size);
-		memset(buf->shadow_map, 0, buf->size);
+		// Not zero-filled: the mapping of a persistent buffer promises no contents (a Vulkan one is not zeroed either), and
+		// the writers upload only what they wrote (buffer_flush_range). Zeroing touched every page of it, 4 MB for the
+		// canvas instance buffer, which was the dearest function of the first frame (task 793).
 	}
 	// Task 7.5: For dynamic persistent buffers, rotate to the next slice and
 	// return a pointer into that slice. Godot writes one frame's worth of data
@@ -1843,6 +1879,7 @@ uint8_t *RenderingDeviceDriverWebGPU::buffer_persistent_map_advance(BufferID p_b
 		// writes per_frame_size bytes instead of the entire multi-frame buffer.
 		buf->dirty_offset = slice_offset;
 		buf->dirty_end = slice_offset + buf->per_frame_size;
+		buf->slice_diff.begin();
 		return buf->shadow_map + slice_offset;
 	}
 	return buf->shadow_map;
@@ -1869,6 +1906,10 @@ uint64_t RenderingDeviceDriverWebGPU::buffer_get_dynamic_offsets(Span<BufferID> 
 void RenderingDeviceDriverWebGPU::buffer_flush(BufferID p_buffer) {
 	WGBuffer *buf = (WGBuffer *)(p_buffer.id);
 	if (buf && buf->shadow_map) {
+		if (buf->is_dynamic() && buf->per_frame_size > 0 && frame_count > 1) {
+			buffer_flush_range(p_buffer, 0, buf->per_frame_size);
+			return;
+		}
 		// Flush only the dirty range if one was set (e.g., by
 		// buffer_persistent_map_advance), otherwise fall back to full buffer.
 		uint64_t flush_offset = 0;
@@ -1880,6 +1921,19 @@ void RenderingDeviceDriverWebGPU::buffer_flush(BufferID p_buffer) {
 		wgpuQueueWriteBuffer(queue, buf->handle, flush_offset, buf->shadow_map + flush_offset, flush_size);
 		buf->dirty_offset = 0;
 		buf->dirty_end = 0;
+	}
+}
+
+// Sends [p_begin, p_end) of the slice at p_slice_offset, less what the card already has.
+void RenderingDeviceDriverWebGPU::_flush_slice(WGBuffer *p_buffer, uint64_t p_slice_offset, uint64_t p_begin, uint64_t p_end) {
+	const uint8_t *slice = p_buffer->shadow_map + p_slice_offset;
+	if (frame_count != WebGPUSliceDiff::SLICES) {
+		wgpuQueueWriteBuffer(queue, p_buffer->handle, p_slice_offset + p_begin, slice + p_begin, p_end - p_begin);
+		return;
+	}
+	p_buffer->slice_diff.flush(p_buffer->shadow_map, p_buffer->per_frame_size, p_buffer->frame_idx, p_begin, p_end, flush_ranges);
+	for (const WebGPUSliceDiff::Range &range : flush_ranges) {
+		wgpuQueueWriteBuffer(queue, p_buffer->handle, p_slice_offset + range.begin, slice + range.begin, range.end - range.begin);
 	}
 }
 
@@ -1903,7 +1957,11 @@ void RenderingDeviceDriverWebGPU::buffer_flush_range(BufferID p_buffer, uint64_t
 	uint64_t flush_offset = slice_offset + (p_offset & ~3ULL);
 	uint64_t flush_end = MIN(slice_offset + ((p_offset + p_size + 3) & ~3ULL), slice_end);
 	if (flush_end > flush_offset) {
-		wgpuQueueWriteBuffer(queue, buf->handle, flush_offset, buf->shadow_map + flush_offset, flush_end - flush_offset);
+		if (slice_end < buf->size || slice_offset > 0) {
+			_flush_slice(buf, slice_offset, flush_offset - slice_offset, flush_end - slice_offset);
+		} else {
+			wgpuQueueWriteBuffer(queue, buf->handle, flush_offset, buf->shadow_map + flush_offset, flush_end - flush_offset);
+		}
 	}
 	buf->dirty_offset = 0;
 	buf->dirty_end = 0;
@@ -2883,6 +2941,11 @@ void RenderingDeviceDriverWebGPU::texture_free(TextureID p_texture) {
 uint64_t RenderingDeviceDriverWebGPU::texture_get_allocation_size(TextureID p_texture) {
 	WGTexture *tex = (WGTexture *)(p_texture.id);
 	ERR_FAIL_NULL_V(tex, 0);
+	// A shared or sliced view owns no memory (handle is null): RenderingDevice adds this figure to its texture memory
+	// only for textures it creates, and takes it away for every one it frees, so a view must answer 0.
+	if (tex->handle == nullptr) {
+		return 0;
+	}
 	// Use Godot's format-aware helper (handles compressed block sizes, mipmaps,
 	// and per-format bpp). Fall back to a conservative bpp=4 estimate when the
 	// rd_format wasn't stored (shared/sliced views, etc.).
@@ -4614,7 +4677,7 @@ static WGPUShaderStage _stages_to_wgpu_visibility(uint32_t p_stage_mask) {
 // "must match shader_create_from_container" comment, which is exactly the
 // kind of thing that silently drifts; see webgpu_notes/TASKS.md §4.4 (the
 // "duplicated format remapping" item) for context.
-void RenderingDeviceDriverWebGPU::_remap_unsupported_wgsl_storage_formats(char *&r_wgsl_str, ShaderStage p_stage) const {
+void RenderingDeviceDriverWebGPU::_remap_unsupported_wgsl_storage_formats(char *&r_wgsl_str, ShaderStage p_stage, bool p_text_has_storage_textures) const {
 	// p_stage is no longer used here (vertex-stage read_write demotion moved
 	// into the converter -- see the NOTE at the bottom of this function); kept in
 	// the signature since removing it would require touching both call sites for
@@ -4626,7 +4689,8 @@ void RenderingDeviceDriverWebGPU::_remap_unsupported_wgsl_storage_formats(char *
 	// storage texture has nothing to rewrite. One scan for that, instead of the ~16
 	// whole-text scans (plus String round trips) the checks below cost per stage --
 	// most of a baked export's stage loop (webgpu_notes/TASKS.md §2.4).
-	if (!strstr(r_wgsl_str, "texture_storage_")) {
+	// (p_text_has_storage_textures: the caller has already scanned the text for that, see wgsl_needles::scan().)
+	if (!p_text_has_storage_textures && !strstr(r_wgsl_str, "texture_storage_")) {
 		return;
 	}
 
@@ -4750,6 +4814,7 @@ RDD::ShaderID RenderingDeviceDriverWebGPU::shader_create_from_container(const Re
 	shader->push_constant_bind_group = wg_container->get_push_constant_bind_group();
 	shader->push_constant_binding = wg_container->get_push_constant_binding();
 	shader->push_constant_size = shader_refl.push_constant_size;
+	shader->layout_serial = ++shader_layout_serial;
 
 	print_verbose(vformat("WebGPU: shader_create_from_container '%s' (%d stages, push_const_size=%d)", shader->name, (int)p_shader_container->shaders.size(), (int)shader_refl.push_constant_size));
 
@@ -4968,7 +5033,12 @@ RDD::ShaderID RenderingDeviceDriverWebGPU::shader_create_from_container(const Re
 		// Format remapping + vertex-stage read_write demotion -- see
 		// _remap_unsupported_wgsl_storage_formats()'s doc comment; shared with
 		// _create_module_with_spec_constants()'s own copy of this same logic.
-		_remap_unsupported_wgsl_storage_formats(wgsl_str, s.shader_stage);
+		// One walk of the text answers the three passes' "is there anything here" (see wgsl_needles::Needles); a format remap only renames
+		// formats inside storage texture declarations, so the answers stay true across it.
+		wgsl_needles::Needles needles = wgsl_needles::scan(wgsl_str);
+		if (needles.storage_textures) {
+			_remap_unsupported_wgsl_storage_formats(wgsl_str, s.shader_stage, true);
+		}
 
 		// NOTE: this used to be followed by a WGSL-text-level fallback pass
 		// unwrapping "binding_array<T, N>" (Chrome doesn't implement WGSL's
@@ -4991,7 +5061,7 @@ RDD::ShaderID RenderingDeviceDriverWebGPU::shader_create_from_container(const Re
 		// Safari rejects read_write storage texture access at BGL validation.
 		// The shadow read binding uses the odd slot (B+1) which is free for IMAGE
 		// types due to preprocessing's binding doubling (even=resource, odd=sampler for combined).
-		if (!has_rw_storage_textures && strstr(wgsl_str, "read_write")) {
+		if (!has_rw_storage_textures && needles.read_write) {
 			std::string ws(wgsl_str);
 			// A format valid as read_write on this device is bound directly: no shadow, so no
 			// full-texture copy before every dispatch (SDFGI's probe history alone was 8 x 19 MB
@@ -5015,13 +5085,14 @@ RDD::ShaderID RenderingDeviceDriverWebGPU::shader_create_from_container(const Re
 				WEBGPU_DIAG({ console.log('[RW-SPLIT] Split ' + $0 + ' read_write storage texture(s)'); }, (int)rw_splits.size());
 				print_verbose("WebGPU rw_storage split WGSL:\n" + String(ws.c_str()));
 				_set_wgsl_text(wgsl_str, ws);
+				needles = wgsl_needles::scan(wgsl_str); // The split wrote new declarations.
 			}
 		}
 
 		// When readonly-and-readwrite-storage-textures is not available, convert
 		// read-only storage textures to sampled textures. Firefox/wgpu rejects
 		// texture_storage_*<fmt, read> without the feature.
-		if (!has_rw_storage_textures && strstr(wgsl_str, "texture_storage_")) {
+		if (!has_rw_storage_textures && needles.storage_textures) {
 			std::string ws(wgsl_str);
 			const std::vector<wgsl_text_scan::ReadStorageConversion> ro_conversions = wgsl_text_scan::convert_read_storage_to_sampled(ws);
 			if (!ro_conversions.empty()) {
@@ -5036,6 +5107,7 @@ RDD::ShaderID RenderingDeviceDriverWebGPU::shader_create_from_container(const Re
 				WEBGPU_DIAG({ console.log('[READ-CONVERT] Converted ' + $0 + ' read-only storage texture(s) to sampled'); }, (int)ro_conversions.size());
 				print_verbose("WebGPU read_storage→sampled WGSL:\n" + String(ws.c_str()));
 				_set_wgsl_text(wgsl_str, ws);
+				needles = wgsl_needles::scan(wgsl_str); // The conversion wrote sampled texture declarations.
 			}
 		}
 
@@ -5062,7 +5134,8 @@ RDD::ShaderID RenderingDeviceDriverWebGPU::shader_create_from_container(const Re
 			uint32_t shadow_key = (kv.key & 0xFFFF0000u) | kv.value;
 			wgsl_reclassify_exclude.insert(shadow_key);
 		}
-		{
+		// A text with none of the four float texture types has no candidate, so the pass (and the copy of the text it works on) is skipped.
+		if (needles.float_textures) {
 			std::set<uint32_t> exclude_keys;
 			for (uint32_t k : wgsl_reclassify_exclude) {
 				exclude_keys.insert(k);
@@ -5071,6 +5144,19 @@ RDD::ShaderID RenderingDeviceDriverWebGPU::shader_create_from_container(const Re
 			if (wgsl_text_scan::reclassify_single_component_depth_textures(ws, exclude_keys)) {
 				_set_wgsl_text(wgsl_str, ws);
 			}
+		}
+
+		// A module that reads more than 16 textures was converted for an adapter with 48, where its texture arrays have a binding per
+		// element. On one with fewer (a software adapter: 16) they go back to one binding, or the layouts it shares with every other
+		// shader of the scene would be invalid, and with them the whole frame (1224).
+		if (device_limits.maxSampledTexturesPerShaderStage < 48) {
+			std::string ws(wgsl_str);
+			uint32_t textures = wgsl_text_scan::count_sampled_textures(wgsl_text_scan::scan_resource_vars(ws));
+			if (textures > device_limits.maxSampledTexturesPerShaderStage && wgsl_text_scan::collapse_texture_arrays(ws) > 0) {
+				_set_wgsl_text(wgsl_str, ws);
+				textures = wgsl_text_scan::count_sampled_textures(wgsl_text_scan::scan_resource_vars(ws));
+			}
+			shader->max_sampled_textures = MAX(shader->max_sampled_textures, textures);
 		}
 
 		// The module itself is created when a pipeline first needs it
@@ -5244,6 +5330,39 @@ RDD::ShaderID RenderingDeviceDriverWebGPU::shader_create_from_container(const Re
 
 	if (!error_text.is_empty()) {
 		goto cleanup;
+	}
+
+	// An adapter at WebGPU's minimum of 16 inter-stage variables refuses any location past it, and the engine's shaders leave gaps
+	// before a material's own (1225). Up to 4 fragment built-ins count against the same limit, hence the margin.
+	if (wgsl_text_scan::interstage_locations_end(shader->stage_wgsl[SHADER_STAGE_VERTEX].get_data(), shader->stage_wgsl[SHADER_STAGE_VERTEX].length()) + 4 > device_limits.maxInterStageShaderVariables) {
+		std::string vertex_text(shader->stage_wgsl[SHADER_STAGE_VERTEX].get_data());
+		std::string fragment_text(shader->stage_wgsl[SHADER_STAGE_FRAGMENT].get_data());
+		shader->interstage_plan = wgsl_text_scan::plan_interstage_variables(vertex_text, fragment_text, device_limits.maxInterStageShaderVariables, !any_stage_froze_spec_constants);
+		if (wgsl_text_scan::apply_interstage_plan(vertex_text, true, shader->interstage_plan)) {
+			shader->stage_wgsl[SHADER_STAGE_VERTEX] = CharString(vertex_text.c_str());
+		}
+		if (wgsl_text_scan::apply_interstage_plan(fragment_text, false, shader->interstage_plan)) {
+			shader->stage_wgsl[SHADER_STAGE_FRAGMENT] = CharString(fragment_text.c_str());
+		}
+	}
+
+	// No pipeline is ever made with a shader over the texture limit (render_pipeline_create()), but its layouts are made here, and one over
+	// the limit is an error in the browser. So the set with the most textures, the material's, is made visible to no stage.
+	if (shader->max_sampled_textures > device_limits.maxSampledTexturesPerShaderStage) {
+		HashMap<uint32_t, uint32_t> set_textures;
+		uint32_t largest = 0;
+		for (const KeyValue<uint32_t, WGPUTextureSampleType> &kv : wgsl_tex_sample_type) {
+			if (wgsl_binding_stages.has(kv.key)) {
+				const uint32_t set = kv.key >> 16;
+				set_textures[set]++;
+				largest = set_textures[set] > set_textures[largest] ? set : largest;
+			}
+		}
+		for (KeyValue<uint32_t, uint32_t> &kv : wgsl_binding_stages) {
+			if ((kv.key >> 16) == largest) {
+				kv.value = 0;
+			}
+		}
 	}
 
 	{ // Block scope: variables here (LocalVector, String) have non-trivial
@@ -5685,7 +5804,7 @@ RDD::ShaderID RenderingDeviceDriverWebGPU::shader_create_from_container(const Re
 			CharString _bgl_label_cs = _bgl_label.utf8();
 			layout_desc.label = { _bgl_label_cs.get_data(), WGPU_STRLEN };
 
-			shader->bind_group_layouts[set] = wgpuDeviceCreateBindGroupLayout(device, &layout_desc);
+			shader->bind_group_layouts[set] = _bind_group_layout_create_cached(layout_desc);
 			if (shader->bind_group_layouts[set] == nullptr) {
 				error_text = "WebGPU: wgpuDeviceCreateBindGroupLayout failed.";
 				goto cleanup;
@@ -5806,7 +5925,7 @@ RDD::ShaderID RenderingDeviceDriverWebGPU::shader_create_from_container(const Re
 					WGPUBindGroupLayoutDescriptor merged_desc = {};
 					merged_desc.entryCount = merged_entries.size();
 					merged_desc.entries = merged_entries.ptr();
-					shader->merged_pc_group_layout = wgpuDeviceCreateBindGroupLayout(device, &merged_desc);
+					shader->merged_pc_group_layout = _bind_group_layout_create_cached(merged_desc);
 					if (!shader->merged_pc_group_layout) {
 						error_text = "WebGPU: failed to create merged PC+material bind group layout.";
 						goto cleanup;
@@ -5848,7 +5967,7 @@ RDD::ShaderID RenderingDeviceDriverWebGPU::shader_create_from_container(const Re
 		CharString _pl_label_cs = _pl_label.utf8();
 		pl_desc.label = { _pl_label_cs.get_data(), WGPU_STRLEN };
 
-		shader->pipeline_layout = wgpuDeviceCreatePipelineLayout(device, &pl_desc);
+		shader->pipeline_layout = _pipeline_layout_create_cached(pl_desc);
 		if (shader->pipeline_layout == nullptr) {
 			error_text = "WebGPU: wgpuDeviceCreatePipelineLayout failed.";
 			goto cleanup;
@@ -5880,21 +5999,102 @@ cleanup:
 	ERR_FAIL_V_MSG(ShaderID(), error_text);
 }
 
+// The key of a bind group layout is every field of every entry, in the order given (a different order is simply a different key and
+// a second layout, never a wrong share). A descriptor with a chained struct (none is made today) is not cached.
+static bool _bind_group_layout_key(const WGPUBindGroupLayoutDescriptor &p_desc, LocalVector<uint32_t> &r_words) {
+	if (p_desc.nextInChain != nullptr) {
+		return false;
+	}
+	auto add64 = [&r_words](uint64_t p_value) {
+		r_words.push_back((uint32_t)(p_value & 0xFFFFFFFFu));
+		r_words.push_back((uint32_t)(p_value >> 32));
+	};
+	r_words.reserve(1 + p_desc.entryCount * 18);
+	r_words.push_back((uint32_t)p_desc.entryCount);
+	for (size_t i = 0; i < p_desc.entryCount; i++) {
+		const WGPUBindGroupLayoutEntry &e = p_desc.entries[i];
+		if (e.nextInChain != nullptr || e.buffer.nextInChain != nullptr || e.sampler.nextInChain != nullptr || e.texture.nextInChain != nullptr || e.storageTexture.nextInChain != nullptr) {
+			return false;
+		}
+		r_words.push_back(e.binding);
+		add64((uint64_t)e.visibility);
+		r_words.push_back(e.bindingArraySize);
+		r_words.push_back((uint32_t)e.buffer.type);
+		r_words.push_back((uint32_t)(e.buffer.hasDynamicOffset ? 1 : 0));
+		add64(e.buffer.minBindingSize);
+		r_words.push_back((uint32_t)e.sampler.type);
+		r_words.push_back((uint32_t)e.texture.sampleType);
+		r_words.push_back((uint32_t)e.texture.viewDimension);
+		r_words.push_back((uint32_t)(e.texture.multisampled ? 1 : 0));
+		r_words.push_back((uint32_t)e.storageTexture.access);
+		r_words.push_back((uint32_t)e.storageTexture.format);
+		r_words.push_back((uint32_t)e.storageTexture.viewDimension);
+	}
+	return true;
+}
+
+// The caller owns one reference to the result (release it as for an uncached layout); the cache keeps another.
+WGPUBindGroupLayout RenderingDeviceDriverWebGPU::_bind_group_layout_create_cached(const WGPUBindGroupLayoutDescriptor &p_desc) {
+	bind_group_layout_requests++;
+	WGLayoutKey key;
+	if (!_bind_group_layout_key(p_desc, key.words)) {
+		return wgpuDeviceCreateBindGroupLayout(device, &p_desc);
+	}
+	key.hash = hash_murmur3_buffer(key.words.ptr(), key.words.size() * sizeof(uint32_t));
+	if (const WGPUBindGroupLayout *found = bind_group_layout_cache.getptr(key)) {
+		wgpuBindGroupLayoutAddRef(*found);
+		return *found;
+	}
+	WGPUBindGroupLayout layout = wgpuDeviceCreateBindGroupLayout(device, &p_desc);
+	if (layout) {
+		wgpuBindGroupLayoutAddRef(layout); // The cache's reference.
+		bind_group_layout_cache.insert(key, layout);
+	}
+	return layout;
+}
+
+// The key is the list of bind group layouts. Those come from _bind_group_layout_create_cached() and are never freed while the driver
+// lives, so equal content gives equal pointers and a pointer cannot be recycled for another layout.
+WGPUPipelineLayout RenderingDeviceDriverWebGPU::_pipeline_layout_create_cached(const WGPUPipelineLayoutDescriptor &p_desc) {
+	pipeline_layout_requests++;
+	if (p_desc.nextInChain != nullptr) {
+		return wgpuDeviceCreatePipelineLayout(device, &p_desc);
+	}
+	WGLayoutKey key;
+	key.words.reserve(2 + p_desc.bindGroupLayoutCount * 2);
+	key.words.push_back((uint32_t)p_desc.bindGroupLayoutCount);
+	key.words.push_back(p_desc.immediateSize);
+	for (size_t i = 0; i < p_desc.bindGroupLayoutCount; i++) {
+		const uint64_t ptr = (uint64_t)(uintptr_t)p_desc.bindGroupLayouts[i];
+		key.words.push_back((uint32_t)(ptr & 0xFFFFFFFFu));
+		key.words.push_back((uint32_t)(ptr >> 32));
+	}
+	key.hash = hash_murmur3_buffer(key.words.ptr(), key.words.size() * sizeof(uint32_t));
+	if (const WGPUPipelineLayout *found = pipeline_layout_cache.getptr(key)) {
+		wgpuPipelineLayoutAddRef(*found);
+		return *found;
+	}
+	WGPUPipelineLayout layout = wgpuDeviceCreatePipelineLayout(device, &p_desc);
+	if (layout) {
+		wgpuPipelineLayoutAddRef(layout);
+		pipeline_layout_cache.insert(key, layout);
+	}
+	return layout;
+}
+
 uint32_t RenderingDeviceDriverWebGPU::shader_get_layout_hash(ShaderID p_shader) {
 	WGShader *shader = (WGShader *)(p_shader.id);
 	if (!shader) {
 		return 0;
 	}
-	// Use the pipeline layout pointer as a cheap hash identifier.
-	return (uint32_t)(uint64_t)(void *)(shader->pipeline_layout);
+	// Unique per shader, though shaders with equal layouts now share one pipeline layout (see _pipeline_layout_create_cached()):
+	// RenderingDevice resends uniform sets when this changes, as it did when every shader had its own layout.
+	return shader->layout_serial;
 }
 
 void RenderingDeviceDriverWebGPU::shader_free(ShaderID p_shader) {
 	WGShader *shader = (WGShader *)(p_shader.id);
 	ERR_FAIL_NULL(shader);
-	// Before the bind group layouts go: no other uniform set may keep a cache
-	// entry keyed on one of them. See _purge_rebind_caches_for_shader().
-	_purge_rebind_caches_for_shader(shader);
 	for (int i = 0; i < 6; i++) {
 		if (shader->stage_modules[i]) {
 			wgpuShaderModuleRelease(shader->stage_modules[i]);
@@ -6066,6 +6266,10 @@ WGPUTextureView RenderingDeviceDriverWebGPU::_sampled_texture_view(WGUniformSet 
 		// the identical case and full explanation in the
 		// UNIFORM_TYPE_SAMPLER_WITH_TEXTURE branch below, and
 		// webgpu_notes/TASKS.md Task 24.
+		// A 4x4 one is a placeholder for a texture that does not exist, which reads nothing either way.
+		if (p_tex->width > 4 || p_tex->height > 4) {
+			print_verbose(vformat("WebGPU: '%s' set %d binding %d: a %dx%d colour texture is bound where the shader declares a depth texture; it reads a blank fallback instead.", p_shader->name, p_set, p_glsl_binding, p_tex->width, p_tex->height));
+		}
 		view = fallback_depth_texture_view;
 	} else if (p_expected_sample == WGPUTextureSampleType_Float &&
 			!float32_filterable_supported &&
@@ -6392,6 +6596,10 @@ RDD::UniformSetID RenderingDeviceDriverWebGPU::uniform_set_create(VectorView<Bou
 							// them apart at compile time). Substitute a real depth fallback
 							// rather than let Dawn reject binding a Float-format view to a
 							// Depth-sampleType slot. See webgpu_notes/TASKS.md Task 24.
+							// A 4x4 one is a placeholder for a texture that does not exist, which reads nothing either way.
+							if (tex->width > 4 || tex->height > 4) {
+								print_verbose(vformat("WebGPU: '%s' set %d binding %d: a %dx%d colour texture is bound where the shader declares a depth texture; it reads a blank fallback instead.", shader->name, p_set_index, uniform.binding, tex->width, tex->height));
+							}
 							te.textureView = fallback_depth_texture_view;
 						} else if (!float32_filterable_supported &&
 								_is_float32_format(tex->format) &&
@@ -7081,37 +7289,10 @@ WGPUBindGroup RenderingDeviceDriverWebGPU::_get_compatible_bind_group(WGUniformS
 //
 // So no cache entry may outlive its key. Purge them here, while the layouts
 // are still alive.
-void RenderingDeviceDriverWebGPU::_purge_rebind_caches_for_shader(WGShader *p_shader) {
-	if (p_shader->bind_group_layouts.is_empty() && p_shader->merged_pc_group_layout == nullptr) {
-		return;
-	}
-	for (WGUniformSet *us : live_uniform_sets) {
-		if (us->rebind_cache.is_empty()) {
-			continue;
-		}
-		for (WGPUBindGroupLayout layout : p_shader->bind_group_layouts) {
-			if (layout == nullptr) {
-				continue;
-			}
-			if (WGPUBindGroup *cached = us->rebind_cache.getptr(layout)) {
-				if (*cached) {
-					wgpuBindGroupRelease(*cached);
-				}
-				us->rebind_cache.erase(layout);
-				us->rebind_recent_forget(layout);
-			}
-		}
-		if (p_shader->merged_pc_group_layout) {
-			if (WGPUBindGroup *cached = us->rebind_cache.getptr(p_shader->merged_pc_group_layout)) {
-				if (*cached) {
-					wgpuBindGroupRelease(*cached);
-				}
-				us->rebind_cache.erase(p_shader->merged_pc_group_layout);
-				us->rebind_recent_forget(p_shader->merged_pc_group_layout);
-			}
-		}
-	}
-}
+//
+// Since task 795 the cache is keyed on layouts that the layout caches (bind_group_layout_cache) keep alive until the driver is
+// destroyed, so no key can outlive its layout, no address is recycled, and an entry keyed on a layout that other shaders share stays
+// valid when one of them is freed. shader_free() therefore needs no purge any more.
 
 void RenderingDeviceDriverWebGPU::uniform_set_free(UniformSetID p_uniform_set) {
 	WGUniformSet *us = (WGUniformSet *)(p_uniform_set.id);
@@ -7663,6 +7844,45 @@ static void _encode_clear_texel(WGPUTextureFormat p_format, const Color &p_color
 	}
 }
 
+WGPUBuffer RenderingDeviceDriverWebGPU::_get_clear_pattern_buffer(const uint8_t *p_texel, uint32_t p_bpp, uint64_t p_size) {
+	for (const ClearPattern &pattern : clear_patterns) {
+		if (pattern.buffer && pattern.bpp == p_bpp && pattern.size >= p_size && memcmp(pattern.texel, p_texel, p_bpp) == 0) {
+			return pattern.buffer;
+		}
+	}
+
+	WGPUBufferDescriptor desc = {};
+	desc.size = p_size;
+	desc.usage = WGPUBufferUsage_CopySrc;
+	desc.mappedAtCreation = true;
+	WGPUBuffer buffer = wgpuDeviceCreateBuffer(device, &desc);
+	uint8_t *ptr = (uint8_t *)wgpuBufferGetMappedRange(buffer, 0, p_size);
+	if (!ptr) {
+		wgpuBufferRelease(buffer);
+		ERR_FAIL_V_MSG(nullptr, "Cannot clear texture: failed to map the clear pattern buffer.");
+	}
+	// The texel over the whole buffer, row padding included: texel sizes divide
+	// the 256-byte row alignment, so any texture width reads it in step. Each
+	// copy doubles what is filled.
+	memcpy(ptr, p_texel, p_bpp);
+	for (uint64_t filled = p_bpp; filled < p_size; filled *= 2) {
+		memcpy(ptr + filled, ptr, MIN(filled, p_size - filled));
+	}
+	wgpuBufferUnmap(buffer);
+
+	// The command encoder holds its own reference to a buffer it still copies from.
+	ClearPattern &slot = clear_patterns[clear_pattern_next];
+	clear_pattern_next = (clear_pattern_next + 1) % CLEAR_PATTERN_COUNT;
+	if (slot.buffer) {
+		wgpuBufferRelease(slot.buffer);
+	}
+	slot.buffer = buffer;
+	slot.size = p_size;
+	slot.bpp = p_bpp;
+	memcpy(slot.texel, p_texel, p_bpp);
+	return buffer;
+}
+
 void RenderingDeviceDriverWebGPU::command_clear_color_texture(CommandBufferID p_cmd_buffer, TextureID p_texture, TextureLayout p_texture_layout, const Color &p_color, const TextureSubresourceRange &p_subresources) {
 	WGCommandBuffer *cmd = (WGCommandBuffer *)(p_cmd_buffer.id);
 	WGTexture *tex = (WGTexture *)(p_texture.id);
@@ -7757,19 +7977,9 @@ void RenderingDeviceDriverWebGPU::command_clear_color_texture(CommandBufferID p_
 			src = clear_zero_buffer;
 			wgpuBufferAddRef(src);
 		} else {
-			WGPUBufferDescriptor desc = {};
-			desc.size = slice_size;
-			desc.usage = WGPUBufferUsage_CopySrc;
-			desc.mappedAtCreation = true;
-			src = wgpuDeviceCreateBuffer(device, &desc);
-			uint8_t *ptr = (uint8_t *)wgpuBufferGetMappedRange(src, 0, slice_size);
-			ERR_FAIL_NULL_MSG(ptr, "Cannot clear texture: failed to map the clear pattern buffer.");
-			for (uint32_t y = 0; y < h0; y++) {
-				for (uint32_t x = 0; x < w0; x++) {
-					memcpy(ptr + (uint64_t)y * row_pitch0 + x * bpp, texel, bpp);
-				}
-			}
-			wgpuBufferUnmap(src);
+			src = _get_clear_pattern_buffer(texel, bpp, slice_size);
+			ERR_FAIL_NULL(src);
+			wgpuBufferAddRef(src);
 		}
 
 		for (uint32_t mip = p_subresources.base_mipmap; mip < p_subresources.base_mipmap + p_subresources.mipmap_count; mip++) {
@@ -9806,7 +10016,8 @@ WGPUShaderModule RenderingDeviceDriverWebGPU::_create_module_with_spec_constants
 		const PackedByteArray &p_spirv,
 		VectorView<PipelineSpecializationConstant> p_constants,
 		ShaderStage p_stage,
-		const HashMap<uint32_t, uint32_t> &p_rw_storage_splits) {
+		const HashMap<uint32_t, uint32_t> &p_rw_storage_splits,
+		const wgsl_text_scan::InterstagePlan &p_interstage_plan) {
 	PackedByteArray patched = webgpu::patch_spirv_spec_constants(p_spirv, p_constants);
 
 	// Cached SPIR-V → WGSL via SPIRV-Cross (see _spv_to_wgsl_cached above). Only
@@ -9873,6 +10084,13 @@ WGPUShaderModule RenderingDeviceDriverWebGPU::_create_module_with_spec_constants
 		}
 	}
 
+	if (p_interstage_plan.active && (p_stage == SHADER_STAGE_VERTEX || p_stage == SHADER_STAGE_FRAGMENT)) {
+		std::string ws(wgsl_str);
+		if (wgsl_text_scan::apply_interstage_plan(ws, p_stage == SHADER_STAGE_VERTEX, p_interstage_plan)) {
+			_set_wgsl_text(wgsl_str, ws);
+		}
+	}
+
 	WGPUShaderSourceWGSL wgsl_source = {};
 	wgsl_source.chain.sType = WGPUSType_ShaderSourceWGSL;
 	wgsl_source.code = { wgsl_str, WGPU_STRLEN };
@@ -9919,6 +10137,9 @@ RDD::PipelineID RenderingDeviceDriverWebGPU::render_pipeline_create(
 	// (spirv_to_wgsl_with_overrides), we can pass specialization values as
 	// pipeline constants instead of creating specialized shader modules.
 	// This eliminates all runtime SPIR-V patching and re-conversion.
+	// Neither is handed to the browser: an invalid pipeline makes every command buffer that sets it invalid, so the whole frame would go.
+	ERR_FAIL_COND_V_MSG(shader->interstage_plan.needed > device_limits.maxInterStageShaderVariables, PipelineID(), vformat("WebGPU: shader '%s' passes %d variables from its vertex to its fragment stage and this device allows %d. Use fewer varyings, or pack small ones together: each takes a whole vec4.", shader->name, shader->interstage_plan.needed, device_limits.maxInterStageShaderVariables));
+	ERR_FAIL_COND_V_MSG(shader->max_sampled_textures > device_limits.maxSampledTexturesPerShaderStage, PipelineID(), vformat("WebGPU: shader '%s' reads %d textures in one stage and this device allows %d, so what it draws is left out. Use fewer textures in the material, or a device with a real GPU.", shader->name, shader->max_sampled_textures, device_limits.maxSampledTexturesPerShaderStage));
 	WGPUShaderModule vertex_module = _get_stage_module(shader, SHADER_STAGE_VERTEX);
 	WGPUShaderModule fragment_module = _get_stage_module(shader, SHADER_STAGE_FRAGMENT);
 	WGPUShaderModule specialized_vertex = nullptr;
@@ -9971,14 +10192,14 @@ RDD::PipelineID RenderingDeviceDriverWebGPU::render_pipeline_create(
 			// Legacy path: patch SPIR-V and create specialized modules by re-converting.
 			if (!shader->stage_spirv[SHADER_STAGE_VERTEX].is_empty()) {
 				specialized_vertex = _create_module_with_spec_constants(
-						shader->stage_spirv[SHADER_STAGE_VERTEX], p_specialization_constants, SHADER_STAGE_VERTEX, shader->rw_storage_splits);
+						shader->stage_spirv[SHADER_STAGE_VERTEX], p_specialization_constants, SHADER_STAGE_VERTEX, shader->rw_storage_splits, shader->interstage_plan);
 				if (specialized_vertex) {
 					vertex_module = specialized_vertex;
 				}
 			}
 			if (!shader->stage_spirv[SHADER_STAGE_FRAGMENT].is_empty()) {
 				specialized_fragment = _create_module_with_spec_constants(
-						shader->stage_spirv[SHADER_STAGE_FRAGMENT], p_specialization_constants, SHADER_STAGE_FRAGMENT, shader->rw_storage_splits);
+						shader->stage_spirv[SHADER_STAGE_FRAGMENT], p_specialization_constants, SHADER_STAGE_FRAGMENT, shader->rw_storage_splits, shader->interstage_plan);
 				if (specialized_fragment) {
 					fragment_module = specialized_fragment;
 				}
@@ -10099,7 +10320,9 @@ RDD::PipelineID RenderingDeviceDriverWebGPU::render_pipeline_create(
 	multisample.count = _clamp_sample_count(p_multisample_state.sample_count);
 	// WebGPU has one 32-bit mask, which covers every sample count it supports.
 	multisample.mask = p_multisample_state.sample_mask.is_empty() ? 0xFFFFFFFFu : p_multisample_state.sample_mask[0];
-	multisample.alphaToCoverageEnabled = p_multisample_state.enable_alpha_to_coverage;
+	// WebGPU refuses alpha to coverage with one sample (the pipeline is invalid, and the whole frame with it), where a
+	// material asks for it in a viewport without MSAA. The blend still feathers its edges there.
+	multisample.alphaToCoverageEnabled = p_multisample_state.enable_alpha_to_coverage && multisample.count > 1;
 
 	// --- Depth/stencil helpers ---
 	auto map_compare = [](CompareOperator op) -> WGPUCompareFunction {
@@ -10940,7 +11163,7 @@ bool RenderingDeviceDriverWebGPU::_ensure_compute_pipeline(WGPipelineWrapper *p_
 			_fill_compute_constants(shader, p_pipeline->pending_specialization_constants, compute_constants, compute_key_storage);
 		} else if (!shader->stage_spirv[SHADER_STAGE_COMPUTE].is_empty()) {
 			specialized_compute = _create_module_with_spec_constants(
-					shader->stage_spirv[SHADER_STAGE_COMPUTE], p_specialization_constants, SHADER_STAGE_COMPUTE, shader->rw_storage_splits);
+					shader->stage_spirv[SHADER_STAGE_COMPUTE], p_specialization_constants, SHADER_STAGE_COMPUTE, shader->rw_storage_splits, shader->interstage_plan);
 			if (specialized_compute) {
 				compute_module = specialized_compute;
 			}
@@ -11479,7 +11702,9 @@ uint64_t RenderingDeviceDriverWebGPU::limit_get(Limit p_limit) {
 		case LIMIT_MAX_COMPUTE_WORKGROUP_SIZE_Z:
 			return device_limits.maxComputeWorkgroupSizeZ;
 		case LIMIT_MAX_SHADER_VARYINGS:
-			return device_limits.maxInterStageShaderVariables;
+			// Counted by the shader language from the first location after every built-in varying, most of which a given shader does
+			// not have. shader_create_from_container() closes those gaps, and render_pipeline_create() says when it was not enough.
+			return MAX(device_limits.maxInterStageShaderVariables, 31u);
 		case LIMIT_MAX_DRAW_INDEXED_INDEX:
 			return 0xFFFFFFFFu; // 32-bit indices, the full range.
 		case LIMIT_MAX_FRAMEBUFFER_WIDTH:
@@ -11599,6 +11824,10 @@ uint64_t RenderingDeviceDriverWebGPU::api_trait_get(ApiTrait p_trait) {
 			return 1;
 		// buffer_get_data() returns nothing until the mapAsync readback has arrived (TASKS §4.96).
 		case API_TRAIT_BUFFER_READBACK_ASYNC:
+			return 1;
+		// wgsl_text_scan::reclassify_single_component_depth_textures() makes a depth read texture_depth_2d, which no
+		// R32Float texture can be bound to: the driver bound a blank one, and every effect read depth 0 under MSAA.
+		case API_TRAIT_DEPTH_SAMPLING_NEEDS_DEPTH_FORMAT:
 			return 1;
 		// See the trait's own doc comment in rendering_device_driver.h: WebGPU object
 		// handles live in a per-thread JS lookup table, so pipeline creation must run

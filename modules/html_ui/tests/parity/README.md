@@ -5,7 +5,7 @@ Proves that `HtmlView` lays a page out the way Chrome does. It compares geometry
 ## What is promised
 
 The "1:1" definition from `modules/html_ui/DESIGN.md` ("Layout dump"): for each fixture, every element Chrome gives a
-box has a box in `HtmlView.dump_layout()` with the same path, and
+box has a box in `HtmlView._dump_layout()` with the same path, and
 
 - its border box (x, y, w, h, in view space, no scroll) is within 0.5 px of Chrome's `getBoundingClientRect()`;
 - its text fragments (Chrome: `Range.getClientRects()` of each child text node, in order) match in count, and each
@@ -50,12 +50,15 @@ The pieces:
   every declared face to load, walks the DOM, writes `references/<fixture>.json`. It reuses an existing Playwright
   install (`PLAYWRIGHT_DIR=<node_modules>`, else `webgpu_tests/*/node_modules` of this checkout or the main one).
 - `godot_dump.gd`: a `SceneTree` script. Makes an 800x600 `HtmlView` per fixture, `load_html_string(text, path)`,
-  `update_now()`, writes `dump_layout()` to `results/<fixture>.json` (git-ignored). This folder is its own Godot
+  `update_now()`, writes `_dump_layout()` to `results/<fixture>.json` (git-ignored). This folder is its own Godot
   project (`project.godot`), so `res://fixtures` and `res://fonts` exist.
 - `compare.mjs`: results against references. Per fixture PASS or FAIL with the worst offender, a pass rate per
   prefix (`block`, `inline`, `flex`, `grid`, `pos`, `display`, `units`, `form`), exit 1 on any failure, `--json`
   for the dashboard, `--verbose` for every off box, `--tol <px>` to change the tolerance.
 - `run.sh`: ties them together.
+- `run_web.mjs`: the same fixtures in a browser, laid out by a web template (about 40 s). Run it after a change to the layout code, the
+  compiler or its flags: the native run cannot see a fault that only the wasm build has. `web_missing_fonts.txt` lists what cannot match there.
+- `parity_view.gd`: lays out one fixture, for both runs.
 
 ## Add a fixture
 
@@ -81,3 +84,21 @@ take room (15 px in Chrome on Linux, 10 px with `scrollbar-width: thin`, `scroll
 own bar): `chrome_dump.mjs` takes them with the flag removed (`ignoreDefaultArgs`), and `godot_dump.gd` sets
 `HtmlView.scrollbar_style` to classic for them. Overlay scrollbars, the default of `HtmlView`, take no room, which is what the
 other fixtures compare.
+
+## Framework compatibility (`fw_*`, task 660)
+
+Does the CSS people already know run unmodified? `fixtures/frameworks/` holds the built CSS of Tailwind 4, Open Props, Pico and daisyUI
+(versions, licences and how each was built: its `README.md`). Two things use it:
+
+- **Components against Chrome.** `fixtures/fw_<framework>_<component>.html` (button, card, form, navbar, alert, grid; 24 fixtures) load a
+  framework's CSS with `<link>` and are compared with Chrome like any other fixture (`run.sh fw_tailwind_card`). The font is forced to the
+  parity face on every element (`*{font-family:Parity !important}`) because the frameworks name system fonts. Rebuild a framework's CSS
+  after changing the classes a fixture uses (the build commands are in the folder's README), then `node chrome_dump.mjs <name>`.
+- **What is dropped.** `frameworks_report.gd` loads each set (the fixtures' build of each framework, a wide Tailwind build with about 1400
+  utility rules, and daisyUI in full) into a view and writes `get_css_warnings()` to `results/frameworks/<set>.json`;
+  `frameworks_report.mjs` groups and counts it as Markdown tables:
+
+```bash
+godot --headless --path modules/html_ui/tests/parity -s res://frameworks_report.gd
+node modules/html_ui/tests/parity/frameworks_report.mjs            # every set; or name sets; --json for a machine-readable list
+```

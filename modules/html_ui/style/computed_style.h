@@ -37,6 +37,7 @@
 #include "core/math/transform_2d.h"
 #include "core/object/ref_counted.h"
 #include "core/templates/hash_map.h"
+#include "core/templates/hash_set.h"
 
 // Computed values (CSS Cascade 5 "computed value"): relative units (em, rem, vw, ...) are already absolute px;
 // percentages and auto stay unresolved because they depend on layout. Layout and paint read only this struct.
@@ -477,6 +478,14 @@ struct GridTrackSize {
 	float fr = 0.0f; // FLEX, or MINMAX with an fr max.
 	bool max_is_fr = false;
 };
+// grid-auto-columns and grid-auto-rows: the initial value, one `auto` track.
+inline Vector<GridTrackSize> default_auto_tracks() {
+	GridTrackSize track;
+	track.min = Length::make(Length::AUTO);
+	Vector<GridTrackSize> tracks;
+	tracks.push_back(track);
+	return tracks;
+}
 struct GridTrackEntry {
 	Vector<StringName> line_names_before;
 	GridTrackSize size;
@@ -1088,11 +1097,68 @@ struct AnimationDef {
 
 // Custom properties: the token lists after var() substitution of their own values. Shared between elements that inherit
 // them unchanged (copy-on-write through Ref).
+//
+// A map is a flat table, or a short chain (task 771): `values` holds the entries this map adds or changes over `parent`, and `hidden` the
+// names of the parent's chain it unsets (a name with no value, a non-inheriting @property back to nothing). An element that declares one
+// property under a page of a hundred theme variables holds that one entry and a reference, not a copy of the hundred. Read through get(),
+// size(), for_each() and flatten(): `values` alone is the whole map only when `parent` is null. A map in a chain is never written once a
+// style holds it (the cascade builds it, then set_canonical() trims it).
 class CustomPropertyMap : public RefCounted {
 	GDCLASS(CustomPropertyMap, RefCounted);
 
 public:
+	static constexpr int MAX_DEPTH = 6; // longer chains are copied flat, so a lookup stays a few hash reads
+
 	HashMap<StringName, CssTokenList> values;
+	HashSet<StringName> hidden;
+	Ref<CustomPropertyMap> parent;
+	uint8_t depth = 0;
+	// What the map says in all, as hashes (set_canonical() makes them, a write undoes them): of every name and value, and of the `--shader-*` ones
+	// alone. Two maps whose hashes differ differ, so comparing styles does not read a hundred entries to find it.
+	uint64_t content_hash = 0;
+	uint64_t shader_hash = 0;
+	bool hashes_valid = false;
+
+	// The value of a name through the chain: null when no map holds it or a nearer one hides it.
+	const CssTokenList *get(const StringName &p_name) const {
+		for (const CustomPropertyMap *m = this; m; m = m->parent.ptr()) {
+			if (const CssTokenList *v = m->values.getptr(p_name)) {
+				return v;
+			}
+			if (!m->hidden.is_empty() && m->hidden.has(p_name)) {
+				return nullptr;
+			}
+		}
+		return nullptr;
+	}
+	bool has(const StringName &p_name) const { return get(p_name) != nullptr; }
+	void set(const StringName &p_name, const CssTokenList &p_value);
+	void erase(const StringName &p_name);
+	bool is_chained() const { return parent.is_valid(); }
+	// Calls p_fn(name, tokens) once for every name that has a value.
+	template <typename F>
+	void for_each(F p_fn) const {
+		for (const CustomPropertyMap *m = this; m; m = m->parent.ptr()) {
+			for (const KeyValue<StringName, CssTokenList> &kv : m->values) {
+				if (m == this || get(kv.key) == &kv.value) {
+					p_fn(kv.key, kv.value);
+				}
+			}
+		}
+	}
+	int size() const;
+	bool is_empty() const { return size() == 0; }
+	void flatten(HashMap<StringName, CssTokenList> &r_out) const;
+	// A map that starts as p_parent's and holds nothing of its own; when p_chain is false (or the chain would be long) a flat copy of it.
+	static Ref<CustomPropertyMap> make_over(const Ref<CustomPropertyMap> &p_parent, bool p_chain);
+	// Drops what the map holds that the parent gives anyway, so equal maps have equal entries, and makes the hashes.
+	void set_canonical();
+	// Whether the map adds nothing to its parent (after set_canonical()).
+	bool adds_nothing() const { return values.is_empty() && hidden.is_empty(); }
+	// The same names with the same values (null is an empty map).
+	static bool equal(const CustomPropertyMap *p_a, const CustomPropertyMap *p_b);
+	// Entries held by this map alone (not the chain's): what the memory is spent on.
+	int own_entries() const { return values.size() + hidden.size(); }
 };
 
 // `flow-tolerance: infinite`, as the fixed length that holds it: no lane is further than this from the best one.
@@ -1113,9 +1179,393 @@ struct TextDecoration {
 class TextDecorationList : public RefCounted {
 public:
 	LocalVector<TextDecoration> items; // the outermost element's first; never changed once a style holds the list
+	Ref<TextDecorationList> made_from; // the list of the style above, when this one is what css_decorations_for_children() made of it (and the line of the style last in items)
 };
 
-struct ComputedStyle {
+struct ScrollPaddingSides { // scroll-padding: top, right, bottom, left
+	Length v[4] = { Length::make(Length::AUTO), Length::make(Length::AUTO), Length::make(Length::AUTO), Length::make(Length::AUTO) };
+	bool operator==(const ScrollPaddingSides &p_other) const { return v[0] == p_other.v[0] && v[1] == p_other.v[1] && v[2] == p_other.v[2] && v[3] == p_other.v[3]; }
+};
+struct TimelineInset { // view-timeline-inset: start, end
+	Length v[2] = { Length::make(Length::AUTO), Length::make(Length::AUTO) };
+	bool operator==(const TimelineInset &p_other) const { return v[0] == p_other.v[0] && v[1] == p_other.v[1]; }
+};
+struct NavTargets { // nav-up, nav-down, nav-left, nav-right (index: HtmlView::Direction): the id a direction goes to; empty is auto
+	StringName v[4];
+	bool operator==(const NavTargets &p_other) const { return v[0] == p_other.v[0] && v[1] == p_other.v[1] && v[2] == p_other.v[2] && v[3] == p_other.v[3]; }
+};
+
+// -godot-outline (task 661): a ring of `width` px round the glyphs of the text and the raster pictures (<img>) of the element and what is
+// inside it (inherited, as -webkit-text-stroke is). Width 0 is none.
+struct GodotOutline {
+	float width = 0.0f;
+	Color color = Color(0, 0, 0, 1);
+	bool current = true; // the colour is currentcolor (the default): the element's own `color`, whatever it is now
+	bool operator==(const GodotOutline &p_other) const { return width == p_other.width && current == p_other.current && (current || color == p_other.color); }
+	bool is_none() const { return !(width > 0.0f); }
+	Color resolved(const Color &p_text_color) const { return current ? p_text_color : color; }
+};
+
+enum StretchSize : uint8_t {
+	STRETCH_WIDTH = 1,
+	STRETCH_HEIGHT = 2,
+	STRETCH_MIN_WIDTH = 4,
+	STRETCH_MIN_HEIGHT = 8,
+	STRETCH_MAX_WIDTH = 16,
+	STRETCH_MAX_HEIGHT = 32,
+};
+
+// clip: rect(top, right, bottom, left) of an absolutely positioned box (CSS 2.1 11.1.2), px from the border box's top left corner; an auto edge is the box's own edge.
+// css_style_finalize() turns it into a clip-path (clip_path_synthetic) for the boxes it applies to.
+struct ClipRect {
+	bool set = false;
+	bool auto_edge[4] = { true, true, true, true }; // top, right, bottom, left
+	float px[4] = {};
+	bool operator==(const ClipRect &p_other) const {
+		if (set != p_other.set) {
+			return false;
+		}
+		for (int i = 0; i < 4 && set; i++) {
+			if (auto_edge[i] != p_other.auto_edge[i] || (!auto_edge[i] && px[i] != p_other.px[i])) {
+				return false;
+			}
+		}
+		return true;
+	}
+};
+
+// will-change: what naming a property in it does here (CSS Will Change 1, "if any non-initial value of a property would create a stacking context ...,
+// specifying that property in will-change must create a stacking context", and the same for the containing block of fixed and absolute descendants).
+enum WillChangeFlags : uint8_t {
+	WILL_CHANGE_STACKING = 1, // opacity, transform, filter, mask, clip-path, mix-blend-mode, isolation, ...: the element is a stacking context
+	WILL_CHANGE_CONTAINING_BLOCK = 2, // transform (and translate, rotate, scale, offset-path), filter, backdrop-filter, perspective, contain, position, transform-style: it is the containing block of absolute and fixed descendants
+};
+
+// The types of ComputedStyle's members that its records need too.
+struct ComputedStyleTypes {
+	enum PositionVisibilityBits : uint8_t {
+		POSITION_VISIBILITY_ALWAYS = 0,
+		POSITION_VISIBILITY_ANCHORS_VALID = 1,
+		POSITION_VISIBILITY_ANCHORS_VISIBLE = 2,
+		POSITION_VISIBILITY_NO_OVERFLOW = 4,
+	};
+	struct TypewriterPause {
+		String chars; // the characters that pause the reveal after them
+		float seconds = 0.0f;
+		bool operator==(const TypewriterPause &p_other) const { return chars == p_other.chars && seconds == p_other.seconds; }
+		bool operator!=(const TypewriterPause &p_other) const { return !(*this == p_other); }
+	};
+	// UI sounds (-godot-sound-*, all inherited, view/html_view_sound.cpp). A name from the sound theme, or a url (res://, uid://, user://),
+	// told apart by the "://"; empty is `none`.
+	enum SoundEvent : uint8_t {
+		SOUND_HOVER,
+		SOUND_PRESS,
+		SOUND_FOCUS,
+		SOUND_OPEN,
+		SOUND_CLOSE,
+		SOUND_CHANGE,
+		SOUND_DRAG,
+		SOUND_DROP,
+		SOUND_ERROR,
+		SOUND_TYPE, // -godot-sound-type: one per revealed character of a typewriter
+		SOUND_EVENT_COUNT,
+	};
+};
+
+// Inherited, set by game pages and scroll containers: UI sounds, the typewriter speed, the outline, scrollbar and caret colours.
+struct InheritedUiStyle {
+	bool caret_auto = true;
+	GodotOutline godot_outline; // inherited
+	StringName sound[ComputedStyleTypes::SOUND_EVENT_COUNT];
+	float sound_volume = 1.0f; // -godot-sound-volume: linear gain
+	float sound_pitch_min = 1.0f; // -godot-sound-pitch: one value, or the ends of a range a random pitch is picked from
+	float sound_pitch_max = 1.0f;
+	// The typewriter reveal and per-glyph text effects (task 292, view/html_view_text_fx.cpp). Painted only: nothing here reaches layout.
+	float typewriter_speed = 1.0f; // -godot-typewriter-speed (inherited): a factor on the time between units, inside the element
+	bool scrollbar_color_auto = true; // scrollbar-color (inherited): auto, or a thumb and a track colour
+	Color scrollbar_thumb_color;
+	Color scrollbar_track_color;
+	Color caret_color;
+};
+
+// Inherited text properties few pages set.
+struct InheritedTextStyle {
+	// text-emphasis (inherited): the shape of the mark (0 none, 1 dot, 2 circle, 3 double-circle, 4 triangle, 5 sesame, 6 a string), whether it is
+	// filled, the string, the colour (auto: the text's) and the side (over or under a horizontal line, right or left of a vertical one).
+	uint8_t text_emphasis_shape = 0;
+	Length text_indent;
+	// Inherited: where underlines go (text-underline-offset, text-underline-position: the TEXT_UNDERLINE_* bits).
+	Length text_underline_offset = Length::make(Length::AUTO);
+	Vector<Shadow> text_shadow;
+	String text_emphasis_string;
+	bool text_emphasis_filled = true;
+	uint8_t tab_size = 8;
+	Vector<String> quotes; // quotes: open, close, open, close ... (depth 0 first; the last pair serves every deeper level)
+	uint8_t quotes_mode = 0; // quotes: 0 auto (the language's), 1 none, 2 the pairs in `quotes`
+	String hyphenate_character; // empty: auto (U+2010 when the font has it, else a hyphen-minus)
+	String font_variation_settings; // Raw: "wght" 650, "wdth" 80
+	String font_feature_settings; // Raw OpenType feature string ("liga" 0, ...)
+	int orphans = 2; // The fewest lines of a paragraph that may stay at the bottom of a column
+	int widows = 2; // ... and the fewest that may go to the top of the next
+	float word_spacing = 0.0f;
+	BackgroundLayer list_style_image; // list-style-image: none, url() or image-set() (a gradient is kept, and draws as the marker's bullet); inherited
+};
+
+// Inline SVG shapes (all inherited).
+struct SvgStyle {
+	SvgPaint stroke; // stroke: none
+	float stroke_width = 1.0f; // stroke-width, px (user units)
+	float stroke_opacity = 1.0f;
+	Vector<float> stroke_dasharray; // user units; empty: none
+	float stroke_dashoffset = 0.0f;
+	uint8_t stroke_linecap = 0; // 0 butt, 1 round, 2 square
+	uint8_t stroke_linejoin = 0; // 0 miter, 1 round, 2 bevel, 3 miter-clip, 4 arcs
+	float stroke_miterlimit = 4.0f;
+	// The rest of the SVG presentation properties an inline <svg> is written out with (paint/svg_raster.cpp).
+	float fill_opacity = 1.0f;
+	uint8_t fill_rule = 0; // 0 nonzero, 1 evenodd
+	uint8_t clip_rule = 0;
+};
+
+// Grid templates and multi-column layout.
+struct GridStyle {
+	// Grid.
+	GridTrackList grid_template_columns;
+	GridTrackList grid_template_rows;
+	GridTemplateAreas grid_template_areas;
+	Vector<GridTrackSize> grid_auto_columns = default_auto_tracks(); // one `auto`
+	Vector<GridTrackSize> grid_auto_rows = default_auto_tracks();
+	uint8_t grid_auto_flow = GRID_AUTO_FLOW_ROW;
+	Length flow_tolerance = Length::make(Length::NORMAL); // normal: 1em; infinite is a fixed length of FLOW_TOLERANCE_INFINITE
+	uint8_t grid_lanes_direction = 0; // 0 normal, 1 row, 2 column
+	// Multi-column layout (CSS Multicol 1) and fragmentation (CSS Break 3); layout/multicol_layout.cpp.
+	int column_count = 0; // 0 auto
+	Length column_width = Length::make(Length::AUTO);
+	Length column_height = Length::make(Length::AUTO); // CSS Multicol 2
+	uint8_t column_fill = 0; // 0 balance, 1 auto
+	uint8_t column_wrap = 0; // 0 auto, 1 nowrap, 2 wrap
+	uint8_t column_rule_break = 1; // 0 none, 1 normal, 2 intersection (kept for the computed value: rules are drawn the same)
+	uint8_t column_span = 0; // 0 none, 1 all
+	uint8_t break_before = 0; // BreakValue
+	uint8_t break_after = 0;
+	uint8_t break_inside = 0;
+};
+
+// The individual transform properties, origins, perspective and object fitting.
+struct Transform3DStyle {
+	// 3D transforms (CSS Transforms 2): the individual properties, the perspective the children are seen through and whether they
+	// keep their own planes. transform_origin_z is the third value of transform-origin.
+	TranslateProperty translate_property;
+	RotateProperty rotate_property;
+	ScaleProperty scale_property;
+	Length transform_origin[2] = { Length::make_percent(50), Length::make_percent(50) };
+	Length perspective_origin[2] = { Length::make_percent(50), Length::make_percent(50) };
+	float perspective = 0.0f; // px; 0 is none
+	float transform_origin_z = 0.0f;
+	bool transform_style_preserve_3d = false; // the computed value; used_preserve_3d() is what applies
+	bool backface_hidden = false;
+	uint8_t object_fit = 0; // fill, contain, cover, none, scale-down
+	Length object_position[2] = { Length::make_percent(50), Length::make_percent(50) };
+};
+
+// Godot resources, hold-to-confirm and the typewriter and text effects.
+struct GameStyle {
+	String godot_material;
+	Vector<ShaderParam> godot_shader_params;
+	float godot_material_margin = 16.0f;
+	// Godot resources in CSS: -godot-stylebox (a StyleBox drawn behind the content), -godot-material (a ShaderMaterial on the element
+	// and everything inside it), its uniforms from CSS and the room the shader gets around the box.
+	String godot_stylebox; // Resolved res:// path; empty for none.
+	float hold_duration = 0.0f; // -godot-hold-duration in seconds (0: not a hold-to-confirm element)
+	float typewriter_interval = 0.0f; // seconds between two units; 0: no typewriter on this element
+	uint8_t typewriter_unit = 0; // 0 grapheme, 1 word, 2 line
+	Vector<ComputedStyleTypes::TypewriterPause> typewriter_pauses;
+	// Not inherited: -godot-text-effect, and the typewriter an element starts (-godot-typewriter, -godot-typewriter-pauses).
+	Ref<TextFxProgram> text_effect;
+};
+
+// Scroll containers, scroll and view timelines, view transitions, anchor positioning and navigation targets.
+struct ScrollAnchorStyle {
+	float scroll_margin[4] = { 0.0f, 0.0f, 0.0f, 0.0f }; // scroll-margin-top, right, bottom, left (px)
+	uint8_t scroll_snap_align[2] = { 0, 0 }; // scroll-snap-align block, inline: 0 none, 1 start, 2 end, 3 center
+	// Scroll snapping, overscroll, scrollbars and scroll timelines (view/html_view_scroll.cpp).
+	uint8_t scroll_snap_axis = 0; // scroll-snap-type: 0 none, 1 x, 2 y, 3 block, 4 inline, 5 both
+	uint8_t scroll_snap_strict = 0; // scroll-snap-type: 0 proximity, 1 mandatory
+	uint8_t scroll_snap_stop = 0; // 0 normal, 1 always
+	// scroll-padding (top, right, bottom, left) and view-timeline-inset are in scroll_anchor().
+	uint8_t overscroll_behavior[2] = { 0, 0 }; // x, y: 0 auto, 1 contain, 2 none
+	uint8_t overflow_anchor = 0; // overflow-anchor: 0 auto, 1 none (scroll anchoring: view/html_view_scroll_follow.cpp)
+	uint8_t scroll_follow = 0; // -godot-scroll-follow: 0 none, 1 end (a scroll container that stays at its end as content grows)
+	uint8_t scroll_behavior = 0; // scroll-behavior: 0 auto (instant), 1 smooth
+	uint8_t scrollbar_width = 0; // 0 auto, 1 thin, 2 none
+	uint8_t scrollbar_gutter = 0; // SCROLLBAR_GUTTER_* bits
+	ScrollPaddingSides scroll_padding;
+	TimelineInset view_timeline_inset;
+	Vector<StringName> timeline_scope; // timeline-scope: the names, or the single name "all"
+	StringName scroll_timeline_name; // scroll-timeline-name: empty for none
+	uint8_t scroll_timeline_axis = 0; // 0 block, 1 inline, 2 x, 3 y
+	StringName view_timeline_name;
+	uint8_t view_timeline_axis = 0;
+	StringName view_transition_name; // view-transition-name: empty is none; HtmlView.start_view_transition() gives the element its own snapshot
+	StringName position_anchor; // empty: normal or auto
+	bool position_anchor_auto = false; // `auto`: the implicit anchor serves anchor() too (normal: only position-area uses it)
+	bool position_anchor_none = false;
+	// Anchor positioning (layout/anchor_layout.cpp). position-anchor: `auto` is the implicit anchor (a popover's invoker).
+	Vector<StringName> anchor_names; // anchor-name: the dashed idents this element is an anchor under
+	bool anchor_scope_all = false; // anchor-scope: all
+	Vector<StringName> anchor_scope_names; // anchor-scope: the names whose anchors only this element's subtree sees
+	PositionArea position_area;
+	Vector<PositionTryOption> position_try_fallbacks;
+	uint8_t position_try_order = 0; // 0 normal, 1 most-width, 2 most-height, 3 most-block-size, 4 most-inline-size
+	uint8_t position_visibility = ComputedStyleTypes::POSITION_VISIBILITY_ANCHORS_VISIBLE;
+	NavTargets nav_target; // nav-up/down/left/right (task 640): rarely set, so it lives here and not in every style
+};
+
+// clip and clip-path, apart from the masks: clip-path is far commoner and much smaller.
+struct ClipStyle {
+	ClipPath clip_path;
+	ClipRect clip_rect; // clip
+	bool clip_path_synthetic = false; // clip_path was made from clip_rect (the box is absolutely positioned): getComputedStyle(clip-path) says none
+};
+
+// Masks, mask borders and reflections.
+struct MaskStyle {
+	// CSS Masking 1: the mask-* lists (the layer count is mask_image's; the others cycle over it). clip-path, the mask border and
+	// -webkit-box-reflect are in mask().
+	Vector<BackgroundLayer> mask_image; // image_kind NONE is a layer that masks nothing out
+	Vector<MaskPosition> mask_position;
+	Vector<MaskSize> mask_size;
+	Vector<MaskRepeat> mask_repeat;
+	Vector<uint8_t> mask_origin; // 0 border-box, 1 padding-box, 2 content-box, 3 margin-box
+	Vector<uint8_t> mask_clip; // the same, and 4 no-clip
+	Vector<uint8_t> mask_composite; // 0 add, 1 subtract, 2 intersect, 3 exclude
+	Vector<uint8_t> mask_mode; // 0 match-source, 1 alpha, 2 luminance
+	uint8_t mask_type = 0; // mask-type on an SVG <mask>: 0 luminance, 1 alpha (read when the element is written out as SVG)
+	BackgroundLayer mask_border_source; // mask-border-source (-webkit-mask-box-image-source); image_kind NONE: no mask border
+	BorderImageGeometry mask_border;
+	uint8_t mask_border_mode = 0; // 0 alpha, 1 luminance
+	BoxReflect box_reflect;
+};
+
+// Filters and border images.
+struct EffectStyle {
+	// Filter Effects 1 and Compositing 1: filter and backdrop-filter lists, mix-blend-mode, isolation: isolate.
+	Vector<FilterFunction> filter;
+	Vector<FilterFunction> backdrop_filter;
+	// border-image (CSS Backgrounds 3): source (image_kind IMAGE_NONE: none), slice, width, outset, repeat (0 stretch, 1 repeat, 2 round, 3 space).
+	BackgroundLayer border_image_source;
+	BorderImageSlice border_image_slice;
+	BorderImageEdges border_image_width = default_border_image_width();
+	BorderImageEdges border_image_outset;
+	uint8_t border_image_repeat_x = 0;
+	uint8_t border_image_repeat_y = 0;
+	uint8_t box_decoration_break = 0; // 0 slice, 1 clone: what a box cut over lines (or columns) does with its edges
+};
+
+// Counters, containers, will-change and other things with no family.
+struct MiscStyle {
+	// width, height, min-/max-width/height written `stretch` (or -webkit-fill-available): the bits of StretchSize. The Length itself keeps auto/none;
+	// css_style_finalize() turns it into the size that fills the containing block (the box's margin, and an absolute box's insets, taken off).
+	uint8_t stretch_sizes = 0;
+	String will_change; // will-change as written, `auto` when empty (the computed value)
+	uint8_t will_change_flags = 0; // WillChangeFlags of the properties it names
+	Vector<StringName> container_names;
+	ContainIntrinsicSize contain_intrinsic[2]; // [0] width, [1] height (the physical axes: the logical properties map onto them)
+	Vector<CounterOp> counter_set;
+	// CSS Lists 3 counters.
+	Vector<CounterOp> counter_reset;
+	Vector<CounterOp> counter_increment;
+	Length text_decoration_thickness = Length::make(Length::AUTO);
+	TextOverflow text_overflow = TEXT_OVERFLOW_CLIP;
+	BackgroundLayer generated_gradient; // a box made for a gradient in a list marker: it paints this over its content box (image_kind IMAGE_GRADIENT), else none
+};
+
+// Every record, with the name of the accessor ComputedStyle reads it by.
+#define HTML_STYLE_RECORDS(X) \
+	X(InheritedUiStyle, inherited_ui) \
+	X(InheritedTextStyle, inherited_text) \
+	X(SvgStyle, svg) \
+	X(GridStyle, grid) \
+	X(Transform3DStyle, transform3d) \
+	X(GameStyle, game) \
+	X(ScrollAnchorStyle, scroll_anchor) \
+	X(ClipStyle, clip) \
+	X(MaskStyle, mask) \
+	X(EffectStyle, effects) \
+	X(MiscStyle, misc)
+
+// <accessor>_record names each record's type, for the generated code (style/css_properties_gen.py).
+#define HTML_STYLE_RECORD_ALIAS(m_type, m_name) using m_name##_record = m_type;
+HTML_STYLE_RECORDS(HTML_STYLE_RECORD_ALIAS)
+#undef HTML_STYLE_RECORD_ALIAS
+
+template <typename R>
+class StyleRecordBox : public RefCounted {
+public:
+	R record;
+};
+
+// The values a style with no record of R reads: the initial ones. An inline variable and not a function's static: a read is a pointer
+// select, where a static costs a call and a guard check in every accessor (task 932). So a record's member initialisers must not need
+// anything set up at run time (no StringName or String literal), and nothing may read a record during static initialisation.
+template <typename R>
+inline const R style_record_initial_value{};
+
+template <typename R>
+_FORCE_INLINE_ const R &style_record_initial() {
+	return style_record_initial_value<R>;
+}
+
+// Whether a value is the one a style with no record reads: writing it into such a style makes no record. A layer or a shape with
+// nothing in it is initial whatever else it holds (nothing reads the rest).
+inline bool rare_value_initial(const BackgroundLayer &p_value, const BackgroundLayer &) {
+	return p_value.image_kind == BackgroundLayer::IMAGE_NONE;
+}
+inline bool rare_value_initial(const ClipPath &p_value, const ClipPath &) {
+	return p_value.kind == ClipPath::NONE;
+}
+inline bool rare_value_initial(const BoxReflect &p_value, const BoxReflect &) {
+	return p_value.none;
+}
+inline bool rare_value_initial(const GodotOutline &p_value, const GodotOutline &) {
+	return p_value.is_none();
+}
+// (Length's == does not look at percent_unit: "0%" and "0px" are two values.)
+inline bool rare_value_initial(const Length &p_value, const Length &p_default) {
+	return p_value == p_default && p_value.percent_unit == p_default.percent_unit;
+}
+template <typename T>
+inline bool rare_value_initial(const Vector<T> &p_value, const Vector<T> &) {
+	return p_value.is_empty(); // Every Vector member of a record starts empty.
+}
+inline bool rare_value_initial(const Vector<GridTrackSize> &p_value, const Vector<GridTrackSize> &) {
+	if (p_value.size() != 1) {
+		return false;
+	}
+	const GridTrackSize &t = p_value[0];
+	return t.kind == GridTrackSize::LENGTH && t.min == Length::make(Length::AUTO) && !t.min.percent_unit && t.max == Length() && !t.max.percent_unit && t.fr == 0.0f && !t.max_is_fr;
+}
+inline bool rare_value_initial(const GridTemplateAreas &p_value, const GridTemplateAreas &) {
+	return p_value.columns == 0 && p_value.rows == 0 && p_value.cells.is_empty();
+}
+inline bool rare_value_initial(const GridTrackList &p_value, const GridTrackList &) {
+	return p_value.none && !p_value.subgrid && !p_value.masonry && p_value.tracks.is_empty() && p_value.repeats.is_empty() && p_value.trailing_line_names.is_empty();
+}
+inline bool rare_value_initial(const TranslateProperty &p_value, const TranslateProperty &) {
+	return !p_value.set && p_value.x == Length() && p_value.y == Length() && p_value.z == 0.0f;
+}
+inline bool rare_value_initial(const RotateProperty &p_value, const RotateProperty &) {
+	return !p_value.set && p_value.axis[0] == 0.0f && p_value.axis[1] == 0.0f && p_value.axis[2] == 1.0f && p_value.angle == 0.0f;
+}
+inline bool rare_value_initial(const ScaleProperty &p_value, const ScaleProperty &) {
+	return !p_value.set && p_value.s[0] == 1.0f && p_value.s[1] == 1.0f && p_value.s[2] == 1.0f;
+}
+template <typename T>
+inline bool rare_value_initial(const T &p_value, const T &p_default) {
+	return p_value == p_default;
+}
+
+struct ComputedStyle : ComputedStyleTypes {
 	// Box.
 	Display display = DISPLAY_INLINE;
 	bool display_was_inline = false; // display was an inline-level value before it was blockified (position: absolute or fixed, float, flex and grid items, the root): where a static position goes
@@ -1138,6 +1588,11 @@ struct ComputedStyle {
 	BorderRadius border_radius[4]; // top-left, top-right, bottom-right, bottom-left
 	float outline_width = 0.0f;
 	BorderStyle outline_style = BORDER_NONE;
+	bool outline_auto = false; // `outline-style: auto` (the focus ring): painted as Chrome's ring, outline_style is SOLID
+	// Whether the author sets the border (any width, style, colour or image) or the radius: they choose the shape of an outline round a
+	// native control (paint/display_list_builder.cpp, emit_outline). Set only where there is an outline.
+	bool outline_author_border = false;
+	bool outline_author_radius = false;
 	Color outline_color;
 	float outline_offset = 0.0f;
 	Overflow overflow_x = OVERFLOW_VISIBLE;
@@ -1152,6 +1607,11 @@ struct ComputedStyle {
 	Visibility visibility = VISIBILITY_VISIBLE;
 	float opacity = 1.0f;
 	uint8_t float_side = 0; // Later: 0 none, 1 left, 2 right.
+	// column-rule-width, -style and -color stay in the style: the colour is resolved from currentColor and the width from the
+	// initial `medium`, so nearly every style would differ from a record's defaults.
+	float column_rule_width = 0.0f; // Computed: the written width, snapped; it stays when the style is none/hidden (unlike a border), so readers check the style first.
+	BorderStyle column_rule_style = BORDER_NONE;
+	Color column_rule_color;
 	uint8_t clear = 0;
 
 	// Text and fonts (inherited).
@@ -1163,8 +1623,6 @@ struct ComputedStyle {
 	float font_stretch = 100.0f; // percent
 	LineHeight line_height;
 	float letter_spacing = 0.0f; // px (normal = 0)
-	float word_spacing = 0.0f;
-	Length text_indent;
 	TextAlign text_align = TEXT_ALIGN_START;
 	TextAlign text_align_last = TEXT_ALIGN_START;
 	TextTransform text_transform = TEXT_TRANSFORM_NONE;
@@ -1181,27 +1639,18 @@ struct ComputedStyle {
 	RubyPosition ruby_position = RUBY_POSITION_OVER; // inherited
 	RubyAlign ruby_align = RUBY_ALIGN_SPACE_AROUND; // inherited
 	RubyOverhang ruby_overhang = RUBY_OVERHANG_AUTO; // inherited
-	// text-emphasis (inherited): the shape of the mark (0 none, 1 dot, 2 circle, 3 double-circle, 4 triangle, 5 sesame, 6 a string), whether it is
-	// filled, the string, the colour (auto: the text's) and the side (over or under a horizontal line, right or left of a vertical one).
-	uint8_t text_emphasis_shape = 0;
-	bool text_emphasis_filled = true;
-	String text_emphasis_string;
 	bool text_emphasis_color_auto = true;
 	Color text_emphasis_color;
 	bool text_emphasis_under = false;
 	bool text_emphasis_left = false;
 	UnicodeBidi unicode_bidi = UNICODE_BIDI_NORMAL;
 	StringName lang; // Inherited: the `lang` attribute of the nearest element that has one (the language of the text, for font choice and shaping).
-	uint8_t tab_size = 8;
-	String font_feature_settings; // Raw OpenType feature string ("liga" 0, ...)
 	bool font_kerning = true;
 	uint8_t list_style_type = 0; // 0 disc, 1 circle, 2 square, 3 decimal, 4 none ...; 15 a counter style by name, 16 a string, 17 symbols() (list_style_ref)
 	String list_style_ref; // The name, the string or the symbols() text list_style_type 15, 16 or 17 stands for; empty for a keyword.
 	uint8_t list_style_position = 0; // 0 outside, 1 inside
-	BackgroundLayer list_style_image; // list-style-image: none, url() or image-set() (a gradient is kept, and draws as the marker's bullet)
 	String generated_image_url; // a box made for an image in `content` or a list marker: the file it draws (empty: none)
 	float generated_image_resolution = 1.0f; // its image-set() density
-	BackgroundLayer generated_gradient; // a box made for a gradient in a list marker: it paints this over its content box (image_kind IMAGE_GRADIENT), else none
 	// Tables (inherited): border-collapse: collapse, border-spacing (horizontal, vertical px), caption-side: bottom.
 	bool border_collapse = false;
 	float border_spacing_h = 0.0f;
@@ -1210,6 +1659,8 @@ struct ComputedStyle {
 	uint8_t cursor = 0; // index into a cursor keyword table; maps to DisplayServer cursor shapes
 	bool pointer_events = true;
 	uint8_t user_select = 0; // 0 auto, 1 none, 2 text, 3 all
+	bool interpolate_size_keywords = false; // interpolate-size: allow-keywords (inherited): a size may animate to and from auto, min-content and max-content
+	bool field_sizing_content = false; // field-sizing: content (not inherited): an input, a textarea or a select is as big as what it shows
 	// touch-action (not inherited; the view intersects it up the ancestors): which touch gestures the page leaves to the view.
 	enum TouchActionBits : uint8_t {
 		TOUCH_PAN_X = 1,
@@ -1222,56 +1673,21 @@ struct ComputedStyle {
 	uint8_t text_rendering = 0; // -godot-text-rendering: 0 auto (the view decides), 1 bitmap, 2 msdf (HtmlView.TextRendering)
 	uint8_t forced_color_adjust = 0; // forced-color-adjust: 0 auto, 1 none, 2 preserve-parent-color (style/forced_colors.cpp)
 	SvgPaint fill = []() { SvgPaint p; p.kind = SvgPaint::PAINT_COLOR; return p; }(); // fill: black
-	SvgPaint stroke; // stroke: none
-	float stroke_width = 1.0f; // stroke-width, px (user units)
-	// The rest of the SVG presentation properties an inline <svg> is written out with (paint/svg_raster.cpp).
-	float fill_opacity = 1.0f;
-	float stroke_opacity = 1.0f;
-	uint8_t stroke_linecap = 0; // 0 butt, 1 round, 2 square
-	uint8_t stroke_linejoin = 0; // 0 miter, 1 round, 2 bevel, 3 miter-clip, 4 arcs
-	float stroke_miterlimit = 4.0f;
-	Vector<float> stroke_dasharray; // user units; empty: none
-	float stroke_dashoffset = 0.0f;
-	uint8_t fill_rule = 0; // 0 nonzero, 1 evenodd
-	uint8_t clip_rule = 0;
 	uint8_t image_rendering = 0; // image-rendering: 0 auto, 1 smooth, 2 high-quality, 3 crisp-edges, 4 pixelated (3 and 4 draw with nearest filtering)
 	FontVariant font_variant; // font-variant-caps, -ligatures, -numeric, -east-asian, -position
-	String font_variation_settings; // Raw: "wght" 650, "wdth" 80
 	uint8_t text_wrap_style = 0; // text-wrap-style: 0 auto, 1 balance, 2 stable, 3 pretty
 	uint8_t hyphens = 1; // 0 none, 1 manual, 2 auto
-	uint8_t quotes_mode = 0; // quotes: 0 auto (the language's), 1 none, 2 the pairs in `quotes`
-	Vector<String> quotes; // quotes: open, close, open, close ... (depth 0 first; the last pair serves every deeper level)
-	String hyphenate_character; // empty: auto (U+2010 when the font has it, else a hyphen-minus)
 	uint8_t hyphenate_limit_word = 0; // hyphenate-limit-chars: the shortest word, then the most letters kept before and after the hyphen; 0 is auto
 	uint8_t hyphenate_limit_before = 0;
 	uint8_t hyphenate_limit_after = 0;
-	int orphans = 2; // The fewest lines of a paragraph that may stay at the bottom of a column
-	int widows = 2; // ... and the fewest that may go to the top of the next
-	Vector<Shadow> text_shadow;
-	// The typewriter reveal and per-glyph text effects (task 292, view/html_view_text_fx.cpp). Painted only: nothing here reaches layout.
-	float typewriter_speed = 1.0f; // -godot-typewriter-speed (inherited): a factor on the time between units, inside the element
-	// Not inherited: -godot-text-effect, and the typewriter an element starts (-godot-typewriter, -godot-typewriter-pauses).
-	Ref<TextFxProgram> text_effect;
-	float typewriter_interval = 0.0f; // seconds between two units; 0: no typewriter on this element
-	uint8_t typewriter_unit = 0; // 0 grapheme, 1 word, 2 line
-	struct TypewriterPause {
-		String chars; // the characters that pause the reveal after them
-		float seconds = 0.0f;
-		bool operator==(const TypewriterPause &p_other) const { return chars == p_other.chars && seconds == p_other.seconds; }
-		bool operator!=(const TypewriterPause &p_other) const { return !(*this == p_other); }
-	};
-	Vector<TypewriterPause> typewriter_pauses;
 
-	// Inherited: where underlines go (text-underline-offset, text-underline-position: the TEXT_UNDERLINE_* bits).
-	Length text_underline_offset = Length::make(Length::AUTO);
 	uint8_t text_underline_position = 0;
 	// Not inherited text bits.
 	uint8_t text_decoration_line = 0; // TextDecorationLine bits
 	Color text_decoration_color; // currentColor resolved
 	BorderStyle text_decoration_style = BORDER_SOLID;
 	Ref<TextDecorationList> decorations_above; // what the elements around this one draw on its text; null for none. Not a property: css_style_inherit_from() fills it.
-	Length text_decoration_thickness = Length::make(Length::AUTO);
-	TextOverflow text_overflow = TEXT_OVERFLOW_CLIP;
+	mutable Ref<TextDecorationList> decorations_for_children; // what a child gets of it (css_decorations_for_children()): made once, checked against the style when used. Not part of ==.
 	VerticalAlign vertical_align;
 	bool table_layout_fixed = false; // table-layout: fixed (not inherited)
 
@@ -1284,57 +1700,95 @@ struct ComputedStyle {
 	BackgroundWritten background_written;
 	Vector<Shadow> box_shadow;
 	Vector<TransformFunction> transform;
-	// Filter Effects 1 and Compositing 1: filter and backdrop-filter lists, mix-blend-mode, isolation: isolate.
-	Vector<FilterFunction> filter;
-	Vector<FilterFunction> backdrop_filter;
 	uint8_t mix_blend_mode = BLEND_NORMAL;
 	bool isolation_isolate = false;
-	// 3D transforms (CSS Transforms 2): the individual properties, the perspective the children are seen through and whether they
-	// keep their own planes. transform_origin_z is the third value of transform-origin.
-	TranslateProperty translate_property;
-	RotateProperty rotate_property;
-	ScaleProperty scale_property;
-	float perspective = 0.0f; // px; 0 is none
-	Length perspective_origin[2] = { Length::make_percent(50), Length::make_percent(50) };
-	bool transform_style_preserve_3d = false; // the computed value; used_preserve_3d() is what applies
-	bool backface_hidden = false;
-	float transform_origin_z = 0.0f;
 	Ref<MotionStyleBox> motion_box; // null: offset-path none and the other four offset-* longhands initial
 	const MotionStyle &motion() const;
 	// For writing: a box of its own (copied when copies of this style still share it), the initial MotionStyle in it when there was none.
 	MotionStyle &motion_mut();
+	// The members few styles set, in records of the ones that are set together (task 683). Reading never makes a
+	// record: a style without one reads the initial values. Writing goes through the _mut() accessor, which gives the style a record
+	// of its own (copied when copies of this style still share it), or through set_rare().
+#define HTML_STYLE_RECORD_MEMBER(m_type, m_name) \
+	Ref<StyleRecordBox<m_type>> m_name##_box; \
+	_FORCE_INLINE_ const m_type &m_name() const { \
+		return m_name##_box.is_valid() ? m_name##_box->record : style_record_initial<m_type>(); \
+	} \
+	m_type &m_name##_mut() { \
+		return _record_mut(m_name##_box); \
+	} \
+	Ref<StyleRecordBox<m_type>> &_slot(const m_type *) { \
+		return m_name##_box; \
+	}
+	HTML_STYLE_RECORDS(HTML_STYLE_RECORD_MEMBER)
+#undef HTML_STYLE_RECORD_MEMBER
+	template <typename R>
+	static R &_record_mut(Ref<StyleRecordBox<R>> &r_box) {
+		if (r_box.is_null()) {
+			r_box.instantiate();
+		} else if (r_box->get_reference_count() > 1) {
+			Ref<StyleRecordBox<R>> own;
+			own.instantiate();
+			own->record = r_box->record;
+			r_box = own;
+		}
+		return r_box->record;
+	}
+	// Reads one member of a record through its member pointer.
+	template <typename R, typename T>
+	const T &get_rare(T R::*p_member) const {
+		const Ref<StyleRecordBox<R>> &box = const_cast<ComputedStyle *>(this)->_slot(static_cast<const R *>(nullptr));
+		return (box.is_valid() ? box->record : style_record_initial<R>()).*p_member;
+	}
+	// Writes one member of a record; a value that is the initial one, into a style that has no record, writes nothing (and makes none).
+	template <typename R, typename T>
+	void set_rare(T R::*p_member, const typename std::common_type<T>::type &p_value) {
+		Ref<StyleRecordBox<R>> &box = _slot(static_cast<const R *>(nullptr));
+		if (box.is_null() && rare_value_initial(p_value, style_record_initial<R>().*p_member)) {
+			return;
+		}
+		_record_mut(box).*p_member = p_value;
+	}
+	// The same for one element of an array member.
+	template <typename R, typename T, size_t N>
+	void set_rare_at(T (R::*p_member)[N], int p_index, const typename std::common_type<T>::type &p_value) {
+		Ref<StyleRecordBox<R>> &box = _slot(static_cast<const R *>(nullptr));
+		if (box.is_null() && rare_value_initial(p_value, (style_record_initial<R>().*p_member)[p_index])) {
+			return;
+		}
+		(_record_mut(box).*p_member)[p_index] = p_value;
+	}
 	bool has_motion_path() const { return motion_box.is_valid() && motion_box->style.path != MotionStyle::PATH_NONE; }
-	bool has_transform() const { return !transform.is_empty() || translate_property.set || rotate_property.set || scale_property.set || has_motion_path(); }
+	// The predicates below are asked of every box in layout, hit testing and paint: each looks for the record before reading it, so a
+	// style without one (nearly all) pays one pointer test a record (task 932).
+	bool has_individual_transform() const { return transform3d_box.is_valid() && (transform3d_box->record.translate_property.set || transform3d_box->record.rotate_property.set || transform3d_box->record.scale_property.set); }
+	bool has_transform() const { return !transform.is_empty() || has_individual_transform() || has_motion_path(); }
+	bool has_perspective() const { return transform3d_box.is_valid() && transform3d_box->record.perspective > 0.0f; }
+	bool has_preserve_3d() const { return transform3d_box.is_valid() && transform3d_box->record.transform_style_preserve_3d; }
+	bool has_filters() const { return effects_box.is_valid() && (!effects_box->record.filter.is_empty() || !effects_box->record.backdrop_filter.is_empty()); }
 	// The used value of transform-style: preserve-3d is flat for anything that has to be drawn as one picture (CSS Transforms 2,
 	// "grouping property values"): opacity, a filter or backdrop filter, a blend mode, isolation, an overflow that clips, a material.
 	bool used_preserve_3d() const {
-		return transform_style_preserve_3d && opacity >= 1.0f && filter.is_empty() && backdrop_filter.is_empty() && mix_blend_mode == BLEND_NORMAL && !isolation_isolate && overflow_x != OVERFLOW_HIDDEN && overflow_x != OVERFLOW_SCROLL && overflow_x != OVERFLOW_AUTO && overflow_y != OVERFLOW_HIDDEN && overflow_y != OVERFLOW_SCROLL && overflow_y != OVERFLOW_AUTO && content_visibility == CONTENT_VISIBILITY_VISIBLE && godot_material.is_empty() && clip_path.kind == ClipPath::NONE && !has_mask() && box_reflect.none;
+		return has_preserve_3d() && opacity >= 1.0f && !has_filters() && mix_blend_mode == BLEND_NORMAL && !isolation_isolate && overflow_x != OVERFLOW_HIDDEN && overflow_x != OVERFLOW_SCROLL && overflow_x != OVERFLOW_AUTO && overflow_y != OVERFLOW_HIDDEN && overflow_y != OVERFLOW_SCROLL && overflow_y != OVERFLOW_AUTO && content_visibility == CONTENT_VISIBILITY_VISIBLE && (game_box.is_null() || game_box->record.godot_material.is_empty()) && (clip_box.is_null() || clip_box->record.clip_path.kind == ClipPath::NONE) && (mask_box.is_null() || (mask_box->record.box_reflect.none && !has_mask()));
 	}
 	// A transform (also translate, rotate and scale), a perspective, a filter, a backdrop-filter or preserve-3d makes the element the
 	// containing block of its absolute and fixed descendants (and a stacking context).
-	bool makes_containing_block() const { return has_transform() || perspective > 0.0f || transform_style_preserve_3d || !filter.is_empty() || !backdrop_filter.is_empty() || (used_contain() & (CONTAIN_LAYOUT | CONTAIN_PAINT)) != 0; }
+	bool makes_containing_block() const { return has_transform() || has_perspective() || has_preserve_3d() || has_filters() || (used_contain() & (CONTAIN_LAYOUT | CONTAIN_PAINT)) != 0 || (misc_box.is_valid() && (misc_box->record.will_change_flags & WILL_CHANGE_CONTAINING_BLOCK)); }
+	// will-change names a property that would make the element a stacking context.
+	bool will_change_stacking() const { return misc_box.is_valid() && (misc_box->record.will_change_flags & (WILL_CHANGE_STACKING | WILL_CHANGE_CONTAINING_BLOCK)) != 0; }
 	// The part of that which is the transform family: what makes the element's own matrix (or the one it gives its children).
-	bool has_transform_family() const { return has_transform() || perspective > 0.0f || transform_style_preserve_3d; }
-	// CSS Masking 1: clip-path, the mask-* lists (the layer count is mask_image's; the others cycle over it) and -webkit-box-reflect.
-	ClipPath clip_path;
-	Vector<BackgroundLayer> mask_image; // image_kind NONE is a layer that masks nothing out
-	Vector<MaskPosition> mask_position;
-	Vector<MaskSize> mask_size;
-	Vector<MaskRepeat> mask_repeat;
-	Vector<uint8_t> mask_origin; // 0 border-box, 1 padding-box, 2 content-box, 3 margin-box
-	Vector<uint8_t> mask_clip; // the same, and 4 no-clip
-	Vector<uint8_t> mask_composite; // 0 add, 1 subtract, 2 intersect, 3 exclude
-	Vector<uint8_t> mask_mode; // 0 match-source, 1 alpha, 2 luminance
-	uint8_t mask_type = 0; // mask-type on an SVG <mask>: 0 luminance, 1 alpha (read when the element is written out as SVG)
-	BackgroundLayer mask_border_source; // mask-border-source (-webkit-mask-box-image-source); image_kind NONE: no mask border
-	BorderImageGeometry mask_border;
-	uint8_t mask_border_mode = 0; // 0 alpha, 1 luminance
-	BoxReflect box_reflect;
+	bool has_transform_family() const { return has_transform() || has_perspective() || has_preserve_3d(); }
+	// What hit testing's pruning reads of a box (LayoutTree::hit_test): where it can be hit differs from where its ink is. The style engine moves
+	// its hit stamp when a style gains or loses this (StyleEngine::get_hit_stamp()), so a change here must be one of the three it looks at.
+	bool hit_special() const { return has_transform_family() || (transform3d_box.is_valid() && transform3d_box->record.backface_hidden) || position == POSITION_FIXED || position == POSITION_STICKY; }
 	bool has_mask() const {
-		if (mask_border_source.image_kind != BackgroundLayer::IMAGE_NONE) {
+		if (mask_box.is_null()) {
+			return false;
+		}
+		if (mask().mask_border_source.image_kind != BackgroundLayer::IMAGE_NONE) {
 			return true;
 		}
-		for (const BackgroundLayer &l : mask_image) {
+		for (const BackgroundLayer &l : mask().mask_image) {
 			if (l.image_kind != BackgroundLayer::IMAGE_NONE) {
 				return true;
 			}
@@ -1352,25 +1806,6 @@ struct ComputedStyle {
 	Color fill_color() const { return text_fill_current ? color : text_fill_color; }
 	uint8_t paint_order = 0;
 	bool paints_stroke_first() const { return paint_order == 2 || paint_order == 3 || paint_order == 5; }
-	Length transform_origin[2] = { Length::make_percent(50), Length::make_percent(50) };
-	uint8_t object_fit = 0; // fill, contain, cover, none, scale-down
-	Length object_position[2] = { Length::make_percent(50), Length::make_percent(50) };
-
-	// border-image (CSS Backgrounds 3): source (image_kind IMAGE_NONE: none), slice, width, outset, repeat (0 stretch, 1 repeat, 2 round, 3 space).
-	BackgroundLayer border_image_source;
-	BorderImageSlice border_image_slice;
-	BorderImageEdges border_image_width = default_border_image_width();
-	BorderImageEdges border_image_outset;
-	uint8_t border_image_repeat_x = 0;
-	uint8_t border_image_repeat_y = 0;
-	uint8_t box_decoration_break = 0; // 0 slice, 1 clone: what a box cut over lines (or columns) does with its edges
-
-	// Godot resources in CSS: -godot-stylebox (a StyleBox drawn behind the content), -godot-material (a ShaderMaterial on the element
-	// and everything inside it), its uniforms from CSS and the room the shader gets around the box.
-	String godot_stylebox; // Resolved res:// path; empty for none.
-	String godot_material;
-	Vector<ShaderParam> godot_shader_params;
-	float godot_material_margin = 16.0f;
 
 	// -webkit-line-clamp with display: -webkit-box and -webkit-box-orient: vertical.
 	int line_clamp = 0; // 0 none
@@ -1378,8 +1813,6 @@ struct ComputedStyle {
 	// `display: grid-lanes` and `inline-grid-lanes` (CSS Grid Lanes, behind a flag in Chrome 159): `display` is grid or inline-grid and this says the
 	// container packs its items into the lanes of grid-template-columns (masonry).
 	bool display_grid_lanes = false;
-	uint8_t grid_lanes_direction = 0; // 0 normal, 1 row, 2 column
-	Length flow_tolerance = Length::make(Length::NORMAL); // normal: 1em; infinite is a fixed length of FLOW_TOLERANCE_INFINITE
 	uint8_t box_orient = 0; // 0 horizontal, 1 vertical
 
 	// Flex.
@@ -1398,30 +1831,9 @@ struct ComputedStyle {
 	Length row_gap = Length::make(Length::NORMAL);
 	Length column_gap = Length::make(Length::NORMAL);
 
-	// Multi-column layout (CSS Multicol 1) and fragmentation (CSS Break 3); layout/multicol_layout.cpp.
-	int column_count = 0; // 0 auto
-	Length column_width = Length::make(Length::AUTO);
-	uint8_t column_fill = 0; // 0 balance, 1 auto
-	Length column_height = Length::make(Length::AUTO); // CSS Multicol 2
-	uint8_t column_wrap = 0; // 0 auto, 1 nowrap, 2 wrap
-	uint8_t column_rule_break = 1; // 0 none, 1 normal, 2 intersection (kept for the computed value: rules are drawn the same)
-	uint8_t column_span = 0; // 0 none, 1 all
-	float column_rule_width = 0.0f; // Computed: the written width, snapped; it stays when the style is none/hidden (unlike a border), so readers check the style first.
-	BorderStyle column_rule_style = BORDER_NONE;
-	Color column_rule_color;
-	uint8_t break_before = 0; // BreakValue
-	uint8_t break_after = 0;
-	uint8_t break_inside = 0;
 	// A box with a column width or count (and no other formatting context kind) lays its content out in columns.
-	bool is_multicol() const { return column_count > 0 || column_width.kind != Length::AUTO; }
+	bool is_multicol() const { return grid().column_count > 0 || grid().column_width.kind != Length::AUTO; }
 
-	// Grid.
-	GridTrackList grid_template_columns;
-	GridTrackList grid_template_rows;
-	GridTemplateAreas grid_template_areas;
-	Vector<GridTrackSize> grid_auto_columns; // default: one `auto`
-	Vector<GridTrackSize> grid_auto_rows;
-	uint8_t grid_auto_flow = GRID_AUTO_FLOW_ROW;
 	GridLine grid_row_start, grid_row_end, grid_column_start, grid_column_end;
 
 	// Animation.
@@ -1436,19 +1848,11 @@ struct ComputedStyle {
 	// element is a replaced box of the image's size.
 	const ContentItem *single_content_image() const { return !content_none && content_items.size() == 1 && content_items[0].kind == ContentItem::IMAGE ? &content_items[0] : nullptr; }
 
-	// CSS Lists 3 counters.
-	Vector<CounterOp> counter_reset;
-	Vector<CounterOp> counter_increment;
-	Vector<CounterOp> counter_set;
-
 	// Container queries (CSS Containment 3): container-type and container-name.
 	ContainerType container_type = CONTAINER_NORMAL;
 	bool container_anchored = false; // container-type: anchored (alone or with size / inline-size): @container anchored() asks about it
-	Vector<StringName> container_names;
-	StringName view_transition_name; // view-transition-name: empty is none; HtmlView.start_view_transition() gives the element its own snapshot
 	ContentVisibility content_visibility = CONTENT_VISIBILITY_VISIBLE;
 	uint8_t contain = 0; // ContainBits written by `contain`
-	ContainIntrinsicSize contain_intrinsic[2]; // [0] width, [1] height (the physical axes: the logical properties map onto them)
 
 	// Form controls: appearance (0 auto, 1 none, 2 base-select; the other keywords are auto; 3 is auto with the native look taken away by an
 	// author border or background, which reads back as auto), accent-color and caret-color
@@ -1456,8 +1860,6 @@ struct ComputedStyle {
 	uint8_t appearance = 0;
 	bool accent_auto = true;
 	Color accent_color;
-	bool caret_auto = true;
-	Color caret_color;
 	uint8_t resize = 0;
 	// color-scheme (inherited): COLOR_SCHEME_LIGHT / _DARK bits of the keywords, _ONLY when `only` was given; scheme_dark is the scheme the
 	// element is drawn with (dark only when the keywords say so, or name both and the user prefers dark): what the system colours, light-dark()
@@ -1473,76 +1875,23 @@ struct ComputedStyle {
 	// Focus scopes, input and scrolling extensions for game UIs (view/html_view_scopes.cpp).
 	uint8_t focus_wrap = 0; // -godot-focus-wrap: 0 none, 1 wrap
 	uint8_t focus_group = 0; // -godot-focus-group: FOCUS_GROUP_* bits
-	float hold_duration = 0.0f; // -godot-hold-duration in seconds (0: not a hold-to-confirm element)
+	uint8_t godot_layer = 0; // -godot-layer: 0 auto, 1 view, 2 viewport (which rectangle a top layer element is laid out in and may be drawn over)
 	uint8_t haptic = 0; // -godot-haptic (inherited): index of kw_haptic, 0 none
-	// UI sounds (-godot-sound-*, all inherited, view/html_view_sound.cpp). A name from the sound theme, or a url (res://, uid://, user://),
-	// told apart by the "://"; empty is `none`.
-	enum SoundEvent : uint8_t {
-		SOUND_HOVER,
-		SOUND_PRESS,
-		SOUND_FOCUS,
-		SOUND_OPEN,
-		SOUND_CLOSE,
-		SOUND_CHANGE,
-		SOUND_DRAG,
-		SOUND_DROP,
-		SOUND_ERROR,
-		SOUND_TYPE, // -godot-sound-type: one per revealed character of a typewriter
-		SOUND_EVENT_COUNT,
-	};
-	StringName sound[SOUND_EVENT_COUNT];
-	float sound_volume = 1.0f; // -godot-sound-volume: linear gain
-	float sound_pitch_min = 1.0f; // -godot-sound-pitch: one value, or the ends of a range a random pitch is picked from
-	float sound_pitch_max = 1.0f;
-	uint8_t scroll_behavior = 0; // scroll-behavior: 0 auto (instant), 1 smooth
-	float scroll_margin[4] = { 0.0f, 0.0f, 0.0f, 0.0f }; // scroll-margin-top, right, bottom, left (px)
-	// Anchor positioning (layout/anchor_layout.cpp). position-anchor: `auto` is the implicit anchor (a popover's invoker).
-	Vector<StringName> anchor_names; // anchor-name: the dashed idents this element is an anchor under
-	bool anchor_scope_all = false; // anchor-scope: all
-	Vector<StringName> anchor_scope_names; // anchor-scope: the names whose anchors only this element's subtree sees
-	bool scopes_anchor_name(const StringName &p_name) const { return anchor_scope_all || anchor_scope_names.has(p_name); }
-	StringName position_anchor; // empty: normal or auto
-	bool position_anchor_none = false;
-	bool position_anchor_auto = false; // `auto`: the implicit anchor serves anchor() too (normal: only position-area uses it)
-	PositionArea position_area;
-	Vector<PositionTryOption> position_try_fallbacks;
-	uint8_t position_try_order = 0; // 0 normal, 1 most-width, 2 most-height, 3 most-block-size, 4 most-inline-size
-	enum PositionVisibilityBits : uint8_t {
-		POSITION_VISIBILITY_ALWAYS = 0,
-		POSITION_VISIBILITY_ANCHORS_VALID = 1,
-		POSITION_VISIBILITY_ANCHORS_VISIBLE = 2,
-		POSITION_VISIBILITY_NO_OVERFLOW = 4,
-	};
-	uint8_t position_visibility = POSITION_VISIBILITY_ANCHORS_VISIBLE;
+	bool scopes_anchor_name(const StringName &p_name) const { return scroll_anchor().anchor_scope_all || scroll_anchor().anchor_scope_names.has(p_name); }
 	// The inset or size of this box is an anchor() / anchor-size() expression (set by the parse of those properties).
 	bool uses_anchor_functions = false;
-	bool uses_anchor_positioning() const { return position == POSITION_ABSOLUTE || position == POSITION_FIXED ? (uses_anchor_functions || position_area.is_set || !position_try_fallbacks.is_empty() || position_anchor_none || !position_anchor.is_empty() || position_anchor_auto || justify_self.value == ALIGN_ANCHOR_CENTER || align_self.value == ALIGN_ANCHOR_CENTER) : false; }
+	// A length of this style was worked out from the font's own measures (ex, ch, cap, ic, lh): a face that arrives after it restyles the
+	// element, and nothing else (a style that read none keeps what it has). Not inherited; no part of what styles compare equal by.
+	bool reads_font_metrics = false;
+	bool uses_anchor_positioning() const { return position == POSITION_ABSOLUTE || position == POSITION_FIXED ? (uses_anchor_functions || scroll_anchor().position_area.is_set || !scroll_anchor().position_try_fallbacks.is_empty() || scroll_anchor().position_anchor_none || !scroll_anchor().position_anchor.is_empty() || scroll_anchor().position_anchor_auto || justify_self.value == ALIGN_ANCHOR_CENTER || align_self.value == ALIGN_ANCHOR_CENTER) : false; }
 
-	// Scroll snapping, overscroll, scrollbars and scroll timelines (view/html_view_scroll.cpp).
-	uint8_t scroll_snap_axis = 0; // scroll-snap-type: 0 none, 1 x, 2 y, 3 block, 4 inline, 5 both
-	uint8_t scroll_snap_strict = 0; // scroll-snap-type: 0 proximity, 1 mandatory
-	uint8_t scroll_snap_align[2] = { 0, 0 }; // scroll-snap-align block, inline: 0 none, 1 start, 2 end, 3 center
-	uint8_t scroll_snap_stop = 0; // 0 normal, 1 always
-	Length scroll_padding[4] = { Length::make(Length::AUTO), Length::make(Length::AUTO), Length::make(Length::AUTO), Length::make(Length::AUTO) }; // top, right, bottom, left
-	uint8_t overscroll_behavior[2] = { 0, 0 }; // x, y: 0 auto, 1 contain, 2 none
-	uint8_t scrollbar_width = 0; // 0 auto, 1 thin, 2 none
-	uint8_t scrollbar_gutter = 0; // SCROLLBAR_GUTTER_* bits
-	bool scrollbar_color_auto = true; // scrollbar-color (inherited): auto, or a thumb and a track colour
-	Color scrollbar_thumb_color;
-	Color scrollbar_track_color;
-	StringName scroll_timeline_name; // scroll-timeline-name: empty for none
-	uint8_t scroll_timeline_axis = 0; // 0 block, 1 inline, 2 x, 3 y
-	StringName view_timeline_name;
-	uint8_t view_timeline_axis = 0;
-	Length view_timeline_inset[2] = { Length::make(Length::AUTO), Length::make(Length::AUTO) };
-	Vector<StringName> timeline_scope; // timeline-scope: the names, or the single name "all"
 	enum ScrollbarGutterBits : uint8_t {
 		SCROLLBAR_GUTTER_STABLE = 1 << 0,
 		SCROLLBAR_GUTTER_BOTH_EDGES = 1 << 1,
 	};
 	// The scrolling axes snapping is on for (block is y, inline is x in the horizontal writing modes this engine has).
-	bool snaps_x() const { return scroll_snap_axis == 1 || scroll_snap_axis == 4 || scroll_snap_axis == 5; }
-	bool snaps_y() const { return scroll_snap_axis == 2 || scroll_snap_axis == 3 || scroll_snap_axis == 5; }
+	bool snaps_x() const { return scroll_anchor().scroll_snap_axis == 1 || scroll_anchor().scroll_snap_axis == 4 || scroll_anchor().scroll_snap_axis == 5; }
+	bool snaps_y() const { return scroll_anchor().scroll_snap_axis == 2 || scroll_anchor().scroll_snap_axis == 3 || scroll_anchor().scroll_snap_axis == 5; }
 
 	Ref<CustomPropertyMap> custom_properties;
 
@@ -1663,8 +2012,9 @@ public:
 		uint32_t refs = 0; // elements that point at it
 		uint32_t klass = 0;
 		uint8_t keyword = 3;
-		uint8_t uses_customs = 0;
+		bool reads_viewport = false; // computing the style read the viewport's size (a vw or vh unit, env()): a resize computes it again (task 687)
 		bool donor = false; // the style sharing table hands it out under share_key: it is not written, and it lives while the table keeps it
+		uint16_t uses_customs = 0; // the custom properties the cascade read: a bit for each of 15 groups of names, and 0x8000 for any (declares one, or an unnamed one)
 		uint64_t share_key = 0;
 		bool parked = false; // released, freed when the frame ends
 	};
@@ -1704,7 +2054,8 @@ public:
 	// Per-slot facts the engine keeps (valid until the next add).
 	uint32_t &klass(int32_t p_slot) { return entries[p_slot].klass; }
 	uint8_t &keyword(int32_t p_slot) { return entries[p_slot].keyword; }
-	uint8_t &uses_customs(int32_t p_slot) { return entries[p_slot].uses_customs; }
+	uint16_t &uses_customs(int32_t p_slot) { return entries[p_slot].uses_customs; }
+	bool &reads_viewport(int32_t p_slot) { return entries[p_slot].reads_viewport; }
 
 	// A new slot holding p_style, with one element on it (the caller points one at it). Returns the slot.
 	int32_t add(const ComputedStyle &p_style);
@@ -1754,6 +2105,7 @@ struct StyleResult {
 	Vector<PseudoStyle> pseudo_styles;
 	// (element << 8 | PseudoElement) -> index in pseudo_styles. Maintained by the style engine. (Contract addition.)
 	HashMap<uint64_t, int32_t> pseudo_index;
+	HashSet<NodeId> pseudo_owners; // the elements that have an entry in pseudo_index
 	// The @position-try rules of the document's style sheets (the style engine's, valid while they are loaded). Layout reads the
 	// declarations of the ones position-try-fallbacks names.
 	const HashMap<StringName, const CssRule *> *position_try_rules = nullptr;
@@ -1771,8 +2123,16 @@ struct StyleResult {
 	bool may_have_resize = true;
 	bool may_have_text_fx = true;
 	bool may_have_blend = true; // Some style of this result has mix-blend-mode other than normal (Builder::find_isolated_contexts()).
+	bool may_have_backdrop = true; // Some style of this result has a backdrop-filter (Builder::subtree_has_backdrop(): a page without one skips its walks).
+	bool may_have_abspos = true; // Some style of this result has position: absolute or fixed (Builder::_collect_rec(): a page without one does not look into clips for them).
+	// Some style of this result has counter-reset, counter-increment or counter-set, or a counter() or counters() in its content: FlowCtx
+	// keeps the counters at every element while it builds the boxes (LayoutTree::counter_states), so that an edit can be laid out in part.
+	bool may_have_counters = true;
+	// Some style of this result is a list item that shows a number (an <ol>'s): FlowCtx keeps the counters at the lists and their items, so that an item
+	// that comes, goes or changes can be laid out in part (task 789).
+	bool may_have_numbered_lists = true;
 	void note_style(const ComputedStyle &p_style) {
-		if (p_style.content_visibility != CONTENT_VISIBILITY_VISIBLE || p_style.contain_intrinsic[0].is_auto || p_style.contain_intrinsic[1].is_auto) {
+		if (p_style.content_visibility != CONTENT_VISIBILITY_VISIBLE || p_style.misc().contain_intrinsic[0].is_auto || p_style.misc().contain_intrinsic[1].is_auto) {
 			may_have_content_visibility = true;
 		}
 		if (p_style.writing_mode != WRITING_MODE_HORIZONTAL_TB || p_style.display == DISPLAY_RUBY) {
@@ -1781,11 +2141,31 @@ struct StyleResult {
 		if (p_style.resize != 0) {
 			may_have_resize = true;
 		}
-		if (p_style.text_effect.is_valid() || p_style.typewriter_interval > 0.0f) {
+		if (p_style.game().text_effect.is_valid() || p_style.game().typewriter_interval > 0.0f) {
 			may_have_text_fx = true;
 		}
 		if (p_style.mix_blend_mode != BLEND_NORMAL) {
 			may_have_blend = true;
+		}
+		if (!p_style.effects().backdrop_filter.is_empty()) {
+			may_have_backdrop = true;
+		}
+		if (p_style.position == POSITION_ABSOLUTE || p_style.position == POSITION_FIXED) {
+			may_have_abspos = true;
+		}
+		if (!may_have_numbered_lists && p_style.display == DISPLAY_LIST_ITEM && (p_style.list_style_type == 3 || (p_style.list_style_type >= 5 && p_style.list_style_type <= 12) || p_style.list_style_type >= 15)) {
+			may_have_numbered_lists = true;
+		}
+		if (!may_have_counters && (!p_style.misc().counter_reset.is_empty() || !p_style.misc().counter_increment.is_empty() || !p_style.misc().counter_set.is_empty() || !p_style.content_items.is_empty())) {
+			for (const ContentItem &item : p_style.content_items) {
+				if (item.kind == ContentItem::COUNTER || item.kind == ContentItem::COUNTERS) {
+					may_have_counters = true;
+					break;
+				}
+			}
+			if (!p_style.misc().counter_reset.is_empty() || !p_style.misc().counter_increment.is_empty() || !p_style.misc().counter_set.is_empty()) {
+				may_have_counters = true;
+			}
 		}
 	}
 	// The elements whose slot changed since end_frame(), oldest first: a layout tree re-points the boxes it holds (LayoutTree::sync_styles()).

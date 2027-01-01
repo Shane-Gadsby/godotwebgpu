@@ -1089,7 +1089,7 @@ void RendererCanvasRenderRD::canvas_render_items(RID p_to_render_target, Item *p
 	// 2D global illumination (board task 545): draws the items with a gi_mode into the GI target and traces it, before anything of
 	// this canvas is drawn. Nothing happens, and nothing is read but one setting, when no viewport asks for it.
 	if (!gi_capture_pass) {
-		_gi_update(p_to_render_target, p_item_list, p_canvas_transform, p_default_filter, p_default_repeat, p_snap_2d_vertices_to_pixel);
+		_gi_update(p_to_render_target, p_item_list, p_light_list, p_canvas_transform, p_default_filter, p_default_repeat, p_snap_2d_vertices_to_pixel);
 	}
 
 	//setup canvas state uniforms if needed
@@ -1259,13 +1259,16 @@ void RendererCanvasRenderRD::canvas_render_items(RID p_to_render_target, Item *p
 		light_count = index;
 	}
 
+	// Items ask this for the lights near them instead of testing every light.
+	state.light_grid.build(p_light_list);
+
 	if (light_count > 0) {
 		RD::get_singleton()->buffer_update(state.lights_storage_buffer, 0, sizeof(LightUniform) * light_count, &state.light_uniforms[0]);
 	}
 
 	// Tiled lights (task 546): one list of lights per screen tile, for the items of this render to read in place of their own.
 	lighting_tiled_lights = false;
-	if (lighting_2d.settings.tiled_lights && light_count > directional_light_count) {
+	if (lighting_2d.settings.tiled_lights && !gi_capture_pass && light_count > directional_light_count) {
 		_update_tiled_lights(p_light_list, p_item_list, texture_storage->render_target_get_size(p_to_render_target));
 		lighting_tiled_lights = true;
 		lighting_tiled_item_checks = state.tiled_lists.item_checks;
@@ -1365,7 +1368,14 @@ void RendererCanvasRenderRD::canvas_render_items(RID p_to_render_target, Item *p
 	bool material_screen_texture_cached = false;
 	bool material_screen_texture_mipmaps_cached = false;
 
-	Rect2 back_buffer_rect;
+	Rect2i back_buffer_rect;
+	// What the last copy of the render target for a screen texture filled: all of it (an empty region), or a rectangle that an item with its
+	// own copy_back_buffer asked for. An item that reads the screen texture inside that rectangle takes the copy as it is, and one that reaches
+	// past it asks for a copy of the whole target.
+	bool screen_texture_full = true;
+	Rect2i screen_texture_region;
+	int backbuffer_copies = 0; // for the verbose log: how many copies of the render target, and the pixels they covered
+	int64_t backbuffer_copy_pixels = 0;
 	bool backbuffer_copy = false;
 	bool backbuffer_gen_mipmaps = false;
 
@@ -1374,6 +1384,8 @@ void RendererCanvasRenderRD::canvas_render_items(RID p_to_render_target, Item *p
 
 	bool update_skeletons = false;
 	bool time_used = false;
+	const CanvasShaderData *asked_shader = nullptr; // (is_valid() takes two locks, and neighbours mostly share a shader)
+	bool asked_shader_valid = false;
 
 	bool backbuffer_cleared = false;
 	// GODOT_NO_CANVAS_GROUP_RUNS=1 draws every group on its own again (A/B measurements, bisecting).
@@ -1484,9 +1496,13 @@ void RendererCanvasRenderRD::canvas_render_items(RID p_to_render_target, Item *p
 			backbuffer_copy = true;
 
 			if (ci->copy_back_buffer->full) {
-				back_buffer_rect = Rect2();
+				back_buffer_rect = Rect2i();
 			} else {
-				back_buffer_rect = ci->copy_back_buffer->rect;
+				// The rectangle in the render target's pixels (the item's own transform and the canvas' applied, and cut to what is visible).
+				const Rect2 &screen = ci->copy_back_buffer->screen_rect;
+				const Point2i from = Point2i(Math::floor(screen.position.x), Math::floor(screen.position.y));
+				const Point2i to = Point2i(Math::ceil(screen.position.x + screen.size.x), Math::ceil(screen.position.y + screen.size.y));
+				back_buffer_rect = Rect2i(from, Size2i(MAX(to.x - from.x, 1), MAX(to.y - from.y, 1)));
 			}
 		}
 
@@ -1494,11 +1510,22 @@ void RendererCanvasRenderRD::canvas_render_items(RID p_to_render_target, Item *p
 
 		if (material.is_valid()) {
 			CanvasMaterialData *md = static_cast<CanvasMaterialData *>(material_storage->material_get_data(material, RendererRD::MaterialStorage::SHADER_TYPE_2D));
-			if (md && md->shader_data->is_valid()) {
+			if (md && md->shader_data != asked_shader) {
+				asked_shader = md->shader_data;
+				asked_shader_valid = asked_shader->is_valid();
+			}
+			if (md && asked_shader_valid) {
 				if (md->shader_data->uses_screen_texture && canvas_group_owner == nullptr) {
-					if (!material_screen_texture_cached) {
+					// What of the item can be seen: its rectangle cut to the render target (and to its clip).
+					Rect2 visible = ci->global_rect_cache.grow(1.0f);
+					if (ci->final_clip_owner) {
+						visible = visible.intersection(ci->final_clip_rect);
+					}
+					const Rect2i item_rect = Rect2i(visible).intersection(Rect2i(Point2i(), texture_storage->render_target_get_size(p_to_render_target)));
+					const bool covered = material_screen_texture_cached && (screen_texture_full || item_rect.size == Size2i() || screen_texture_region.encloses(item_rect));
+					if (!covered) {
 						backbuffer_copy = true;
-						back_buffer_rect = Rect2();
+						back_buffer_rect = Rect2i();
 						backbuffer_gen_mipmaps = md->shader_data->uses_screen_texture_mipmaps;
 					} else if (!material_screen_texture_mipmaps_cached) {
 						backbuffer_gen_mipmaps = md->shader_data->uses_screen_texture_mipmaps;
@@ -1606,9 +1633,17 @@ void RendererCanvasRenderRD::canvas_render_items(RID p_to_render_target, Item *p
 			item_count = 0;
 
 			texture_storage->render_target_copy_to_back_buffer(p_to_render_target, back_buffer_rect, backbuffer_gen_mipmaps);
+			backbuffer_copies++;
+			{
+				const Size2i target_size = texture_storage->render_target_get_size(p_to_render_target);
+				const Rect2i copied = back_buffer_rect == Rect2i() ? Rect2i(Point2i(), target_size) : Rect2i(Point2i(), target_size).intersection(back_buffer_rect);
+				backbuffer_copy_pixels += (int64_t)copied.size.x * copied.size.y;
+			}
 
 			backbuffer_copy = false;
-			material_screen_texture_cached = true; // After a backbuffer copy, screen texture makes no further copies.
+			material_screen_texture_cached = true; // After a backbuffer copy, screen texture makes no further copies of what it covers.
+			screen_texture_full = back_buffer_rect == Rect2i();
+			screen_texture_region = back_buffer_rect;
 			material_screen_texture_mipmaps_cached = backbuffer_gen_mipmaps;
 			backbuffer_gen_mipmaps = false;
 		}
@@ -1648,7 +1683,21 @@ void RendererCanvasRenderRD::canvas_render_items(RID p_to_render_target, Item *p
 		print_verbose(vformat("Canvas group runs: %d runs of %d groups, %d groups drawn alone, %d groups drawn elsewhere in the back buffer, %d runs drawn before the items waiting, %d runs cleared in their pass, %d plans reused, %d plans made, %d of them resumed, %d us planning", runs_drawn, run_groups_drawn, groups_alone, run_groups_shifted, runs_first, runs_cleared, group_run_plans_reused, group_run_plans_made, group_run_plans_resumed, (int)group_run_plan_usec));
 	}
 
+	if (backbuffer_copies > 0 && OS::get_singleton()->is_stdout_verbose()) {
+		print_verbose(vformat("Back buffer copies: %d, %d pixels", backbuffer_copies, (int)backbuffer_copy_pixels));
+	}
+
 	lighting_2d.end(r_render_info);
+
+	// Read by webgpu_tests/canvas_light_grid (task 949): how many lights the items were tested against.
+	if (state.light_grid.tests > 0 && light_stats_printed < 32 && OS::get_singleton()->is_stdout_verbose()) {
+		const String line = vformat("Canvas (RD) stats: light_tests=%d", state.light_grid.tests);
+		if (line != last_light_stats) {
+			last_light_stats = line;
+			light_stats_printed++;
+			print_line(line);
+		}
+	}
 
 	texture_info_map.clear();
 
@@ -1760,7 +1809,7 @@ void RendererCanvasRenderRD::_update_occluder_buffer(uint32_t p_size) {
 	}
 }
 
-void RendererCanvasRenderRD::light_update_shadow(RID p_rid, int p_shadow_index, const Transform2D &p_light_xform, int p_light_mask, float p_near, float p_far, LightOccluderInstance *p_occluders, const Rect2 &p_light_rect) {
+void RendererCanvasRenderRD::light_update_shadow(RID p_rid, int p_shadow_index, const Transform2D &p_light_xform, int p_light_mask, float p_near, float p_far, LightOccluderInstance *p_occluders, const Rect2 &p_light_rect, float p_filter_reach) {
 	CanvasLight *cl = canvas_light_owner.get_or_null(p_rid);
 	ERR_FAIL_COND(!cl->shadow.enabled);
 
@@ -2014,6 +2063,7 @@ RID RendererCanvasRenderRD::occluder_polygon_create() {
 	occluder.line_point_count = 0;
 	occluder.sdf_point_count = 0;
 	occluder.sdf_index_count = 0;
+	occluder.sdf_is_lines = false;
 	occluder.cull_mode = RSE::CANVAS_OCCLUDER_POLYGON_CULL_DISABLED;
 	return occluder_polygon_owner.make_rid(occluder);
 }
@@ -2166,6 +2216,13 @@ void RendererCanvasRenderRD::occluder_polygon_set_shape(RID p_occluder, const Ve
 
 		oc->sdf_is_lines = false;
 	}
+
+	// The GI capture draws a closed polygon's triangles, and lines for an open one or one that does not triangulate.
+	const bool gi_triangles = p_closed && !sdf_indices.is_empty();
+	oc->gi_points = gi_triangles ? p_points : Vector<Vector2>();
+	oc->gi_triangles = gi_triangles ? sdf_indices : Vector<int>();
+	oc->gi_segments = gi_triangles ? Vector<Vector2>() : lines;
+	oc->gi_version = ++occluder_gi_version;
 
 	if (sdf_indices.size()) {
 		if (oc->sdf_vertex_array.is_null()) {
@@ -3074,6 +3131,8 @@ void RendererCanvasRenderRD::_render_batch_items(RenderTarget p_to_render_target
 	// premultiplied alpha keep a destination alpha of 1), this draw list ends by setting it back to 1.
 	const bool opaque_alpha = !p_to_backbuffer && texture_storage->render_target_needs_opaque_alpha(p_to_render_target.render_target);
 	bool alpha_changed = false;
+	const CanvasShaderData *asked_shader = nullptr; // (is_valid() takes two locks, and neighbours mostly share a shader)
+	bool asked_shader_valid = false;
 
 	if (p_to_backbuffer) {
 		framebuffer = texture_storage->render_target_get_rd_backbuffer_framebuffer(p_to_render_target.render_target);
@@ -3145,7 +3204,11 @@ void RendererCanvasRenderRD::_render_batch_items(RenderTarget p_to_render_target
 		CanvasShaderData *shader_data = shader.default_version_data;
 		CanvasMaterialData *material_data = current_batch->material_data;
 		if (material_data) {
-			if (material_data->shader_data->version.is_valid() && material_data->shader_data->is_valid()) {
+			if (material_data->shader_data != asked_shader) {
+				asked_shader = material_data->shader_data;
+				asked_shader_valid = asked_shader->is_valid();
+			}
+			if (asked_shader_valid) {
 				shader_data = material_data->shader_data;
 				// Update uniform set.
 				RID uniform_set = texture_storage->render_target_is_using_hdr(p_to_render_target.render_target) ? material_data->uniform_set : material_data->uniform_set_srgb;
@@ -3207,24 +3270,27 @@ void RendererCanvasRenderRD::_record_item_commands(const Item *p_item, RenderTar
 	uint16_t light_count = 0;
 	uint16_t shadow_mask = 0;
 
-	if (lighting_tiled_lights && !p_item->beam_light) {
+	if (gi_capture_pass && !p_item->beam_light) {
+		// No light is drawn in the capture, so the light count's bits say what the item does in GI (the shader reads them), and
+		// lights[1] is its emission energy.
+		template_instance.flags |= uint32_t(p_item->gi_mode) & 3u;
+		template_instance.flags |= p_item->gi_emit_color ? (1u << 2) : 0u;
+		memcpy(&template_instance.lights[1], &p_item->gi_emission_energy, sizeof(uint32_t));
+	} else if (lighting_tiled_lights && !p_item->beam_light) {
 		// Tiled lights (task 546): the shader takes the item's lights from the screen tile lists and checks its light mask and z
 		// itself, so the item carries those and no list. It is lit when any light reaches it.
 		template_instance.lights[1] = uint32_t(p_item->light_mask);
 		template_instance.lights[2] = uint32_t(p_item->z_final);
 		template_instance.lights[3] |= lighting_2d.directional_exclude_bits(p_item);
 		template_instance.flags |= CanvasLighting2D::INSTANCE_FLAG_TILED;
-		for (const Light *light = p_lights; light; light = light->next_ptr) {
-			if (light->render_index_cache >= 0 && p_item->light_mask & light->item_mask && p_item->z_final >= light->z_min && p_item->z_final <= light->z_max && p_item->global_rect_cache.intersects(light->rect_cache)) {
-				light_count = 1; // only to say the item is lit: the shader ignores this count when it is tiled
-				break;
-			}
+		if (CanvasLighting2D::item_has_light(p_item, p_lights, &state.light_grid)) {
+			light_count = 1; // only to say the item is lit: the shader ignores this count when it is tiled
 		}
 	} else {
 		// The lights this item answers to: the first 15 that reach it, or the 15 that matter most when more do (task 538).
 		uint8_t light_index[CanvasLighting2D::MAX_ITEM_LIGHTS];
 		uint32_t candidates = 0;
-		light_count = CanvasLighting2D::select_item_lights(p_item, p_lights, lighting_2d.settings.light_selection, MAX_LIGHTS_PER_ITEM - 1, light_index, shadow_mask, candidates);
+		light_count = CanvasLighting2D::select_item_lights(p_item, p_lights, lighting_2d.settings.light_selection, MAX_LIGHTS_PER_ITEM - 1, light_index, shadow_mask, candidates, &state.light_grid);
 		if (candidates > light_count) {
 			lighting_2d.note_dropped(p_item, candidates, light_count);
 		}
@@ -3237,10 +3303,10 @@ void RendererCanvasRenderRD::_record_item_commands(const Item *p_item, RenderTar
 		template_instance.flags |= light_count << INSTANCE_FLAGS_LIGHT_COUNT_SHIFT;
 		template_instance.flags |= shadow_mask << INSTANCE_FLAGS_SHADOW_MASKED_SHIFT;
 		if (gi_capture_pass) {
-			// No light is drawn in the capture, so the light count's bits say what the item does in GI (the shader reads them), and
-			// lights[1] is its emission energy.
-			template_instance.flags |= uint32_t(p_item->gi_mode) & 3u;
-			template_instance.flags |= p_item->gi_emit_color ? (1u << 2) : 0u;
+			// A light's own capture item (board task 592): the light count's bits hold the emitter's gi_mode and "emit color" (the
+			// shader sets the count to 1, the light picked above), lights[1] its scale.
+			template_instance.flags &= ~uint32_t(15u);
+			template_instance.flags |= uint32_t(RSE::CANVAS_ITEM_GI_MODE_EMITTER) | (1u << 2);
 			memcpy(&template_instance.lights[1], &p_item->gi_emission_energy, sizeof(uint32_t));
 		} else if (lighting_gi_texture.is_valid() && (p_item->light_mask & lighting_gi_item_mask)) {
 			template_instance.flags |= 1u << 30; // INSTANCE_FLAGS_GI
@@ -4226,6 +4292,10 @@ RendererCanvasRenderRD::~RendererCanvasRenderRD() {
 	RendererRD::MaterialStorage *material_storage = RendererRD::MaterialStorage::get_singleton();
 	RendererRD::TextureStorage *texture_storage = RendererRD::TextureStorage::get_singleton();
 
+	for (Item *item : gi_light_items) {
+		memdelete(item);
+	}
+	gi_light_items.clear();
 	if (canvas_gi) {
 		memdelete(canvas_gi);
 		canvas_gi = nullptr;

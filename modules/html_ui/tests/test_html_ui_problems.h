@@ -151,7 +151,7 @@ TEST_CASE("[HtmlUI][EditorTools][Problems] properties: a typo, an unsupported pr
 			".a {\n"
 			"\tcolour: red;\n"
 			"\twdith: 1px;\n"
-			"\tclip: auto;\n"
+			"\tshape-margin: 0px;\n"
 			"\t-moz-user-select: none;\n"
 			"\tstylebox: none;\n"
 			"\tmargin: 1pxx;\n"
@@ -162,7 +162,7 @@ TEST_CASE("[HtmlUI][EditorTools][Problems] properties: a typo, an unsupported pr
 	const String text = describe(doc, problems);
 	CHECK(text.contains("warning css.unknown-property@'colour'"));
 	CHECK(text.contains("warning css.unknown-property@'wdith'"));
-	CHECK(text.contains("warning css.unsupported-property@'clip'"));
+	CHECK(text.contains("warning css.unsupported-property@'shape-margin'"));
 	CHECK(text.contains("warning css.unknown-property@'-moz-user-select'"));
 	CHECK(text.contains("warning css.unknown-property@'stylebox'"));
 	CHECK(text.contains("warning css.invalid-value@'1pxx'"));
@@ -171,7 +171,7 @@ TEST_CASE("[HtmlUI][EditorTools][Problems] properties: a typo, an unsupported pr
 		if (d.property == "colour") {
 			CHECK(d.message.contains("Did you mean 'color'?"));
 		}
-		if (d.property == "clip") {
+		if (d.property == "shape-margin") {
 			CHECK(d.message.contains("not supported yet"));
 		}
 		if (d.property == "stylebox") {
@@ -182,13 +182,13 @@ TEST_CASE("[HtmlUI][EditorTools][Problems] properties: a typo, an unsupported pr
 }
 
 TEST_CASE("[HtmlUI][EditorTools][Problems] properties: the fixes change the name, add the prefix, remove the line, and the problem is gone after each") {
-	const String css = ".a {\n\tcolour: red;\n\tstylebox: none;\n\tmargin: 1pxx;\n\t-moz-user-select: none;\n\tclip: auto;\n}\n";
+	const String css = ".a {\n\tcolour: red;\n\tstylebox: none;\n\tmargin: 1pxx;\n\t-moz-user-select: none;\n\tshape-margin: 0px;\n}\n";
 	const Ref<ProjectIndex> none;
 	CHECK_EQ(fix_titles("res://a.css", css, none, "css.unknown-property").get_slice("|", 0), String("Change to 'color'"));
-	CHECK_EQ(fixed("res://a.css", css, none, "css.unknown-property", "Change to 'color'"), String(".a {\n\tcolor: red;\n\tstylebox: none;\n\tmargin: 1pxx;\n\t-moz-user-select: none;\n\tclip: auto;\n}\n"));
-	CHECK_EQ(fixed("res://a.css", css, none, "css.unknown-property", "Add the -godot- prefix", 1), String(".a {\n\tcolour: red;\n\t-godot-stylebox: none;\n\tmargin: 1pxx;\n\t-moz-user-select: none;\n\tclip: auto;\n}\n"));
-	CHECK_EQ(fixed("res://a.css", css, none, "css.unknown-property", "Use 'user-select'", 2), String(".a {\n\tcolour: red;\n\tstylebox: none;\n\tmargin: 1pxx;\n\tuser-select: none;\n\tclip: auto;\n}\n"));
-	CHECK_EQ(fixed("res://a.css", css, none, "css.invalid-value", "Remove the declaration"), String(".a {\n\tcolour: red;\n\tstylebox: none;\n\t-moz-user-select: none;\n\tclip: auto;\n}\n"));
+	CHECK_EQ(fixed("res://a.css", css, none, "css.unknown-property", "Change to 'color'"), String(".a {\n\tcolor: red;\n\tstylebox: none;\n\tmargin: 1pxx;\n\t-moz-user-select: none;\n\tshape-margin: 0px;\n}\n"));
+	CHECK_EQ(fixed("res://a.css", css, none, "css.unknown-property", "Add the -godot- prefix", 1), String(".a {\n\tcolour: red;\n\t-godot-stylebox: none;\n\tmargin: 1pxx;\n\t-moz-user-select: none;\n\tshape-margin: 0px;\n}\n"));
+	CHECK_EQ(fixed("res://a.css", css, none, "css.unknown-property", "Use 'user-select'", 2), String(".a {\n\tcolour: red;\n\tstylebox: none;\n\tmargin: 1pxx;\n\tuser-select: none;\n\tshape-margin: 0px;\n}\n"));
+	CHECK_EQ(fixed("res://a.css", css, none, "css.invalid-value", "Remove the declaration"), String(".a {\n\tcolour: red;\n\tstylebox: none;\n\t-moz-user-select: none;\n\tshape-margin: 0px;\n}\n"));
 	CHECK_EQ(fixed("res://a.css", css, none, "css.unsupported-property", "Remove the declaration"), String(".a {\n\tcolour: red;\n\tstylebox: none;\n\tmargin: 1pxx;\n\t-moz-user-select: none;\n}\n"));
 	// Declarations on one line are taken out alone.
 	CHECK_EQ(fixed("res://b.css", ".a { colour: red; margin: 0 }", none, "css.unknown-property", "Remove the declaration"), String(".a { margin: 0 }"));
@@ -458,9 +458,16 @@ TEST_CASE("[HtmlUI][EditorTools][Problems] cost: the problems of a 3000 line pag
 	CHECK_GT(problems.size(), 1000);
 	CHECK_EQ(again.size(), problems.size());
 	CHECK_GT(fixes, 50);
-	// Loose limits: a slip into something quadratic, not a slow machine. The work is on a worker thread in the editor.
-	CHECK_LT((t2 - t1) / 1000.0, 400.0);
-	CHECK_LT((t3 - t2) / 1000.0, 400.0);
+	// Loose limits: a slip into something quadratic, not a slow machine. The work is on a worker thread in the editor. A sanitizer build
+	// is 5 to 20 times slower (the second run took 452 ms under ThreadSanitizer, CI run 51337748500): the limits grow with it, and a
+	// quadratic slip on 3,000 lines is still far over them.
+#if defined(ASAN_ENABLED) || defined(TSAN_ENABLED) || defined(MSAN_ENABLED)
+	constexpr double limit_ms = 400.0 * 20.0;
+#else
+	constexpr double limit_ms = 400.0;
+#endif
+	CHECK_LT((t2 - t1) / 1000.0, limit_ms);
+	CHECK_LT((t3 - t2) / 1000.0, limit_ms);
 }
 
 // ---- The editor, through real keys ----

@@ -33,6 +33,7 @@
 #include "core/math/vector3.h"
 #include "core/templates/vector.h"
 #include "core/variant/variant.h"
+#include "servers/audio/audio_reflections.h"
 #include "servers/audio/audio_server_enums.h"
 
 struct AudioFrame;
@@ -153,9 +154,14 @@ public:
 	virtual void set_sample_playback_hrtf(const Ref<AudioSamplePlayback> &p_playback, bool p_enabled, const Vector3 &p_direction) {}
 
 	// Dynamic occlusion of Sample playbacks (the web's): the gain and low-pass cutoff the tracer measured, applied as
-	// AudioOcclusionFilter does. A cutoff of 0 takes the playback out of occlusion.
+	// AudioOcclusionFilter does, with the bass (below AudioOcclusion::LOW_SHELF_HZ) at p_low_gain times the rest. A cutoff
+	// of 0 takes the playback out of occlusion.
 	virtual bool is_occlusion_supported() const { return true; }
-	virtual void set_sample_playback_occlusion(const Ref<AudioSamplePlayback> &p_playback, float p_gain, float p_cutoff_hz) {}
+	virtual void set_sample_playback_occlusion(const Ref<AudioSamplePlayback> &p_playback, float p_gain, float p_cutoff_hz, float p_low_gain) {}
+
+	// Early reflections of Sample playbacks: the taps AudioReflectionDelayLine would mix, to the bus of index p_bus.
+	virtual bool is_early_reflections_supported() const { return true; }
+	virtual void set_sample_playback_reflections(const Ref<AudioSamplePlayback> &p_playback, const AudioReflections::Taps &p_taps, int p_bus) {}
 
 	// Path-traced reverb of Sample playbacks (the web's): a send per playback into the convolver of its zone, which the driver
 	// gives that zone's impulse response (the same AudioServer's convolvers run for Stream playback), mixed into the reverb
@@ -165,7 +171,7 @@ public:
 	virtual void set_sample_reverb_level(float p_level) {}
 	// The bus the convolver's output goes to (an index, 0 for Master), given again whenever the buses change.
 	virtual void set_sample_reverb_bus(int p_bus) {}
-	virtual void set_sample_playback_reverb_send(const Ref<AudioSamplePlayback> &p_playback, float p_send, int p_zone, float p_listener_send) {}
+	virtual void set_sample_playback_reverb_send(const Ref<AudioSamplePlayback> &p_playback, float p_send, int p_zone, float p_listener_send, int p_bus) {}
 
 	virtual void set_sample_bus_count(int p_count) {}
 	virtual void remove_sample_bus(int p_bus) {}

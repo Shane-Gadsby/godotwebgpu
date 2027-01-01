@@ -33,8 +33,11 @@
 #include "core/config/project_settings.h"
 #include "core/io/file_access.h"
 #include "core/io/resource_loader.h"
+#include "core/object/callable_mp.h"
 #include "core/object/class_db.h"
+#include "core/object/message_queue.h"
 #include "core/object/script_language.h"
+#include "core/os/thread.h"
 
 Ref<ResourceFormatSaver> ResourceSaver::saver[MAX_SAVERS];
 
@@ -144,7 +147,14 @@ Error ResourceSaver::save(RequiredParam<Resource> p_resource, const String &p_pa
 			}
 
 			if (save_callback && path.begins_with("res://")) {
-				save_callback(resource, path);
+				if (Thread::is_main_thread()) {
+					save_callback(resource, path);
+				} else {
+					// The callback belongs to the editor, which updates its file tree and other main thread only state.
+					// A threaded importer that saves next to its source file (the CSV translation importer) would
+					// race with the main thread and corrupt the heap, so it runs on the main thread, later.
+					MessageQueue::get_main_singleton()->push_callable(callable_mp_static(&ResourceSaver::_run_save_callback).bind(resource, path));
+				}
 			}
 
 			return OK;
@@ -169,6 +179,12 @@ Error ResourceSaver::set_uid(const String &p_path, ResourceUID::ID p_uid) {
 	}
 
 	return err;
+}
+
+void ResourceSaver::_run_save_callback(const Ref<Resource> &p_resource, const String &p_path) {
+	if (save_callback) {
+		save_callback(p_resource, p_path);
+	}
 }
 
 void ResourceSaver::set_save_callback(ResourceSavedCallback p_callback) {

@@ -36,19 +36,13 @@
 
 using namespace HtmlUI;
 
-Ref<HtmlElement> HtmlView::get_element_at_point(const Vector2 &p_point) {
-	update_now();
-	return get_element_handle(_node_at(p_point));
-}
-
 void HtmlView::set_manual_clock(bool p_manual) {
 	manual_clock = p_manual;
 	forms.set_caret_blink_enabled(!p_manual);
 }
 
 void HtmlView::_bind_test_methods() {
-	ClassDB::bind_method(D_METHOD("get_element_at_point", "point"), &HtmlView::get_element_at_point);
-	ClassDB::bind_method(D_METHOD("set_manual_clock", "enabled"), &HtmlView::set_manual_clock);
-	ClassDB::bind_method(D_METHOD("is_manual_clock"), &HtmlView::is_manual_clock);
-	ClassDB::bind_method(D_METHOD("process_frame_for_test", "delta"), &HtmlView::process_frame_for_test);
+	ClassDB::bind_method(D_METHOD("_set_manual_clock", "enabled"), &HtmlView::set_manual_clock);
+	ClassDB::bind_method(D_METHOD("_is_manual_clock"), &HtmlView::is_manual_clock);
+	ClassDB::bind_method(D_METHOD("_process_frame_for_test", "msec"), &HtmlView::_process_frame_for_test_msec);
 }

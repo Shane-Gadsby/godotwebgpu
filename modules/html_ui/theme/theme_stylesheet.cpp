@@ -690,7 +690,7 @@ static RuleInfo _analyse_rule(const CssRule &p_rule) {
 		if (!_is_theme_selector(sel)) {
 			continue;
 		}
-		const CompoundSelector &subject = sel.compounds[sel.compounds.size() - 1];
+		const CompoundSelector &subject = sel.compounds.back();
 		String type;
 		bool has_class = false;
 		bool is_root = false;
@@ -1045,8 +1045,8 @@ public:
 		for (const Selector &sel : p_list.selectors) {
 			for (const CompoundSelector &c : sel.compounds) {
 				for (const SimpleSelector &s : c.simple) {
-					if (s.type == SEL_ATTRIBUTE && String(s.name).to_lower() == "data-theme" && (s.attr_op == ATTR_EQUALS || s.attr_op == ATTR_INCLUDES || s.attr_op == ATTR_DASH_MATCH) && !s.value.strip_edges().is_empty()) {
-						r_names.insert(s.value.strip_edges());
+					if (s.type == SEL_ATTRIBUTE && String(s.name).to_lower() == "data-theme" && (s.attr_op == ATTR_EQUALS || s.attr_op == ATTR_INCLUDES || s.attr_op == ATTR_DASH_MATCH) && !s.value().strip_edges().is_empty()) {
+						r_names.insert(s.value().strip_edges());
 						found = true;
 					}
 				}
@@ -1060,7 +1060,7 @@ public:
 		const CssRule &rule = p_data.rules[p_rule];
 		bool conditional = p_conditional;
 		if (rule.type == CSS_RULE_MEDIA) {
-			conditional = media_variants(rule.prelude, r_names) || conditional;
+			conditional = media_variants(rule.at().prelude, r_names) || conditional;
 		} else if (rule.type == CSS_RULE_STYLE) {
 			conditional = selector_variants(rule.selectors, r_names) || conditional;
 			if (conditional && r_vars) {
@@ -1071,7 +1071,7 @@ public:
 				}
 			}
 		}
-		for (int child : rule.child_rules) {
+		for (int child : rule.at().child_rules) {
 			if (child >= 0 && child < p_data.rules.size() && child != p_rule) {
 				collect_variants_in(p_data, child, conditional, r_names, r_vars);
 			}
@@ -1126,7 +1126,7 @@ public:
 				if (!_is_theme_selector(sel)) {
 					continue;
 				}
-				const CompoundSelector &subject = sel.compounds[sel.compounds.size() - 1];
+				const CompoundSelector &subject = sel.compounds.back();
 				String type;
 				Vector<String> classes;
 				for (const SimpleSelector &s : subject.simple) {
@@ -1293,8 +1293,8 @@ public:
 				String type;
 				Vector<String> classes;
 				bool unbounded = false;
-				for (const SimpleSelector &s : sel.compounds[sel.compounds.size() - 1].simple) {
-					if (s.argument) {
+				for (const SimpleSelector &s : sel.compounds.back().simple) {
+					if (s.argument()) {
 						unbounded = true;
 					}
 					if (s.type == SEL_TYPE) {
@@ -1609,7 +1609,7 @@ public:
 	// border-image: a nine-patch. The slice is the texture margin, the repeat keywords the axis modes, `fill` the centre, the outset the
 	// expand margin. What a StyleBoxTexture cannot do (the edges at the border width, a radius, a shadow, a colour behind) is a warning.
 	Ref<StyleBox> make_border_image_box(const ComputedStyle &p_style, const float p_border[4], const float p_content[4], bool p_has_shadow, bool p_any_radius, int p_line) {
-		const BackgroundLayer &source = p_style.border_image_source;
+		const BackgroundLayer &source = p_style.effects().border_image_source;
 		if (source.image_kind != BackgroundLayer::IMAGE_URL) {
 			warn(p_line, "a border-image-source that is not a url() has no StyleBox equivalent and is skipped");
 			return Ref<StyleBox>();
@@ -1622,7 +1622,7 @@ public:
 		const Size2 size = texture->get_size();
 		float slice[4]; // top right bottom left, in pixels of the image
 		for (int i = 0; i < 4; i++) {
-			const Length &l = p_style.border_image_slice.value[i];
+			const Length &l = p_style.effects().border_image_slice.value[i];
 			const float dimension = (i % 2 == 0) ? size.y : size.x;
 			slice[i] = CLAMP(l.has_percent() ? dimension * l.percent / 100.0f : l.px, 0.0f, dimension);
 		}
@@ -1631,7 +1631,7 @@ public:
 		box->set_texture_margin(SIDE_RIGHT, slice[1]);
 		box->set_texture_margin(SIDE_BOTTOM, slice[2]);
 		box->set_texture_margin(SIDE_LEFT, slice[3]);
-		box->set_draw_center(p_style.border_image_slice.fill);
+		box->set_draw_center(p_style.effects().border_image_slice.fill);
 		auto axis = [&](uint8_t p_repeat) {
 			switch (p_repeat) {
 				case 1:
@@ -1645,8 +1645,8 @@ public:
 					return StyleBoxTexture::AXIS_STRETCH_MODE_STRETCH;
 			}
 		};
-		box->set_h_axis_stretch_mode(axis(p_style.border_image_repeat_x));
-		box->set_v_axis_stretch_mode(axis(p_style.border_image_repeat_y));
+		box->set_h_axis_stretch_mode(axis(p_style.effects().border_image_repeat_x));
+		box->set_v_axis_stretch_mode(axis(p_style.effects().border_image_repeat_y));
 
 		bool edges_differ = false;
 		for (int i = 0; i < 4; i++) {
@@ -1655,12 +1655,12 @@ public:
 		if (edges_differ) {
 			warn(p_line, "a StyleBoxTexture draws the edges of a border-image at the size of the slice, not the border width: the box is laid out with the border and padding, and the edges are drawn at the slice");
 		}
-		if (!(p_style.border_image_width == default_border_image_width())) {
+		if (!(p_style.effects().border_image_width == default_border_image_width())) {
 			warn(p_line, "border-image-width has no StyleBox equivalent: the edges are drawn at the size of the slice");
 		}
 		static const Side sides[4] = { SIDE_TOP, SIDE_RIGHT, SIDE_BOTTOM, SIDE_LEFT };
 		for (int i = 0; i < 4; i++) {
-			const BorderImageEdge &outset = p_style.border_image_outset.side[i];
+			const BorderImageEdge &outset = p_style.effects().border_image_outset.side[i];
 			const float px = outset.kind == BorderImageEdge::NUMBER ? outset.number * p_border[i] : outset.length.px;
 			if (px > 0.0f) {
 				box->set_expand_margin(sides[i], px);
@@ -1673,14 +1673,14 @@ public:
 	}
 
 	Ref<StyleBox> make_stylebox(const Target &p_target, const ThemeItemInfo &p_info, const ComputedStyle &p_style, const Match &p_match) {
-		if (!p_style.godot_stylebox.is_empty()) {
-			if (ResourceLoader::exists(p_style.godot_stylebox)) {
-				Ref<StyleBox> loaded = ResourceLoader::load(p_style.godot_stylebox);
+		if (!p_style.game().godot_stylebox.is_empty()) {
+			if (ResourceLoader::exists(p_style.game().godot_stylebox)) {
+				Ref<StyleBox> loaded = ResourceLoader::load(p_style.game().godot_stylebox);
 				if (loaded.is_valid()) {
 					return loaded;
 				}
 			}
-			warn(p_match.found ? line_of(data.rules[p_match.rule].declarations[p_match.declaration].span.begin) : 1, vformat("-godot-stylebox: '%s' is not a StyleBox resource that loads", p_style.godot_stylebox));
+			warn(p_match.found ? line_of(data.rules[p_match.rule].declarations[p_match.declaration].span.begin) : 1, vformat("-godot-stylebox: '%s' is not a StyleBox resource that loads", p_style.game().godot_stylebox));
 		}
 
 		const int line = p_match.found ? line_of(data.rules[p_match.rule].declarations[p_match.declaration].span.begin) : 1;
@@ -1767,7 +1767,7 @@ public:
 		}
 		const float content[4] = { border[0] + padding[0], border[1] + padding[1], border[2] + padding[2], border[3] + padding[3] };
 
-		if (p_style.border_image_source.image_kind != BackgroundLayer::IMAGE_NONE) {
+		if (p_style.effects().border_image_source.image_kind != BackgroundLayer::IMAGE_NONE) {
 			Ref<StyleBox> nine_patch = make_border_image_box(p_style, border, content, has_shadow, any_radius, line);
 			if (nine_patch.is_valid()) {
 				return nine_patch;
@@ -1896,7 +1896,7 @@ public:
 		if (p_style.custom_properties.is_null()) {
 			return nullptr;
 		}
-		return p_style.custom_properties->values.getptr(StringName(p_name));
+		return p_style.custom_properties->get(StringName(p_name));
 	}
 
 	// The StyleBoxFlat properties CSS has no word for, as custom properties: --godot-corner-detail, --godot-anti-aliasing,
@@ -2128,8 +2128,8 @@ public:
 				m = find_match(p_target, *p_plain, CAT_CARET);
 				cs = plain_style;
 			}
-			if (m.found && cs && !cs->caret_auto) {
-				add_item(Theme::DATA_TYPE_COLOR, p_target.theme_type, "caret_color", cs->caret_color, link_of(m));
+			if (m.found && cs && !cs->inherited_ui().caret_auto) {
+				add_item(Theme::DATA_TYPE_COLOR, p_target.theme_type, "caret_color", cs->inherited_ui().caret_color, link_of(m));
 			}
 		}
 
@@ -2216,7 +2216,7 @@ public:
 			if (!kind) {
 				continue; // A variable of its own, not an item.
 			}
-			const CssTokenList *tokens = p_style.custom_properties->values.getptr(StringName(name));
+			const CssTokenList *tokens = p_style.custom_properties->get(StringName(name));
 			if (!tokens) {
 				continue;
 			}
@@ -2255,7 +2255,7 @@ public:
 			CssTokenList tokens;
 			bool from_root = false;
 			if (root_style && root_style->custom_properties.is_valid()) {
-				if (const CssTokenList *computed = root_style->custom_properties->values.getptr(StringName(v.name))) {
+				if (const CssTokenList *computed = root_style->custom_properties->get(StringName(v.name))) {
 					tokens = *computed;
 					from_root = true;
 				}
@@ -2406,7 +2406,15 @@ public:
 
 		// Variables first: they are the same answer for any rule.
 		const String index_path = path.is_empty() ? String("<theme stylesheet>") : path;
-		StylesheetFileScan scan = StylesheetVariables::scan_text(data.source, index_path);
+		// (scan_text() parses the text a third time; the rules of the parse that is held are what it would find)
+		StylesheetFileScan scan;
+		if (ThemeStylesheet::merge_overrides_without_parse && !StylesheetVariables::is_html_path(index_path)) {
+			Vector<StylesheetVariables::ParsedSheet> parsed;
+			parsed.push_back({ &data, 0 });
+			scan = StylesheetVariables::scan_parsed(data.source, index_path, parsed);
+		} else {
+			scan = StylesheetVariables::scan_text(data.source, index_path);
+		}
 		if (!out.variable_overrides.is_empty()) {
 			// A value set at runtime is the only declaration of its name the index sees: the rule the sheet appended wins over a
 			// declaration in the rule that uses it, which the index would otherwise prefer.
@@ -2616,7 +2624,7 @@ String resolve_import_path(const String &p_href, const String &p_base_path) {
 // the rule that says the same thing; the one cascade then treats it as it treats a page's @import, and the media queries are asked
 // of the variant in force each time the sheet resolves. Nothing is wrapped for an import with no condition.
 void import_wrapper(const CssRule &p_import, const String &p_source, String &r_open, int &r_closes) {
-	const CssTokenList &t = p_import.prelude;
+	const CssTokenList &t = p_import.at().prelude;
 	const int n = t.size();
 	auto skip_args = [&](int p_open) {
 		int depth = 0;
@@ -2652,8 +2660,8 @@ void import_wrapper(const CssRule &p_import, const String &p_source, String &r_o
 		return p_source.substr(from, to - from);
 	};
 	int k = skip_space(n > 0 && t[0].type == CSS_TOKEN_FUNCTION ? skip_args(0) : 1);
-	if (p_import.import_has_layer) {
-		r_open += p_import.import_layer.is_empty() ? String("@layer {") : "@layer " + p_import.import_layer + " {";
+	if (p_import.at().import_has_layer) {
+		r_open += p_import.at().import_layer.is_empty() ? String("@layer {") : "@layer " + p_import.at().import_layer + " {";
 		r_closes++;
 		if (k < n && t[k].type == CSS_TOKEN_IDENT && t[k].value.to_lower() == "layer") {
 			k = skip_space(k + 1);
@@ -2686,12 +2694,12 @@ void expand_imports(const Ref<CssStyleSheet> &p_sheet, int p_depth, Vector<Strin
 	const CssStyleSheetData &data = p_sheet->get_data();
 	for (const int top : data.top_level) {
 		const CssRule &rule = data.rules[top];
-		if (rule.type != CSS_RULE_IMPORT || rule.name.strip_edges().is_empty()) {
+		if (rule.type != CSS_RULE_IMPORT || rule.at().name.strip_edges().is_empty()) {
 			continue;
 		}
-		const String path = resolve_import_path(rule.name, p_sheet->get_path());
+		const String path = resolve_import_path(rule.at().name, p_sheet->get_path());
 		if (p_depth >= MAX_THEME_IMPORT_DEPTH) {
-			r_warnings.push_back(vformat("%s: @import '%s' goes more than %d levels deep and is skipped", p_sheet->get_path(), rule.name, MAX_THEME_IMPORT_DEPTH));
+			r_warnings.push_back(vformat("%s: @import '%s' goes more than %d levels deep and is skipped", p_sheet->get_path(), rule.at().name, MAX_THEME_IMPORT_DEPTH));
 			continue;
 		}
 		if (r_stack.has(path)) {
@@ -2870,6 +2878,45 @@ ThemeStylesheet::ResolveStats ThemeStylesheet::get_last_resolve_stats(const Ref<
 	return stats;
 }
 
+bool ThemeStylesheet::merge_overrides_without_parse = true;
+
+// The sheet followed by the rules the variables set at runtime make, without reading the sheet's text again: its own parse is the one
+// the CssStyleSheet keeps, and only the few rules of the overrides are parsed and put after it (their places in the text shifted, so a
+// warning names the line it did). False: this cannot be told from the text parsed whole (a sheet with errors, where an unclosed block
+// would take the overrides in), and the caller parses the text whole.
+static bool _merge_overrides(const CssStyleSheetData &p_sheet, const String &p_overrides, CssStyleSheetData &r_merged) {
+	if (!ThemeStylesheet::merge_overrides_without_parse || !p_sheet.errors.is_empty()) {
+		return false;
+	}
+	CssStyleSheetData extra;
+	css_parse_stylesheet(p_overrides, extra);
+	if (extra.rules.size() != 1 || extra.top_level.size() != 1 || !extra.errors.is_empty() || !extra.rules[0].nested_rules.is_empty() || extra.rules[0].type != CSS_RULE_STYLE) {
+		return false;
+	}
+	const int shift = p_sheet.source.length();
+	const auto move_span = [shift](SourceSpan &r_span) {
+		if (r_span.is_valid()) {
+			r_span.begin += shift;
+			r_span.end += shift;
+		}
+	};
+	CssRule rule = extra.rules[0];
+	move_span(rule.span);
+	move_span(rule.prelude_span);
+	move_span(rule.block_span);
+	for (int i = 0; i < rule.declarations.size(); i++) {
+		move_span(rule.declarations.write[i].span);
+		move_span(rule.declarations.write[i].value_span);
+	}
+	r_merged = p_sheet; // (the vectors are shared, not copied)
+	r_merged.previous.unref();
+	r_merged.revision = 0;
+	r_merged.source = p_sheet.source + p_overrides;
+	r_merged.top_level.push_back(r_merged.rules.size());
+	r_merged.rules.push_back(rule);
+	return true;
+}
+
 void ThemeStylesheet::_resolve(const Ref<Resource> &p_sheet, Theme::StylesheetResult &r_result) {
 	Ref<CssStyleSheet> sheet = p_sheet;
 	if (sheet.is_null()) {
@@ -2910,9 +2957,14 @@ void ThemeStylesheet::_resolve(const Ref<Resource> &p_sheet, Theme::StylesheetRe
 			return;
 		}
 		CssStyleSheetData merged;
-		merged.source = sheet->get_data().source + overrides;
-		merged.source_path = sheet->get_path();
-		css_parse_stylesheet(merged.source, merged);
+		if (_merge_overrides(sheet->get_data(), overrides, merged)) {
+			merged.source_path = sheet->get_path();
+		} else {
+			merged = CssStyleSheetData();
+			merged.source = sheet->get_data().source + overrides;
+			merged.source_path = sheet->get_path();
+			css_parse_stylesheet(merged.source, merged);
+		}
 		Resolver resolver(merged, sheet->get_path(), r_result);
 		resolver.reuse = &reuse;
 		resolver.run();

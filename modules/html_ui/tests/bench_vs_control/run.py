@@ -28,6 +28,8 @@ SCREEN_TITLES = {
     "settings": "Settings form (about 45 widgets, 3 sliders move per frame)",
     "transitions": "Transitions (60 cards, CSS transitions vs one Tween)",
     "tooltips": "Tooltip storm (300 cells, the pointer moves one cell per frame)",
+    "dialogue": "Dialogue box (a typewriter line, counted choices, an input prompt and a blended glow over 300 chips)",
+    "deep_nesting": "Deep nesting (40 panels inside each other, a six-level row, card, row menu, the innermost value changes per frame)",
 }
 
 # (label, path into the implementation's aggregate, unit/format, higher_is_better, html_only)
@@ -131,10 +133,16 @@ def run_native(args, work, proj, index):
     with open(out, "w") as f:
         r = sh(cmd, stdout=f, stderr=subprocess.STDOUT)
     result = None
+    script_errors = []
     with open(out, errors="replace") as f:
         for line in f:
             if line.startswith("BENCH_RESULT "):
                 result = json.loads(line[len("BENCH_RESULT ") :])
+            elif line.startswith("SCRIPT ERROR"):
+                script_errors.append(line.strip())
+    if script_errors:
+        log(f"{len(script_errors)} script error(s) in {out}, so the numbers cannot be trusted: {script_errors[0]}")
+        sys.exit(2)
     if result is None:
         log(f"no BENCH_RESULT in {out} (exit {r.returncode}); tail:")
         log("".join(open(out, errors="replace").readlines()[-15:]))
@@ -254,10 +262,13 @@ def merge_impl(aggs):
     res["click"] = {}
     for k in ("handler_ms", "visible_ms"):
         rounds = [x for a in aggs for x in a["click"][k]["round_medians"]]
+        if not rounds:  # No click target in this version of the screen: the table says n/a.
+            res["click"][k] = {}
+            continue
         res["click"][k] = {
-            "median": statistics.median(a["click"][k]["median"] for a in aggs),
-            "min": min(rounds) if rounds else 0,
-            "max": max(rounds) if rounds else 0,
+            "median": statistics.median(a["click"][k]["median"] for a in aggs if "median" in a["click"][k]),
+            "min": min(rounds),
+            "max": max(rounds),
         }
     res["click"]["misses"] = sum(a["click"]["misses"] for a in aggs)
     if "extra" in first:
@@ -327,6 +338,8 @@ def write_markdown(res, path, extra_header=""):
                 continue
             if html_only:
                 cs = "-"
+            elif mpath[0] == "click":
+                cs, hs = cs or "n/a", hs or "n/a"
             ratio = ""
             if cv and hv is not None and cv > 0 and not html_only:
                 ratio = f"{hv / cv:.2f}"

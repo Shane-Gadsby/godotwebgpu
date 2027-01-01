@@ -284,6 +284,16 @@ function exportScene(scene, editorBin, templateZip) {
         }
     };
 
+    // An export with --headless has no GPU device to bake with, and is refused unless the preset allows it (task 1005).
+    // SMOKETEST_BAKE=1 exports under xvfb-run, which bakes, so it keeps the refusal whatever the committed preset says.
+    {
+        let content = readFileSync(presetsPath, 'utf8').replace(/^shader_baker\/allow_unbaked=.*\n/gm, '');
+        if (!process.env.SMOKETEST_BAKE) {
+            content = content.replace(/^(\[preset\.\d+\.options\])$/gm, '$1\nshader_baker/allow_unbaked=true');
+        }
+        writeFileSync(presetsPath, content);
+    }
+
     // Force the WebGPU renderer for the export. Godot picks the web driver from
     // `rendering/renderer/rendering_method.web` specifically (see
     // platform/web/export/export_plugin.cpp), and a project that only sets the

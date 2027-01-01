@@ -1,0 +1,4 @@
+[gd_resource type="CameraAttributesPractical" format=3]
+
+[resource]
+local_exposure_enabled = true

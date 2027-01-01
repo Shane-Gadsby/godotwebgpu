@@ -70,6 +70,9 @@ protected:
 	static void _bind_methods();
 
 public:
+	// The materials a spray made in code creates when it enters the tree, created now for the export's shader bake.
+	void configure_for_bake() { _configure(); }
+
 	void set_speed_threshold(float p_speed);
 	float get_speed_threshold() const;
 	void set_full_speed(float p_speed);

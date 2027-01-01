@@ -168,6 +168,31 @@ RuleAcc make_inline_rule(const String &p_html_file, const InlineOwner &p_owner, 
 	return acc;
 }
 
+// The at-rules a rule sits in, outermost first, as the dev tools write them above the selector: `@media (min-width: 640px)`.
+Array conditions_of_rule(const String &p_css, const CssStyleSheetData &p_sheet, int p_rule) {
+	Array out;
+	int current = p_rule;
+	for (int guard = 0; guard < 16; guard++) {
+		int parent = -1;
+		for (int i = 0; i < p_sheet.rules.size() && parent < 0; i++) {
+			if (p_sheet.rules[i].at().child_rules.has(current)) {
+				parent = i;
+			}
+		}
+		if (parent < 0) {
+			break;
+		}
+		const CssRule &pr = p_sheet.rules[parent];
+		const String name = pr.at().at_name;
+		if (!name.is_empty() && pr.prelude_span.is_valid() && pr.prelude_span.end <= p_css.length()) {
+			const String prelude = p_css.substr(pr.prelude_span.begin, pr.prelude_span.end - pr.prelude_span.begin).strip_edges().replace("\n", " ");
+			out.push_front(("@" + name + " " + prelude).strip_edges());
+		}
+		current = parent;
+	}
+	return out;
+}
+
 Array build_rules(const Array &p_entries, bool p_inherited, int p_node, const InlineOwner &p_owner, const Dictionary &p_context, const StyleTextSource &p_text, bool p_always_inline) {
 	const String html_file = p_context.get("html_file", String());
 	const String inline_value = p_owner.inline_value;
@@ -262,6 +287,7 @@ Array build_rules(const Array &p_entries, bool p_inherited, int p_node, const In
 				target.rule_index = acc.rule_index;
 				const int rule = StylePatch::locate_rule(st.css, sheet, target);
 				if (rule >= 0 && sheet.rules[rule].prelude_span.is_valid()) {
+					acc.rule["conditions"] = conditions_of_rule(st.css, sheet, rule);
 					int l = 0, c = 0;
 					css_offset_to_line_column(st.coords, st.base + sheet.rules[rule].prelude_span.begin, l, c);
 					line = l;

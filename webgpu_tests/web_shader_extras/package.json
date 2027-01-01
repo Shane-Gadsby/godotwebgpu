@@ -1,0 +1,11 @@
+{
+  "name": "web_shader_extras",
+  "version": "1.0.0",
+  "description": "The web export's deferred shader extras are fetched only when a shader in them is used.",
+  "type": "module",
+  "private": true,
+  "license": "ISC",
+  "dependencies": {
+    "playwright": "1.66.1"
+  }
+}

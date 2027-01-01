@@ -108,6 +108,8 @@ void HtmlPointer3D::_build_visual() {
 	mat->set_albedo(ray_color);
 	mat->set_flag(BaseMaterial3D::FLAG_DISABLE_FOG, true);
 	if (!ray_node) {
+		shown_length = -1.0f;
+		shown_dot = Vector3(Math::INF, Math::INF, Math::INF);
 		ray_node = memnew(MeshInstance3D);
 		ray_node->set_name("Beam");
 		ray_node->set_cast_shadows_setting(GeometryInstance3D::SHADOW_CASTING_SETTING_OFF);
@@ -146,10 +148,16 @@ void HtmlPointer3D::_update_visual() {
 	}
 	const float length = has_hit ? hit_distance : max_distance;
 	ray_node->show();
-	ray_node->set_transform(Transform3D(Basis().scaled(Vector3(1, 1, length)), Vector3(0, 0, -length * 0.5f)));
+	if (length != shown_length) {
+		ray_node->set_transform(Transform3D(Basis().scaled(Vector3(1, 1, length)), Vector3(0, 0, -length * 0.5f)));
+		shown_length = length;
+	}
 	if (has_hit) {
 		dot_node->show();
-		dot_node->set_global_position(hit_point);
+		if (hit_point != shown_dot) {
+			dot_node->set_global_position(hit_point);
+			shown_dot = hit_point;
+		}
 	} else {
 		dot_node->hide();
 	}

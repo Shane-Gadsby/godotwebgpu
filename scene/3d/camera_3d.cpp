@@ -36,6 +36,7 @@
 #include "core/math/transform_interpolator.h"
 #include "core/object/callable_mp.h"
 #include "core/object/class_db.h"
+#include "scene/animation/canvas_item_motion.h"
 #include "scene/main/viewport.h"
 #include "scene/resources/3d/world_3d.h"
 #include "servers/rendering/panini_projection.h"
@@ -220,6 +221,10 @@ void Camera3D::_notification(int p_what) {
 			viewport = get_viewport();
 			ERR_FAIL_NULL(viewport);
 			af_initialized = false;
+
+			if (compositor.is_valid()) {
+				compositor->warn_if_unsupported(this);
+			}
 
 			bool first_camera = viewport->_camera_3d_add(this);
 			if (current || first_camera) {
@@ -770,13 +775,36 @@ void Camera3D::_attributes_changed() {
 }
 
 void Camera3D::set_compositor(const Ref<Compositor> &p_compositor) {
+	if (compositor.is_valid()) {
+		compositor->disconnect_changed(callable_mp(this, &Camera3D::_compositor_changed));
+	}
 	compositor = p_compositor;
 	if (compositor.is_valid()) {
+		compositor->connect_changed(callable_mp(this, &Camera3D::_compositor_changed));
 		RS::get_singleton()->camera_set_compositor(camera, compositor->get_rid());
 	} else {
 		RS::get_singleton()->camera_set_compositor(camera, RID());
 	}
+	_compositor_changed();
 	_update_camera_mode();
+}
+
+void Camera3D::_compositor_changed() {
+	if (compositor.is_valid() && is_inside_tree()) {
+		compositor->warn_if_unsupported(this);
+	}
+	update_configuration_warnings();
+}
+
+PackedStringArray Camera3D::get_configuration_warnings() const {
+	PackedStringArray warnings = Node3D::get_configuration_warnings();
+	if (compositor.is_valid()) {
+		const String warning = compositor->get_renderer_warning();
+		if (!warning.is_empty()) {
+			warnings.push_back(warning);
+		}
+	}
+	return warnings;
 }
 
 Ref<Compositor> Camera3D::get_compositor() const {
@@ -1204,7 +1232,7 @@ void Camera3D::_bind_methods() {
 
 	/* Handheld shake */
 
-	ClassDB::bind_method(D_METHOD("shake", "strength", "duration"), &Camera3D::shake, DEFVAL(1.0), DEFVAL(0.4));
+	ClassDB::bind_method(D_METHOD("shake", "strength", "duration"), &Camera3D::shake_msec, DEFVAL(1.0), DEFVAL(400));
 	ClassDB::bind_method(D_METHOD("stop_shake"), &Camera3D::stop_shake);
 	ClassDB::bind_method(D_METHOD("is_shaking"), &Camera3D::is_shaking);
 	ClassDB::bind_method(D_METHOD("set_shake_enabled", "enabled"), &Camera3D::set_shake_enabled);
@@ -1901,6 +1929,12 @@ void Camera3D::shake(real_t p_strength, double p_duration) {
 	ERR_THREAD_GUARD;
 	knocks.add(p_strength, p_duration);
 	_update_process_mode();
+}
+
+void Camera3D::shake_msec(real_t p_strength, const Variant &p_duration) {
+	double seconds = 0.0;
+	ERR_FAIL_COND_MSG(!CanvasItemMotion::read_time(p_duration, "Camera3D.shake()", "duration", seconds), "A shake's duration takes milliseconds (400) or a string (\"0.4s\").");
+	shake(p_strength, seconds);
 }
 
 void Camera3D::stop_shake() {

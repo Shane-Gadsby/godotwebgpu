@@ -126,6 +126,25 @@ TEST_CASE("[HtmlUI][Problems][Files] the page's script is where a missing method
 	}
 }
 
+// Task 637: the problem for a method no script has says the nearest one a script does, so a typo in --html-check and in the editor is one look.
+TEST_CASE("[HtmlUI][Problems][Files] an unknown handler names the nearest method of the project's scripts") {
+	Ref<ProjectIndex> index;
+	index.instantiate();
+	Vector<Ref<LangDocument>> docs;
+	docs.push_back(LangDocument::analyse("res://shop.gd", "extends HtmlView\nfunc buy_item(event):\n\tpass\nfunc leave():\n\tpass\n"));
+	docs.push_back(LangDocument::analyse("res://shop.html", "<button on:click=\"buy_itme\">a</button><button on:click=\"leave\">b</button><button on:click=\"zzzzzz\">c</button>"));
+	index->update_documents(docs);
+	const Ref<ProjectIndexSnapshot> s = index->get_snapshot();
+	const Ref<LangDocument> page = s->get_document("res://shop.html");
+	const Vector<LangDiagnostic> problems = lang_find_problems(**page, s.ptr());
+	const LangDiagnostic *typo = find_code(problems, "html.unknown-handler", 0);
+	REQUIRE(typo != nullptr);
+	CHECK(typo->message == "No script of the project has a method 'buy_itme'. Did you mean 'buy_item'?");
+	const LangDiagnostic *far = find_code(problems, "html.unknown-handler", 1);
+	REQUIRE(far != nullptr);
+	CHECK(far->message == "No script of the project has a method 'zzzzzz'.");
+}
+
 TEST_CASE("[HtmlUI][Problems][Files] a class with no rule can get its rule in a style sheet the page links") {
 	const Ref<ProjectIndex> index = make_index();
 	const Ref<ProjectIndexSnapshot> s = index->get_snapshot();
@@ -166,6 +185,27 @@ TEST_CASE("[HtmlUI][Problems][Files] a url(), src or href to a file that is not 
 	LangProblemOptions off;
 	off.missing_files = false;
 	CHECK(find_code(lang_find_problems(**sheet, s.ptr(), off), "css.missing-file") == nullptr);
+}
+
+TEST_CASE("[HtmlUI][Problems][Files] a web address that would be loaded is a problem, once, at its place") {
+	const Ref<LangDocument> page = LangDocument::analyse("res://p.html",
+			"<link rel=\"stylesheet\" href=\"https://x.example/a.css\">\n<a href=\"https://x.example/\">go</a>\n"
+			"<img src=\"https://x.example/a.png\" srcset=\"a.png 1x, //x.example/b.png 2x\">\n<img src=\"https://x.example/a.png\">\n"
+			"<style>p { background-image: url(https://x.example/c.png), url(data:image/png;base64,AAAA) }</style>");
+	Ref<ProjectIndex> index;
+	index.instantiate();
+	Vector<Ref<LangDocument>> docs;
+	docs.push_back(page);
+	index->update_documents(docs);
+	const Vector<LangDiagnostic> problems = lang_find_problems(**page, index->get_snapshot().ptr());
+	Vector<String> found;
+	for (const LangDiagnostic &d : problems) {
+		if (d.code.ends_with(".remote-file")) {
+			found.push_back(page->get_text_in(d.range));
+		}
+	}
+	found.sort();
+	CHECK(String(" ").join(found) == "//x.example/b.png https://x.example/a.css https://x.example/a.png https://x.example/c.png");
 }
 
 TEST_CASE("[HtmlUI][Problems][Files] a class name a script builds at run time keeps its rules from being unused") {

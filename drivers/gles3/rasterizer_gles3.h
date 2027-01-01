@@ -99,6 +99,8 @@ public:
 
 	void initialize();
 	void begin_frame(double frame_step);
+	void advance_time(double p_frame_step);
+	void set_draws_repeat(bool p_repeat);
 
 	void blit_render_targets_to_screen(DisplayServerEnums::WindowID p_screen, const RenderingServerTypes::BlitToScreen *p_render_targets, int p_amount);
 
@@ -122,6 +124,22 @@ public:
 		screen_y_offset = p_offset;
 	}
 #endif
+
+	// For what draws into the window without the blit (direct-to-screen viewports).
+	static bool is_screen_flipped_y() {
+#ifdef WINDOWS_ENABLED
+		return screen_flipped_y;
+#else
+		return false;
+#endif
+	}
+	static int get_screen_y_offset() {
+#ifdef WINDOWS_ENABLED
+		return screen_y_offset;
+#else
+		return 0;
+#endif
+	}
 
 	_ALWAYS_INLINE_ uint64_t get_frame_number() const { return frame; }
 	_ALWAYS_INLINE_ double get_frame_delta_time() const { return delta; }

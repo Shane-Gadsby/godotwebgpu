@@ -59,6 +59,8 @@ public:
 	// The texture's natural size in px; false when there is none yet. A canvas with no width and height attribute takes it as its
 	// intrinsic size, a video always does.
 	virtual bool get_media_size(NodeId p_node, Vector2 &r_size) const = 0;
+	// A <canvas> whose SubViewport is kept at the box's size: its picture fills the content box, whatever its natural size is.
+	virtual bool media_fills_box(NodeId p_node) const { return false; }
 	// A <video> that has not started (or has no frame yet) shows its poster.
 	virtual bool media_shows_poster(NodeId p_node) const = 0;
 	// A <lottie>, or an <img> naming a .json file, that the view has loaded: the texture of its current frame drawn p_px_size px

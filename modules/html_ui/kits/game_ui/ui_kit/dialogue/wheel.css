@@ -1,0 +1,95 @@
+/*
+ * Template 4, the choice wheel: the line in a compact box at the foot, and while the player has a choice a wheel of replies around a hub
+ * that shows who asks. The replies sit on an ellipse (--dlg-wheel-radius wide, squashed to --dlg-wheel-squash of that high; 1 is a circle),
+ * the first left of the top and the rest clockwise. Mouse: hover and click. Keys: the numbers. Pad: the stick points at a reply (talk_wheel.gd), the
+ * D-pad moves the focus and accept takes it.
+ * Parts: .dlg-scrim, .dlg-wheel (.dlg-hub .dlg-portrait; .dlg-choices > li (placed by data-n on the list) > .dlg-choice), .dlg-panel
+ * (.dlg-name .dlg-text .dlg-advance).
+ * Its own variables: --dlg-wheel-radius, --dlg-wheel-squash, --dlg-wheel-item-width, --dlg-wheel-hub-size, --dlg-wheel-item-radius.
+ */
+.dlg-wheel { justify-content: flex-end; align-items: center; }
+.dlg-wheel .dlg-panel { width: 100%; max-width: var(--dlg-max-width, 52rem); }
+.dlg-wheel .dlg-panel .dlg-text { min-height: 2.4rem; }
+
+.dlg-wheel .dlg-scrim { position: absolute; inset: 0; background: var(--dlg-scrim, var(--ui-scrim)); pointer-events: none; }
+.dlg-wheel .dlg-wheel-ring { position: absolute; left: 50%; top: 42%; width: 0; height: 0; }
+.dlg-wheel .dlg-hub {
+	position: absolute;
+	left: calc(var(--dlg-wheel-hub-size, 7rem) / -2);
+	top: calc(var(--dlg-wheel-hub-size, 7rem) / -2);
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	width: var(--dlg-wheel-hub-size, 7rem);
+	height: var(--dlg-wheel-hub-size, 7rem);
+	box-sizing: border-box;
+	border: calc(var(--dlg-border-width, 2px) + 1px) solid var(--dlg-accent, var(--ui-accent));
+	border-radius: 50%;
+	background: var(--dlg-bg, var(--ui-panel-background));
+	box-shadow: var(--dlg-shadow, var(--ui-shadow));
+	overflow: hidden;
+	pointer-events: none;
+}
+.dlg-wheel .dlg-hub .dlg-portrait { width: 100%; height: 100%; border: 0; border-radius: 0; background: transparent; }
+.dlg-wheel .dlg-wheel-ring .dlg-choices { position: absolute; left: 0; top: 0; display: block; margin: 0; }
+/* Each reply is placed by real left and top, so the D-pad's spatial focus and the pointer see where it is. CSS has no sin() or cos(), so the
+   places are a table: the unit vector of each of n replies (n up to 8), the first left of the top and the rest clockwise. */
+.dlg-wheel .dlg-wheel-ring .dlg-choices > li {
+	position: absolute;
+	left: calc(var(--cx, 0) * var(--dlg-wheel-radius, 17rem));
+	top: calc(var(--cy, 0) * var(--dlg-wheel-radius, 17rem) * var(--dlg-wheel-squash, 0.62));
+	width: var(--dlg-wheel-item-width, 15rem);
+	translate: -50% -50%;
+}
+.dlg-wheel .dlg-choices[data-n="1"] > li:nth-of-type(1) { --cx: -0.0000; --cy: 1.0000; }
+.dlg-wheel .dlg-choices[data-n="2"] > li:nth-of-type(1) { --cx: -1.0000; --cy: -0.0000; }
+.dlg-wheel .dlg-choices[data-n="2"] > li:nth-of-type(2) { --cx: 1.0000; --cy: 0.0000; }
+.dlg-wheel .dlg-choices[data-n="3"] > li:nth-of-type(1) { --cx: -0.8660; --cy: -0.5000; }
+.dlg-wheel .dlg-choices[data-n="3"] > li:nth-of-type(2) { --cx: 0.8660; --cy: -0.5000; }
+.dlg-wheel .dlg-choices[data-n="3"] > li:nth-of-type(3) { --cx: 0.0000; --cy: 1.0000; }
+.dlg-wheel .dlg-choices[data-n="4"] > li:nth-of-type(1) { --cx: -0.7071; --cy: -0.7071; }
+.dlg-wheel .dlg-choices[data-n="4"] > li:nth-of-type(2) { --cx: 0.7071; --cy: -0.7071; }
+.dlg-wheel .dlg-choices[data-n="4"] > li:nth-of-type(3) { --cx: 0.7071; --cy: 0.7071; }
+.dlg-wheel .dlg-choices[data-n="4"] > li:nth-of-type(4) { --cx: -0.7071; --cy: 0.7071; }
+.dlg-wheel .dlg-choices[data-n="5"] > li:nth-of-type(1) { --cx: -0.5878; --cy: -0.8090; }
+.dlg-wheel .dlg-choices[data-n="5"] > li:nth-of-type(2) { --cx: 0.5878; --cy: -0.8090; }
+.dlg-wheel .dlg-choices[data-n="5"] > li:nth-of-type(3) { --cx: 0.9511; --cy: 0.3090; }
+.dlg-wheel .dlg-choices[data-n="5"] > li:nth-of-type(4) { --cx: 0.0000; --cy: 1.0000; }
+.dlg-wheel .dlg-choices[data-n="5"] > li:nth-of-type(5) { --cx: -0.9511; --cy: 0.3090; }
+.dlg-wheel .dlg-choices[data-n="6"] > li:nth-of-type(1) { --cx: -0.5000; --cy: -0.8660; }
+.dlg-wheel .dlg-choices[data-n="6"] > li:nth-of-type(2) { --cx: 0.5000; --cy: -0.8660; }
+.dlg-wheel .dlg-choices[data-n="6"] > li:nth-of-type(3) { --cx: 1.0000; --cy: 0.0000; }
+.dlg-wheel .dlg-choices[data-n="6"] > li:nth-of-type(4) { --cx: 0.5000; --cy: 0.8660; }
+.dlg-wheel .dlg-choices[data-n="6"] > li:nth-of-type(5) { --cx: -0.5000; --cy: 0.8660; }
+.dlg-wheel .dlg-choices[data-n="6"] > li:nth-of-type(6) { --cx: -1.0000; --cy: 0.0000; }
+.dlg-wheel .dlg-choices[data-n="7"] > li:nth-of-type(1) { --cx: -0.4339; --cy: -0.9010; }
+.dlg-wheel .dlg-choices[data-n="7"] > li:nth-of-type(2) { --cx: 0.4339; --cy: -0.9010; }
+.dlg-wheel .dlg-choices[data-n="7"] > li:nth-of-type(3) { --cx: 0.9749; --cy: -0.2225; }
+.dlg-wheel .dlg-choices[data-n="7"] > li:nth-of-type(4) { --cx: 0.7818; --cy: 0.6235; }
+.dlg-wheel .dlg-choices[data-n="7"] > li:nth-of-type(5) { --cx: 0.0000; --cy: 1.0000; }
+.dlg-wheel .dlg-choices[data-n="7"] > li:nth-of-type(6) { --cx: -0.7818; --cy: 0.6235; }
+.dlg-wheel .dlg-choices[data-n="7"] > li:nth-of-type(7) { --cx: -0.9749; --cy: -0.2225; }
+.dlg-wheel .dlg-choices[data-n="8"] > li:nth-of-type(1) { --cx: -0.3827; --cy: -0.9239; }
+.dlg-wheel .dlg-choices[data-n="8"] > li:nth-of-type(2) { --cx: 0.3827; --cy: -0.9239; }
+.dlg-wheel .dlg-choices[data-n="8"] > li:nth-of-type(3) { --cx: 0.9239; --cy: -0.3827; }
+.dlg-wheel .dlg-choices[data-n="8"] > li:nth-of-type(4) { --cx: 0.9239; --cy: 0.3827; }
+.dlg-wheel .dlg-choices[data-n="8"] > li:nth-of-type(5) { --cx: 0.3827; --cy: 0.9239; }
+.dlg-wheel .dlg-choices[data-n="8"] > li:nth-of-type(6) { --cx: -0.3827; --cy: 0.9239; }
+.dlg-wheel .dlg-choices[data-n="8"] > li:nth-of-type(7) { --cx: -0.9239; --cy: 0.3827; }
+.dlg-wheel .dlg-choices[data-n="8"] > li:nth-of-type(8) { --cx: -0.9239; --cy: -0.3827; }
+.dlg-wheel .dlg-choice { justify-content: center; text-align: center; border-radius: var(--dlg-wheel-item-radius, 999px); }
+/* Its resting shadow weighs less than a reply's focus ring, so the ring shows. */
+:where(.dlg-wheel) .dlg-choice { box-shadow: var(--dlg-shadow, var(--ui-shadow)); }
+.dlg-wheel .dlg-choice .dlg-n { display: none; }
+.dlg-wheel .dlg-reason { margin-left: 0; text-align: center; }
+.dlg-wheel .dlg-choice:focus { scale: 1.06; }
+.dlg-wheel .dlg-wheel-ring .dlg-timer { position: absolute; left: -4rem; top: calc(var(--dlg-wheel-hub-size, 7rem) / 2 + 0.6rem); width: 8rem; }
+
+/* Too narrow for a ring: the replies are a column above the line. */
+@media (max-width: 820px), (orientation: portrait) {
+	.dlg-wheel .dlg-wheel-ring { position: relative; left: 0; top: 0; width: auto; height: auto; margin-bottom: 0.8rem; }
+	.dlg-wheel .dlg-hub { display: none; }
+	.dlg-wheel .dlg-wheel-ring .dlg-choices { position: static; display: flex; flex-direction: column; gap: 0.5rem; }
+	.dlg-wheel .dlg-wheel-ring .dlg-choices > li { position: static; width: auto; translate: none; }
+	.dlg-wheel .dlg-wheel-ring .dlg-timer { position: static; width: auto; }
+}

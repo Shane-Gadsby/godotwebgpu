@@ -34,16 +34,20 @@
 #include "core/io/compression.h"
 #include "core/io/dir_access.h"
 #include "core/io/file_access.h"
+#include "core/io/file_access_memory.h"
 #include "core/io/marshalls.h"
 #include "core/object/worker_thread_pool.h"
 #include "core/os/os.h"
 #include "core/string/string_builder.h"
 #include "core/version.h"
+#include "servers/rendering/rendering_server.h"
 #include "servers/rendering/rendering_shader_container.h"
 #include "servers/rendering/shader_include_db.h"
 #include "servers/rendering/shader_toolchain.h"
 
 #include "modules/modules_enabled.gen.h" // For MODULE_GLSLANG_ENABLED.
+
+#include <zstd.h>
 
 #if defined(MODULE_GLSLANG_ENABLED) && defined(TOOLS_ENABLED)
 #include "modules/glslang/shader_compile.h"
@@ -691,6 +695,8 @@ String ShaderRD::_version_get_sha1(Version *p_version) const {
 
 static const char *shader_file_header = "GDSC";
 static const uint32_t cache_file_version = 4;
+// A cache file wrapped by compress_shader_cache_bytes(): this, the unpacked size, the packed size, one Zstandard frame.
+static const char *shader_file_header_compressed = "GDSZ";
 
 String ShaderRD::_get_cache_file_relative_path(Version *p_version, int p_group, const String &p_api_name) {
 	String sha1 = _version_get_sha1(p_version);
@@ -859,6 +865,16 @@ bool ShaderRD::_load_from_cache(Version *p_version, int p_group) {
 
 	char header[5] = { 0, 0, 0, 0, 0 };
 	f->get_buffer((uint8_t *)header, 4);
+	PackedByteArray unpacked; // What f reads from, when the file is compressed.
+	if (header == String(shader_file_header_compressed)) {
+		unpacked = decompress_shader_cache_file(f);
+		ERR_FAIL_COND_V_MSG(unpacked.size() < 4, false, vformat("Compressed shader cache file for %s is damaged.", name));
+		Ref<FileAccessMemory> memory;
+		memory.instantiate();
+		memory->open_custom(unpacked.ptr(), unpacked.size());
+		f = memory;
+		f->get_buffer((uint8_t *)header, 4);
+	}
 	ERR_FAIL_COND_V(header != String(shader_file_header), false);
 
 	uint32_t file_version = f->get_32();
@@ -904,11 +920,11 @@ bool ShaderRD::_load_from_cache(Version *p_version, int p_group) {
 	// _compile_version_start() already gives the compile path: on a backend whose
 	// object handles are thread-local (WebGPU -- every WGPU* handle lives in a
 	// per-thread JS lookup table, so a cross-thread create hard-aborts inside
-	// emdawnwebgpu; see API_TRAIT_REQUIRES_SYNCHRONOUS_PIPELINE_COMPILATION and
-	// webgpu_notes/TASKS.md Task 12) the variants have to be created on the
+	// emdawnwebgpu; see webgpu_notes/TASKS.md Task 12), and on a pool thread
+	// (_must_compile_on_this_thread()), the variants are created on the
 	// calling thread. Load them inline and run the same finish work
 	// _compile_version_end() would have, since there is nothing to wait for.
-	if (RD::get_singleton()->requires_synchronous_pipeline_compilation()) {
+	if (_must_compile_on_this_thread()) {
 		for (uint32_t i = 0; i < variant_count; i++) {
 			_load_variant_from_cache(i, compile_data);
 		}
@@ -952,6 +968,20 @@ void ShaderRD::_allocate_placeholders(Version *p_version, int p_group) {
 	}
 }
 
+// Whether a group's variants are made on the calling thread instead of as a group task.
+bool ShaderRD::_must_compile_on_this_thread() {
+	// Some backends (currently WebGPU) require shader and pipeline creation to happen on whichever thread owns the
+	// device, see API_TRAIT_REQUIRES_SYNCHRONOUS_PIPELINE_COMPILATION in rendering_device_driver.h.
+	// A thread of the worker pool must not wait for a group task either: the wait runs nothing else meanwhile, so when
+	// every thread does it (a threaded load with sub-threads, one thread for each mesh) none is left to run the groups,
+	// and the threads hold shader version mutexes the main thread needs.
+	if (RD::get_singleton()->requires_synchronous_pipeline_compilation()) {
+		return true;
+	}
+	// The separate render thread is a task of the pool too, and keeps compiling in parallel: it is only one thread.
+	return WorkerThreadPool::get_singleton()->get_thread_index() >= 0 && !RenderingServer::get_singleton()->is_on_render_thread();
+}
+
 // Try to compile all variants for a given group.
 // Will skip variants that are disabled.
 void ShaderRD::_compile_version_start(Version *p_version, int p_group) {
@@ -974,14 +1004,12 @@ void ShaderRD::_compile_version_start(Version *p_version, int p_group) {
 	compile_data.version = p_version;
 	compile_data.group = p_group;
 
-	// Some backends (currently WebGPU) require shader/pipeline creation to happen on
-	// whichever thread owns the device rather than an arbitrary WorkerThreadPool
-	// background thread -- see API_TRAIT_REQUIRES_SYNCHRONOUS_PIPELINE_COMPILATION's
-	// doc comment in rendering_device_driver.h for why. Compile every variant directly
-	// on the calling thread instead of dispatching a group task in that case, then run
-	// the same post-compile validation/cache-write work _compile_version_end() would
-	// have run after waiting on that task -- there's nothing left to wait for.
-	if (RD::get_singleton()->requires_synchronous_pipeline_compilation()) {
+	p_version->group_loaded_from_cache.write[p_group] = false;
+
+	// Compile every variant directly on the calling thread where it must be (_must_compile_on_this_thread()), then run
+	// the same post-compile validation/cache-write work _compile_version_end() would have run after waiting on the group
+	// task -- there's nothing left to wait for.
+	if (_must_compile_on_this_thread()) {
 		for (uint32_t i = 0; i < group_to_variant_map[p_group].size(); i++) {
 			_compile_variant(i, compile_data);
 		}
@@ -992,7 +1020,6 @@ void ShaderRD::_compile_version_start(Version *p_version, int p_group) {
 
 	WorkerThreadPool::GroupID group_task = WorkerThreadPool::get_singleton()->add_template_group_task(this, &ShaderRD::_compile_variant, compile_data, group_to_variant_map[p_group].size(), -1, true, SNAME("ShaderCompilation"));
 	p_version->group_compilation_tasks.write[p_group] = group_task;
-	p_version->group_loaded_from_cache.write[p_group] = false;
 }
 
 void ShaderRD::_compile_version_end(Version *p_version, int p_group) {
@@ -1240,6 +1267,56 @@ void ShaderRD::enable_group(int p_group) {
 		_compile_version_start(version, p_group);
 		version->mutex->unlock();
 	}
+}
+
+bool ShaderRD::enable_group_when_available(int p_group) {
+	ERR_FAIL_INDEX_V(p_group, group_enabled.size(), false);
+	if (group_enabled[p_group]) {
+		return true;
+	}
+
+	bool request_now = false;
+	void (*request)() = nullptr;
+	{
+		MutexLock lock(shader_cache_extras_mutex);
+		// Nothing to wait for without extras, once they are here (a file the platform has written is read on the next
+		// miss), or when nothing would fetch them.
+		if (!shader_cache_extras_path.is_empty() && !shader_cache_extras_indexed && shader_cache_extras_request_callback != nullptr && shader_cache_res_dir_valid && p_group < (int)group_sha256.size() && !FileAccess::exists(shader_cache_extras_path)) {
+			_read_extras_listing();
+			// Without a listing (an export of an older editor) nothing says the group is in the extras.
+			const String prefix = name.path_join(group_sha256[p_group]) + "/";
+			bool listed = false;
+			for (const KeyValue<String, ExtrasEntry> &E : shader_cache_extras_listing) {
+				if (E.key.begins_with(prefix)) {
+					listed = true;
+					break;
+				}
+			}
+			if (listed) {
+				if (!shader_cache_extras_requested) {
+					shader_cache_extras_requested = true;
+					request = shader_cache_extras_request_callback;
+				}
+				const uint64_t now = OS::get_singleton()->get_ticks_msec();
+				if (shader_cache_extras_wait_start == 0) {
+					shader_cache_extras_wait_start = MAX(now, uint64_t(1));
+					print_verbose(vformat("Shader '%s' group %d is in the shader cache extras, so it waits for them.", name, p_group));
+				}
+				request_now = now - shader_cache_extras_wait_start < shader_cache_extras_wait_msec;
+				if (!request_now) {
+					print_verbose(vformat("Shader cache extras have not arrived after %d ms, so '%s' group %d compiles from source.", shader_cache_extras_wait_msec, name, p_group));
+				}
+			}
+		}
+	}
+	if (request != nullptr) {
+		request();
+	}
+	if (request_now) {
+		return false;
+	}
+	enable_group(p_group);
+	return true;
 }
 
 bool ShaderRD::is_group_enabled(int p_group) const {
@@ -1609,6 +1686,11 @@ void ShaderRD::set_shader_cache_extras_path(const String &p_path) {
 	shader_cache_extras_path = p_path;
 	shader_cache_extras_indexed = false;
 	shader_cache_extras_index.clear();
+	shader_cache_extras_listing.clear();
+	shader_cache_extras_listing_read = false;
+	shader_cache_extras_listing_present = false;
+	shader_cache_extras_requested = false;
+	shader_cache_extras_wait_start = 0;
 }
 
 bool ShaderRD::are_shader_cache_extras_loaded() {
@@ -1616,7 +1698,7 @@ bool ShaderRD::are_shader_cache_extras_loaded() {
 	return shader_cache_extras_indexed;
 }
 
-PackedByteArray ShaderRD::build_shader_cache_extras(const Vector<Pair<String, Vector<uint8_t>>> &p_files) {
+PackedByteArray ShaderRD::build_shader_cache_extras(const Vector<Pair<String, Vector<uint8_t>>> &p_files, bool p_index_only) {
 	// Header and index first, so the reader can index the file from its start.
 	Vector<CharString> paths;
 	uint64_t index_size = 4 + 4 + 4;
@@ -1627,8 +1709,10 @@ PackedByteArray ShaderRD::build_shader_cache_extras(const Vector<Pair<String, Ve
 
 	PackedByteArray bytes;
 	uint64_t total = index_size;
-	for (const Pair<String, Vector<uint8_t>> &file : p_files) {
-		total += file.second.size();
+	if (!p_index_only) {
+		for (const Pair<String, Vector<uint8_t>> &file : p_files) {
+			total += file.second.size();
+		}
 	}
 	bytes.resize(total);
 	uint8_t *w = bytes.ptrw();
@@ -1655,17 +1739,63 @@ PackedByteArray ShaderRD::build_shader_cache_extras(const Vector<Pair<String, Ve
 		put_64(p_files[i].second.size());
 		data_offset += p_files[i].second.size();
 	}
-	for (const Pair<String, Vector<uint8_t>> &file : p_files) {
-		memcpy(w + pos, file.second.ptr(), file.second.size());
-		pos += file.second.size();
+	if (!p_index_only) {
+		for (const Pair<String, Vector<uint8_t>> &file : p_files) {
+			memcpy(w + pos, file.second.ptr(), file.second.size());
+			pos += file.second.size();
+		}
 	}
 	DEV_ASSERT(pos == total);
 	return bytes;
 }
 
+void ShaderRD::set_shader_cache_extras_request_callback(void (*p_callback)()) {
+	MutexLock lock(shader_cache_extras_mutex);
+	shader_cache_extras_request_callback = p_callback;
+	shader_cache_extras_requested = false;
+}
+
+void ShaderRD::set_shader_cache_extras_wait_msec(uint64_t p_msec) {
+	MutexLock lock(shader_cache_extras_mutex);
+	shader_cache_extras_wait_msec = p_msec;
+}
+
+void ShaderRD::_read_extras_index(Ref<FileAccess> p_file, HashMap<String, ExtrasEntry> &r_index) {
+	char magic[5] = {};
+	p_file->get_buffer((uint8_t *)magic, 4);
+	if (String(magic) != shader_cache_extras_magic || p_file->get_32() != shader_cache_extras_version) {
+		ERR_PRINT("Shader cache extras are not in a format this build reads; the shaders they hold will compile from source when first used.");
+		return;
+	}
+	const uint32_t count = p_file->get_32();
+	for (uint32_t i = 0; i < count && !p_file->eof_reached(); i++) {
+		const uint32_t path_length = p_file->get_32();
+		Vector<uint8_t> path_utf8;
+		path_utf8.resize(path_length);
+		p_file->get_buffer(path_utf8.ptrw(), path_length);
+		ExtrasEntry e;
+		e.offset = p_file->get_64();
+		e.size = p_file->get_64();
+		r_index[String::utf8((const char *)path_utf8.ptr(), path_length)] = e;
+	}
+}
+
+void ShaderRD::_read_extras_listing() {
+	if (shader_cache_extras_listing_read) {
+		return;
+	}
+	shader_cache_extras_listing_read = true;
+	Ref<FileAccess> listing = FileAccess::open(shader_cache_res_dir.path_join(get_shader_cache_extras_index_name()), FileAccess::READ);
+	if (listing.is_valid()) {
+		shader_cache_extras_listing_present = true;
+		_read_extras_index(listing, shader_cache_extras_listing);
+	}
+}
+
 Ref<FileAccess> ShaderRD::_open_from_extras(const String &p_relative_path) {
 	ExtrasEntry entry;
 	String path;
+	void (*request)() = nullptr;
 	{
 		MutexLock lock(shader_cache_extras_mutex);
 		if (shader_cache_extras_path.is_empty()) {
@@ -1675,30 +1805,37 @@ Ref<FileAccess> ShaderRD::_open_from_extras(const String &p_relative_path) {
 			// Not delivered yet, most likely; try again on the next miss. The
 			// platform writes the file in one step, so it is complete once it exists.
 			if (!FileAccess::exists(shader_cache_extras_path)) {
-				return Ref<FileAccess>();
+				// The platform fetches the extras only when something in them is asked
+				// for, so this is the moment: the listing in the startup shaders says
+				// whether this file is in them. An export that wrote no listing (an older
+				// editor) cannot say, so any miss asks.
+				if (!shader_cache_extras_requested && shader_cache_extras_request_callback != nullptr) {
+					_read_extras_listing();
+					if (!shader_cache_extras_listing_present || shader_cache_extras_listing.has(p_relative_path)) {
+						shader_cache_extras_requested = true;
+						request = shader_cache_extras_request_callback;
+					}
+				}
+				if (request == nullptr) {
+					return Ref<FileAccess>();
+				}
 			}
+		}
+	}
+	if (request != nullptr) {
+		print_verbose(vformat("Shader cache extras: '%s' is in them, so they are being fetched; it compiles from source meanwhile.", p_relative_path));
+		request();
+		return Ref<FileAccess>();
+	}
+	{
+		MutexLock lock(shader_cache_extras_mutex);
+		if (!shader_cache_extras_indexed) {
 			Ref<FileAccess> f = FileAccess::open(shader_cache_extras_path, FileAccess::READ);
 			if (f.is_null()) {
 				return Ref<FileAccess>();
 			}
 			shader_cache_extras_indexed = true; // Whatever the outcome, index it once.
-			char magic[5] = {};
-			f->get_buffer((uint8_t *)magic, 4);
-			if (String(magic) != shader_cache_extras_magic || f->get_32() != shader_cache_extras_version) {
-				ERR_PRINT(vformat("Shader cache extras at '%s' are not in a format this build reads; the shaders they hold will compile from source when first used.", shader_cache_extras_path));
-				return Ref<FileAccess>();
-			}
-			const uint32_t count = f->get_32();
-			for (uint32_t i = 0; i < count && !f->eof_reached(); i++) {
-				const uint32_t path_length = f->get_32();
-				Vector<uint8_t> path_utf8;
-				path_utf8.resize(path_length);
-				f->get_buffer(path_utf8.ptrw(), path_length);
-				ExtrasEntry e;
-				e.offset = f->get_64();
-				e.size = f->get_64();
-				shader_cache_extras_index[String::utf8((const char *)path_utf8.ptr(), path_length)] = e;
-			}
+			_read_extras_index(f, shader_cache_extras_index);
 			print_verbose(vformat("Shader cache extras: indexed %d cache file(s) from '%s'.", shader_cache_extras_index.size(), shader_cache_extras_path));
 		}
 		const ExtrasEntry *found = shader_cache_extras_index.getptr(p_relative_path);
@@ -1835,6 +1972,46 @@ PackedByteArray ShaderRD::save_shader_cache_bytes(const LocalVector<int> &p_vari
 	return bytes;
 }
 
+PackedByteArray ShaderRD::compress_shader_cache_bytes(const PackedByteArray &p_bytes) {
+	// Not Compression::compress(): its level is the project's, 3 by default, which leaves these files half as large again.
+	// Level 9 costs about a second for 190 MB; 19 takes fifteen times as long for another 10%.
+	constexpr int LEVEL = 9;
+	constexpr int64_t HEADER_SIZE = 4 + sizeof(uint32_t) * 2;
+	if (p_bytes.is_empty() || p_bytes.size() > INT32_MAX) {
+		return p_bytes;
+	}
+	PackedByteArray packed;
+	packed.resize(HEADER_SIZE + ZSTD_compressBound(p_bytes.size()));
+	uint8_t *w = packed.ptrw();
+	const size_t packed_size = ZSTD_compress(w + HEADER_SIZE, packed.size() - HEADER_SIZE, p_bytes.ptr(), p_bytes.size(), LEVEL);
+	if (ZSTD_isError(packed_size) || HEADER_SIZE + (int64_t)packed_size >= p_bytes.size()) {
+		return p_bytes;
+	}
+	memcpy(w, shader_file_header_compressed, 4);
+	encode_uint32(p_bytes.size(), w + 4);
+	encode_uint32(packed_size, w + 8);
+	packed.resize(HEADER_SIZE + packed_size);
+	return packed;
+}
+
+PackedByteArray ShaderRD::decompress_shader_cache_file(const Ref<FileAccess> &p_file) {
+	const uint32_t unpacked_size = p_file->get_32();
+	const uint32_t packed_size = p_file->get_32();
+	// Sizes from the file are checked before they are allocated.
+	if (unpacked_size == 0 || unpacked_size > INT32_MAX || packed_size > p_file->get_length() - p_file->get_position()) {
+		return PackedByteArray();
+	}
+	const PackedByteArray packed = p_file->get_buffer(packed_size);
+	if (packed.size() != packed_size || ZSTD_getFrameContentSize(packed.ptr(), packed.size()) != unpacked_size) {
+		return PackedByteArray();
+	}
+	PackedByteArray unpacked;
+	if (unpacked.resize(unpacked_size) != OK || Compression::decompress(unpacked.ptrw(), unpacked_size, packed.ptr(), packed.size(), Compression::MODE_ZSTD) != unpacked_size) {
+		return PackedByteArray();
+	}
+	return unpacked;
+}
+
 String ShaderRD::shader_cache_user_dir;
 String ShaderRD::shader_cache_res_dir;
 String ShaderRD::shader_cache_extras_path;
@@ -1843,6 +2020,13 @@ Mutex ShaderRD::shader_cache_user_names_mutex;
 HashMap<String, ShaderRD::UserCacheName> ShaderRD::shader_cache_user_names;
 bool ShaderRD::shader_cache_extras_indexed = false;
 HashMap<String, ShaderRD::ExtrasEntry> ShaderRD::shader_cache_extras_index;
+HashMap<String, ShaderRD::ExtrasEntry> ShaderRD::shader_cache_extras_listing;
+bool ShaderRD::shader_cache_extras_listing_read = false;
+bool ShaderRD::shader_cache_extras_listing_present = false;
+bool ShaderRD::shader_cache_extras_requested = false;
+void (*ShaderRD::shader_cache_extras_request_callback)() = nullptr;
+uint64_t ShaderRD::shader_cache_extras_wait_msec = 30000;
+uint64_t ShaderRD::shader_cache_extras_wait_start = 0;
 bool ShaderRD::shader_cache_save_compressed = true;
 bool ShaderRD::shader_cache_save_compressed_zstd = true;
 bool ShaderRD::shader_cache_save_debug = true;

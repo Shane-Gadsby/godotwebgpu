@@ -62,6 +62,7 @@ public:
 
 		RSE::ViewportScaling3DMode scaling_3d_mode = RSE::VIEWPORT_SCALING_3D_MODE_BILINEAR;
 		float scaling_3d_scale = 1.0;
+		float scaling_3d_history_scale = 1.0; // FSR 2 and FSR 3 only: the upscaler's output over the window size.
 		float fsr_sharpness = 0.2f;
 		RSE::ViewportDLSSQuality dlss_quality = RSE::VIEWPORT_DLSS_QUALITY_QUALITY;
 		RSE::ViewportFSR3Quality fsr3_quality = RSE::VIEWPORT_FSR3_QUALITY_QUALITY;
@@ -268,6 +269,9 @@ public:
 
 	HashMap<String, RID> timestamp_vp_map;
 
+	// Compatibility only: OpenGL counts a window's rows from the bottom, a screen rectangle counts them from the top.
+	HashMap<DisplayServerEnums::WindowID, int> window_heights;
+
 	uint64_t draw_viewports_pass = 0;
 
 	mutable RID_Owner<Viewport, true> viewport_owner;
@@ -275,6 +279,7 @@ public:
 	Vector<Viewport *> active_viewports;
 	Vector<Viewport *> sorted_active_viewports;
 	bool sorted_active_viewports_dirty = false;
+	bool accumulating_viewports = false;
 
 	int total_objects_drawn = 0;
 	int total_vertices_drawn = 0;
@@ -307,7 +312,16 @@ private:
 	void _dynamic_scale_update_all();
 	void _draw_3d(Viewport *p_viewport);
 	void _draw_viewport(Viewport *p_viewport);
+	bool _viewport_can_draw_to_screen(Viewport *p_viewport, bool p_swap_buffers) const;
 	DisplayServerEnums::WindowID _get_containing_window(Viewport *p_viewport);
+
+	// The canvases of the viewport being drawn, in layer order. A member, so that a frame reuses its memory.
+	struct CanvasDraw {
+		Viewport::CanvasKey key;
+		Viewport::CanvasData *value = nullptr;
+		bool operator<(const CanvasDraw &p_other) const { return key < p_other.key; }
+	};
+	LocalVector<CanvasDraw> canvas_draw_list;
 
 	int occlusion_rays_per_thread = 512;
 
@@ -325,12 +339,14 @@ public:
 
 	void viewport_attach_to_screen(RID p_viewport, const Rect2 &p_rect = Rect2(), DisplayServerEnums::WindowID p_screen = DisplayServerEnums::MAIN_WINDOW_ID);
 	void viewport_set_render_direct_to_screen(RID p_viewport, bool p_enable);
+	void set_window_height(DisplayServerEnums::WindowID p_window, int p_height);
 
 	void viewport_set_active(RID p_viewport, bool p_active);
 	void viewport_set_parent_viewport(RID p_viewport, RID p_parent_viewport);
 
 	void viewport_set_scaling_3d_mode(RID p_viewport, RSE::ViewportScaling3DMode p_mode);
 	void viewport_set_scaling_3d_scale(RID p_viewport, float p_scaling_3d_scale);
+	void viewport_set_scaling_3d_history_scale(RID p_viewport, float p_history_scale);
 	void viewport_set_scaling_3d_dynamic(RID p_viewport, bool p_enabled);
 	void viewport_set_scaling_3d_dynamic_target_fps(RID p_viewport, float p_fps);
 	void viewport_set_scaling_3d_dynamic_min_scale(RID p_viewport, float p_scale);
@@ -433,6 +449,8 @@ public:
 	void handle_timestamp(String p_timestamp, uint64_t p_cpu_time, uint64_t p_gpu_time);
 
 	void draw_viewports(bool p_swap_buffers);
+	// Whether the last draw had a viewport which draws over its previous picture, so drawing it again changes it.
+	bool has_accumulating_viewports() const { return accumulating_viewports; }
 
 	bool free(RID p_rid);
 

@@ -1044,8 +1044,8 @@ TEST_CASE("[SceneTree][HtmlUI][DragDrop] the drag image follows the transforms o
 		bool moving_layer = false, projected = false;
 		for (const PaintOp &op : dd.get_ghost_list().ops) {
 			if (op.type == PAINT_PUSH_LAYER) {
-				moving_layer = moving_layer || op.viewport_index >= 0 || op.transform != Transform2D();
-				projected = projected || op.viewport_index >= 0;
+				moving_layer = moving_layer || op.x().viewport_index >= 0 || op.x().transform != Transform2D();
+				projected = projected || op.x().viewport_index >= 0;
 			}
 		}
 		CHECK(moving_layer);

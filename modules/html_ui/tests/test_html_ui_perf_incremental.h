@@ -101,6 +101,7 @@ struct IncPage {
 	LayoutTree tree;
 	LayoutEngine layout;
 	Vector2 viewport = Vector2(800, 600);
+	Vector2 laid_out_viewport = Vector2(-1, -1); // the viewport the last layout was made for
 	Vector2 doc_scroll = Vector2(0, 30); // the document is scrolled, so a sticky box has shifted (the view applies them after every layout)
 	bool layout_was_incremental = false;
 	bool relaid_out = false;
@@ -114,6 +115,17 @@ struct IncPage {
 	IncPage(const String &p_html, const String &p_css, const Vector2 &p_viewport = Vector2(800, 600)) {
 		viewport = p_viewport;
 		tree.incremental_enabled = true;
+		if (OS::get_singleton()->get_environment("HTML_UI_REGION_CACHE") == "0") {
+			tree.region_cache_enabled = false; // (a control run of any test: the layout of a region without the cache, task 698)
+		}
+		{
+			// (a control run of any test: the box tree as it was before tasks 696 and 697. HTML_UI_BOX_OFF holds k (a change of geometry
+			// keeps the boxes), b (several children handled alone), w (white space that is dropped gets no box), any of them.)
+			const String off = OS::get_singleton()->get_environment("HTML_UI_BOX_OFF");
+			tree.keep_geometry_enabled = !off.contains("k");
+			tree.batch_children_enabled = !off.contains("b");
+			tree.white_space_skip_enabled = !off.contains("w");
+		}
 		FontResolver::clear_font_faces();
 		FontResolver::register_font_face("PerfInter", 400, FONT_STYLE_NORMAL, TestHtmlUIPerf::Page::load_font());
 		html_parse_document("<html><body>" + p_html + "</body></html>", dom);
@@ -149,9 +161,10 @@ struct IncPage {
 		}
 		relaid_out = false;
 		layout_was_incremental = false;
-		if (p_full || (flags & DIRTY_LAYOUT)) {
+		if (p_full || (flags & DIRTY_LAYOUT) || viewport != laid_out_viewport) { // (HtmlView lays out when the size it laid out for is not its size)
 			const uint32_t before = tree.incremental_layouts;
 			layout.layout(dom, result, viewport, tree);
+			laid_out_viewport = viewport;
 			relaid_out = true;
 			layout_was_incremental = tree.incremental_layouts != before;
 			update_count++;
@@ -445,7 +458,7 @@ static void run_scripted(const Doc &p_doc) {
 		incremental += page.incremental_count - before;
 		if (String(p_doc.name) == "sticky boxes") {
 			for (uint32_t i = 0; i < page.tree.boxes.size(); i++) {
-				shifted += page.tree.boxes[i].sticky_shift != Vector2() ? 1 : 0;
+				shifted += page.tree.boxes[i].rare().sticky_shift != Vector2() ? 1 : 0;
 			}
 		}
 		if (page.incremental_count == before && !OS::get_singleton()->get_environment("HTML_UI_INC_DUMP").is_empty()) {
@@ -570,7 +583,7 @@ static String random_edit(IncPage &p_page, RandomPCG &p_rng, bool p_risky) {
 static const Dom *dump_dom = nullptr;
 
 static String describe_static(const Box &p_b) {
-	return p_b.has_static_area ? TestHtmlUIPerf::describe_rect(p_b.static_area) : String("-");
+	return p_b.has_static_area ? TestHtmlUIPerf::describe_rect(p_b.rare().static_area) : String("-");
 }
 
 static void dump_box(const LayoutTree &p_tree, BoxId p_id, int p_depth, String &r_out) {
@@ -1046,6 +1059,7 @@ TEST_CASE("[HtmlUI][Perf][Incremental] the item that fills a fixed-size row is l
 		const bool grid = String(c.in).contains("grid-area");
 		const String html = vformat("<div id=\"top\" style=\"%s\"><p id=\"above\">above</p><div class=\"in\" id=\"in\" style=\"%s\"><div class=\"tr\" id=\"tr\" style=\"%s\"><div class=\"p\" id=\"a\">a</div><div class=\"th\"></div><div class=\"p\" id=\"b\">b</div></div>%s</div></div>", grid ? "display:grid" : "", c.in, c.track, c.after);
 		IncPage page(html, CSS);
+		page.tree.soft_regions_enabled = false; // (this is the rule for a region of a fixed size: a box that sizes by its content has its own test, [SoftRegions])
 		CHECK(page.diff_from_scratch().is_empty());
 		const BoxId track = page.tree.node_to_box.find(page.id("tr"))->value;
 		const char *styles[] = { "flex-grow:0.2", "flex-grow:0.9", "flex-grow:0", "flex-grow:0.5;width:700px;flex-basis:auto" };
@@ -1108,6 +1122,7 @@ TEST_CASE("[HtmlUI][Perf][Incremental] the box of an empty element is made new i
 TEST_CASE("[HtmlUI][Perf][Incremental] a content-sized grid item is not a region, and the layout stays right") {
 	// No fixed size: the item's size is the content's, so a change inside it moves the grid (never confined).
 	IncPage page(slot_grid_html("", 24), SLOT_CSS);
+	page.tree.soft_regions_enabled = false; // (the rule for a region of a fixed size: a box that sizes by its content has its own test, [SoftRegions])
 	CHECK(page.diff_from_scratch().is_empty());
 	const uint32_t before = page.tree.region_layouts;
 	for (int i = 0; i < 6; i++) {
@@ -1118,6 +1133,7 @@ TEST_CASE("[HtmlUI][Perf][Incremental] a content-sized grid item is not a region
 	CHECK(page.tree.region_layouts == before);
 	// Baseline-aligned fixed-size items read the baseline inside them.
 	IncPage base_page(slot_grid_html("width:48px;height:48px;align-self:baseline", 12), SLOT_CSS);
+	base_page.tree.soft_regions_enabled = false;
 	for (int i = 0; i < 4; i++) {
 		Fixture::Edit e = { "n2", "t", i % 2 ? "x" : "y" };
 		apply_edit(base_page, e);
@@ -1644,7 +1660,7 @@ static uint64_t snap_box_frags(const Box &p_b) {
 	for (const TextFragment &tf : p_b.text_fragments) {
 		h = damage_mix(h, damage_f32(tf.rect.position.x) | (damage_f32(tf.rect.position.y) << 32));
 		h = damage_mix(h, damage_f32(tf.rect.size.x) | (damage_f32(tf.rect.size.y) << 32));
-		h = damage_mix(h, damage_f32(tf.baseline) | (damage_f32(tf.inset) << 32));
+		h = damage_mix(h, damage_f32(tf.baseline) | (damage_f32(tf.inset()) << 32));
 		h = damage_mix(h, tf.shaped.get_id());
 	}
 	h = damage_mix(h, (uint64_t)p_b.inline_fragments.size());
@@ -1687,7 +1703,7 @@ static LocalVector<BoxPaintSnap> snapshot_boxes(const LayoutTree &p_tree) {
 		s.scrollbar = b.scrollbar;
 		s.scroll_size = b.scroll_size;
 		s.scroll_min = b.scroll_min;
-		s.sticky_shift = b.sticky_shift;
+		s.sticky_shift = b.rare().sticky_shift;
 		s.contents_skipped = b.contents_skipped;
 		s.position_hidden = b.position_hidden;
 		s.top_layer = b.top_layer;

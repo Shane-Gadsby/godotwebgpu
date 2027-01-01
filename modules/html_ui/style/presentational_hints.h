@@ -45,6 +45,9 @@ namespace HtmlUI {
 // table passes on to its cells and (as a comment that only keys the style) the body's link colours passed on to its anchors. Empty when there are none.
 String css_presentational_hints(const Dom &p_dom, NodeId p_node);
 
+// Tests: ancestors looked at for a table or an <svg> since this thread began.
+uint64_t css_presentational_hint_ancestor_steps();
+
 // HTML "rules for parsing a legacy colour value" (bgcolor="ff8800", "#f80", "chucknorris"). False for the cases that give no colour:
 // an empty value and `transparent`.
 bool css_legacy_color(const String &p_value, Color &r_color);

@@ -668,6 +668,19 @@ void RenderingDeviceGraph::_add_command_to_graph(ResourceTracker **p_resource_tr
 			resource_tracker->usage = new_resource_usage;
 		}
 
+		// Every read of a buffer or acceleration structure written this frame carries the write in its own barrier. The read
+		// recorded first is not enough: reordering can run a later one in an earlier level, which then has no barrier for
+		// the write at all (a ray traced pass traversing a structure still being built faults the device). Textures need no
+		// such thing: the first reader's layout transition counts as a write, which orders the other readers after it.
+		if (resource_tracker->texture_driver_id.id == 0) {
+			if (write_usage) {
+				search_tracker->write_access = search_tracker->write_access | new_usage_access;
+			} else if (search_tracker->write_command_or_list_index >= 0) {
+				r_command->memory_barrier.src_access = r_command->memory_barrier.src_access | search_tracker->write_access;
+				r_command->memory_barrier.dst_access = r_command->memory_barrier.dst_access | new_usage_access;
+			}
+		}
+
 		bool write_usage_has_partial_coverage = !different_usage && _check_command_partial_coverage(resource_tracker, p_command_index);
 		if (search_tracker->write_command_or_list_index >= 0) {
 			if (search_tracker->write_command_list_enabled) {
@@ -1430,6 +1443,7 @@ void RenderingDeviceGraph::_group_barriers_for_render_commands(RDD::CommandBuffe
 	barrier_group.clear();
 	barrier_group.src_stages = RDD::PIPELINE_STAGE_TOP_OF_PIPE_BIT;
 	barrier_group.dst_stages = RDD::PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT;
+	bool traces_rays = false;
 
 	for (uint32_t i = 0; i < p_sorted_commands_count; i++) {
 		const uint32_t command_index = p_sorted_commands[i].index;
@@ -1439,6 +1453,8 @@ void RenderingDeviceGraph::_group_barriers_for_render_commands(RDD::CommandBuffe
 #if PRINT_COMMAND_RECORDING
 		print_line(vformat("Grouping barriers for #%d", command_index));
 #endif
+
+		traces_rays = traces_rays || command->traces_rays;
 
 		// Merge command's stage bits with the barrier group.
 		barrier_group.src_stages = barrier_group.src_stages | command->previous_stages;
@@ -1480,7 +1496,13 @@ void RenderingDeviceGraph::_group_barriers_for_render_commands(RDD::CommandBuffe
 		}
 	}
 
-	if (p_full_memory_barrier) {
+	// Work that traces rays is fenced off from the groups before and after it. Without this an NVIDIA card faulted (Xid 13
+	// and 109, an invalid read while traversing) in a scene whose barriers name every buffer and structure access; with full
+	// barriers around the tracing groups alone it does not. Which pair of commands needs it is not known (board task 1095).
+	const bool isolate = traces_rays || previous_group_traced_rays;
+	previous_group_traced_rays = traces_rays;
+
+	if (p_full_memory_barrier || isolate) {
 		barrier_group.src_stages = RDD::PIPELINE_STAGE_ALL_COMMANDS_BIT;
 		barrier_group.dst_stages = RDD::PIPELINE_STAGE_ALL_COMMANDS_BIT;
 		barrier_group.memory_barrier.src_access = RDD::BARRIER_ACCESS_MEMORY_READ_BIT | RDD::BARRIER_ACCESS_MEMORY_WRITE_BIT;
@@ -1891,7 +1913,7 @@ void RenderingDeviceGraph::add_blas_build(RDD::AccelerationStructureID p_acceler
 	_add_command_to_graph(trackers.ptr(), usages.ptr(), usages.size(), command_index, command);
 }
 
-void RenderingDeviceGraph::add_tlas_build(RDD::AccelerationStructureID p_acceleration_structure, RDD::BufferID p_scratch_buffer, RDD::BufferID p_instance_buffer, uint32_t p_instance_offset, uint32_t p_instance_count, ResourceTracker *p_dst_tracker, VectorView<ResourceTracker *> p_src_trackers) {
+void RenderingDeviceGraph::add_tlas_build(RDD::AccelerationStructureID p_acceleration_structure, RDD::BufferID p_scratch_buffer, RDD::BufferID p_instance_buffer, uint32_t p_instance_offset, uint32_t p_instance_count, ResourceTracker *p_dst_tracker, VectorView<ResourceTracker *> p_src_trackers, ResourceTracker *p_instance_buffer_tracker) {
 	int32_t command_index;
 	RecordedTopLevelAccelerationStructureBuildCommand *command = static_cast<RecordedTopLevelAccelerationStructureBuildCommand *>(_allocate_command(sizeof(RecordedTopLevelAccelerationStructureBuildCommand), command_index));
 	command->type = RecordedCommand::TYPE_TOP_LEVEL_ACCELERATION_STRUCTURE_BUILD;
@@ -1906,13 +1928,19 @@ void RenderingDeviceGraph::add_tlas_build(RDD::AccelerationStructureID p_acceler
 	thread_local LocalVector<ResourceUsage> usages;
 
 	// Sources and destination.
-	uint32_t resource_count = p_src_trackers.size() + 1;
+	uint32_t resource_count = p_src_trackers.size() + 1 + (p_instance_buffer_tracker != nullptr ? 1 : 0);
 	trackers.resize(resource_count);
 	usages.resize(resource_count);
 
 	for (uint32_t i = 0; i < p_src_trackers.size(); ++i) {
 		trackers[i] = p_src_trackers[i];
 		usages[i] = RESOURCE_USAGE_ACCELERATION_STRUCTURE_READ;
+	}
+
+	if (p_instance_buffer_tracker != nullptr) {
+		// Instance records written by a shader: the build reads them as shader data, not as a structure.
+		trackers[p_src_trackers.size()] = p_instance_buffer_tracker;
+		usages[p_src_trackers.size()] = RESOURCE_USAGE_STORAGE_BUFFER_READ;
 	}
 
 	trackers[resource_count - 1] = p_dst_tracker;
@@ -2091,6 +2119,7 @@ void RenderingDeviceGraph::add_raytracing_list_end() {
 	uint32_t command_size = sizeof(RecordedRaytracingListCommand) + instruction_data_size;
 	RecordedRaytracingListCommand *command = static_cast<RecordedRaytracingListCommand *>(_allocate_command(command_size, command_index));
 	command->type = RecordedCommand::TYPE_RAYTRACING_LIST;
+	command->traces_rays = true;
 	command->self_stages = raytracing_instruction_list.stages;
 	command->instruction_data_size = instruction_data_size;
 	memcpy(command->instruction_data(), raytracing_instruction_list.data.ptr(), instruction_data_size);
@@ -2213,6 +2242,9 @@ void RenderingDeviceGraph::add_compute_list_end() {
 		async_command_count++;
 	}
 	command->self_stages = compute_instruction_list.stages;
+	for (const ResourceTracker *tracker : compute_instruction_list.command_trackers) {
+		command->traces_rays = command->traces_rays || tracker->acceleration_structure_driver_id.id != 0;
+	}
 	command->instruction_data_size = instruction_data_size;
 	memcpy(command->instruction_data(), compute_instruction_list.data.ptr(), instruction_data_size);
 	_add_command_to_graph(compute_instruction_list.command_trackers.ptr(), compute_instruction_list.command_tracker_usages.ptr(), compute_instruction_list.command_trackers.size(), command_index, command);

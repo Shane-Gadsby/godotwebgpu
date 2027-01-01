@@ -143,9 +143,9 @@ class HtmlUIEditorTools : public Object {
 	HtmlUIEditor *editor = nullptr;
 
 	// Visual editing.
-	CheckButton *edit_toggle = nullptr;
+	Button *edit_toggle = nullptr; // An icon tool of the bar (toggle mode).
 	OptionButton *write_target = nullptr;
-	CheckBox *snap_check = nullptr;
+	Button *snap_check = nullptr; // An icon tool of the bar (toggle mode).
 	HtmlUIVisualOverlay *visual = nullptr;
 	Vector<String> live_properties; // inline properties the drag is previewing on the element
 
@@ -189,6 +189,11 @@ public:
 	// Tests: what a click on the toolbar and in the DOM tree does.
 	void set_visual_editing(bool p_on);
 	void set_snap(bool p_on);
+	Control *get_edit_toggle() const;
+	Control *get_snap_check() const;
+	bool is_visual_editing() const;
+	bool is_snap() const;
+	bool is_write_to_rule() const;
 	bool select_element_by_id(const String &p_id);
 
 	HtmlUIEditorTools(HtmlUIEditor *p_editor);

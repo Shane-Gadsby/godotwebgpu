@@ -65,20 +65,22 @@ Vector<ListenerInfo> HtmlView::get_listener_infos(NodeId p_node) {
 		info.page_line = _console_attribute_line(p_node, a.name);
 		if (info.receiver.is_empty()) {
 			Object *target = nullptr;
+			StringName resolved_method = StringName(info.method);
 			// What the first event resolved, else where it would look: a handler that never ran has no cache entry.
 			HashMap<NodeId, HashMap<StringName, OnHandler>>::Iterator per_node = on_handlers.find(p_node);
 			HashMap<StringName, OnHandler>::Iterator cached = per_node ? per_node->value.find(a.name) : HashMap<StringName, OnHandler>::Iterator();
 			if (cached && cached->value.method == a.value && cached->value.object.is_valid()) {
 				target = ObjectDB::get_instance(cached->value.object);
+				resolved_method = cached->value.method_name;
 			}
 			if (!target) {
 				bool via_model = false;
-				target = _find_on_target(p_node, StringName(info.method), via_model);
+				target = _find_on_target(p_node, StringName(info.method), via_model, &resolved_method);
 			}
 			if (target) {
 				info.found = true;
 				info.target_class = target->get_class();
-				html_ui_script_method_location(target, StringName(info.method), info.file, info.line);
+				html_ui_script_method_location(target, resolved_method, info.file, info.line);
 			}
 		} else {
 			info.found = true; // read when the event fires: `gm` may be an autoload that is not there yet
@@ -157,7 +159,7 @@ PointerReport HtmlView::explain_pointer(NodeId p_node, const Vector2 *p_point) {
 	if (!is_visible_in_tree()) {
 		r.reasons.push_back("The HtmlView is not visible in the tree: it takes no mouse events.");
 	}
-	HashMap<NodeId, BoxId>::ConstIterator bi = layout_tree.node_to_box.find(p_node);
+	NodeBoxMap::ConstIterator bi = layout_tree.node_to_box.find(p_node);
 	if (!bi) {
 		r.reasons.push_back("The element has no box (display: none, a bind:if that is false, or a parent that is not rendered): nothing can be clicked.");
 		return r;
@@ -179,7 +181,7 @@ PointerReport HtmlView::explain_pointer(NodeId p_node, const Vector2 *p_point) {
 		r.reasons.push_back("visibility is hidden or collapse: a hidden element is not hit, and the click goes to whatever is under it.");
 	}
 	for (NodeId a = dom.get(p_node).parent; a != INVALID_NODE && dom.is_alive(a) && dom.get(a).type == NODE_ELEMENT; a = dom.get(a).parent) {
-		HashMap<NodeId, BoxId>::ConstIterator ai = layout_tree.node_to_box.find(a);
+		NodeBoxMap::ConstIterator ai = layout_tree.node_to_box.find(a);
 		if (ai && layout_tree.boxes[ai->value].style && layout_tree.boxes[ai->value].style->used_content_visibility() == CONTENT_VISIBILITY_HIDDEN) {
 			r.reasons.push_back(vformat("%s has content-visibility: hidden: what is inside it is skipped, so it cannot be hit.", _console_element_label(a, dom.get(a).generation)));
 			break;
@@ -224,7 +226,7 @@ PointerReport HtmlView::explain_pointer(NodeId p_node, const Vector2 *p_point) {
 			r.verdict = PointerReport::VERDICT_BLOCKED;
 			// An ancestor that clips its contents and does not contain the point: the element is scrolled or cut out of view there.
 			for (NodeId a = dom.get(p_node).parent; a != INVALID_NODE && dom.is_alive(a) && dom.get(a).type == NODE_ELEMENT; a = dom.get(a).parent) {
-				HashMap<NodeId, BoxId>::ConstIterator ai = layout_tree.node_to_box.find(a);
+				NodeBoxMap::ConstIterator ai = layout_tree.node_to_box.find(a);
 				if (!ai) {
 					continue;
 				}
@@ -238,7 +240,7 @@ PointerReport HtmlView::explain_pointer(NodeId p_node, const Vector2 *p_point) {
 			if (r.hit != INVALID_NODE && r.clipped_by == INVALID_NODE && !r.pointer_events_none && !r.visibility_hidden) {
 				r.covered_by = r.hit;
 				String how;
-				if (HashMap<NodeId, BoxId>::ConstIterator hi = layout_tree.node_to_box.find(r.hit); hi && layout_tree.boxes[hi->value].style) {
+				if (NodeBoxMap::ConstIterator hi = layout_tree.node_to_box.find(r.hit); hi && layout_tree.boxes[hi->value].style) {
 					const ComputedStyle &hs = *layout_tree.boxes[hi->value].style;
 					if (!hs.z_index_auto) {
 						how = vformat(" (z-index %d)", hs.z_index);
@@ -296,7 +298,7 @@ static void _read_animation_keyframes(const StyleEngine &p_engine, AnimationSnap
 	if (!rule) {
 		return;
 	}
-	for (const CssKeyframe &frame : rule->keyframes) {
+	for (const CssKeyframe &frame : rule->at().keyframes) {
 		for (float offset : frame.offsets) {
 			AnimationKeyframeSpec k;
 			k.offset = k.computed_offset = offset;

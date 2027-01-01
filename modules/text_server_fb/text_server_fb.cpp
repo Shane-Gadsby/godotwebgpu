@@ -361,6 +361,13 @@ struct MSContext {
 	msdfgen::Contour *contour = nullptr;
 };
 
+// Ray removal after the error correction in rasterize_msdf, all in texels of the glyph's own bitmap. A pixel is a ray pixel when the
+// median puts the edge less than ZONE away (the band that can show on screen), the true distance puts it more than MIN_OUTSIDE outside,
+// and the two differ by more than ALLOWANCE (what a sharp corner's reconstruction really needs).
+static constexpr float MSDF_RAY_ZONE = 2.0f;
+static constexpr float MSDF_RAY_MIN_OUTSIDE = 1.0f;
+static constexpr float MSDF_RAY_ALLOWANCE = 0.75f;
+
 class DistancePixelConversion {
 	double invRange;
 
@@ -506,7 +513,32 @@ _FORCE_INLINE_ TextServerFallback::FontGlyph TextServerFallback::rasterize_msdf(
 		WorkerThreadPool::GroupID group_task = WorkerThreadPool::get_singleton()->add_native_group_task(&TextServerFallback::_generateMTSDF_threaded, &td, h, -1, true, String("TextServerFBRenderMSDF"));
 		WorkerThreadPool::get_singleton()->wait_for_group_task_completion(group_task);
 
+		// Where a point is level with the tangent of a sharp corner's edge, the nearest edge is picked by rounding noise and its sign is random,
+		// so isolated pixels far outside the glyph read "inside" (specks around the serifs of Megrath, in every channel). The scanline
+		// fill of the shape says which side each pixel centre is on for certain: pixels that disagree are flipped. The error correction
+		// cannot do it, it only ever replaces a pixel's channels with their median.
+		msdfgen::distanceSignCorrection(image, shape, projection);
+
 		msdfgen::msdfErrorCorrection(image, shape, projection, p_pixel_range, config);
+
+		// Past a very sharp tip the extension of its edge keeps a channel (and so the median) near zero for tens of pixels, a ray of
+		// partial coverage on empty ground (the hairlines by the serifs of Megrath). The alpha channel holds the true distance: where the
+		// median says "at the edge" but the true distance puts the pixel well outside, the pixel gets the true distance (plus the
+		// allowance that keeps a sharp corner sharp). Error correction cannot do it, it only ever replaces channels with their median.
+		{
+			const float to_px = 2.0f * p_pixel_range; // Distance in texels of 0..1.
+			for (int i = 0; i < h; i++) {
+				for (int j = 0; j < w; j++) {
+					float *px = image(j, i);
+					const float median = MAX(MIN(px[0], px[1]), MIN(MAX(px[0], px[1]), px[2]));
+					const float median_px = (median - 0.5f) * to_px;
+					const float true_px = (px[3] - 0.5f) * to_px;
+					if (median_px > -MSDF_RAY_ZONE && true_px < -MSDF_RAY_MIN_OUTSIDE && median_px - true_px > MSDF_RAY_ALLOWANCE) {
+						px[0] = px[1] = px[2] = CLAMP(0.5f + (true_px + MSDF_RAY_ALLOWANCE) / to_px, 0.0f, 1.0f);
+					}
+				}
+			}
+		}
 
 		{
 			uint8_t *wr = tex.image->ptrw();
@@ -4136,12 +4168,13 @@ bool TextServerFallback::_shaped_text_resize_object(const RID &p_shaped, const V
 		sd->upos = 0;
 		sd->uthk = 0;
 
-		Vector<ShapedTextDataFallback::Span> &spans = sd->spans;
+		const Vector<ShapedTextDataFallback::Span> *spans_ptr = &sd->spans;
 		if (sd->parent != RID()) {
 			ShapedTextDataFallback *parent_sd = shaped_owner.get_or_null(sd->parent);
 			ERR_FAIL_COND_V(!parent_sd->valid.is_set(), false);
-			spans = parent_sd->spans;
+			spans_ptr = &parent_sd->spans;
 		}
+		const Vector<ShapedTextDataFallback::Span> &spans = *spans_ptr;
 
 		int sd_size = sd->glyphs.size();
 		int span_size = spans.size();
@@ -4843,12 +4876,13 @@ void TextServerFallback::_shaped_text_overrun_trim_to_width(const RID &p_shaped_
 		return;
 	}
 
-	Vector<ShapedTextDataFallback::Span> &spans = sd->spans;
+	const Vector<ShapedTextDataFallback::Span> *spans_ptr = &sd->spans;
 	if (sd->parent != RID()) {
 		ShapedTextDataFallback *parent_sd = shaped_owner.get_or_null(sd->parent);
 		ERR_FAIL_COND(!parent_sd->valid.is_set());
-		spans = parent_sd->spans;
+		spans_ptr = &parent_sd->spans;
 	}
+	const Vector<ShapedTextDataFallback::Span> &spans = *spans_ptr;
 
 	int span_size = spans.size();
 	if (span_size == 0) {

@@ -68,6 +68,14 @@ namespace HtmlUI {
 
 class MediaHost : public MediaProvider {
 	HtmlView *view;
+	// The views with a SubViewport on a <canvas>. While one of them resizes its viewport, _poll_canvas_viewports() runs each frame: a
+	// CanvasLayer's or a camera's scale moves without a notification. It only compares sizes, so an idle page stays idle.
+	static LocalVector<ObjectID> viewport_views;
+	static uint64_t claim_serial;
+	bool listed = false; // in viewport_views
+	static void _poll_canvas_viewports();
+	void _sync_canvas_viewport(NodeId p_node);
+	bool _claims(uint64_t p_claim, ObjectID p_viewport) const; // a claim on p_viewport above p_claim
 	static constexpr int64_t MAX_FILE_BYTES = 32 * 1024 * 1024; // a Lottie file bigger than this is refused
 
 	struct Canvas {
@@ -75,6 +83,9 @@ class MediaHost : public MediaProvider {
 		Ref<Texture2D> texture;
 		ObjectID viewport; // a SubViewport whose texture the canvas shows
 		bool resize_viewport = false;
+		Vector2i viewport_max; // the cap on a resized viewport; 0 is none
+		Vector2i viewport_natural; // the viewport's size when it was given: the canvas's natural size while it is resized
+		uint64_t claim = 0; // of two canvases resizing one viewport, the higher one does
 		Ref<Image> image; // the script's own pixels
 		Ref<ImageTexture> image_texture;
 	};
@@ -148,11 +159,12 @@ class MediaHost : public MediaProvider {
 	HashMap<NodeId, Video> videos;
 	HashMap<NodeId, Frame> frames;
 	HashMap<NodeId, Lottie *> lotties;
+	mutable uint64_t lottie_visibility_tests = 0;
 	Vector<PendingEvent> pending_events;
 	Vector<PendingMachineEvent> machine_events;
 
 	void _sync_video(NodeId p_node);
-	Ref<VideoStream> _load_video_stream(const String &p_src, bool p_warn);
+	Ref<VideoStream> _load_video_stream(const String &p_src, bool p_warn, NodeId p_node = INVALID_NODE);
 	void _sync_frame(NodeId p_node);
 	void _sync_lottie(NodeId p_node);
 	void _free_lottie(NodeId p_node);
@@ -196,13 +208,23 @@ public:
 	void poll();
 	// Once per frame with the view's time step (HtmlView::_frame, so a manual clock drives it): Lottie clocks move, the frames that
 	// changed are drawn into their textures and loop/ended events go out.
+	// Whether tick() or poll() would do anything: a video, a lottie or an event waiting to be sent (task 922).
+	bool needs_tick() const { return !videos.is_empty() || !lotties.is_empty() || !pending_events.is_empty() || !machine_events.is_empty(); }
 	void tick(double p_delta);
+	// Statistics (task 719): on-screen tests the Lottie tick made, and Lottie files read from disk (by any view) since startup.
+	uint64_t get_lottie_visibility_tests() const { return lottie_visibility_tests; }
+	static uint64_t get_lottie_file_reads();
+	static uint64_t get_lottie_file_checks(); // times a Lottie file was looked at on disk (exists, open, length, modified time) to read or to see it had not changed
 	bool _lottie_on_screen(NodeId p_node) const;
 
 	// <canvas>
 	void set_canvas_texture(NodeId p_node, const Ref<Texture2D> &p_texture);
 	Ref<Texture2D> get_canvas_texture(NodeId p_node) const;
-	void set_canvas_viewport(NodeId p_node, SubViewport *p_viewport, bool p_resize_to_box);
+	void set_canvas_viewport(NodeId p_node, SubViewport *p_viewport, bool p_resize_to_box, const Vector2i &p_max_size);
+	bool media_fills_box(NodeId p_node) const override;
+	bool has_canvas_viewports() const { return listed; }
+	// Sets the size of each SubViewport this view's canvases resize, where it differs from the box's in device pixels.
+	void sync_canvas_viewports();
 	Ref<Image> get_canvas_image(NodeId p_node);
 	void update_canvas(NodeId p_node);
 

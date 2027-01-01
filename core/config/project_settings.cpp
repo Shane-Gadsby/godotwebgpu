@@ -1593,7 +1593,10 @@ ProjectSettings::AutoloadInfo ProjectSettings::get_autoload(const StringName &p_
 
 void ProjectSettings::fix_autoload_paths() {
 	for (KeyValue<StringName, AutoloadInfo> &kv : autoloads) {
-		kv.value.path = ResourceUID::ensure_path(kv.value.path);
+		const String path = ResourceUID::ensure_path(kv.value.path);
+		if (!path.is_empty()) { // Not known yet: keep the UID, to be resolved by a later call.
+			kv.value.path = path;
+		}
 	}
 }
 

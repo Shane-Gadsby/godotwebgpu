@@ -98,8 +98,11 @@ public:
 
 	protected:
 		DocumentEditorContainer *document_editor_container = nullptr;
+		// HTML UI (task 404): the editor these menus act on when there is no container around them.
+		ObjectID standalone_editor;
 
 	public:
+		void set_standalone_editor(const ObjectID &p_editor) { standalone_editor = p_editor; }
 		virtual bool handles(ScriptEditorBase *p_seb) = 0;
 
 		// Matches p_event against this menu's items' shortcuts and runs the first one that

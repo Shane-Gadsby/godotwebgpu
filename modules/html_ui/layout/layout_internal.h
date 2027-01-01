@@ -239,6 +239,35 @@ public:
 	const StyleResult &styles;
 	int quote_depth = 0; // How deep in open-quotes the box tree being built is (open-quote and close-quote count it in document order)
 	CounterScope counters; // The CSS counters in scope at the point of the document the box tree is being built.
+	// Task 745: the counters at every element are kept while a page that has counters is built (LayoutTree::counter_states), so that a
+	// subtree rebuilt alone starts where the document stood at it. counters_failed: a rebuild changed what the rest of the page sees of the
+	// counters and something there would read it, or the counters at its start were not known: the page is laid out in full.
+	bool record_counters = false;
+	bool counters_failed = false;
+	HashSet<NodeId> counters_rebuilt; // the elements built again by this pass (their states are the new ones)
+	void counters_record(NodeId p_node, bool p_exit);
+	// Whether the counters at p_node are among the ones that are kept (a page with no counters of its own keeps its lists' and what is in them).
+	bool counters_listed(NodeId p_node);
+	// Whether a rebuild of p_node starts from the counters kept at it (task 745): it is built where the document stood at it.
+	bool counters_kept_for(NodeId p_node);
+	// Puts the scope where the document stood at p_node, before it applied its own counter properties: what the build left for it, or for
+	// an element that has no box yet (p_inserted) what the element before it left. False: not known.
+	bool counters_seed(NodeId p_node, bool p_inserted);
+	// A subtree that was built again leaves the counters as p_new_exit, where it left p_old_exit: if that is not what the rest of the page
+	// saw, the states of the elements that see it are brought along, or (when one of them would read what changed) the layout fails.
+	// The run of siblings that changed sits among the children of p_parent, after p_prev (INVALID_NODE: first), whose subtree is not part of it.
+	// (Task 789: the readers of the counter after it are collected in counters_followers, to be built again; a change that something else
+	// reads, or that a reset or a set stops, fails.)
+	void counters_settle(NodeId p_parent, NodeId p_prev, const LocalVector<CounterScope::Instance> &p_old_exit, const LocalVector<CounterScope::Instance> &p_new_exit);
+	LocalVector<NodeId> counters_followers; // the children of the changed run's parent that hold something that shows a counter that changed
+	HashSet<NodeId> counters_followers_seen;
+	// An element that goes (display: none) takes what it did to the counters with it.
+	void counters_removed(NodeId p_node);
+	// An element the DOM took away from p_parent (it followed p_prev, INVALID_NODE: it was first) takes what it did with it.
+	void counters_gone(NodeId p_node, NodeId p_parent, NodeId p_prev);
+	const ComputedStyle *shared_anonymous_parent = nullptr; // shared_anonymous_style()'s last parent style and display, and what it made
+	Display shared_anonymous_display = DISPLAY_NONE;
+	const ComputedStyle *shared_anonymous = nullptr;
 
 	explicit FlowCtx(LayoutEngine &p_engine) :
 			eng(p_engine), tree(p_engine.get_tree()), dom(p_engine.get_dom()), styles(p_engine.get_styles()) {}
@@ -262,17 +291,33 @@ public:
 		CHILD_REBUILD_REMOVE, // the child has a box and gets none (display: none)
 		CHILD_REBUILD_INSERT, // the child has none and gets one
 		CHILD_REBUILD_NOTHING, // it has none and gets none
+		CHILD_REBUILD_KEEP, // the child has a box and keeps it: only its size, margin, padding, border width, gap or flex factor changed (task 696)
 	};
 	// p_child is INVALID_NODE when children went from the owner and none came (p_gone: the boxes of the ones that went, see find_gone_children());
 	// with a p_child, p_gone are boxes taken out as well as the one that comes.
-	ChildRebuild plan_child_rebuild(BoxId p_owner, NodeId p_child, bool p_allow_shape_change, int &r_index, const LocalVector<BoxId> *p_gone = nullptr);
+	// p_batch: p_child is one of several changed children of the owner (or children went too): a box that appears or goes away is taken without
+	// looking at the order of the owner's boxes, which batch_shape_ok() checks once for the whole list, and the boxes of the children that went
+	// do not stop a child from being replaced.
+	ChildRebuild plan_child_rebuild(BoxId p_owner, NodeId p_child, bool p_allow_shape_change, int &r_index, const LocalVector<BoxId> *p_gone = nullptr, bool p_batch = false);
+	// Whether the owner's boxes are what a full build makes of it once p_children (with the kinds plan_child_rebuild() gave them, in p_batch mode) and p_gone are
+	// dealt with: every box that stays is a plain element box, in the DOM's order, and the owner keeps one in the flow when a box went.
+	bool batch_shape_ok(BoxId p_owner, const LocalVector<NodeId> &p_children, const LocalVector<ChildRebuild> &p_kinds, const LocalVector<BoxId> &p_gone);
+	// The owner's child boxes in the DOM's order of their elements: p_boxes_by_node gives the box a changed child now has (INVALID_BOX: none), every other box stays.
+	void order_child_boxes(BoxId p_owner, const LocalVector<NodeId> &p_children, const LocalVector<BoxId> &p_new_boxes, LocalVector<BoxId> &r_out);
 	ChildRebuild plan_children_gone(BoxId p_owner, const LocalVector<BoxId> &p_gone, int &r_index);
 	void find_gone_children(BoxId p_owner, LocalVector<BoxId> &r_gone);
+	bool can_keep_boxes(NodeId p_node); // see plan_child_rebuild(): CHILD_REBUILD_KEEP
+	// Whether the counters are known at every element of the page and nothing in them counts down: a child of p_owner that comes, goes or changes
+	// is built from the counters before it, and what follows it that shows them is built again (counters_settle()).
+	bool counters_known_at(NodeId p_owner);
 	bool renew_empty_child(BoxId p_owner, NodeId p_child, BoxId p_box);
-	BoxId rebuild_child(BoxId p_owner, NodeId p_child);
+	BoxId rebuild_child(BoxId p_owner, NodeId p_child, bool p_inserted = false);
 	void get_child_boxes(BoxId p_owner, LocalVector<BoxId> &r_out);
 	void set_child_boxes(BoxId p_owner, const LocalVector<BoxId> &p_children);
 	ComputedStyle *make_anonymous_style(const ComputedStyle *p_parent, Display p_display);
+	// The same, for a box that is given its style as it is: the anonymous boxes made one after another under one parent style share one
+	// (the runs of a block of mixed children). Not for a style that is written to afterwards.
+	const ComputedStyle *shared_anonymous_style(const ComputedStyle *p_parent, Display p_display);
 	// ::first-line: the ::first-line styles that reach the first line of the inline formatting context root p_root, outermost block
 	// first (a block's first line is the first line of the nested block its content starts with), each with the properties its rules declared.
 	struct FirstLineSource {
@@ -283,11 +328,18 @@ public:
 
 	// ---- layout_engine.cpp ----
 	void layout_everything(const Vector2 &p_viewport);
+	bool build_for_measure(const Vector2 &p_viewport); // layout_everything() up to the frames: the boxes and nothing laid out (false: there are vertical flows)
 	// The end of a page's layout, once its boxes are in the page's frame: overflow, scroll containers and the document's scroll size.
 	void finish_page(uint8_t p_root_frame, const Vector2 &p_viewport_physical);
 	// finish_page() after a layout that laid out only the regions p_tops (boxes that nothing outside them reads, in a page of one flow): the
 	// overflow of the boxes inside them is settled again, then the boxes above them, up to where one's does not change.
-	void finish_regions(const LocalVector<BoxId> &p_tops, uint8_t p_root_frame, const Vector2 &p_viewport_physical, const LocalVector<BoxId> *p_transformed = nullptr);
+	// p_soft: regions whose overflow was already settled when they were laid out (with what their ink and hit rectangles were before).
+	struct SoftRegion {
+		BoxId box;
+		Rect2 ink;
+		Rect2 hit_ink;
+	};
+	void finish_regions(const LocalVector<BoxId> &p_tops, uint8_t p_root_frame, const Vector2 &p_viewport_physical, const LocalVector<BoxId> *p_transformed = nullptr, const LocalVector<SoftRegion> *p_soft = nullptr);
 	void settle_document_overflow(const Rect2 &p_ink, uint8_t p_root_frame, const Vector2 &p_viewport_physical);
 	void layout_root(const Vector2 &p_viewport); // layout_everything() without the box tree build: the layout from the ICB down
 	// The layout cache. cache_lookup() says whether the subtree below p_box is still what laying it out with these inputs would
@@ -352,7 +404,7 @@ public:
 	// box's frame has its border box at the origin). Returns the content height (captions included). p_min_height: the
 	// content height the table's own `height` asks for, or -1.
 	float layout_table(BoxId p_table, float p_min_height);
-	float table_intrinsic_width(BoxId p_table, IntrinsicMode p_mode); // border box
+	float table_intrinsic_width(BoxId p_table, IntrinsicMode p_mode, float &r_other); // border box; r_other is the width of the other mode (the grid gives both)
 	void resolve_collapsed_borders(BoxId p_table); // sets border_override on a border-collapse: collapse table and its cells
 
 	// ---- positioned_layout.cpp ----
@@ -360,6 +412,7 @@ public:
 	// p_from_recorded_static: the box is laid out alone, so the static position is the one its last layout recorded (Box::abspos_static).
 	void layout_one_positioned(BoxId p_box, const Rect2 &p_cb_padding_rect, bool p_from_recorded_static = false);
 	Rect2 positioned_cb_rect(BoxId p_cb); // the padding box of the containing block of the boxes in positioned_children[p_cb]
+	Rect2 positioned_cb_rect_for(BoxId p_box, BoxId p_cb); // the same for one box: the viewport layer's rectangle when it is in that layer (LayoutTree::layer_rect)
 
 	// ---- ruby_layout.cpp ----
 	BlockMargins layout_ruby_column(BoxId p_box, const AvailableSpace &p_space, float p_cb_width, float p_cb_height);
@@ -387,8 +440,11 @@ public:
 	bool anchored_ready(BoxId p_anchor); // lays out the waiting boxes an anchor is, or is inside, first; false on a cycle
 	void layout_anchored_box(BoxId p_box);
 	bool anchor_clipped(BoxId p_box, BoxId p_anchor);
+	Rect2 anchor_visual_rect(BoxId p_box, BoxId p_anchor, bool p_fixed); // where an anchor is drawn for p_box: its box less the scroll of the containers it is in
+	bool anchor_memo_holds(BoxId p_box); // a re-placement may leave the box where it is: nothing its last placement read has moved
 	BoxId lookup_anchor(BoxId p_box, const StringName &p_name); // the anchor p_box finds under a name (anchor-scope applied), or INVALID_BOX
 	BoxId anchor_scope_of(BoxId p_box, const StringName &p_name);
+	BoxId lookup_anchor_uncached(BoxId p_box, const StringName &p_name, const LocalVector<BoxId> &p_list);
 	void apply_relative_offsets(BoxId p_root = 0); // p_root != 0: the relative boxes below it, not it
 };
 

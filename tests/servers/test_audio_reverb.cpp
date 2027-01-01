@@ -34,6 +34,7 @@ TEST_FORCE_LINK(test_audio_reverb)
 
 #include "core/io/file_access.h"
 #include "core/os/os.h"
+#include "servers/audio/audio_occlusion.h"
 #include "servers/audio/audio_reverb.h"
 
 #include <chrono>
@@ -75,7 +76,7 @@ static Ref<AudioReverbImpulse> make_impulse(int p_frames, uint32_t p_seed, float
 struct BoxScene {
 	Vector3 min;
 	Vector3 max;
-	float absorption[2];
+	float absorption[3];
 
 	bool cast(const Vector3 &p_from, const Vector3 &p_direction, float p_max_distance, AudioReverb::Hit &r_hit) const {
 		float best = Math::INF;
@@ -97,8 +98,9 @@ struct BoxScene {
 		}
 		r_hit.position = p_from + p_direction * best;
 		r_hit.normal = normal;
-		r_hit.absorption[0] = absorption[0];
-		r_hit.absorption[1] = absorption[1];
+		for (int b = 0; b < AudioReverb::BANDS; b++) {
+			r_hit.absorption[b] = absorption[b];
+		}
 		return true;
 	}
 	bool visible(const Vector3 &p_from, const Vector3 &p_to) const { return true; }
@@ -131,6 +133,8 @@ struct FloorScene {
 		r_hit.normal = Vector3(0, 1, 0);
 		r_hit.absorption[0] = 0.2f;
 		r_hit.absorption[1] = 0.2f;
+		r_hit.absorption[2] = 0.2f;
+		r_hit.absorption[2] = 0.2f;
 		return true;
 	}
 	bool visible(const Vector3 &p_from, const Vector3 &p_to) const { return true; }
@@ -146,7 +150,7 @@ struct TwoRoomScene {
 		float value;
 		Vector3 min; // The bounds on the other two axes (the plane's own axis is ignored).
 		Vector3 max;
-		float absorption[2];
+		float absorption[3];
 		bool door = false;
 	};
 	LocalVector<Rect> rects;
@@ -160,8 +164,9 @@ struct TwoRoomScene {
 			rect.value = p_value;
 			rect.min = p_min;
 			rect.max = p_max;
-			rect.absorption[0] = p_absorption[0];
-			rect.absorption[1] = p_absorption[1];
+			for (int b = 0; b < AudioReverb::BANDS; b++) {
+				rect.absorption[b] = p_absorption[b];
+			}
 			rect.door = p_door;
 			rects.push_back(rect);
 		};
@@ -212,8 +217,9 @@ struct TwoRoomScene {
 		r_hit.position = p_from + p_direction * best;
 		r_hit.normal = Vector3();
 		r_hit.normal[found->axis] = p_direction[found->axis] > 0 ? -1.0f : 1.0f;
-		r_hit.absorption[0] = found->absorption[0];
-		r_hit.absorption[1] = found->absorption[1];
+		for (int b = 0; b < AudioReverb::BANDS; b++) {
+			r_hit.absorption[b] = found->absorption[b];
+		}
 		return true;
 	}
 	bool visible(const Vector3 &p_from, const Vector3 &p_to) const {
@@ -236,6 +242,90 @@ static AudioReverb::Accumulator estimate(Scene &p_scene, const Vector3 &p_listen
 		AudioReverb::trace_path(p_scene, settings, i, p_quality.paths, acc);
 	}
 	return acc;
+}
+
+// The library game's porch (task 1072): a floor and a tin roof 3 m apart, the hall's south wall behind with its double
+// doors (1.7 x 2.6 m), and the other three sides open, which the game makes of colliders that absorb everything.
+struct PorchScene : TwoRoomScene {
+	enum Back { DOORS_OPEN_INTO_HALL,
+		DOORS_SHUT,
+		ALL_WALLED };
+
+	void add_rect(int p_axis, float p_value, const Vector3 &p_min, const Vector3 &p_max, float p_low, float p_high) {
+		Rect rect;
+		rect.axis = p_axis;
+		rect.value = p_value;
+		rect.min = p_min;
+		rect.max = p_max;
+		rect.absorption[0] = p_low;
+		rect.absorption[1] = p_low;
+		rect.absorption[2] = p_high;
+		rects.push_back(rect);
+	}
+
+	PorchScene(Back p_back) {
+		rects.clear();
+		add_rect(1, 0, Vector3(2, 0, 0.3f), Vector3(7, 0, 2.7f), 0.12f, 0.08f);
+		add_rect(1, 3, Vector3(2, 0, 0.3f), Vector3(7, 0, 2.7f), 0.15f, 0.28f);
+		const float side_low = p_back == ALL_WALLED ? 0.22f : 1.0f;
+		const float side_high = p_back == ALL_WALLED ? 0.11f : 1.0f;
+		add_rect(0, 2, Vector3(0, 0, 0.3f), Vector3(0, 3, 2.7f), side_low, side_high);
+		add_rect(0, 7, Vector3(0, 0, 0.3f), Vector3(0, 3, 2.7f), side_low, side_high);
+		add_rect(2, 2.7f, Vector3(2, 0, 0), Vector3(7, 3, 0), side_low, side_high);
+		if (p_back != DOORS_OPEN_INTO_HALL) {
+			add_rect(2, 0.3f, Vector3(2, 0, 0), Vector3(7, 3, 0), 0.22f, 0.11f);
+			return;
+		}
+		add_rect(2, 0.3f, Vector3(0, 0, 0), Vector3(3.64f, 5, 0), 0.22f, 0.11f);
+		add_rect(2, 0.3f, Vector3(5.36f, 0, 0), Vector3(9, 5, 0), 0.22f, 0.11f);
+		add_rect(2, 0.3f, Vector3(3.64f, 2.6f, 0), Vector3(5.36f, 5, 0), 0.22f, 0.11f);
+		add_rect(1, 0, Vector3(0, 0, -15), Vector3(9, 0, 0.3f), 0.1f, 0.07f);
+		add_rect(1, 5, Vector3(0, 0, -15), Vector3(9, 0, 0.3f), 0.18f, 0.11f);
+		add_rect(0, 0, Vector3(0, 0, -15), Vector3(0, 5, 0.3f), 0.22f, 0.11f);
+		add_rect(0, 9, Vector3(0, 0, -15), Vector3(0, 5, 0.3f), 0.22f, 0.11f);
+		add_rect(2, -15, Vector3(0, 0, 0), Vector3(9, 5, 0), 0.22f, 0.11f);
+	}
+};
+
+// The T20 of an estimate's impulse response: the time its energy takes from -5 to -25 dB of what is still to come, times 3.
+template <class Scene>
+static float get_t20(Scene &p_scene, const Vector3 &p_listener) {
+	const AudioReverb::QualitySettings quality = AudioReverb::get_quality_settings(AuSE::REVERB_QUALITY_HIGH);
+	AudioReverb::Impulse impulse;
+	AudioReverb::synthesize(estimate(p_scene, p_listener, quality), RATE, quality.max_seconds, 1, impulse);
+	double total = 0.0;
+	for (const float sample : impulse.left) {
+		total += (double)sample * sample;
+	}
+	double left = total;
+	uint32_t from = 0;
+	for (uint32_t i = 0; i < impulse.left.size(); i++) {
+		if (from == 0 && left < total * 0.316) {
+			from = i;
+		}
+		if (left < total * 0.00316) {
+			return (i - from) * 3.0f / RATE;
+		}
+		left -= (double)impulse.left[i] * impulse.left[i];
+	}
+	return -1.0f;
+}
+
+TEST_CASE("[AudioReverb] A porch open on three sides hardly rings, unless its doors open into a hall") {
+	const Vector3 listener(4.5f, 1.6f, 1.6f);
+	PorchScene shut(PorchScene::DOORS_SHUT);
+	PorchScene open(PorchScene::DOORS_OPEN_INTO_HALL);
+	PorchScene walled(PorchScene::ALL_WALLED);
+	const float shut_t20 = get_t20(shut, listener);
+	const float open_t20 = get_t20(open, listener);
+	const float walled_t20 = get_t20(walled, listener);
+	// Eyring with the open sides absorbing everything: 0.161 * 36 / (-68.4 * ln(1 - 0.525)) = 0.11 s.
+	MESSAGE("T20: doors shut ", shut_t20, " s, doors open into the hall ", open_t20, " s, the porch walled in ", walled_t20, " s");
+	CHECK(shut_t20 > 0.0f);
+	CHECK(shut_t20 < 0.22f);
+	CHECK(walled_t20 > 2.0f * shut_t20);
+	// What the library game measured (0.62 s): the hall's tail through the doors.
+	CHECK(open_t20 > 0.6f);
 }
 
 [[maybe_unused]] static double band_energy(const AudioReverb::Accumulator &p_acc, int p_band) {
@@ -429,6 +519,7 @@ TEST_SUITE("[AudioReverb]") {
 		room.max = Vector3(3, 3, 2.5f);
 		room.absorption[0] = 0.2f;
 		room.absorption[1] = 0.2f;
+		room.absorption[2] = 0.2f;
 		AudioReverb::QualitySettings quality = AudioReverb::get_quality_settings(AuSE::REVERB_QUALITY_HIGH);
 		quality.paths = 600;
 		const Vector3 listener(0.4f, 1.5f, -0.3f);
@@ -463,11 +554,13 @@ TEST_SUITE("[AudioReverb]") {
 		closed.max = Vector3(3, 3, 2.5f);
 		closed.absorption[0] = 0.1f;
 		closed.absorption[1] = 0.1f;
+		closed.absorption[2] = 0.1f;
 		OpenBoxScene open;
 		open.min = closed.min;
 		open.max = closed.max;
 		open.absorption[0] = 0.1f;
 		open.absorption[1] = 0.1f;
+		open.absorption[2] = 0.1f;
 		AudioReverb::QualitySettings quality = AudioReverb::get_quality_settings(AuSE::REVERB_QUALITY_MEDIUM);
 		quality.paths = 600;
 		const Vector3 listener(0.0f, 1.5f, 0.0f);
@@ -477,16 +570,71 @@ TEST_SUITE("[AudioReverb]") {
 		CHECK(tail_open.decay_rate[0] > tail_closed.decay_rate[0] * 1.15f);
 	}
 
+	TEST_CASE("[AudioReverb] The middle band has a decay of its own, and the impulse response carries it") {
+		BoxScene room;
+		room.min = Vector3(-3, 0, -2.5f);
+		room.max = Vector3(3, 3, 2.5f);
+		room.absorption[0] = 0.08f;
+		room.absorption[1] = 0.5f;
+		room.absorption[2] = 0.08f;
+		AudioReverb::QualitySettings quality = AudioReverb::get_quality_settings(AuSE::REVERB_QUALITY_HIGH);
+		quality.paths = 600;
+		const AudioReverb::Accumulator acc = estimate(room, Vector3(0.4f, 1.5f, -0.3f), quality);
+		const AudioReverb::Tail tail = AudioReverb::get_tail(acc);
+		CHECK(tail.decay_rate[1] > tail.decay_rate[0] * 3.0f);
+		CHECK(tail.decay_rate[1] > tail.decay_rate[2] * 2.0f);
+
+		AudioReverb::Impulse impulse;
+		AudioReverb::synthesize(acc, 48000, 2.0f, 1u, impulse);
+		// The energy around a frequency (a band-pass: two of the occlusion low-passes for each edge), late over early.
+		auto late_share = [&](float p_low_hz, float p_high_hz) {
+			const AudioOcclusion::BiquadCoefficients low = AudioOcclusion::get_lowpass_coefficients(p_low_hz, 48000.0f);
+			const AudioOcclusion::BiquadCoefficients high = AudioOcclusion::get_lowpass_coefficients(p_high_hz, 48000.0f);
+			// The high-pass with the low one's poles.
+			AudioOcclusion::BiquadCoefficients above = low;
+			above.b0 = (1.0 - low.a1 + low.a2) * 0.25;
+			above.b1 = -2.0 * above.b0;
+			above.b2 = above.b0;
+			double state[4][4] = {};
+			double early = 0.0, late = 0.0;
+			auto filter = [](const AudioOcclusion::BiquadCoefficients &c, double *s, double x) {
+				const double y = c.b0 * x + c.b1 * s[0] + c.b2 * s[1] - c.a1 * s[2] - c.a2 * s[3];
+				s[1] = s[0];
+				s[0] = x;
+				s[3] = s[2];
+				s[2] = y;
+				return y;
+			};
+			for (uint32_t i = 0; i < impulse.left.size(); i++) {
+				double x = impulse.left[i];
+				x = filter(high, state[1], filter(high, state[0], x));
+				x = filter(above, state[3], filter(above, state[2], x));
+				const float t = i / 48000.0f;
+				if (t > 0.01f && t < 0.05f) {
+					early += x * x;
+				} else if (t > 0.2f && t < 0.3f) {
+					late += x * x;
+				}
+			}
+			return late / MAX(early, 1e-20);
+		};
+		const double mid = late_share(800.0f, 1200.0f);
+		const double bass = late_share(100.0f, 250.0f);
+		print_line(vformat("middle band absorbs most: late/early energy bass %f, middle %f", bass, mid));
+		CHECK(mid < bass * 0.5);
+	}
+
 	TEST_CASE("[AudioReverb] The high band decays faster when its absorption is higher, and the air takes some too") {
 		BoxScene room;
 		room.min = Vector3(-4, 0, -4);
 		room.max = Vector3(4, 4, 4);
 		room.absorption[0] = 0.1f;
-		room.absorption[1] = 0.4f;
+		room.absorption[1] = 0.1f;
+		room.absorption[2] = 0.4f;
 		AudioReverb::QualitySettings quality = AudioReverb::get_quality_settings(AuSE::REVERB_QUALITY_MEDIUM);
 		quality.paths = 400;
 		const AudioReverb::Tail tail = AudioReverb::get_tail(estimate(room, Vector3(0, 1.5f, 0), quality));
-		CHECK(tail.decay_rate[1] > tail.decay_rate[0] * 2.5f);
+		CHECK(tail.decay_rate[2] > tail.decay_rate[0] * 2.5f);
 	}
 
 	TEST_CASE("[AudioReverb] Open ground gives a short faint ground reflection and no tail") {
@@ -510,7 +658,8 @@ TEST_SUITE("[AudioReverb]") {
 		room.min = Vector3(-3, 0, -2.5f);
 		room.max = Vector3(3, 3, 2.5f);
 		room.absorption[0] = 0.2f;
-		room.absorption[1] = 0.3f;
+		room.absorption[1] = 0.2f;
+		room.absorption[2] = 0.3f;
 		AudioReverb::QualitySettings quality = AudioReverb::get_quality_settings(AuSE::REVERB_QUALITY_MEDIUM);
 		const AudioReverb::Accumulator a = estimate(room, Vector3(0, 1.5f, 0), quality);
 		const AudioReverb::Accumulator b = estimate(room, Vector3(0, 1.5f, 0), quality);
@@ -546,7 +695,8 @@ TEST_SUITE("[AudioReverb]") {
 		room.min = Vector3(-3, 0, -2.5f);
 		room.max = Vector3(3, 3, 2.5f);
 		room.absorption[0] = 0.2f;
-		room.absorption[1] = 0.3f;
+		room.absorption[1] = 0.2f;
+		room.absorption[2] = 0.3f;
 		AudioReverb::QualitySettings quality = AudioReverb::get_quality_settings(AuSE::REVERB_QUALITY_LOW);
 		const AudioReverb::Accumulator acc = estimate(room, Vector3(0, 1.5f, 0), quality);
 		AudioReverb::Impulse whole, stepped;
@@ -587,7 +737,8 @@ TEST_SUITE("[AudioReverb]") {
 		room.min = Vector3(-11, 0, -20);
 		room.max = Vector3(11, 12, 20);
 		room.absorption[0] = 0.06f;
-		room.absorption[1] = 0.1f;
+		room.absorption[1] = 0.06f;
+		room.absorption[2] = 0.1f;
 		for (int q = 0; q < AuSE::REVERB_QUALITY_MAX; q++) {
 			const AudioReverb::QualitySettings quality = AudioReverb::get_quality_settings((AuSE::ReverbQuality)q);
 			const uint64_t t0 = OS::get_singleton()->get_ticks_usec();
@@ -721,7 +872,8 @@ TEST_SUITE("[AudioReverb]") {
 		living.min = Vector3(-3, 0, -2.5f);
 		living.max = Vector3(3, 3, 2.5f);
 		living.absorption[0] = 0.2f;
-		living.absorption[1] = 0.3f;
+		living.absorption[1] = 0.2f;
+		living.absorption[2] = 0.3f;
 		AudioReverb::Impulse here, elsewhere_same, bathroom, hall;
 		AudioReverb::synthesize(estimate(living, Vector3(0, 1.5f, 0), quality), RATE, quality.max_seconds, 0, here);
 		// Another place in the same room.
@@ -731,17 +883,19 @@ TEST_SUITE("[AudioReverb]") {
 		tiled.min = Vector3(10, 0, -1.25f);
 		tiled.max = Vector3(13, 2.5f, 1.25f);
 		tiled.absorption[0] = 0.05f;
-		tiled.absorption[1] = 0.04f;
+		tiled.absorption[1] = 0.05f;
+		tiled.absorption[2] = 0.04f;
 		AudioReverb::synthesize(estimate(tiled, Vector3(11.5f, 1.2f, 0), quality), RATE, quality.max_seconds, 1, bathroom);
 		// A hall.
 		BoxScene big;
 		big.min = Vector3(-20, 0, 20);
 		big.max = Vector3(-2, 8, 36);
 		big.absorption[0] = 0.15f;
-		big.absorption[1] = 0.25f;
+		big.absorption[1] = 0.15f;
+		big.absorption[2] = 0.25f;
 		AudioReverb::synthesize(estimate(big, Vector3(-10, 1.5f, 28), quality), RATE, quality.max_seconds, 1, hall);
 		auto describe = [](const char *p_name, const AudioReverb::Summary &p_summary) {
-			print_line(vformat("  %s: low %f %f %f %f dB decay %f; high %f %f %f %f dB decay %f", p_name, p_summary.level_db[0][0], p_summary.level_db[0][1], p_summary.level_db[0][2], p_summary.level_db[0][3], p_summary.decay_rate[0], p_summary.level_db[1][0], p_summary.level_db[1][1], p_summary.level_db[1][2], p_summary.level_db[1][3], p_summary.decay_rate[1]));
+			print_line(vformat("  %s: low %f %f %f %f dB decay %f; high %f %f %f %f dB decay %f", p_name, p_summary.level_db[0][0], p_summary.level_db[0][1], p_summary.level_db[0][2], p_summary.level_db[0][3], p_summary.decay_rate[0], p_summary.level_db[2][0], p_summary.level_db[2][1], p_summary.level_db[2][2], p_summary.level_db[2][3], p_summary.decay_rate[2]));
 		};
 		describe("here", here.summary);
 		describe("same room elsewhere", elsewhere_same.summary);
@@ -869,7 +1023,8 @@ TEST_SUITE("[AudioReverb]") {
 		living.min = Vector3(-3, 0, -2.5f);
 		living.max = Vector3(3, 3, 2.5f);
 		living.absorption[0] = 0.2f;
-		living.absorption[1] = 0.3f;
+		living.absorption[1] = 0.2f;
+		living.absorption[2] = 0.3f;
 		BoxScene living_next_door = living;
 		living_next_door.min = Vector3(7, 0, -2.4f);
 		living_next_door.max = Vector3(13, 3, 2.6f);
@@ -877,18 +1032,20 @@ TEST_SUITE("[AudioReverb]") {
 		tiled.min = Vector3(10, 0, -1.25f);
 		tiled.max = Vector3(13, 2.5f, 1.25f);
 		tiled.absorption[0] = 0.05f;
-		tiled.absorption[1] = 0.04f;
+		tiled.absorption[1] = 0.05f;
+		tiled.absorption[2] = 0.04f;
 		BoxScene big;
 		big.min = Vector3(-20, 0, 20);
 		big.max = Vector3(-2, 8, 36);
 		big.absorption[0] = 0.08f;
-		big.absorption[1] = 0.12f;
+		big.absorption[1] = 0.08f;
+		big.absorption[2] = 0.12f;
 		const AudioReverb::RoomProbe here = AudioReverb::probe_room(living, Vector3(0, 1.5f, 0), AudioReverb::LISTENER_PROBE_DIRECTIONS);
 		AudioReverb::ZoneGroup groups[3];
 		groups[0].probe = AudioReverb::probe_room(living_next_door, Vector3(10.5f, 1.4f, 0.8f), AudioReverb::PROBE_DIRECTIONS);
 		groups[1].probe = AudioReverb::probe_room(big, Vector3(-10, 1.5f, 28), AudioReverb::PROBE_DIRECTIONS);
 		groups[2].probe = AudioReverb::probe_room(tiled, Vector3(11.5f, 1.2f, 0), AudioReverb::PROBE_DIRECTIONS);
-		print_line(vformat("room probes: here %f m, decay %f %f; next door %f m, decay %f %f; hall %f m, decay %f %f; bathroom %f m, decay %f %f", here.mean_distance, here.decay_rate(0), here.decay_rate(1), groups[0].probe.mean_distance, groups[0].probe.decay_rate(0), groups[0].probe.decay_rate(1), groups[1].probe.mean_distance, groups[1].probe.decay_rate(0), groups[1].probe.decay_rate(1), groups[2].probe.mean_distance, groups[2].probe.decay_rate(0), groups[2].probe.decay_rate(1)));
+		print_line(vformat("room probes: here %f m, decay %f %f; next door %f m, decay %f %f; hall %f m, decay %f %f; bathroom %f m, decay %f %f", here.mean_distance, here.decay_rate(0), here.decay_rate(2), groups[0].probe.mean_distance, groups[0].probe.decay_rate(0), groups[0].probe.decay_rate(2), groups[1].probe.mean_distance, groups[1].probe.decay_rate(0), groups[1].probe.decay_rate(2), groups[2].probe.mean_distance, groups[2].probe.decay_rate(0), groups[2].probe.decay_rate(2)));
 		print_line(vformat("room differences: next door to here %f, hall to here %f, bathroom to here %f, bathroom to hall %f", groups[0].probe.difference(here), groups[1].probe.difference(here), groups[2].probe.difference(here), groups[2].probe.difference(groups[1].probe)));
 		// A room like the listener's is nearly the same; the hall and the bathroom are not.
 		CHECK(groups[0].probe.difference(here) < 0.3f);

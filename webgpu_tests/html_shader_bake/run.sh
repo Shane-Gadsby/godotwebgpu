@@ -10,7 +10,7 @@
 #   never    = 2: what the export held before
 #   always   = 1
 #   auto     = 0, on a project that uses HtmlView (the default)
-#   auto3d   = 0, on a project that names HtmlView3D
+#   auto3d   = 0, on a project that names HtmlView3D in code (the baker's scan skips comments) and one -godot-effect
 #   control  = 0, on a project that does not
 # and check_html_bake_packs.py compares their shader packs (the entries always adds are the painter's). Then, in headed system Chrome on the
 # real GPU (the browser-gpu procedure's harness, under xvfb-run), the never and always exports run the page and report the time
@@ -22,7 +22,7 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$HERE/../.." && pwd)"
 EDITOR="${EDITOR_BIN:-$ROOT/bin/godot.linuxbsd.editor.x86_64}"
 TEMPLATE="${TEMPLATE_ZIP:-$ROOT/bin/godot.web.template_release.wasm32.nothreads.zip}"
-PB="${PB:-/media/media-server-storage/servers/project-boards/bin/pb}"
+PB="${PB:-pb}"
 SKIP_WEB=0
 OUT=""
 while [[ $# -gt 0 ]]; do
@@ -48,7 +48,10 @@ export_variant() { # <name> <bake_shaders setting> <project: html|html3d|plain>
 	sed -i "s|@TEMPLATE@|$TEMPLATE|g" "$proj/export_presets.cfg"
 	printf '\n[html_ui]\n\nexport/bake_shaders=%s\n' "$setting" >> "$proj/project.godot"
 	if [[ "$kind" == html3d ]]; then
-		printf '\n# HtmlView3D\n' >> "$proj/main.gd"
+		# Code, not a comment: the baker's scan skips comment lines, and it is what takes the project for 3D (task 802).
+		printf '\nfunc _unused_3d() -> void:\n\tvar _quad := HtmlView3D.new()\n' >> "$proj/main.gd"
+		# And one of the five -godot-effect names: an export bakes only the named ones (task 818).
+		printf '\nvar _effect := "-godot-effect: glow"\n' >> "$proj/main.gd"
 	fi
 	if [[ "$kind" == plain ]]; then
 		printf 'extends Control\n\nfunc _ready() -> void:\n\tpass\n' > "$proj/main.gd"
@@ -78,7 +81,7 @@ echo "the mutated check fails, as it must"
 [[ "$SKIP_WEB" == 1 ]] && exit 0
 
 HARNESS="$WORK/chrome/chrome-harness.mjs"
-[[ -f "$HARNESS" ]] || "$PB" proc browser-gpu --files "$WORK/chrome" > /dev/null || { echo "FAIL -- cannot fetch the browser harness with pb"; exit 1; }
+[[ -f "$HARNESS" ]] || env -u XDG_CONFIG_HOME "$PB" proc browser-gpu --files "$WORK/chrome" > /dev/null || { echo "FAIL -- cannot fetch the browser harness with pb"; exit 1; }
 for name in never always; do
 	# The verbose engine log is what names a cache miss.
 	sed -i 's/"args":\[\]/"args":["--verbose"]/' "$WORK/web_$name/index.html"

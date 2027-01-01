@@ -126,7 +126,7 @@ static EmExtent ruby_em_extent(FlowCtx &p_ctx, BoxId p_block, bool p_central, bo
 	for (BoxId t : texts) {
 		const Box &tb = p_ctx.b(t);
 		for (const TextFragment &frag : tb.text_fragments) {
-			const ComputedStyle &style = frag.style ? *frag.style : *tb.style;
+			const ComputedStyle &style = frag.style() ? *frag.style() : *tb.style;
 			HashSet<RID> faces;
 			if (frag.shaped.is_valid() && ts.is_valid()) {
 				const Glyph *glyphs = ts->shaped_text_get_glyphs(frag.shaped);
@@ -188,9 +188,9 @@ BlockMargins FlowCtx::layout_ruby_column(BoxId p_box, const AvailableSpace &p_sp
 	const float wb = lay(base);
 	const float wa = lay(ann);
 	const float column_w = MAX(wb, wa);
-	b(p_box).ruby_base_w = wb;
-	b(p_box).ruby_ann_w = wa;
-	b(p_box).ruby_ann_size = ann != INVALID_BOX ? st(ann).font_size : 0.0f;
+	b(p_box).rare_mut().ruby_base_w = wb;
+	b(p_box).rare_mut().ruby_ann_w = wa;
+	b(p_box).rare_mut().ruby_ann_size = ann != INVALID_BOX ? st(ann).font_size : 0.0f;
 	const uint8_t ruby_align = ann != INVALID_BOX ? st(ann).ruby_align : st(p_box).ruby_align;
 	auto info = [&](BoxId p_blk) -> LineInfo {
 		LineInfo li;
@@ -263,7 +263,7 @@ BlockMargins FlowCtx::layout_ruby_column(BoxId p_box, const AvailableSpace &p_sp
 				inset = ruby_align == RUBY_ALIGN_START || ruby_align == RUBY_ALIGN_SPACE_BETWEEN ? 0.0f : slack / 2.0f;
 			}
 			f.rect.size.x = column_w;
-			f.inset = inset;
+			f.set_inset(inset);
 			tb.border_rect = f.rect;
 			return;
 		}
@@ -282,9 +282,9 @@ BlockMargins FlowCtx::layout_ruby_column(BoxId p_box, const AvailableSpace &p_sp
 	}
 	// 3. Over or under the base, along the block axis of the frame.
 	float column_h = 0.0f, base_baseline = 0.0f;
-	b(p_box).ruby_top = 0.0f;
-	b(p_box).ruby_bottom = 0.0f;
-	b(p_box).ruby_two = false;
+	b(p_box).rare_mut().ruby_top = 0.0f;
+	b(p_box).rare_mut().ruby_bottom = 0.0f;
+	b(p_box).rare_mut().ruby_two = false;
 	const LineInfo bi = base != INVALID_BOX ? info(base) : LineInfo();
 	if (ann == INVALID_BOX) {
 		column_h = bi.height;
@@ -306,18 +306,18 @@ BlockMargins FlowCtx::layout_ruby_column(BoxId p_box, const AvailableSpace &p_sp
 		const EmExtent ae = ruby_em_extent(*this, ann, central, flipped);
 		// The line grows by the annotation's em box, not by its line box (the box may hang over the line's edge by what the em box leaves).
 		Box &cb = b(p_box);
-		cb.ruby_before = before;
-		cb.ruby_two = true;
-		cb.ruby_em_base = before ? be.up : be.down;
-		cb.ruby_em_ann = before ? ae.down : ae.up;
-		cb.ruby_ann_reach = before ? ae.up : ae.down;
-		cb.ruby_base_up = be.up;
-		cb.ruby_base_down = be.down;
-		cb.ruby_base_bl = bi.baseline;
-		cb.ruby_base_h = bi.height;
-		cb.ruby_ann_bl = ai.baseline;
-		cb.ruby_cur_base_y = 0.0f;
-		cb.ruby_cur_ann_y = 0.0f;
+		cb.rare_mut().ruby_before = before;
+		cb.rare_mut().ruby_two = true;
+		cb.rare_mut().ruby_em_base = before ? be.up : be.down;
+		cb.rare_mut().ruby_em_ann = before ? ae.down : ae.up;
+		cb.rare_mut().ruby_ann_reach = before ? ae.up : ae.down;
+		cb.rare_mut().ruby_base_up = be.up;
+		cb.rare_mut().ruby_base_down = be.down;
+		cb.rare_mut().ruby_base_bl = bi.baseline;
+		cb.rare_mut().ruby_base_h = bi.height;
+		cb.rare_mut().ruby_ann_bl = ai.baseline;
+		cb.rare_mut().ruby_cur_base_y = 0.0f;
+		cb.rare_mut().ruby_cur_ann_y = 0.0f;
 		float te = 0.0f, be2 = 0.0f;
 		layout_ruby_level(p_box, -1.0f, te, be2);
 		column_h = b(p_box).border_rect.size.y;
@@ -350,46 +350,46 @@ void FlowCtx::layout_ruby_level(BoxId p_box, float p_gap, float &r_top_extra, fl
 	if (base == INVALID_BOX || ann == INVALID_BOX) {
 		return;
 	}
-	const float own_gap = col.ruby_em_base + col.ruby_em_ann;
+	const float own_gap = col.rare().ruby_em_base + col.rare().ruby_em_ann;
 	const bool own = p_gap < 0.0f;
 	const float gap = own ? own_gap : MAX(own_gap, p_gap);
 	float top = 0.0f, bottom = 0.0f, base_y, ann_y, column_h;
 	auto place = [&](float p_g, float &r_base_y, float &r_ann_y, float &r_h, float &r_top, float &r_bottom) {
-		if (col.ruby_before) {
-			const float ann_baseline = col.ruby_base_bl - p_g;
-			const float column_top = MIN(0.0f, ann_baseline - col.ruby_ann_reach);
-			const float column_bottom = MAX(col.ruby_base_h, ann_baseline + col.ruby_em_ann);
+		if (col.rare().ruby_before) {
+			const float ann_baseline = col.rare().ruby_base_bl - p_g;
+			const float column_top = MIN(0.0f, ann_baseline - col.rare().ruby_ann_reach);
+			const float column_bottom = MAX(col.rare().ruby_base_h, ann_baseline + col.rare().ruby_em_ann);
 			r_base_y = -column_top;
-			r_ann_y = ann_baseline - col.ruby_ann_bl - column_top;
+			r_ann_y = ann_baseline - col.rare().ruby_ann_bl - column_top;
 			r_h = column_bottom - column_top;
 			r_top = -column_top;
-			r_bottom = MAX(0.0f, column_bottom - col.ruby_base_h);
+			r_bottom = MAX(0.0f, column_bottom - col.rare().ruby_base_h);
 		} else {
-			const float ann_baseline = col.ruby_base_bl + p_g;
-			const float column_bottom = MAX(col.ruby_base_h, ann_baseline + col.ruby_ann_reach);
+			const float ann_baseline = col.rare().ruby_base_bl + p_g;
+			const float column_bottom = MAX(col.rare().ruby_base_h, ann_baseline + col.rare().ruby_ann_reach);
 			r_base_y = 0.0f;
-			r_ann_y = ann_baseline - col.ruby_ann_bl;
+			r_ann_y = ann_baseline - col.rare().ruby_ann_bl;
 			r_h = column_bottom;
 			r_top = 0.0f;
-			r_bottom = MAX(0.0f, column_bottom - col.ruby_base_h);
+			r_bottom = MAX(0.0f, column_bottom - col.rare().ruby_base_h);
 		}
 	};
 	float ob, oa, oh, ot, obt;
 	place(own_gap, ob, oa, oh, ot, obt);
 	place(gap, base_y, ann_y, column_h, top, bottom);
 	if (own) {
-		col.ruby_top = ot;
-		col.ruby_bottom = obt;
+		col.rare_mut().ruby_top = ot;
+		col.rare_mut().ruby_bottom = obt;
 	}
 	r_top_extra = top - ot;
 	r_bottom_extra = bottom - obt;
-	eng.move_box(base, Vector2(0.0f, base_y - col.ruby_cur_base_y));
-	eng.move_box(ann, Vector2(0.0f, ann_y - col.ruby_cur_ann_y));
-	col.ruby_cur_base_y = base_y;
-	col.ruby_cur_ann_y = ann_y;
-	col.ruby_ann_ext = gap + col.ruby_ann_reach;
+	eng.move_box(base, Vector2(0.0f, base_y - col.rare().ruby_cur_base_y));
+	eng.move_box(ann, Vector2(0.0f, ann_y - col.rare().ruby_cur_ann_y));
+	col.rare_mut().ruby_cur_base_y = base_y;
+	col.rare_mut().ruby_cur_ann_y = ann_y;
+	col.rare_mut().ruby_ann_ext = gap + col.rare().ruby_ann_reach;
 	col.border_rect.size.y = column_h;
-	col.first_baseline = col.last_baseline = base_y + col.ruby_base_bl;
+	col.first_baseline = col.last_baseline = base_y + col.rare().ruby_base_bl;
 }
 
 } // namespace HtmlUI

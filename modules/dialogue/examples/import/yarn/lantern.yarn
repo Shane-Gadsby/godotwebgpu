@@ -1,0 +1,41 @@
+title: Start
+tags: intro
+position: 120,40
+---
+// A Yarn Spinner script, written for the importer's tests (task 766).
+<<declare $coins = 3>>
+Marra: The lantern is failing. #line:mar-0001
+Marra: Will you carry it? #line:mar-0002 #mood:hopeful
+-> I will. #line:mar-0003
+    <<set $lantern to "carried">>
+    Marra: Then take it, {$name}. #line:mar-0004
+    <<jump Carried>>
+-> I can buy oil. <<if $coins >= 3>> #line:mar-0005
+    <<set $coins -= 3>>
+    Marra: Good.
+-> Not today.
+    <<stop>>
+Narrator line with no name.
+<<if visited("Carried") and not $dead>>
+    Marra: Back again.
+<<elseif $coins lt 1>>
+    Marra: No coins.
+<<else>>
+    Marra: Hm. <<if random() > 0.5>>
+<<endif>>
+<<wait 2>>
+<<detour Shared>>
+<<jump Carried>>
+===
+title: Carried
+when: $lantern == "carried"
+---
+Marra: You carried it. #line:mar-0010
+<<once>>
+Marra: First time only.
+<<endonce>>
+===
+title: Shared.Part
+---
+Sven: Shared line.
+===

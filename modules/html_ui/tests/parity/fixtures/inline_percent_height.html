@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>inline_percent_height</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+body{margin:0}
+.p{float:left;width:180px;height:100px;margin:6px 8px;box-sizing:border-box;border:2px solid #000}
+.p.auto{height:auto}
+.p.pad{padding:5px 7px}
+.a{margin:3px 7px 5px 11px;padding:4px 6px;border:2px solid #000}
+#a1{display:inline-block;height:100%}
+#a2{display:inline-block;height:100%;box-sizing:border-box}
+#a3{display:inline-flex;height:100%}
+#a4{display:inline-grid;height:100%}
+#a5{height:100%}
+#a6{display:inline-block;min-height:50%}
+#a7{display:inline-block;max-height:30%;height:80px}
+#a8{display:inline-block;height:100%}
+#a9{display:inline-flex;height:100%}
+#a10{display:inline-block;height:100%}
+#a11{display:inline-block;height:100%}
+#a12{display:inline-block;height:50%}
+#a13{display:inline-block;min-height:100%}
+#a14{display:inline-block;max-height:50%;height:80px}
+#a15{display:inline-block;height:100%}
+#a16{display:inline-block;height:50%}
+#a17{display:inline-block;height:100%;vertical-align:middle}
+#a18{display:inline-grid;min-height:100%;max-height:60%}
+#a19{max-height:40%}
+#a20{min-height:100%}
+#w15{height:auto}
+#w16{height:60px}
+#w17{height:50%}
+</style>
+</head>
+<body>
+<div class="p" id="p1"><div class="a" id="a1">x</div></div>
+<div class="p" id="p2"><div class="a" id="a2">x</div></div>
+<div class="p" id="p3"><div class="a" id="a3">x</div></div>
+<div class="p" id="p4"><div class="a" id="a4">x</div></div>
+<div class="p" id="p5"><img class="a" id="a5" src="img_40x30.png"></div>
+<div class="p" id="p6"><div class="a" id="a6">x</div></div>
+<div class="p" id="p7"><div class="a" id="a7">x</div></div>
+<div class="p auto" id="p8"><div class="a" id="a8">x</div></div>
+<div class="p auto" id="p9"><div class="a" id="a9">x</div></div>
+<div class="p auto" id="p10"><img class="a" id="a10" src="img_40x30.png"></div>
+<div class="p" id="p11"><span><span><div class="a" id="a11">x</div></span></span></div>
+<div class="p pad" id="p12"><div class="a" id="a12">x</div></div>
+<div class="p auto" id="p13"><div class="a" id="a13">x</div></div>
+<div class="p auto" id="p14"><div class="a" id="a14">x</div></div>
+<div class="p" id="p15"><div id="w15">text <div class="a" id="a15">x</div></div></div>
+<div class="p" id="p16"><div id="w16">text <div class="a" id="a16">x</div> more</div></div>
+<div class="p" id="p17">before <div class="a" id="a17">x</div> after</div>
+<div class="p" id="p18"><div class="a" id="a18">x</div></div>
+<div class="p" id="p19"><img class="a" id="a19" src="img_40x30.png"></div>
+<div class="p auto" id="p20"><img class="a" id="a20" src="img_40x30.png"></div>
+<div class="p" id="p21"><div id="w17">text <div class="a" id="a21" style="display:inline-block;height:100%">x</div></div></div>
+</body>
+</html>

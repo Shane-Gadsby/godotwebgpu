@@ -1,3 +1,32 @@
+// A shader stage is given at most MAX_TEXTURE_UNITS textures (see material_units_inc.glsl). A material with many textures
+// (MATERIAL_TEXTURE_UNITS: its own, and the screen, SDF and global uniform textures its code reads) leaves out what does
+// not fit beside them and the canvas item's own texture: the light and shadow atlases, then the normal, specular and
+// emission maps of the canvas item.
+#ifdef MATERIAL_TEXTURE_UNITS
+#ifndef DISABLE_LIGHTING
+#if MATERIAL_TEXTURE_UNITS + 3 > MAX_TEXTURE_UNITS
+#define DISABLE_LIGHTING
+#endif
+#endif
+#ifdef DISABLE_LIGHTING
+#define UNITS_0 (MATERIAL_TEXTURE_UNITS + 1)
+#else
+#define UNITS_0 (MATERIAL_TEXTURE_UNITS + 3)
+#endif
+#if UNITS_0 >= MAX_TEXTURE_UNITS
+#define NO_NORMAL_MAP_UNIT
+#endif
+#if UNITS_0 + 1 >= MAX_TEXTURE_UNITS
+#define NO_SPECULAR_MAP_UNIT
+#endif
+#if UNITS_0 + 2 >= MAX_TEXTURE_UNITS
+#define NO_EMISSION_MAP_UNIT
+#endif
+#if UNITS_0 + 3 >= MAX_TEXTURE_UNITS
+#define NO_GI_UNIT
+#endif
+#endif // MATERIAL_TEXTURE_UNITS
+
 #define MAX_LIGHTS_PER_ITEM uint(16)
 
 #define M_PI 3.14159265359
@@ -10,6 +39,10 @@
 #define INSTANCE_FLAGS_TRANSPOSE_RECT uint(1 << 5)
 #define INSTANCE_FLAGS_USE_MSDF uint(1 << 6)
 #define INSTANCE_FLAGS_USE_LCD uint(1 << 7)
+#define INSTANCE_FLAGS_TILED uint(1 << 29) // See USE_TILED_LIGHTS.
+// 2D global illumination (board task 919), as in the RenderingDevice renderers' canvas_uniforms_inc.glsl.
+#define INSTANCE_FLAGS_GI uint(1 << 30)
+#define INSTANCE_FLAGS_GI_EMIT_COLOR uint(1 << 2)
 
 #define INSTANCE_FLAGS_NINEPATCH_DRAW_CENTER uint(1 << 8)
 #define INSTANCE_FLAGS_NINEPATCH_H_MODE_SHIFT 9
@@ -28,6 +61,21 @@
 #define BATCH_FLAGS_DEFAULT_NORMAL_MAP_USED uint(1 << 9)
 #define BATCH_FLAGS_DEFAULT_SPECULAR_MAP_USED uint(1 << 10)
 #define BATCH_FLAGS_DEFAULT_EMISSION_MAP_USED uint(1 << 11)
+#define BATCH_FLAGS_TEXTURE_SRGB uint(1 << 12)
+#define BATCH_FLAGS_EMISSION_SRGB uint(1 << 13)
+
+// HDR 2D blends in linear light, as in the other renderers. source_color_decode() is what the shader compiler puts around
+// a read of a source_color texture or TEXTURE: the flag says whether its texels are sRGB encoded.
+uniform highp uint source_color_mask;
+#ifdef USE_LINEAR_COLORS
+#include "srgb_inc.glsl"
+vec4 source_color_decode(vec4 p_color, bool p_decode) {
+	return p_decode ? vec4(srgb_to_linear(p_color.rgb), p_color.a) : p_color;
+}
+#else
+#define source_color_decode(m_color, m_decode) (m_color)
+#endif
+#define COLOR_TEXTURE_IS_SRGB (bool(batch_flags & BATCH_FLAGS_TEXTURE_SRGB) && !bool(read_draw_data_flags & INSTANCE_FLAGS_USE_MSDF))
 
 uniform highp sampler2D global_shader_parameters_texture; //texunit:-8
 
@@ -53,6 +101,9 @@ layout(std140) uniform CanvasData { //ubo:0
 	uint pad2;
 
 	vec4 ambient_occlusion; // radius (canvas units), intensity, power. Read only with USE_AMBIENT_OCCLUSION (board task 543).
+
+	vec4 frag_coord_transform; // xy: offset, z: Y sign. A direct-to-screen viewport is not drawn upside down.
+	highp vec4 gi_params; // x: gi_bounce_strength, y: GI pixels per viewport pixel. Read only with USE_GI.
 };
 
 #ifndef DISABLE_LIGHTING

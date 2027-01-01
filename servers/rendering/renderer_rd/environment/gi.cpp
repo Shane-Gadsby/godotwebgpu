@@ -32,6 +32,7 @@
 
 #include "core/config/project_settings.h"
 #include "core/math/geometry_3d.h"
+#include "servers/rendering/renderer_rd/effects/ss_effects.h"
 #include "servers/rendering/renderer_rd/environment/fog.h"
 #include "servers/rendering/renderer_rd/renderer_scene_render_rd.h"
 #include "servers/rendering/renderer_rd/storage_rd/material_storage.h"
@@ -491,8 +492,9 @@ void GI::SDFGI::create(RID p_env, const Vector3 &p_world_position, uint32_t p_re
 		// imageAtomicOr() only in its non-NO_IMAGE_ATOMICS variant; the
 		// NO_IMAGE_ATOMICS variant selected when RD reports no
 		// SUPPORTS_IMAGE_ATOMIC_32_BIT (WebGPU, which has no texture atomics
-		// at all) does a plain imageLoad/imageStore read-modify-write instead,
-		// so the atomic usage bit buys nothing there -- and requesting it is
+		// at all) stores one texel per facing bit in a texture six times as wide,
+		// which a compute pass then ORs together (see below), so the atomic
+		// usage bit buys nothing there -- and requesting it is
 		// fatal, since texture_create() rejects any format whose driver does
 		// not report TEXTURE_USAGE_STORAGE_ATOMIC_BIT, taking the whole SDFGI
 		// setup (and every uniform set built from it) down with it.
@@ -501,6 +503,13 @@ void GI::SDFGI::create(RID p_env, const Vector3 &p_world_position, uint32_t p_re
 		}
 		render_geom_facing = create_clear_texture(tf_render, "SDFGI Render Geometry Facing");
 		tf_render.usage_bits &= ~RD::TEXTURE_USAGE_STORAGE_ATOMIC_BIT;
+		// Without atomics, fragments writing different facing bits of one voxel would overwrite each other's bits, a
+		// different set every run. A plain store of its own texel per bit cannot lose one.
+		if (!RD::get_singleton()->has_feature(RD::SUPPORTS_IMAGE_ATOMIC_32_BIT)) {
+			RD::TextureFormat tf_texels = tf_render;
+			tf_texels.width *= 6;
+			render_geom_facing_texels = create_clear_texture(tf_texels, "SDFGI Render Geometry Facing Texels");
+		}
 
 		tf_render.format = RD::DATA_FORMAT_R8G8B8A8_UINT;
 		render_sdf[0] = create_clear_texture(tf_render, "SDFGI Render SDF 0");
@@ -527,6 +536,10 @@ void GI::SDFGI::create(RID p_env, const Vector3 &p_world_position, uint32_t p_re
 	// sdfgi_debug*.glsl, volumetric_fog_process.glsl) already just samples a plain float
 	// texture and needs no changes either way. See webgpu_notes/TASKS.md Task 9.5 Round 21.
 	bool shareable_formats_supported = RD::get_singleton()->has_feature(RD::SUPPORTS_SHAREABLE_TEXTURE_FORMATS);
+	// The preprocess shader's SDFGI_NATIVE_STORAGE_FORMAT path reads some of these as
+	// textures and writes others one per dispatch, to stay within a browser's storage
+	// images per stage.
+	const bool sampled_inputs = !shareable_formats_supported;
 
 	RD::TextureFormat tf_occlusion = tf_sdf;
 	if (shareable_formats_supported) {
@@ -686,7 +699,7 @@ void GI::SDFGI::create(RID p_env, const Vector3 &p_world_position, uint32_t p_re
 			}
 			{
 				RD::Uniform u;
-				u.uniform_type = RD::UNIFORM_TYPE_IMAGE;
+				u.uniform_type = sampled_inputs ? RD::UNIFORM_TYPE_TEXTURE : RD::UNIFORM_TYPE_IMAGE;
 				u.binding = 3;
 				for (int j = 0; j < 8; j++) {
 					u.append_id(render_occlusion[j]);
@@ -794,14 +807,19 @@ void GI::SDFGI::create(RID p_env, const Vector3 &p_world_position, uint32_t p_re
 
 			cascade.scroll_uniform_set = RD::get_singleton()->uniform_set_create(uniforms, gi->sdfgi_shader.preprocess.version_get_shader(gi->sdfgi_shader.preprocess_shader, SDFGIShader::PRE_PROCESS_SCROLL), 0);
 		}
-		{
+		// One set with all 8 images, or one per image where the shader writes one per dispatch.
+		for (int set = 0; set < (sampled_inputs ? 8 : 1); set++) {
 			Vector<RD::Uniform> uniforms;
 			{
 				RD::Uniform u;
 				u.uniform_type = RD::UNIFORM_TYPE_IMAGE;
 				u.binding = 1;
-				for (int j = 0; j < 8; j++) {
-					u.append_id(render_occlusion[j]);
+				if (sampled_inputs) {
+					u.append_id(render_occlusion[set]);
+				} else {
+					for (int j = 0; j < 8; j++) {
+						u.append_id(render_occlusion[j]);
+					}
 				}
 				uniforms.push_back(u);
 			}
@@ -813,7 +831,7 @@ void GI::SDFGI::create(RID p_env, const Vector3 &p_world_position, uint32_t p_re
 				uniforms.push_back(u);
 			}
 
-			cascade.scroll_occlusion_uniform_set = RD::get_singleton()->uniform_set_create(uniforms, gi->sdfgi_shader.preprocess.version_get_shader(gi->sdfgi_shader.preprocess_shader, SDFGIShader::PRE_PROCESS_SCROLL_OCCLUSION), 0);
+			cascade.scroll_occlusion_uniform_sets[set] = RD::get_singleton()->uniform_set_create(uniforms, gi->sdfgi_shader.preprocess.version_get_shader(gi->sdfgi_shader.preprocess_shader, SDFGIShader::PRE_PROCESS_SCROLL_OCCLUSION), 0);
 		}
 	}
 
@@ -1034,8 +1052,8 @@ void GI::SDFGI::create(RID p_env, const Vector3 &p_world_position, uint32_t p_re
 		sdf_upscale_uniform_set = RD::get_singleton()->uniform_set_create(uniforms, gi->sdfgi_shader.preprocess.version_get_shader(gi->sdfgi_shader.preprocess_shader, SDFGIShader::PRE_PROCESS_JUMP_FLOOD_UPSCALE), 0);
 	}
 
-	//occlusion uniform set
-	{
+	//occlusion uniform sets: one with all 8 images, or one per image
+	for (int set = 0; set < (sampled_inputs ? 8 : 1); set++) {
 		Vector<RD::Uniform> uniforms;
 		{
 			RD::Uniform u;
@@ -1048,8 +1066,12 @@ void GI::SDFGI::create(RID p_env, const Vector3 &p_world_position, uint32_t p_re
 			RD::Uniform u;
 			u.uniform_type = RD::UNIFORM_TYPE_IMAGE;
 			u.binding = 2;
-			for (int i = 0; i < 8; i++) {
-				u.append_id(render_occlusion[i]);
+			if (sampled_inputs) {
+				u.append_id(render_occlusion[set]);
+			} else {
+				for (int i = 0; i < 8; i++) {
+					u.append_id(render_occlusion[i]);
+				}
 			}
 			uniforms.push_back(u);
 		}
@@ -1061,7 +1083,7 @@ void GI::SDFGI::create(RID p_env, const Vector3 &p_world_position, uint32_t p_re
 			uniforms.push_back(u);
 		}
 
-		occlusion_uniform_set = RD::get_singleton()->uniform_set_create(uniforms, gi->sdfgi_shader.preprocess.version_get_shader(gi->sdfgi_shader.preprocess_shader, SDFGIShader::PRE_PROCESS_OCCLUSION), 0);
+		occlusion_uniform_sets[set] = RD::get_singleton()->uniform_set_create(uniforms, gi->sdfgi_shader.preprocess.version_get_shader(gi->sdfgi_shader.preprocess_shader, SDFGIShader::PRE_PROCESS_OCCLUSION), 0);
 	}
 
 	for (uint32_t i = 0; i < cascades.size(); i++) {
@@ -1212,6 +1234,9 @@ GI::SDFGI::~SDFGI() {
 	}
 
 	RD::get_singleton()->free_rid(render_geom_facing);
+	if (render_geom_facing_texels.is_valid()) {
+		RD::get_singleton()->free_rid(render_geom_facing_texels);
+	}
 
 	RD::get_singleton()->free_rid(lightprobe_data);
 	RD::get_singleton()->free_rid(lightprobe_history_scroll);
@@ -2098,13 +2123,32 @@ void GI::SDFGI::render_region(Ref<RenderSceneBuffersRD> p_render_buffers, int p_
 		RD::get_singleton()->texture_clear(render_emission, Color(0, 0, 0, 0), 0, 1, 0, 1);
 		RD::get_singleton()->texture_clear(render_emission_aniso, Color(0, 0, 0, 0), 0, 1, 0, 1);
 		RD::get_singleton()->texture_clear(render_geom_facing, Color(0, 0, 0, 0), 0, 1, 0, 1);
+		if (render_geom_facing_texels.is_valid()) {
+			RD::get_singleton()->texture_clear(render_geom_facing_texels, Color(0, 0, 0, 0), 0, 1, 0, 1);
+		}
 	}
 
 	//print_line("rendering cascade " + itos(p_region) + " objects: " + itos(p_cull_count) + " bounds: " + bounds + " from: " + from + " size: " + size + " cell size: " + rtos(cascades[cascade].cell_size));
-	RendererSceneRenderRD::get_singleton()->_render_sdfgi(p_render_buffers, from, size, bounds, p_instances, render_albedo, render_emission, render_emission_aniso, render_geom_facing, p_exposure_normalization);
+	RendererSceneRenderRD::get_singleton()->_render_sdfgi(p_render_buffers, from, size, bounds, p_instances, render_albedo, render_emission, render_emission_aniso, render_geom_facing_texels.is_valid() ? render_geom_facing_texels : render_geom_facing, p_exposure_normalization);
 
 	if (cascade_next != cascade) {
 		RD::get_singleton()->draw_command_begin_label("SDFGI Pre-Process Cascade");
+
+		if (render_geom_facing_texels.is_valid()) {
+			if (resolve_facing_uniform_set.is_null() || !RD::get_singleton()->uniform_set_is_valid(resolve_facing_uniform_set)) {
+				Vector<RD::Uniform> uniforms;
+				uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 1, render_geom_facing_texels));
+				uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 2, render_geom_facing));
+				resolve_facing_uniform_set = RD::get_singleton()->uniform_set_create(uniforms, gi->sdfgi_shader.preprocess.version_get_shader(gi->sdfgi_shader.preprocess_shader, SDFGIShader::PRE_PROCESS_RESOLVE_FACING), 0);
+			}
+			SDFGIShader::PreprocessPushConstant resolve_push_constant = {};
+			RD::ComputeListID resolve_list = RD::get_singleton()->compute_list_begin();
+			RD::get_singleton()->compute_list_bind_compute_pipeline(resolve_list, gi->sdfgi_shader.preprocess_pipeline[SDFGIShader::PRE_PROCESS_RESOLVE_FACING].get_rid());
+			RD::get_singleton()->compute_list_bind_uniform_set(resolve_list, resolve_facing_uniform_set, 0);
+			RD::get_singleton()->compute_list_set_push_constant(resolve_list, &resolve_push_constant, sizeof(SDFGIShader::PreprocessPushConstant));
+			RD::get_singleton()->compute_list_dispatch_threads(resolve_list, cascade_size, cascade_size, cascade_size);
+			RD::get_singleton()->compute_list_end();
+		}
 
 		RENDER_TIMESTAMP("> SDFGI Update SDF");
 		//done rendering! must update SDF
@@ -2149,7 +2193,6 @@ void GI::SDFGI::render_region(Ref<RenderSceneBuffersRD> p_render_buffers, int p_
 			// no barrier do all together
 
 			RD::get_singleton()->compute_list_bind_compute_pipeline(compute_list, gi->sdfgi_shader.preprocess_pipeline[SDFGIShader::PRE_PROCESS_SCROLL_OCCLUSION].get_rid());
-			RD::get_singleton()->compute_list_bind_uniform_set(compute_list, cascades[cascade].scroll_occlusion_uniform_set, 0);
 
 			Vector3i dirty = cascades[cascade].dirty_regions;
 			Vector3i groups;
@@ -2157,8 +2200,16 @@ void GI::SDFGI::render_region(Ref<RenderSceneBuffersRD> p_render_buffers, int p_
 			groups.y = cascade_size - Math::abs(dirty.y);
 			groups.z = cascade_size - Math::abs(dirty.z);
 
-			RD::get_singleton()->compute_list_set_push_constant(compute_list, &push_constant, sizeof(SDFGIShader::PreprocessPushConstant));
-			RD::get_singleton()->compute_list_dispatch_threads(compute_list, groups.x, groups.y, groups.z);
+			for (int i = 0; i < 8; i++) {
+				const RID occlusion_set = cascades[cascade].scroll_occlusion_uniform_sets[i];
+				if (occlusion_set.is_null()) {
+					break; // The first set bound all 8 images.
+				}
+				RD::get_singleton()->compute_list_bind_uniform_set(compute_list, occlusion_set, 0);
+				push_constant.occlusion_index = i;
+				RD::get_singleton()->compute_list_set_push_constant(compute_list, &push_constant, sizeof(SDFGIShader::PreprocessPushConstant));
+				RD::get_singleton()->compute_list_dispatch_threads(compute_list, groups.x, groups.y, groups.z);
+			}
 
 			//no barrier, continue together
 
@@ -2368,8 +2419,10 @@ void GI::SDFGI::render_region(Ref<RenderSceneBuffersRD> p_render_buffers, int p_
 			Vector3i probe_global_pos = cascades[cascade].position / probe_size;
 
 			RD::get_singleton()->compute_list_bind_compute_pipeline(compute_list, gi->sdfgi_shader.preprocess_pipeline[SDFGIShader::PRE_PROCESS_OCCLUSION].get_rid());
-			RD::get_singleton()->compute_list_bind_uniform_set(compute_list, occlusion_uniform_set, 0);
 			for (int i = 0; i < 8; i++) {
+				// One set serves all 8, or each image has its own (see create()).
+				RID occlusion_set = occlusion_uniform_sets[i].is_valid() ? occlusion_uniform_sets[i] : occlusion_uniform_sets[0];
+				RD::get_singleton()->compute_list_bind_uniform_set(compute_list, occlusion_set, 0);
 				//dispatch all at once for performance
 				Vector3i offset(i & 1, (i >> 1) & 1, (i >> 2) & 1);
 
@@ -3720,6 +3773,7 @@ void GI::init(SkyRD *p_sky) {
 		preprocess_modes.push_back("\n#define MODE_UPSCALE_JUMP_FLOOD\n");
 		preprocess_modes.push_back("\n#define MODE_OCCLUSION\n");
 		preprocess_modes.push_back("\n#define MODE_STORE\n");
+		preprocess_modes.push_back("\n#define MODE_RESOLVE_FACING\n");
 		sdfgi_shader.preprocess.initialize(preprocess_modes, _sdfgi_preprocess_defines());
 		sdfgi_shader.preprocess_shader = sdfgi_shader.preprocess.version_create();
 		for (int i = 0; i < SDFGIShader::PRE_PROCESS_MAX; i++) {
@@ -4045,7 +4099,7 @@ void GI::RenderBuffersGI::free_data() {
 	}
 }
 
-void GI::process_gi(Ref<RenderSceneBuffersRD> p_render_buffers, const RID *p_normal_roughness_slices, const RID *p_voxel_gi_buffer_slices, RID p_environment, uint32_t p_view_count, const Projection *p_projections, const Vector3 *p_eye_offsets, const Transform3D &p_cam_transform, const PagedArray<RID> &p_voxel_gi_instances) {
+void GI::process_gi(Ref<RenderSceneBuffersRD> p_render_buffers, const RID *p_normal_roughness_slices, const RID *p_voxel_gi_buffer_slices, RID p_environment, uint32_t p_view_count, const Projection *p_projections, const Vector3 *p_eye_offsets, const Transform3D &p_cam_transform, const PagedArray<RID> &p_voxel_gi_instances, bool p_use_bent_normals) {
 	RendererRD::TextureStorage *texture_storage = RendererRD::TextureStorage::get_singleton();
 	RendererRD::MaterialStorage *material_storage = RendererRD::MaterialStorage::get_singleton();
 
@@ -4126,6 +4180,9 @@ void GI::process_gi(Ref<RenderSceneBuffersRD> p_render_buffers, const RID *p_nor
 	push_constant.orthogonal = p_projections[0].is_orthogonal();
 	push_constant.z_near = p_projections[0].get_z_near();
 	push_constant.z_far = p_projections[0].get_z_far();
+	// The structure's padding is not zeroed anywhere else, and the shader reads this one.
+	push_constant.use_bent_normals = p_use_bent_normals;
+	push_constant.pad3 = 0;
 
 	// these are only used if we have 1 view, else we use the projections in our scene data
 	push_constant.proj_info[0] = -2.0f / (internal_size.x * p_projections[0].columns[0][0]);
@@ -4166,8 +4223,16 @@ void GI::process_gi(Ref<RenderSceneBuffersRD> p_render_buffers, const RID *p_nor
 	for (uint32_t v = 0; v < p_view_count; v++) {
 		push_constant.view_index = v;
 
+		// The ambient occlusion texture that holds the GTAO bent normals (scene_forward_clustered reads the same one).
+		RID bent_normals = p_use_bent_normals ? p_render_buffers->get_texture_slice(RB_SCOPE_SSAO, RB_FINAL, v, 0) : texture_storage->texture_rd_get_default(RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_BLACK);
+		if (rbgi->uniform_set_bent_normals[v] != bent_normals && rbgi->uniform_set[v].is_valid() && RD::get_singleton()->uniform_set_is_valid(rbgi->uniform_set[v])) {
+			RD::get_singleton()->free_rid(rbgi->uniform_set[v]);
+			rbgi->uniform_set[v] = RID();
+		}
+
 		// setup our uniform set
 		if (rbgi->uniform_set[v].is_null() || !RD::get_singleton()->uniform_set_is_valid(rbgi->uniform_set[v])) {
+			rbgi->uniform_set_bent_normals[v] = bent_normals;
 			Vector<RD::Uniform> uniforms;
 			{
 				RID sdf_ids[SDFGI::MAX_CASCADES];
@@ -4306,6 +4371,13 @@ void GI::process_gi(Ref<RenderSceneBuffersRD> p_render_buffers, const RID *p_nor
 				u.binding = 19;
 				RID buffer = has_vrs_texture ? p_render_buffers->get_texture_slice(RB_SCOPE_VRS, RB_TEXTURE, v, 0) : texture_storage->texture_rd_get_default(RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_VRS);
 				u.append_id(buffer);
+				uniforms.push_back(u);
+			}
+			{
+				RD::Uniform u;
+				u.uniform_type = RD::UNIFORM_TYPE_TEXTURE;
+				u.binding = 20;
+				u.append_id(bent_normals);
 				uniforms.push_back(u);
 			}
 

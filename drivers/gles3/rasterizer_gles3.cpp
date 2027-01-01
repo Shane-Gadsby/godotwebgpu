@@ -105,12 +105,13 @@ void RasterizerGLES3::begin_frame(double frame_step) {
 	GLStateCache::invalidate(); // Whatever ran since the last frame (Emscripten's blit, a WebXR session) may have rebound things.
 #endif
 	frame++;
+	ShaderGLES3::hold_frame = frame;
+	ShaderGLES3::delete_linked_programs();
 	delta = frame_step;
 
-	time_total += frame_step;
+	advance_time(frame_step);
 
-	double time_roll_over = GLOBAL_GET_CACHED(double, "rendering/limits/time/time_rollover_secs");
-	time_total = Math::fmod(time_total, time_roll_over);
+	GLES3::LightStorage::get_singleton()->free_unused_shadow_textures();
 
 	canvas->set_time(time_total);
 	scene->set_time(time_total, frame_step);
@@ -121,9 +122,22 @@ void RasterizerGLES3::begin_frame(double frame_step) {
 	//scene->iteration();
 }
 
+void RasterizerGLES3::advance_time(double p_frame_step) {
+	time_total += p_frame_step;
+
+	double time_roll_over = GLOBAL_GET_CACHED(double, "rendering/limits/time/time_rollover_secs");
+	time_total = Math::fmod(time_total, time_roll_over);
+}
+
+void RasterizerGLES3::set_draws_repeat(bool p_repeat) {
+	// Not in the game's first frame, which is drawn behind the loading screen: it may as well be complete.
+	ShaderGLES3::hold_draws = p_repeat && ShaderGLES3::compile_ahead && Engine::get_singleton()->get_frames_drawn() > 0;
+}
+
 void RasterizerGLES3::end_frame(bool p_swap_buffers) {
 	GLES3::Utilities *utils = GLES3::Utilities::get_singleton();
 	utils->capture_timestamps_end();
+	ShaderGLES3::flush_shader_cache();
 }
 
 void RasterizerGLES3::gl_end_frame(bool p_swap_buffers) {
@@ -379,6 +393,9 @@ RasterizerGLES3::RasterizerGLES3() {
 
 	// OpenGL needs to be initialized before initializing the Rasterizers
 	config = memnew(GLES3::Config);
+#ifdef WEB_ENABLED
+	ShaderGLES3::compile_ahead = config->parallel_shader_compile_supported && !bool(GLOBAL_GET("rendering/gl_compatibility/wait_for_shaders"));
+#endif
 	utilities = memnew(GLES3::Utilities);
 	texture_storage = memnew(GLES3::TextureStorage);
 	material_storage = memnew(GLES3::MaterialStorage);
@@ -427,6 +444,10 @@ void RasterizerGLES3::_blit_render_target_to_screen(DisplayServerEnums::WindowID
 		// track this.
 		linear_to_srgb = true;
 	}
+	if (rt->holds_linear) {
+		// HDR 2D: the target blends in linear light, as in the other renderers, and is encoded here.
+		linear_to_srgb = true;
+	}
 
 #ifdef WINDOWS_ENABLED
 	if (screen_flipped_y) {
@@ -449,6 +470,7 @@ void RasterizerGLES3::_blit_render_target_to_screen(DisplayServerEnums::WindowID
 	}
 
 	Rect2i dst_rect = p_blit.dst_rect;
+	dst_rect.position.y = rt->get_screen_gl_y(dst_rect.position.y, dst_rect.size.y);
 #ifdef WINDOWS_ENABLED
 	if (!screen_flipped_y) {
 		dst_rect.position.y += screen_y_offset;
@@ -472,8 +494,7 @@ void RasterizerGLES3::_blit_render_target_to_screen(DisplayServerEnums::WindowID
 
 	glDisable(GL_CULL_FACE);
 
-	glEnable(GL_BLEND);
-	glBlendFunc(GL_ONE, GL_ZERO);
+	glDisable(GL_BLEND); // The copy replaces what is there; the canvas renderer turns blending on for itself.
 
 	if (p_blit.lens_distortion.apply && (p_blit.lens_distortion.k1 != 0.0 || p_blit.lens_distortion.k2)) {
 		copy_effects->copy_with_lens_distortion(screenrect, p_blit.multi_view.use_layer ? p_blit.multi_view.layer : 0, p_blit.lens_distortion.eye_center, p_blit.lens_distortion.k1, p_blit.lens_distortion.k2, p_blit.lens_distortion.upscale, p_blit.lens_distortion.aspect_ratio, linear_to_srgb);

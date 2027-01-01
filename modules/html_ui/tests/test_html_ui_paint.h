@@ -389,18 +389,122 @@ TEST_CASE("[HtmlUI][Paint] an inline box has an outline round each line it is on
 	memdelete(view);
 }
 
-// Chrome draws its focus ring (outline: auto) straddling the box edge moved out by the offset, so 2px wide it covers the pixel inside
-// the edge and the one outside; a link's offset is 1px. The UA stylesheet's solid outline lies outside the edge: offsets one less.
-TEST_CASE("[HtmlUI][Paint] the default focus ring lies where Chrome's does") {
-	HtmlView *view = make_view("<body><div id='d' tabindex='0'>d</div><a id='a' href='#'>a</a></body>");
-	view->navigate_tab(false);
-	view->update_now();
-	CHECK(view->get_element_by_id("d")->get_computed_style("outline-offset") == "-1px");
-	view->navigate_tab(false);
-	view->update_now();
-	CHECK(view->get_element_by_id("a")->get_computed_style("outline-offset") == "0px");
-	memdelete(view);
+// The outer edge of the outline of `p_id`, as pixels outside its border box, and its width.
+static Vector2 outline_reach_of(HtmlView *p_view, const String &p_id) {
+	const NodeId node = p_view->get_element_by_id(p_id)->get_node();
+	Vector2 reach(-1000, -1000);
+	for (const PaintOp &op : p_view->get_display_list().ops) {
+		if (op.type == PAINT_OUTLINE && p_view->get_layout_tree().boxes[op.box].node == node) {
+			const Rect2 border = p_view->get_layout_tree().boxes[op.box].border_rect;
+			reach = Vector2((op.shape.rect.size.x - border.size.x) * 0.5f, op.border_widths[0]); // the last: the ring's contrast stroke is under it
+		}
+	}
+	return reach;
 }
+
+// Chrome's ring (outline: auto) is 2px of colour whatever outline-width says, its outer edge at outline-offset + 1 less up to 1px of the
+// box's thinnest border. The offsets are Chrome's: 0, 1 on a link, 2 on a check box. An author's outline sits at those (task 1024).
+TEST_CASE("[HtmlUI][Paint] the focus ring and an author's focus outline lie where Chrome's do") {
+	struct Case {
+		const char *element;
+		const char *css;
+		const char *offset;
+		float reach;
+		float width;
+	};
+	const Case cases[] = {
+		{ "<div id='a' tabindex='0'>d</div>", "", "0px", 1, 2 },
+		{ "<div id='a' tabindex='0' style='border: 4px solid'>d</div>", "", "0px", 0, 2 },
+		{ "<a id='a' href='#'>a</a>", "", "1px", 2, 2 },
+		{ "<button id='a'>b</button>", "", "0px", 0, 2 },
+		{ "<input id='a'>", "", "0px", 0, 2 },
+		{ "<input id='a' type='checkbox'>", "", "2px", 3, 2 },
+		{ "<button id='a'>b</button>", "#a:focus-visible { outline: 8px solid red }", "0px", 8, 8 },
+		{ "<input id='a'>", "#a:focus { outline: 8px solid red }", "0px", 8, 8 },
+		{ "<a id='a' href='#'>a</a>", "#a:focus-visible { outline: 8px solid red }", "1px", 9, 8 },
+		{ "<input id='a' type='checkbox'>", "#a:focus-visible { outline: 8px solid red }", "2px", 10, 8 },
+		{ "<button id='a'>b</button>", "#a:focus-visible { outline: 3px solid red; outline-offset: 5px }", "5px", 8, 3 },
+		{ "<button id='a'>b</button>", "#a:focus-visible { outline-offset: 5px }", "5px", 5, 2 },
+		{ "<div id='a' tabindex='0'>d</div>", "#a:focus-visible { outline-width: 12px }", "0px", 1, 2 },
+	};
+	for (const Case &c : cases) {
+		CAPTURE(c.element);
+		CAPTURE(c.css);
+		HtmlView *view = make_view(String("<style>") + c.css + "</style><body>" + c.element + "</body>");
+		view->navigate_tab(false);
+		view->update_now();
+		CHECK(view->get_element_by_id("a")->get_computed_style("outline-offset") == c.offset);
+		const Vector2 reach = outline_reach_of(view, "a");
+		CHECK(reach.x == doctest::Approx(c.reach));
+		CHECK(reach.y == doctest::Approx(c.width));
+		memdelete(view);
+	}
+}
+// Task 1029: the ring is two strokes, a contrast one 1px further out under the colour, rounded as Chrome rounds it; an author's solid
+// outline round an unstyled native control has square corners, whatever the UA sheet rounds what the control draws with.
+TEST_CASE("[HtmlUI][Paint] the focus ring's contrast stroke and the corners of outlines") {
+	struct Case {
+		const char *element;
+		const char *css;
+		int strokes;
+		float radius; // of the outer edge of the colour stroke
+	};
+	const Case cases[] = {
+		{ "<div id='a' tabindex='0'>d</div>", "", 2, 4 },
+		{ "<a id='a' href='#'>a</a>", "", 2, 4 },
+		{ "<button id='a'>b</button>", "", 2, 3 },
+		{ "<input id='a'>", "", 2, 3 },
+		{ "<textarea id='a'></textarea>", "", 2, 3 },
+		{ "<input id='a' type='checkbox'>", "", 2, 3 },
+		{ "<input id='a' type='checkbox' style='appearance: none; width: 20px; height: 20px'>", "", 2, 4 },
+		{ "<input id='a' type='radio'>", "", 2, 7.5 },
+		{ "<input id='a' type='range'>", "", 2, 4 },
+		{ "<input id='a' type='checkbox' switch>", "", 2, 11 },
+		{ "<select id='a'></select>", "", 2, 4 },
+		{ "<button id='a' style='width: 60px; height: 40px; border-radius: 10px'>b</button>", "", 2, 11 },
+		{ "<button id='a' style='width: 60px; height: 40px; border-radius: 10px'>b</button>", "#a:focus-visible { outline-offset: 4px }", 2, 15 },
+		{ "<input id='a' style='border-radius: 1px'>", "", 2, 4 },
+		{ "<button id='a'>b</button>", "#a:focus-visible { outline: 3px solid red }", 1, 0 },
+		{ "<input id='a'>", "#a:focus-visible { outline: 3px solid red }", 1, 0 },
+		{ "<input id='a' type='checkbox'>", "#a:focus-visible { outline: 3px solid red }", 1, 0 },
+		{ "<input id='a' type='radio'>", "#a:focus-visible { outline: 3px solid red }", 1, 11.5 },
+		{ "<button id='a' style='width: 60px; height: 40px; border-radius: 10px'>b</button>", "#a:focus-visible { outline: 3px solid red }", 1, 13 },
+	};
+	for (const Case &c : cases) {
+		CAPTURE(c.element);
+		CAPTURE(c.css);
+		HtmlView *view = make_view(String("<style>") + c.css + "</style><body>" + c.element + "</body>");
+		view->navigate_tab(false);
+		view->update_now();
+		const NodeId node = view->get_element_by_id("a")->get_node();
+		Vector<const PaintOp *> ops;
+		for (const PaintOp &op : view->get_display_list().ops) {
+			if (op.type == PAINT_OUTLINE && view->get_layout_tree().boxes[op.box].node == node) {
+				ops.push_back(&op);
+			}
+		}
+		REQUIRE(ops.size() == c.strokes);
+		const PaintOp &colour = *ops[ops.size() - 1];
+		CHECK(colour.shape.radii[0].x == doctest::Approx(c.radius));
+		if (c.strokes == 2) {
+			CHECK(ops[0]->border_colors[0] == Color(1, 1, 1));
+			CHECK(ops[0]->shape.rect == colour.shape.rect.grow(1));
+			CHECK(ops[0]->shape.radii[0] == colour.shape.radii[0]);
+		}
+		memdelete(view);
+	}
+	HtmlView *dark = make_view("<style>:root { color-scheme: dark }</style><body><div id='a' tabindex='0'>d</div></body>");
+	dark->navigate_tab(false);
+	dark->update_now();
+	for (const PaintOp &op : dark->get_display_list().ops) {
+		if (op.type == PAINT_OUTLINE) {
+			CHECK(op.border_colors[0] == Color::from_rgba8(16, 16, 16));
+			break;
+		}
+	}
+	memdelete(dark);
+}
+
 // Task 586: `outline: none` (or 0) on a focused control removes the default focus ring, as in a browser: the ring is the UA stylesheet's own
 // outline, and the painter added a second one whenever the outline was none.
 static int outline_ops_of(HtmlView *p_view, const String &p_id) {
@@ -421,7 +525,7 @@ TEST_CASE("[HtmlUI][Paint] outline: none and outline: 0 draw no focus ring; an u
 		view->update_now();
 		CHECK((view->get_dom().get(view->get_element_by_id("b")->get_node()).state & STATE_FOCUS_VISIBLE) != 0);
 		if (i == 0) {
-			CHECK(view->get_element_by_id("b")->get_computed_style("outline-style") == "solid");
+			CHECK(view->get_element_by_id("b")->get_computed_style("outline-style") == "auto");
 			CHECK(outline_ops_of(view, "b") >= 1);
 		} else {
 			CHECK_MESSAGE(outline_ops_of(view, "b") == 0, rules[i]);
@@ -592,11 +696,38 @@ TEST_CASE("[HtmlUI][Paint] the interior of a rounded or bordered box is drawn ap
 	// A long span ends its run of interiors, so that a box is never tested against thousands of earlier rings.
 	String many;
 	for (int i = 0; i < 400; i++) {
-		many += "<div style='height:30px;margin:2px;background:#246;border-radius:6px'></div>";
+		many += "<div style='height:50px;margin:2px;background:#246;border-radius:6px'></div>";
 	}
-	CHECK(interior_runs_of(many, true, Size2(400, 14000)) > 1);
+	CHECK(interior_runs_of(many, true, Size2(400, 21000)) > 1);
+	// One that is not large stays in the run of its ring, which it is one draw with.
+	CHECK(interior_runs_of("<div style='width:120px;height:100px;background:#246;border-radius:12px'>text</div>") == 0);
 	// Boxes inside boxes: each interior is drawn before the rings, in order.
 	CHECK(interior_runs_of("<div style='height:200px;background:#246;border-radius:12px;padding:20px'><div style='height:100px;background:#468;border:2px solid #fff;border-radius:8px'></div></div>") == 1);
+}
+
+// Boxes draw with the texture of the text beside them (CanvasPainter::_draw_quad()), so the engine batches the two (task 1008).
+static int run_batches_of(const String &p_html, bool p_on_text) {
+	HtmlView *view = memnew(HtmlView);
+	view->set_size(Size2(400, 300));
+	view->get_painter().set_quads_on_text(p_on_text);
+	view->get_painter().set_record_digest(true);
+	view->load_html_string(p_html);
+	view->update_now();
+	const int batches = view->get_painter().get_stats().run_batches;
+	String error;
+	CHECK_MESSAGE(view->get_painter().check_integrity(error), error);
+	memdelete(view);
+	return batches;
+}
+
+TEST_CASE("[HtmlUI][Paint] boxes and the text over them are one texture, unless the text has more than one or is drawn from a distance field") {
+	const String card = "<div style='width:120px;height:80px;background:#246;border:1px solid #fff;border-radius:8px'>one<div style='height:20px;background:#a31;border-radius:4px'>two</div>three</div>";
+	CHECK(run_batches_of(card, true) == 1);
+	CHECK(run_batches_of(card, false) > 1);
+	// A second size of text has a texture of its own: what is under it does not.
+	CHECK(run_batches_of("<div style='width:120px;height:80px;background:#246;border-radius:8px'>one<div style='font-size:30px'>two</div></div>", true) == 2);
+	// No text: the boxes are one texture either way.
+	CHECK(run_batches_of("<div style='width:120px;height:80px;background:#246;border-radius:8px'><div style='height:20px;background:#a31;border-radius:4px'></div></div>", true) == 1);
 }
 
 TEST_CASE("[HtmlUI][Paint] a run of box interiors is recorded as a fresh paint records it, and follows a change") {
@@ -772,7 +903,8 @@ TEST_CASE("[HtmlUI][Paint] a run follows its element from the simple shader to t
 // A rounded overflow clip whose content stays out of its corners is a scissor, not a clip-mode canvas group (task 203).
 static int square_clips_of(const String &p_html) {
 	HtmlView *view = make_digest_view(p_html);
-	const int n = view->get_painter().get_stats().square_clips;
+	// One that also cuts nothing on any side is left out altogether (task 1011), so it is counted there.
+	const int n = view->get_painter().get_stats().square_clips + int(view->get_paint_stats()["idle_scissor_clips"]);
 	String error;
 	CHECK_MESSAGE(view->get_painter().check_integrity(error), error);
 	memdelete(view);
@@ -788,7 +920,7 @@ TEST_CASE("[HtmlUI][Paint] a rounded clip is a scissor when its content stays ou
 	CHECK(square_clips_of("<div style='" + clip + "'><span style='margin-left:12px;text-shadow:1px 1px #000'>text</span></div>") == 0); // a shadow is unbounded
 	CHECK(square_clips_of("<div style='" + clip + "'><div style='margin-left:12px;width:40px;height:24px;opacity:.5;background:#246'></div></div>") == 0); // a layer
 	CHECK(square_clips_of("<div style='" + clip + "'><div style='margin-left:6px;width:40px;height:24px;box-shadow:0 0 8px #000'></div></div>") == 0); // a shadow spreads
-	CHECK(square_clips_of("<div style='width:120px;height:24px;overflow:hidden'><span>text</span></div>") == 0); // no corner: a scissor already, not counted
+	CHECK(square_clips_of("<div style='width:120px;height:24px;overflow:hidden'><span style='text-shadow:1px 1px #000'>text</span></div>") == 0); // no corner: a scissor already, not counted
 }
 
 // A build takes a small box that nothing flagged, moved or changed around from the last list (task 203): an inventory that changes a few
@@ -804,7 +936,7 @@ static String cache_page(int p_items) {
 static String full_signature(const DisplayList &p_list) {
 	String sig;
 	for (const PaintOp &op : p_list.ops) {
-		sig += vformat("%d:%.2f,%.2f,%.2f,%.2f:%s:%s:%.2f:%d;", (int)op.type, op.shape.rect.position.x, op.shape.rect.position.y, op.shape.rect.size.x, op.shape.rect.size.y, String(op.color), String(op.border_colors[0]), op.opacity, op.text_fragment);
+		sig += vformat("%d:%.2f,%.2f,%.2f,%.2f:%s:%s:%.2f:%d;", (int)op.type, op.shape.rect.position.x, op.shape.rect.position.y, op.shape.rect.size.x, op.shape.rect.size.y, String(op.color), String(op.border_colors[0]), op.x().opacity, op.text_fragment);
 	}
 	return sig;
 }
@@ -900,7 +1032,9 @@ TEST_CASE("[HtmlUI][Paint] a page that fits the window works out no culling data
 TEST_CASE("[HtmlUI][Paint] a rounded clip follows its content from a scissor to a mask and back") {
 	const String a = "<div id='c' style='width:120px;height:24px;border-radius:4px;overflow:hidden'><span style='margin-left:12px'>text</span><div id='k' style='width:0;height:24px;background:#246'></div></div>";
 	HtmlView *view = make_digest_view(a);
-	CHECK(view->get_painter().get_stats().square_clips == 1);
+	// No mask, and no scissor either: the text is inside the box.
+	CHECK(int(view->get_paint_stats()["clip_groups"]) == 0);
+	CHECK(int(view->get_paint_stats()["idle_scissor_clips"]) == 1);
 	Ref<HtmlElement> k = view->get_element_by_id("k");
 	REQUIRE(k.is_valid());
 	k->set_style("width", "120px");
@@ -914,7 +1048,7 @@ TEST_CASE("[HtmlUI][Paint] a rounded clip follows its content from a scissor to 
 	k->set_style("width", "0");
 	view->update_now();
 	CHECK_MESSAGE(view->get_painter().check_integrity(error), error);
-	CHECK(view->get_painter().get_stats().square_clips == 1);
+	CHECK(int(view->get_paint_stats()["clip_groups"]) == 0);
 	memdelete(view);
 }
 
@@ -929,6 +1063,62 @@ static HtmlView *make_row_view(const String &p_html, bool p_split_boxes, bool p_
 	view->load_html_string(p_html);
 	view->update_now();
 	return view;
+}
+
+TEST_CASE("[HtmlUI][Paint] a box that is only a border draws its ring and not the empty middle") {
+	// Frames over a picture (guides, a selection, a focus frame): the middle ran the painter's shader for nothing (task 1214).
+	const String frame = "<div id='b' style='width:300px;height:200px;border:2px solid #fff;border-radius:8px'></div>";
+	HtmlView *whole = make_row_view(frame, false);
+	HtmlView *ring = make_row_view(frame, true);
+	const float whole_area = whole->get_painter().get_stats().box_quad_area;
+	const float ring_area = ring->get_painter().get_stats().box_quad_area;
+	CHECK_MESSAGE(whole_area > 60000.0f, whole_area);
+	CHECK_MESSAGE(ring_area < whole_area * 0.12f, ring_area);
+	memdelete(whole);
+	memdelete(ring);
+
+	// Every change of what the ring is made of ends as a fresh page of it draws.
+	struct Step {
+		const char *property;
+		const char *value;
+	};
+	static const Step STEPS[] = {
+		{ "border-width", "9px" },
+		{ "border-color", "#f80" },
+		{ "background-color", "#246" },
+		{ "border-width", "3px" },
+		{ "background-color", "transparent" },
+		{ "border-radius", "40px" },
+		{ "border-style", "none" },
+		{ "border-style", "dashed" },
+		{ "opacity", "0.5" },
+		{ "border-width", "12px" },
+	};
+	HtmlView *view = make_row_view(frame, true);
+	Ref<HtmlElement> box = view->get_element_by_id("b");
+	REQUIRE(box.is_valid());
+	HashMap<String, String> now;
+	now["width"] = "300px";
+	now["height"] = "200px";
+	now["border-width"] = "2px";
+	now["border-style"] = "solid";
+	now["border-color"] = "#fff";
+	now["border-radius"] = "8px";
+	for (const Step &step : STEPS) {
+		now[step.property] = step.value;
+		box->set_style(step.property, step.value);
+		view->update_now();
+		String style;
+		for (const KeyValue<String, String> &E : now) {
+			style += E.key + ":" + E.value + ";";
+		}
+		HtmlView *fresh = make_row_view("<div id='b' style='" + style + "'></div>", true);
+		CHECK_MESSAGE(view->get_painter().get_recorded_digest() == fresh->get_painter().get_recorded_digest(), step.property, " ", step.value);
+		String error;
+		CHECK_MESSAGE(view->get_painter().check_integrity(error), error);
+		memdelete(fresh);
+	}
+	memdelete(view);
 }
 
 TEST_CASE("[HtmlUI][Paint] a box that only changes colour has its op row rewritten and no canvas item recorded again") {

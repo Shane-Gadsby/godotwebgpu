@@ -30,6 +30,7 @@
 
 #pragma once
 
+#include "core/input/input.h"
 #include "core/input/input_event.h"
 #include "core/input/input_map.h"
 #include "core/io/dir_access.h"
@@ -124,7 +125,7 @@ TEST_CASE("[HtmlUI][View] element handles are cached and generation checked") {
 	CHECK(a1->is_valid());
 	CHECK(a1->get_tag_name() == "div");
 
-	a1->remove();
+	view->get_body()->set_inner_html("<div id='b'></div>"); // destroys it; remove() would only take it out
 	CHECK_FALSE(a1->is_valid());
 	CHECK(view->get_element_by_id("a").is_null());
 
@@ -362,6 +363,186 @@ TEST_CASE("[HtmlUI][View] focus order and Tab navigation") {
 	CHECK(view->get_focused_element()->get_id() == "t1");
 	view->gui_input(key(Key::TAB, true));
 	CHECK(view->get_focused_element()->get_id() == "t1"); // shift+Tab from the first stop stays: Godot moves on
+	memdelete(view);
+}
+
+TEST_CASE("[SceneTree][HtmlUI][View] a key shows the focus ring on the element that has the focus, as in Chrome (1016)") {
+	HtmlView *view = make_view("<button id='a' style='width:100px;height:40px'>a</button><div id='rest' style='height:100px'></div>");
+	Ref<HtmlElement> a = view->get_element_by_id("a");
+	const auto ringed = [&]() { return (view->get_dom().get(a->get_node()).state & STATE_FOCUS_VISIBLE) != 0; };
+	const auto click_a = [&]() {
+		const Vector2 at = a->get_bounding_rect().get_center();
+		for (const bool pressed : { true, false }) {
+			Ref<InputEventMouseButton> mb;
+			mb.instantiate();
+			mb->set_button_index(MouseButton::LEFT);
+			mb->set_button_mask(pressed ? MouseButtonMask::LEFT : MouseButtonMask::NONE);
+			mb->set_position(at);
+			mb->set_global_position(at);
+			mb->set_pressed(pressed);
+			view->gui_input(mb);
+		}
+	};
+	click_a();
+	REQUIRE(view->get_focused_element()->get_id() == "a");
+	CHECK_FALSE(ringed());
+
+	// Tab on the only element has nowhere to go: it still shows where the focus is.
+	view->gui_input(key(Key::TAB));
+	CHECK(ringed());
+	view->blur_node(a->get_node());
+
+	// Any key that is not a shortcut's does the same; Ctrl, Alt and Meta and what is held with them do not.
+	click_a();
+	view->gui_input(key(Key::CTRL));
+	view->gui_input(key(Key::ALT));
+	view->gui_input(key(Key::META));
+	Ref<InputEventKey> copy = key(Key::C);
+	copy->set_ctrl_pressed(true);
+	view->gui_input(copy);
+	CHECK_FALSE(ringed());
+	// Nor does a script's focus() after them count as the keyboard's.
+	view->blur_node(a->get_node());
+	a->focus();
+	CHECK_FALSE(ringed());
+	view->gui_input(key(Key::SHIFT));
+	CHECK(ringed());
+
+	// A click on the element that shows its ring leaves it.
+	click_a();
+	CHECK(ringed());
+	view->blur_node(a->get_node());
+
+	// A pad's direction with nowhere to go, the same.
+	click_a();
+	CHECK_FALSE(ringed());
+	Ref<InputEventJoypadButton> down;
+	down.instantiate();
+	down->set_button_index(JoyButton::DPAD_DOWN);
+	down->set_pressed(true);
+	// (a test run may have no default joypad events)
+	InputMap *map = InputMap::get_singleton();
+	const bool had_action = map->has_action("ui_down");
+	if (!had_action) {
+		map->add_action("ui_down");
+	}
+	const bool had_event = map->action_has_event("ui_down", down);
+	if (!had_event) {
+		map->action_add_event("ui_down", down);
+	}
+	view->gui_input(down);
+	CHECK(view->get_focused_element()->get_id() == "a");
+	CHECK(ringed());
+	if (!had_event) {
+		map->action_erase_event("ui_down", down);
+	}
+	if (!had_action) {
+		map->erase_action("ui_down");
+	}
+	Input::get_singleton()->release_pressed_events();
+	memdelete(view);
+}
+
+TEST_CASE("[SceneTree][HtmlUI][View] focus_visible_keys limits the focus ring to navigation keys (1016)") {
+	HtmlView *view = make_view("<button id='a' style='width:100px;height:40px'>a</button><div style='height:100px'></div>");
+	Ref<HtmlElement> a = view->get_element_by_id("a");
+	Recorder rec;
+	a->add_event_listener("click", callable_mp(&rec, &Recorder::on).bind("click"), false);
+	const auto ringed = [&]() { return (view->get_dom().get(a->get_node()).state & STATE_FOCUS_VISIBLE) != 0; };
+	// Focus by a mouse click: no ring yet, and the keyboard is not in use.
+	const auto click_a = [&]() {
+		view->blur_node(a->get_node());
+		const Vector2 at = a->get_bounding_rect().get_center();
+		for (const bool pressed : { true, false }) {
+			Ref<InputEventMouseButton> mb;
+			mb.instantiate();
+			mb->set_button_index(MouseButton::LEFT);
+			mb->set_button_mask(pressed ? MouseButtonMask::LEFT : MouseButtonMask::NONE);
+			mb->set_position(at);
+			mb->set_global_position(at);
+			mb->set_pressed(pressed);
+			view->gui_input(mb);
+		}
+		CHECK_FALSE(ringed());
+	};
+	// (a test run may have no default joypad events)
+	InputMap *map = InputMap::get_singleton();
+	const auto pad = [](JoyButton p_button) {
+		Ref<InputEventJoypadButton> jb;
+		jb.instantiate();
+		jb->set_button_index(p_button);
+		jb->set_pressed(true);
+		return jb;
+	};
+	const bool had_action = map->has_action("ui_down");
+	if (!had_action) {
+		map->add_action("ui_down");
+	}
+	const Ref<InputEventJoypadButton> down = pad(JoyButton::DPAD_DOWN);
+	const bool had_event = map->action_has_event("ui_down", down);
+	if (!had_event) {
+		map->action_add_event("ui_down", down);
+	}
+
+	CHECK(view->get_focus_visible_keys() == HtmlView::FOCUS_VISIBLE_KEYS_ANY);
+	for (const HtmlView::FocusVisibleKeys mode : { HtmlView::FOCUS_VISIBLE_KEYS_ANY, HtmlView::FOCUS_VISIBLE_KEYS_NAVIGATION }) {
+		CAPTURE(mode);
+		view->set("focus_visible_keys", mode);
+		CHECK(view->get_focus_visible_keys() == mode);
+		const bool any = mode == HtmlView::FOCUS_VISIBLE_KEYS_ANY;
+
+		// A game's keys.
+		for (const Key k : { Key::W, Key::SPACE, Key::KEY_1, Key::SHIFT, Key::F5 }) {
+			CAPTURE(k);
+			click_a();
+			rec.log.clear();
+			view->gui_input(key(k));
+			CHECK(ringed() == any);
+			CHECK(rec.log.size() == (k == Key::SPACE ? 1 : 0)); // Space presses the button either way
+			// Nor do they count as the keyboard for a script's focus() later.
+			view->blur_node(a->get_node());
+			a->focus();
+			CHECK(ringed() == any);
+		}
+
+		for (const Key k : { Key::TAB, Key::UP, Key::DOWN, Key::LEFT, Key::RIGHT, Key::ENTER, Key::KP_ENTER, Key::ESCAPE, Key::HOME, Key::END }) {
+			CAPTURE(k);
+			click_a();
+			view->gui_input(key(k));
+			CHECK(ringed());
+		}
+		click_a();
+		view->gui_input(key(Key::TAB, true));
+		CHECK(ringed());
+
+		// Shortcuts stay out of it in both.
+		click_a();
+		Ref<InputEventKey> word = key(Key::HOME);
+		word->set_ctrl_pressed(true);
+		view->gui_input(word);
+		CHECK_FALSE(ringed());
+
+		// A pad: a direction with nowhere to go, and the confirm button.
+		click_a();
+		view->gui_input(down);
+		CHECK(ringed());
+		Ref<InputEventJoypadButton> up = pad(JoyButton::DPAD_DOWN);
+		up->set_pressed(false);
+		view->gui_input(up); // (a direction still held is not a new push)
+		click_a();
+		rec.log.clear();
+		view->gui_input(pad(JoyButton::A));
+		CHECK(ringed());
+		CHECK(rec.log.size() == 1);
+		Input::get_singleton()->release_pressed_events();
+	}
+
+	if (!had_event) {
+		map->action_erase_event("ui_down", down);
+	}
+	if (!had_action) {
+		map->erase_action("ui_down");
+	}
 	memdelete(view);
 }
 
@@ -636,8 +817,8 @@ TEST_CASE("[HtmlUI][View] resources: html and css are text resources") {
 
 TEST_CASE("[HtmlUI][View] get_malloc_memory_usage tracks plain malloc and large allocations") {
 	CHECK(ClassDB::has_method(StringName("HtmlView"), StringName("get_malloc_memory_usage")));
-// Not under AddressSanitizer, whose malloc glibc's mallinfo2() does not see.
-#if defined(__GLIBC__) && (__GLIBC__ > 2 || (__GLIBC__ == 2 && __GLIBC_MINOR__ >= 33)) && !defined(ASAN_ENABLED)
+// Not under AddressSanitizer or ThreadSanitizer, whose malloc glibc's mallinfo2() does not see.
+#if defined(__GLIBC__) && (__GLIBC__ > 2 || (__GLIBC__ == 2 && __GLIBC_MINOR__ >= 33)) && !defined(ASAN_ENABLED) && !defined(TSAN_ENABLED)
 	const int64_t base = HtmlView::get_malloc_memory_usage();
 	REQUIRE(base > 0);
 

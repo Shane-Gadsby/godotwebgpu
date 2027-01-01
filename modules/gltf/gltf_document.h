@@ -181,6 +181,7 @@ private:
 	static void _get_exported_base_color(Ref<BaseMaterial3D> p_material, Color &r_base_color, float &r_transmission);
 	void _serialize_material_extensions(Ref<GLTFState> p_state, Ref<BaseMaterial3D> p_material, const String &p_mat_name, Dictionary &r_extensions);
 	Ref<Image> _get_texture_source_image(Ref<GLTFState> p_state, GLTFTextureIndex p_texture);
+	Ref<Texture2D> _pack_sheen_texture(Ref<GLTFState> p_state, GLTFTextureIndex p_color_texture, GLTFTextureIndex p_roughness_texture, const String &p_name);
 	Ref<Texture2D> _pack_clearcoat_texture(Ref<GLTFState> p_state, GLTFTextureIndex p_coat_texture, GLTFTextureIndex p_roughness_texture, const String &p_name);
 	Ref<Texture2D> _build_anisotropy_flowmap(Ref<GLTFState> p_state, GLTFTextureIndex p_texture, float p_rotation, const String &p_name);
 	void _set_texture_transform_uv1(const Dictionary &d, Ref<BaseMaterial3D> p_material);

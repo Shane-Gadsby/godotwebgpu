@@ -157,6 +157,21 @@ Control *HtmlView3D::_drag_find_control(DragRoute &p_route, const Variant &p_dat
 // ---------------------------------------------------------------------------------------------------------------------
 // The ghost in the world
 
+// As the page's own surface draws: the canvas output is premultiplied, the picked up item rides above the world, as a 2D ghost does.
+static const char *const DRAG_GHOST_SHADER_CODE = R"(shader_type spatial;
+render_mode unshaded, cull_disabled, depth_test_disabled, blend_premul_alpha;
+uniform sampler2D ghost : source_color, filter_linear, repeat_disable;
+void fragment() {
+	vec4 c = texture(ghost, UV);
+	ALBEDO = c.rgb;
+	ALPHA = c.a;
+}
+)";
+
+void HtmlView3D::get_drag_shader_codes(Vector<Pair<String, String>> &r_codes) {
+	r_codes.push_back(Pair<String, String>("html_view_3d_drag_ghost", DRAG_GHOST_SHADER_CODE));
+}
+
 void HtmlView3D::_drag_make_ghost(DragRoute &p_route) {
 	p_route.ghost_tried = true;
 	if (!is_inside_tree()) {
@@ -182,18 +197,9 @@ void HtmlView3D::_drag_make_ghost(DragRoute &p_route) {
 	svp->set_size(px);
 	svp->set_update_mode(SubViewport::UPDATE_ONCE);
 
-	// As the page's own surface draws: the canvas output is premultiplied, the picked up item rides above the world, as a 2D ghost does.
 	Ref<Shader> shader;
 	shader.instantiate();
-	shader->set_code(R"(shader_type spatial;
-render_mode unshaded, cull_disabled, depth_test_disabled, blend_premul_alpha;
-uniform sampler2D ghost : source_color, filter_linear, repeat_disable;
-void fragment() {
-	vec4 c = texture(ghost, UV);
-	ALBEDO = c.rgb;
-	ALPHA = c.a;
-}
-)");
+	shader->set_code(DRAG_GHOST_SHADER_CODE);
 	Ref<ShaderMaterial> mat;
 	mat.instantiate();
 	mat->set_shader(shader);
@@ -284,15 +290,16 @@ void HtmlView3D::_drag_leave_targets(DragRoute &p_route) {
 
 void HtmlView3D::_drag_update(int p_id, const Vector3 &p_origin, const Vector3 &p_direction) {
 	Pointer *p = pointers.getptr(p_id);
-	DragDrop &dd = view->get_drag_drop();
+	DragDrop *drag = view->peek_drag_drop(); // (every ray motion comes here: a view that never had a drag has no state to make)
 	DragRoute *route = drag_routes.getptr(p_id);
-	const bool carrying = p && p->inside && (p->buttons & LEFT_BUTTON_BIT) && dd.is_pointer_drag();
+	const bool carrying = drag && p && p->inside && (p->buttons & LEFT_BUTTON_BIT) && drag->is_pointer_drag();
 	if (!carrying) {
 		if (route) {
 			_drag_abort(p_id);
 		}
 		return;
 	}
+	DragDrop &dd = *drag;
 	if (p->on_surface) {
 		// Over its own page again: the page's own targets decide, and the Viewport's drag of this page carries on as before.
 		if (route) {

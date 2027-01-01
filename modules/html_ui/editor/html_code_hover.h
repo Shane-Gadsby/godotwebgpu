@@ -108,8 +108,6 @@ protected:
 public:
 	static HtmlCodeHover *attach(HtmlCodeEditor *p_owner, CodeEdit *p_edit);
 	static HtmlCodeHover *get_for(const CodeEdit *p_edit);
-	// The shortcut (Editor Settings > Shortcuts > HTML UI > Quick Documentation) and nothing else: once, when the editor starts.
-	static void register_shortcut();
 
 	// Opens the card of a position of the text (0-based line and column), as the timer does, with the popup at p_anchor (the CodeEdit's
 	// coordinates; none: under the character); false when there is nothing there.

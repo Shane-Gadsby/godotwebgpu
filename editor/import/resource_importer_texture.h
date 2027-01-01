@@ -98,6 +98,11 @@ public:
 	static void save_to_ctex_format(Ref<FileAccess> f, const Ref<Image> &p_image, CompressMode p_compress_mode, Image::UsedChannels p_channels, Image::CompressMode p_compress_format, Image::CompressProfile p_compress_profile, float p_lossy_quality, const Image::BasisUniversalPackerParams &p_basisu_params, Image::BPTCFormat p_bptc_format);
 
 	static ResourceImporterTexture *get_singleton() { return singleton; }
+
+	// rendering/textures/streaming/import_3d_textures_as_streamed: whether it is on, and whether a file imported with these
+	// options is one the streamed importer can write without losing any of them.
+	static bool is_streaming_by_setting();
+	static bool can_stream(const String &p_path, const HashMap<StringName, Variant> &p_options);
 	virtual String get_importer_name() const override;
 	virtual String get_visible_name() const override;
 	virtual void get_recognized_extensions(List<String> *p_extensions) const override;

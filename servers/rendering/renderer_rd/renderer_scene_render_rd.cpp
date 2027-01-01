@@ -32,6 +32,7 @@
 
 #include "core/config/project_settings.h"
 #include "core/io/image.h"
+#include "core/object/callable_mp.h"
 #include "servers/rendering/renderer_rd/environment/fog.h"
 #include "servers/rendering/renderer_rd/framebuffer_cache_rd.h"
 #include "servers/rendering/renderer_rd/gpu_driven/gpu_driven_rd.h"
@@ -55,6 +56,21 @@ void get_vogel_disk(float *r_kernel, int p_sample_count) {
 
 		r_kernel[i * 4] = Math::cos(theta) * r;
 		r_kernel[i * 4 + 1] = Math::sin(theta) * r;
+	}
+}
+
+// The disk an area light's blockers are looked for in, in the zw of the penumbra kernel: the same spiral with the samples
+// drawn in to the middle. The sample count is that of area_blocker_samples() in scene_forward_lights_inc.glsl.
+static void get_area_blocker_disk(float *r_kernel, int p_penumbra_sample_count) {
+	const float golden_angle = 2.4;
+	const int sample_count = p_penumbra_sample_count < 8 ? p_penumbra_sample_count : MAX(p_penumbra_sample_count, 12);
+
+	for (int i = 0; i < sample_count; i++) {
+		float r = Math::pow((float(i) + 0.5f) / float(sample_count), 2.5f);
+		float theta = float(i) * golden_angle;
+
+		r_kernel[i * 4 + 2] = Math::cos(theta) * r;
+		r_kernel[i * 4 + 3] = Math::sin(theta) * r;
 	}
 }
 
@@ -457,18 +473,8 @@ void RendererSceneRenderRD::_render_buffers_copy_depth_texture(const RenderDataR
 		} else {
 			RID depth_back_fb = FramebufferCacheRD::get_singleton()->get_cache(depth_back_texture);
 			if (p_use_msaa) {
-				// See API_TRAIT_MAX_SUPPORTED_TEXTURE_SAMPLES's doc comment
-				// (rendering_device_driver.h) and the identical clamp in
-				// render_forward_clustered.cpp -- webgpu_notes/TASKS.md Task 24 round 5.
-				const uint32_t max_supported_samples = RD::get_singleton()->get_max_supported_texture_samples();
-				const int texture_multisamples[RSE::VIEWPORT_MSAA_MAX] = {
-					(int)MIN(1u, max_supported_samples),
-					(int)MIN(2u, max_supported_samples),
-					(int)MIN(4u, max_supported_samples),
-					(int)MIN(8u, max_supported_samples),
-				};
-
-				resolve_effects->resolve_depth_raster(rb->get_depth_msaa(v), depth_back_fb, texture_multisamples[rb->get_msaa_3d()]);
+				// The samples the texture really has, which may not be what the viewport asks for.
+				resolve_effects->resolve_depth_raster(rb->get_depth_msaa(v), depth_back_fb, 1 << int(rb->get_texture_samples()));
 			} else {
 				copy_effects->copy_to_fb_rect(depth_texture, depth_back_fb, Rect2i(0, 0, size.x, size.y));
 			}
@@ -749,6 +755,8 @@ void RendererSceneRenderRD::_render_buffers_post_process_and_tonemap(const Rende
 		buffers.secondary_texture = rb->get_texture_slice(RB_SCOPE_BUFFERS, RB_TEX_BLUR_0, 0, 0);
 		buffers.half_texture[0] = rb->get_texture_slice(RB_SCOPE_BUFFERS, RB_TEX_BLUR_1, 0, 0);
 		buffers.half_texture[1] = rb->get_texture_slice(RB_SCOPE_BUFFERS, RB_TEX_BLUR_0, 0, 1);
+		buffers.tile_texture[0] = rb->get_texture(RB_SCOPE_BUFFERS, RB_TEX_BOKEH_TILE_0);
+		buffers.tile_texture[1] = rb->get_texture(RB_SCOPE_BUFFERS, RB_TEX_BOKEH_TILE_1);
 
 		if (can_use_storage) {
 			// See BOKEH_GEN_BLUR_SIZE_RESOLVED_DEPTH's doc comment (bokeh_dof.h): when MSAA
@@ -756,7 +764,7 @@ void RendererSceneRenderRD::_render_buffers_post_process_and_tonemap(const Rende
 			// texture with real depth values), not a native depth-format texture, and the
 			// compute shader needs a genuinely different WGSL type to read it correctly on
 			// WebGPU. See webgpu_notes/TASKS.md Task 24 round 4.
-			bool msaa_resolved_depth = rb->get_msaa_3d() != RSE::VIEWPORT_MSAA_DISABLED;
+			bool msaa_resolved_depth = rb->get_msaa_3d() != RSE::VIEWPORT_MSAA_DISABLED && !rb->has_separate_depth_resolve();
 			for (uint32_t i = 0; i < rb->get_view_count(); i++) {
 				buffers.base_texture = use_upscaled_texture ? rb->get_upscaled_texture(i) : rb->get_internal_texture(i);
 				buffers.depth_texture = rb->get_depth_texture(i);
@@ -845,6 +853,7 @@ void RendererSceneRenderRD::_render_buffers_post_process_and_tonemap(const Rende
 		rb->set_auto_exposure_version(auto_exposure_version);
 
 		double step = RSG::camera_attributes->camera_attributes_get_auto_exposure_adjust_speed(p_render_data->camera_attributes) * time_step;
+		const Vector2 stops = RSG::camera_attributes->camera_attributes_get_auto_exposure_stop_steps(p_render_data->camera_attributes, time_step);
 		float auto_exposure_min_sensitivity = RSG::camera_attributes->camera_attributes_get_auto_exposure_min_sensitivity(p_render_data->camera_attributes);
 		float auto_exposure_max_sensitivity = RSG::camera_attributes->camera_attributes_get_auto_exposure_max_sensitivity(p_render_data->camera_attributes);
 		// Metering modes other than Average are compute reductions of their own (CameraMetering), writing the same
@@ -860,9 +869,10 @@ void RendererSceneRenderRD::_render_buffers_post_process_and_tonemap(const Rende
 			metering_settings.max_luminance = auto_exposure_max_sensitivity;
 			metering_settings.adjust = step;
 			metering_settings.set = set_immediate;
+			metering_settings.stops = stops;
 			camera_metering->meter_exposure(rb->get_internal_texture(0), rb->get_internal_size(), luminance_buffers, camera_metering->get_buffers(rb), metering_settings);
 		} else {
-			luminance->luminance_reduction(rb->get_internal_texture(0), rb->get_internal_size(), luminance_buffers, auto_exposure_min_sensitivity, auto_exposure_max_sensitivity, step, set_immediate, metering.log_average);
+			luminance->luminance_reduction(rb->get_internal_texture(0), rb->get_internal_size(), luminance_buffers, auto_exposure_min_sensitivity, auto_exposure_max_sensitivity, step, set_immediate, metering.log_average, stops);
 		}
 
 		// Swap final reduce with prev luminance.
@@ -1095,6 +1105,7 @@ void RendererSceneRenderRD::_render_buffers_post_process_and_tonemap(const Rende
 			float max_value = using_hdr ? p_render_data->window_output_max_value : 1.0;
 
 			tonemap.tonemap_mode = environment_get_tone_mapper(p_render_data->environment);
+			tonemap.tonemap_custom_acescg = RendererEnvironmentStorage::get_singleton()->environment_get_tonemap_custom_working_space(p_render_data->environment) == RSE::ENV_TONEMAP_WORKING_SPACE_ACESCG;
 			RendererEnvironmentStorage::TonemapParameters params = environment_get_tonemap_parameters(p_render_data->environment, limit_agx_white, max_value);
 			tonemap.tonemapper_params[0] = params.tonemapper_params[0];
 			tonemap.tonemapper_params[1] = params.tonemapper_params[1];
@@ -1125,6 +1136,7 @@ void RendererSceneRenderRD::_render_buffers_post_process_and_tonemap(const Rende
 		}
 		if (can_use_effects && p_render_data->environment.is_valid()) {
 			_setup_color_grading(tonemap, p_render_data->environment, true);
+			tonemap.use_scene_grading = environment_is_scene_grading_active(p_render_data->environment);
 		}
 
 		tonemap.luminance_multiplier = rb->get_luminance_multiplier();
@@ -1354,6 +1366,7 @@ void RendererSceneRenderRD::_post_process_subpass(RID p_source_texture, RID p_fr
 		float max_value = using_hdr ? p_render_data->window_output_max_value : 1.0;
 
 		tonemap.tonemap_mode = environment_get_tone_mapper(p_render_data->environment);
+		tonemap.tonemap_custom_acescg = RendererEnvironmentStorage::get_singleton()->environment_get_tonemap_custom_working_space(p_render_data->environment) == RSE::ENV_TONEMAP_WORKING_SPACE_ACESCG;
 		RendererEnvironmentStorage::TonemapParameters params = environment_get_tonemap_parameters(p_render_data->environment, limit_agx_white, max_value);
 		tonemap.tonemapper_params[0] = params.tonemapper_params[0];
 		tonemap.tonemapper_params[1] = params.tonemapper_params[1];
@@ -1403,6 +1416,7 @@ void RendererSceneRenderRD::_post_process_subpass(RID p_source_texture, RID p_fr
 	if (can_use_effects && p_render_data->environment.is_valid()) {
 		// Inside the render pass: _update_color_grading() made the LUT before it began.
 		_setup_color_grading(tonemap, p_render_data->environment, false);
+		tonemap.use_scene_grading = environment_is_scene_grading_active(p_render_data->environment);
 	}
 
 	tonemap.texture_size = Vector2i(target_size.x, target_size.y);
@@ -1651,6 +1665,7 @@ void RendererSceneRenderRD::positional_soft_shadow_filter_set_quality(RSE::Shado
 				break;
 		}
 		get_vogel_disk(penumbra_shadow_kernel, penumbra_shadow_samples);
+		get_area_blocker_disk(penumbra_shadow_kernel, penumbra_shadow_samples);
 		get_vogel_disk(soft_shadow_kernel, soft_shadow_samples);
 	}
 
@@ -2043,6 +2058,17 @@ void RendererSceneRenderRD::set_debug_draw_mode(RSE::ViewportDebugDraw p_debug_d
 	debug_draw = p_debug_draw;
 }
 
+void RendererSceneRenderRD::set_local_exposure_for_bake(bool p_create) {
+	if (p_create && !camera_local_exposure) {
+		camera_local_exposure = memnew(RendererRD::CameraLocalExposure);
+		camera_local_exposure_for_bake = true;
+	} else if (!p_create && camera_local_exposure_for_bake) {
+		memdelete(camera_local_exposure);
+		camera_local_exposure = nullptr;
+		camera_local_exposure_for_bake = false;
+	}
+}
+
 void RendererSceneRenderRD::update() {
 	sky.update_dirty_skys();
 }
@@ -2070,9 +2096,9 @@ float RendererSceneRenderRD::screen_space_roughness_limiter_get_limit() const {
 	return screen_space_roughness_limiter_limit;
 }
 
-TypedArray<Image> RendererSceneRenderRD::bake_render_uv2(RID p_base, const TypedArray<RID> &p_material_overrides, const Size2i &p_image_size) {
-	ERR_FAIL_COND_V_MSG(p_image_size.width <= 0, TypedArray<Image>(), "Image width must be greater than 0.");
-	ERR_FAIL_COND_V_MSG(p_image_size.height <= 0, TypedArray<Image>(), "Image height must be greater than 0.");
+bool RendererSceneRenderRD::_bake_uv2_textures(RID p_base, const TypedArray<RID> &p_material_overrides, const Size2i &p_image_size, RID r_textures[4]) {
+	ERR_FAIL_COND_V_MSG(p_image_size.width <= 0, false, "Image width must be greater than 0.");
+	ERR_FAIL_COND_V_MSG(p_image_size.height <= 0, false, "Image height must be greater than 0.");
 	RD::TextureFormat tf;
 	tf.format = RD::DATA_FORMAT_R8G8B8A8_UNORM;
 	tf.width = p_image_size.width; // Always 64x64
@@ -2106,7 +2132,7 @@ TypedArray<Image> RendererSceneRenderRD::bake_render_uv2(RID p_base, const Typed
 	//RID sampled_light;
 
 	RenderGeometryInstance *gi_inst = geometry_instance_create(p_base);
-	ERR_FAIL_NULL_V(gi_inst, TypedArray<Image>());
+	ERR_FAIL_NULL_V(gi_inst, false);
 
 	uint32_t sc = RSG::mesh_storage->mesh_get_surface_count(p_base);
 	Vector<RID> materials;
@@ -2128,40 +2154,70 @@ TypedArray<Image> RendererSceneRenderRD::bake_render_uv2(RID p_base, const Typed
 
 	geometry_instance_free(gi_inst);
 
-	TypedArray<Image> ret;
-
-	{
-		PackedByteArray data = RD::get_singleton()->texture_get_data(albedo_alpha_tex, 0);
-		Ref<Image> img = Image::create_from_data(p_image_size.width, p_image_size.height, false, Image::FORMAT_RGBA8, data);
-		RD::get_singleton()->free_rid(albedo_alpha_tex);
-		ret.push_back(img);
-	}
-
-	{
-		PackedByteArray data = RD::get_singleton()->texture_get_data(normal_tex, 0);
-		Ref<Image> img = Image::create_from_data(p_image_size.width, p_image_size.height, false, Image::FORMAT_RGBA8, data);
-		RD::get_singleton()->free_rid(normal_tex);
-		ret.push_back(img);
-	}
-
-	{
-		PackedByteArray data = RD::get_singleton()->texture_get_data(orm_tex, 0);
-		Ref<Image> img = Image::create_from_data(p_image_size.width, p_image_size.height, false, Image::FORMAT_RGBA8, data);
-		RD::get_singleton()->free_rid(orm_tex);
-		ret.push_back(img);
-	}
-
-	{
-		PackedByteArray data = RD::get_singleton()->texture_get_data(emission_tex, 0);
-		Ref<Image> img = Image::create_from_data(p_image_size.width, p_image_size.height, false, Image::FORMAT_RGBAH, data);
-		RD::get_singleton()->free_rid(emission_tex);
-		ret.push_back(img);
-	}
-
 	RD::get_singleton()->free_rid(depth_write_tex);
 	RD::get_singleton()->free_rid(depth_tex);
 
+	r_textures[0] = albedo_alpha_tex;
+	r_textures[1] = normal_tex;
+	r_textures[2] = orm_tex;
+	r_textures[3] = emission_tex;
+	return true;
+}
+
+// The formats of the images, in BakeChannels order.
+static const Image::Format bake_uv2_formats[4] = { Image::FORMAT_RGBA8, Image::FORMAT_RGBA8, Image::FORMAT_RGBA8, Image::FORMAT_RGBAH };
+
+static Ref<Image> _bake_uv2_image(const Vector<uint8_t> &p_data, const Size2i &p_size, int p_channel) {
+	// Empty: not read back (the web, or a failed read), which was reported where it happened.
+	return p_data.is_empty() ? Ref<Image>() : Image::create_from_data(p_size.width, p_size.height, false, bake_uv2_formats[p_channel], p_data);
+}
+
+TypedArray<Image> RendererSceneRenderRD::bake_render_uv2(RID p_base, const TypedArray<RID> &p_material_overrides, const Size2i &p_image_size) {
+	RID textures[4];
+	if (!_bake_uv2_textures(p_base, p_material_overrides, p_image_size, textures)) {
+		return TypedArray<Image>();
+	}
+
+	TypedArray<Image> ret;
+	for (int i = 0; i < 4; i++) {
+		bool not_ready = false;
+		PackedByteArray data = RD::get_singleton()->texture_get_data(textures[i], 0, &not_ready);
+#ifdef DEBUG_ENABLED
+		if (not_ready) {
+			WARN_PRINT_ONCE("RenderingServer.bake_render_uv2() cannot return its images from the call on the web, where GPU pixels are read back asynchronously: they are null. Use RenderingServer.bake_render_uv2_async() instead. Shown once, in debug builds only.");
+		}
+#endif
+		ret.push_back(_bake_uv2_image(data, p_image_size, i));
+		RD::get_singleton()->free_rid(textures[i]);
+	}
 	return ret;
+}
+
+// Called for one channel after another, in order; the last one hands the images over.
+static void _bake_uv2_channel_read(const Vector<uint8_t> &p_data, Array p_images, const Size2i &p_size, int p_channel, const Callable &p_callback) {
+	p_images.set(p_channel, _bake_uv2_image(p_data, p_size, p_channel));
+	if (p_channel == 3) {
+		p_callback.call_deferred(TypedArray<Image>(p_images));
+	}
+}
+
+void RendererSceneRenderRD::bake_render_uv2_async(RID p_base, const TypedArray<RID> &p_material_overrides, const Size2i &p_image_size, const Callable &p_callback) {
+	RID textures[4];
+	if (!_bake_uv2_textures(p_base, p_material_overrides, p_image_size, textures)) {
+		p_callback.call_deferred(TypedArray<Image>());
+		return;
+	}
+
+	TypedArray<Image> images;
+	images.resize(4);
+	for (int i = 0; i < 4; i++) {
+		Callable done = callable_mp_static(&_bake_uv2_channel_read).bind(Array(images), p_image_size, i, p_callback);
+		if (RD::get_singleton()->texture_get_data_async(textures[i], 0, done) != OK) {
+			done.call(Vector<uint8_t>());
+		}
+		// The copy is recorded; the GPU texture is released once the frame that holds it has finished.
+		RD::get_singleton()->free_rid(textures[i]);
+	}
 }
 
 PackedByteArray RendererSceneRenderRD::bake_render_area_light_atlas(const TypedArray<RID> &p_area_light_textures, const TypedArray<Rect2> &p_area_light_atlas_texture_rects, const Size2i &p_size, int p_mipmaps) {

@@ -68,6 +68,7 @@ STATIC_ASSERT_INCOMPLETE_TYPE(class, RenderingServer);
 #ifndef _3D_DISABLED
 #include "scene/3d/node_3d.h"
 #include "scene/resources/3d/world_3d.h"
+#include "scene/resources/camera_attributes.h"
 #endif // _3D_DISABLED
 
 #ifndef PHYSICS_2D_DISABLED
@@ -719,6 +720,12 @@ void SceneTree::hit_stop(double p_duration, double p_time_scale) {
 	_process_hit_stops(0);
 }
 
+void SceneTree::hit_stop_msec(const Variant &p_duration, double p_time_scale) {
+	double seconds = 0.0;
+	ERR_FAIL_COND_MSG(!CanvasItemMotion::read_time(p_duration, "hit_stop()", "duration", seconds), "A hit-stop's duration takes milliseconds (80) or a string (\"0.08s\").");
+	hit_stop(seconds, p_time_scale);
+}
+
 bool SceneTree::process(double p_time) {
 	if (unlikely(!hit_stops.is_empty())) {
 		_process_hit_stops(Engine::get_singleton()->get_process_step());
@@ -815,6 +822,26 @@ bool SceneTree::process(double p_time) {
 					fallback.unref();
 				}
 				get_root()->get_world_3d()->set_fallback_environment(fallback);
+			}
+		}
+
+		String attributes_path = String(GLOBAL_GET("rendering/environment/defaults/default_camera_attributes")).strip_edges();
+		if (attributes_path.begins_with("uid://")) {
+			const ResourceUID::ID id = ResourceUID::get_singleton()->text_to_id(attributes_path);
+			attributes_path = ResourceUID::get_singleton()->has_id(id) ? ResourceUID::get_singleton()->get_id_path(id) : String("uid");
+		}
+		if (attributes_path != "uid") { // Not mapped yet: the file system is still being scanned.
+			Ref<CameraAttributes> fallback = get_root()->get_world_3d()->get_fallback_camera_attributes();
+			if ((fallback.is_valid() ? fallback->get_path() : String()) != attributes_path) {
+				if (attributes_path.is_empty()) {
+					fallback.unref();
+				} else {
+					fallback = ResourceLoader::load(attributes_path);
+					if (fallback.is_null()) {
+						ProjectSettings::get_singleton()->set("rendering/environment/defaults/default_camera_attributes", "");
+					}
+				}
+				get_root()->get_world_3d()->set_fallback_camera_attributes(fallback);
 			}
 		}
 	}
@@ -1989,7 +2016,7 @@ void SceneTree::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_edited_scene_root"), &SceneTree::get_edited_scene_root);
 
 	ClassDB::bind_method(D_METHOD("transition_to_scene", "scene", "options"), &SceneTree::transition_to_scene, DEFVAL(Dictionary()));
-	ClassDB::bind_method(D_METHOD("hit_stop", "duration", "time_scale"), &SceneTree::hit_stop, DEFVAL(0.08), DEFVAL(0.05));
+	ClassDB::bind_method(D_METHOD("hit_stop", "duration", "time_scale"), &SceneTree::hit_stop_msec, DEFVAL(80), DEFVAL(0.05));
 	ClassDB::bind_method(D_METHOD("is_hit_stopped"), &SceneTree::is_hit_stopped);
 	ClassDB::bind_method(D_METHOD("set_pause", "enable"), &SceneTree::set_pause);
 	ClassDB::bind_method(D_METHOD("is_paused"), &SceneTree::is_paused);
@@ -2278,6 +2305,7 @@ SceneTree::SceneTree() {
 
 	int shadowmap_size = GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/lights_and_shadows/positional_shadow/atlas_size", PROPERTY_HINT_RANGE, "256,16384"), 4096);
 	GLOBAL_DEF("rendering/lights_and_shadows/positional_shadow/atlas_size.mobile", 2048);
+	shadowmap_size = RenderingServer::get_shadow_setting("rendering/lights_and_shadows/positional_shadow/atlas_size", 2048);
 	bool shadowmap_16_bits = GLOBAL_GET("rendering/lights_and_shadows/positional_shadow/atlas_16_bits");
 	int atlas_q0 = GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/lights_and_shadows/positional_shadow/atlas_quadrant_0_subdiv", PROPERTY_HINT_ENUM, "Disabled,1 Shadow,4 Shadows,16 Shadows,64 Shadows,256 Shadows,1024 Shadows"), 2);
 	int atlas_q1 = GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/lights_and_shadows/positional_shadow/atlas_quadrant_1_subdiv", PROPERTY_HINT_ENUM, "Disabled,1 Shadow,4 Shadows,16 Shadows,64 Shadows,256 Shadows,1024 Shadows"), 2);
@@ -2324,6 +2352,28 @@ SceneTree::SceneTree() {
 					// File was erased, notify user.
 					ERR_PRINT("Default Environment as specified in the project setting \"rendering/environment/defaults/default_environment\" could not be loaded.");
 				}
+			}
+		}
+	}
+	{ // Load default fallback camera attributes, as the default environment above.
+		List<String> exts;
+		ResourceLoader::get_recognized_extensions_for_type("CameraAttributes", &exts);
+		String ext_hint;
+		for (const String &E : exts) {
+			if (!ext_hint.is_empty()) {
+				ext_hint += ",";
+			}
+			ext_hint += "*." + E;
+		}
+		const String path = String(GLOBAL_DEF(PropertyInfo(Variant::STRING, "rendering/environment/defaults/default_camera_attributes", PROPERTY_HINT_FILE, ext_hint), "")).strip_edges();
+		if (!path.is_empty()) {
+			Ref<CameraAttributes> attributes = ResourceLoader::load(path);
+			if (attributes.is_valid()) {
+				root->get_world_3d()->set_fallback_camera_attributes(attributes);
+			} else if (Engine::get_singleton()->is_editor_hint()) {
+				ProjectSettings::get_singleton()->set("rendering/environment/defaults/default_camera_attributes", "");
+			} else {
+				ERR_PRINT("Default camera attributes as specified in the project setting \"rendering/environment/defaults/default_camera_attributes\" could not be loaded.");
 			}
 		}
 	}

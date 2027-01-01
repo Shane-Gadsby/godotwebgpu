@@ -44,6 +44,9 @@ namespace HtmlUI {
 // the width, the height, the aspect ratio or the orientation). A style engine that sees this count move while it styles knows its
 // styles depend on the viewport's size; one that never does can take a resize without restyling anything.
 uint32_t css_viewport_read_count();
+// Reads of the font's own measures (ex, ch, cap, ic and lh lengths) while a style is worked out: the style engine compares it before and
+// after one, and a style that read any is marked (ComputedStyle::reads_font_metrics) so a face that arrives later restyles it.
+uint32_t css_font_metric_read_count();
 void css_note_viewport_read();
 // The same for the viewport's height alone (a vh, vb, vmin or vmax unit, cqh with no container, a media feature on the height, the aspect
 // ratio or the orientation): an HtmlView whose styles read it has no content height of its own to give as a minimum, or its minimum would
@@ -188,6 +191,7 @@ public:
 		OP_CLAMP, // max(args[0], min(args[1], args[2]))
 		OP_ANCHOR, // anchor(<name>? <side>, <fallback>?): the edge of an anchor box; args[0] is the fallback when there is one
 		OP_ANCHOR_SIZE, // anchor-size(<name>? <size>, <fallback>?)
+		OP_SIZE, // `size` inside calc-size(): the size the basis keyword stands for (eval()'s p_size)
 	};
 	// anchor()'s side and anchor-size()'s size keywords.
 	enum AnchorSide : uint8_t {
@@ -229,7 +233,11 @@ public:
 	float scale = 1.0f;
 	Vector<Ref<CalcNode>> args;
 
-	float eval(float p_basis) const;
+	// p_size is what `size` stands for in a calc-size() (the intrinsic size the basis keyword gives); 0 elsewhere.
+	float eval(float p_basis, float p_size = 0.0f) const;
+	bool uses_size() const; // an OP_SIZE leaf somewhere
+	// A copy of this tree with every `size` leaf replaced by p_with (calc-size() with a length or another calc-size() as its basis).
+	Ref<CalcNode> substitute_size(const Ref<CalcNode> &p_with) const;
 	String to_text() const; // The inside of calc(): "10px + 50%", used for serialisation.
 	static bool equal(const CalcNode *p_a, const CalcNode *p_b);
 	static Ref<CalcNode> make_leaf(float p_px, float p_pct);
@@ -294,6 +302,9 @@ struct StyleContext {
 // ---- Numbers, lengths, angles, times ----
 
 String css_format_number(double p_value); // Up to 6 significant digits, no trailing zeros, "-0" -> "0".
+// The number a script's double is once it has been written as CSS text and read back (css_format_number() then the tokenizer), made without the
+// text: the 6 significant digits, whether the text would have had a decimal point. False for NaN and infinity, which have no number.
+bool css_round_number(double p_value, double &r_number, bool &r_integer);
 
 enum LengthFlags : uint32_t {
 	LP_AUTO = 1 << 0,
@@ -332,6 +343,10 @@ String css_serialize_color(const Color &p_color); // "rgb(0, 0, 0)" / "rgba(0, 0
 // value: named colours become rgb() and a pair over 100% is scaled to it. Empty when the tokens are not one color-mix() function.
 String css_serialize_color_mix(const CssToken *p_tokens, int p_count, bool p_computed);
 bool css_named_color(const String &p_name, Color &r_out);
+// The names compared by css_named_color() since the process began (a work counter for the tests: a lookup is a search of the sorted
+// table, a handful of comparisons, not a scan of every name), and the lookup the old way (a scan of the table), the tests' oracle.
+uint64_t css_named_color_compare_count();
+bool css_named_color_by_scan(const String &p_name, Color &r_out);
 // Every named colour the parser knows (red, rebeccapurple ...), in the table's order: the names an editor offers for a colour value.
 Vector<String> css_get_named_color_names();
 // The name of an opaque colour that has one (`red`, `rebeccapurple`), empty for any other.
@@ -415,16 +430,44 @@ bool css_parse_align_value(TokenReader &r_reader, AlignValue &r_out, int p_kind)
 
 // ---- Custom properties and var() ----
 
-// True when the token list contains var() (at any depth).
+// True when the token list contains var(), env(), sibling-index() or sibling-count() (at any depth): a value that is made for each element
+// it reaches.
 bool css_has_var(const CssTokenList &p_tokens);
 bool css_has_var(const CssToken *p_tokens, int p_count);
+// The same without the tree counting functions: var() or env(), which only the cascade can answer.
+bool css_has_var_function(const CssToken *p_tokens, int p_count);
+inline bool css_has_var_function(const CssTokenList &p_tokens) {
+	return css_has_var_function(p_tokens.ptr(), p_tokens.size());
+}
+// Which of the tree counting functions the token list has (CSS_TREE_INDEX: sibling-index(), CSS_TREE_COUNT: sibling-count()), 0 for none.
+enum : uint8_t {
+	CSS_TREE_INDEX = 1,
+	CSS_TREE_COUNT = 2,
+};
+uint8_t css_tree_functions(const CssToken *p_tokens, int p_count);
+inline uint8_t css_tree_functions(const CssTokenList &p_tokens) {
+	return css_tree_functions(p_tokens.ptr(), p_tokens.size());
+}
+// What sibling-index() and sibling-count() answer for the element a value is made for (CSS Values 5, section 8.2): the place of the
+// element among the elements of its parent, counted from 1, and how many there are.
+struct TreeCounts {
+	virtual int sibling_index() = 0;
+	virtual int sibling_count() = 0;
+	virtual ~TreeCounts() {}
+};
 // Where var() looks custom properties up. lookup() returns null for a missing or invalid (guaranteed-invalid) property.
 struct VarLookup {
 	// The environment variables env() reads (MediaEnvironment::env_vars), as CSS text; null when there are none.
 	const HashMap<StringName, String> *env_vars = nullptr;
+	// The element's place among its siblings. Null for the value of a custom property (which keeps sibling-index() as it is, to be
+	// worked out where a property uses it) and wherever there is no element: a function left in a value is then invalid.
+	TreeCounts *tree = nullptr;
 	virtual const CssTokenList *lookup(const StringName &p_name) = 0;
 	virtual ~VarLookup() {}
 };
+// A copy of the tokens with sibling-index() and sibling-count() replaced by their number, for the check of a declaration before there is
+// an element to ask (1 for both). False when a function is written with arguments.
+bool css_replace_tree_functions(const CssToken *p_tokens, int p_count, int p_index, int p_count_value, CssTokenList &r_out);
 // The most tokens a value made by var() substitution may have, and the longest chain of custom properties that refer to the next.
 static constexpr int CSS_MAX_SUBSTITUTED_TOKENS = 65536;
 static constexpr int CSS_MAX_VAR_CHAIN = 256;
@@ -476,6 +519,13 @@ bool css_parse_syntax(const String &p_text, CssSyntax &r_syntax);
 // Matches a (var()-free) value against the syntax and writes its computed value: lengths in px, angles in deg, times in s,
 // colours resolved (currentcolor stays), numbers normalised. False when the value does not match any alternative.
 bool css_syntax_compute(const CssSyntax &p_syntax, const CssTokenList &p_value, const StyleContext &p_ctx, CssTokenList &r_computed);
+// The texts of computed values of registered properties that were tokenised since the process began (a work counter for the tests: a
+// value computed for a thousand elements is tokenised once).
+uint64_t css_registered_value_tokenise_count();
+// How many times the tokens of a computed value were asked for (what the tokenisations were before the texts were kept).
+uint64_t css_registered_value_token_asks();
+// The styles made to evaluate media and container conditions in (a work counter for the tests: a thread makes one and reuses it).
+uint64_t css_condition_style_make_count();
 // A value that depends on nothing outside itself (@property initial-value): no var(), env(), attr(), font or root relative
 // units, container units or currentcolor.
 bool css_value_is_computationally_independent(const CssTokenList &p_value);
@@ -488,6 +538,21 @@ bool css_value_has_font_relative_units(const CssTokenList &p_value);
 // properties"): by component when both match the same alternative, item by item for lists of equal length, otherwise
 // (and for keywords, urls, images and the universal syntax) discretely, switching at 50%. p_current resolves currentcolor.
 void css_syntax_interpolate(const CssSyntax &p_syntax, const CssTokenList &p_from, const CssTokenList &p_to, double p_t, const Color &p_current, CssTokenList &r_out);
+// A pair of computed values of one typed syntax, matched once, so that each tick of an animation or a transition mixes the numbers and
+// nothing more (task 686, VAL-4): set() does what css_syntax_interpolate() does before the mixing, at() the mixing, and gives what
+// css_syntax_interpolate() gives for the same pair and time.
+class CssSyntaxLerp : public RefCounted {
+	struct Data;
+	Data *data = nullptr;
+
+public:
+	void set(const CssSyntax &p_syntax, const CssTokenList &p_from, const CssTokenList &p_to);
+	void at(double p_t, const Color &p_current, CssTokenList &r_out) const;
+	CssSyntaxLerp();
+	~CssSyntaxLerp();
+};
+// The pairs css_syntax_interpolate() and CssSyntaxLerp::set() matched since the process began (a work counter for the tests).
+uint64_t css_syntax_lerp_set_count();
 // Shared interpolation helpers (style_animation.cpp).
 Color css_lerp_color(const Color &p_a, const Color &p_b, double p_t);
 Length css_lerp_length(const Length &p_a, const Length &p_b, double p_t);
@@ -530,6 +595,17 @@ bool css_expand_shorthand(CssProp p_shorthand, const CssTokenList &p_value, cons
 // Applies one longhand's value (tokens, without !important) to p_ctx.style. CSS-wide keywords are handled by the caller.
 // False when the tokens do not match the property's grammar.
 bool css_apply_longhand(CssProp p_prop, const CssToken *p_tokens, int p_count, const StyleContext &p_ctx);
+// How many times css_apply_longhand() has parsed a value (any thread). A declared value that a rule gives many elements is parsed once
+// when its rule is indexed (css_value_is_context_free()), so this count does not grow with the elements.
+uint64_t css_longhand_parse_count();
+// Whether the typed value of a declaration is the same for every element it reaches, whatever the element's font, colour, direction,
+// parent or the viewport are: only then may it be parsed once into a style (StyleEngine's prepared values) and copied. Judged from the
+// tokens and the property alone: a font-relative, viewport or container unit, var(), env(), attr(), url(), currentcolor, a system colour
+// and anything unknown say no. A logical property, a shorthand and the properties whose value reads the parent (font-size, font-weight,
+// text-align, float, clear, direction, writing-mode, color-scheme, ...) are never context free.
+bool css_value_is_context_free(CssProp p_prop, const CssToken *p_tokens, int p_count);
+// The position of each longhand in the order css_property_apply_order() gives (CSS_PROP_LONGHAND_COUNT entries).
+const uint16_t *css_property_apply_ranks();
 // Copies one longhand from p_from to p_to (inherit / initial / unset / animation).
 void css_copy_property(CssProp p_prop, const ComputedStyle &p_from, ComputedStyle &p_to);
 // Field accessors for animation and serialisation; nullptr when the property is not stored that way.
@@ -539,6 +615,9 @@ Color *css_color_field(CssProp p_prop, ComputedStyle &p_style);
 const ComputedStyle &css_initial_style();
 void css_style_inherit_from(const ComputedStyle &p_parent, ComputedStyle &r_style); // Copies the inherited longhands.
 TextDecoration css_own_decoration(const ComputedStyle &p_style); // what the element's own text-decoration draws
+// What a child of p_style has drawn on its text: the lists above p_style and its own line. The style keeps the list it made, so the children of
+// one parent share it (they were a list each).
+Ref<TextDecorationList> css_decorations_for_children(const ComputedStyle &p_style);
 void css_settle_decorations(ComputedStyle &r_style, bool p_marker); // After display, position and float are known: which of the decorations above reach it.
 // Post-cascade fix-ups: border/outline widths (0 for none, snapped), blockification, overflow combinations.
 void css_style_finalize(ComputedStyle &r_style, const ComputedStyle *p_parent, bool p_is_root);
@@ -557,7 +636,13 @@ enum StyleDiff : uint8_t {
 	STYLE_DIFF_CONTAINING = 8, // Only whether the element is the containing block of absolute and fixed descendants: layout, if it has any.
 	STYLE_DIFF_MOVED = 16, // The transform, or what it is worked out with: no layout, but the scroll range around the element may change. Comes with STYLE_DIFF_PAINT.
 	STYLE_DIFF_OTHER = 4, // Neither (cursor, pointer-events): still "changed".
+	// With STYLE_DIFF_LAYOUT: what changed may alter which boxes the element has (display, position, float, content, text, lists, tables ...), not only how big and
+	// where they are. A layout change without it moved a size, a margin, a padding, a border width, a gap or a flex factor and nothing else (task 696): the element
+	// keeps its boxes and is laid out again. A diff made by hand, for a style that is new or whose cause is unknown, says STYLE_DIFF_LAYOUT_SHAPE too.
+	STYLE_DIFF_LAYOUT_SHAPE = 32,
 };
+// A layout change that may alter the boxes: what the code that has no field to look at (a new style, a pseudo-element) reports.
+constexpr uint8_t STYLE_DIFF_LAYOUT_BOXES = STYLE_DIFF_LAYOUT | STYLE_DIFF_LAYOUT_SHAPE;
 uint8_t css_diff_styles(const ComputedStyle &p_a, const ComputedStyle &p_b, bool *r_paint_other = nullptr);
 // Whether a value written for p_prop only changes that one field of a computed style: a plain number, px or percentage, or a list of
 // transform functions of them, for a property that is not inherited and that nothing else of the style is computed from.
@@ -574,6 +659,8 @@ bool css_property_animates_in_place(CssProp p_prop);
 uint8_t css_diff_animated_property(CssProp p_prop, const ComputedStyle &p_a, const ComputedStyle &p_b);
 // Whether a change of this longhand can change ComputedStyle::makes_containing_block() (the diff then adds STYLE_DIFF_CONTAINING).
 bool css_property_may_make_containing_block(CssProp p_prop);
+// Whether a change of this longhand moves a size, margin, padding, border width, gap or flex factor and nothing the boxes are made from (a layout change with no STYLE_DIFF_LAYOUT_SHAPE).
+bool css_property_is_geometry(CssProp p_prop);
 bool css_styles_equal_property(CssProp p_prop, const ComputedStyle &p_a, const ComputedStyle &p_b);
 
 // ---- Serialisation (getComputedStyle) ----

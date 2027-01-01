@@ -8,6 +8,7 @@
 		[b]Rain.[/b] The rain is one draw of streak quads that the GPU places as a pure function of the drop's index, the time and the camera, so the rain volume is always centered on the camera. A camera doing 250 m/s has no gap in front of it and no drops that pop, and the streaks lengthen with the camera's speed. It works with any renderer.
 		[b]Wet surfaces.[/b] The node drives [method RenderingServer.weather_set_parameter]. Every lit material darkens and gets smoother, with no per-material edits, and flat ground collects puddles that reflect through the screen-space or ray traced reflections and show ripples under rain. Only the Forward+ renderer has them, on every native driver and, on the web, in an export of a project that uses the weather; see [method RenderingServer.is_weather_supported]. Where it is not supported the rain and the lens still draw and the surfaces stay dry.
 		[b]The lens.[/b] Drops that grow, sit and run on the camera lens, streaked by the camera's speed.
+		[b]Rooms.[/b] Rain and wetness go through roofs unless you say otherwise: add a [WeatherExclusion3D] box for each room or porch. The rain keeps out of it, the surfaces inside stay dry and no drops land on a lens inside it.
 		The node also publishes [code]weather_wind[/code], [code]weather_rain[/code] and [code]weather_wetness[/code] as global shader parameters, for the game's own shaders. Add a [VehicleSpray3D] to each wheel of a fast vehicle for spray.
 		[codeblock]
 		@onready var weather = $Weather3D
@@ -17,6 +18,7 @@
 		    weather.transition_to(storm, 30.0)
 		[/codeblock]
 		[b]Note:[/b] Rain and drops are drawn by the camera of the node's viewport (or [member camera]). The node does nothing in the editor.
+		A web export with [code]shader_baker/enabled[/code] also bakes the rain, lens and spray shaders when the project uses the weather, so the first rain of a session does not stall while they compile.
 	</description>
 	<tutorials>
 	</tutorials>
@@ -97,7 +99,7 @@
 			The camera the rain and the lens follow. When empty, the current camera of the node's viewport.
 		</member>
 		<member name="dry_layers" type="int" setter="set_dry_layers" getter="get_dry_layers" default="0">
-			Instances on any of these render layers stay dry: wetness does not touch them. Use it for an interior or a material that should never look wet. A material can also opt out by itself with [code]render_mode no_wetness;[/code].
+			Instances on any of these render layers stay dry: wetness does not touch them. Use it for a mesh that should never look wet. For a room, a [WeatherExclusion3D] also keeps the rain out. A material can also opt out by itself with [member BaseMaterial3D.disable_wetness] or [code]render_mode no_wetness;[/code].
 		</member>
 		<member name="drying_time" type="float" setter="set_drying_time" getter="get_drying_time" default="600.0">
 			How many seconds the ground takes to dry from fully wet. Puddles drain a little faster.

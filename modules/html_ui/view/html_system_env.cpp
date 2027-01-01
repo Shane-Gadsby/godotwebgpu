@@ -50,6 +50,7 @@ struct State {
 	uint32_t poll_count = 0;
 	// The slow poll under way: one question a frame (see tick()).
 	int sweep_step = -1; // the next question, -1 while none is under way
+	uint64_t clock_frame = UINT64_MAX; // the frame that last looked whether the interval has passed
 	uint64_t sweep_frame = 0; // the frame that asked the last one
 	SystemEnvironment::Global sweep_global;
 	SystemEnvironment::WindowEnv sweep_window; // kept with its last question, so a view never reads half of it
@@ -239,6 +240,10 @@ bool SystemEnvironment::tick(uint64_t p_frame) {
 		return true;
 	}
 	if (s.sweep_step < 0) {
+		if (s.clock_frame == p_frame) {
+			return false; // another view looked at the clock in this frame
+		}
+		s.clock_frame = p_frame;
 		if (OS::get_singleton()->get_ticks_usec() - s.polled_usec < s.interval_usec) {
 			return false;
 		}
@@ -296,6 +301,7 @@ uint32_t SystemEnvironment::get_poll_count() {
 
 void SystemEnvironment::set_poll_interval_usec(uint64_t p_usec) {
 	state().interval_usec = p_usec;
+	state().clock_frame = UINT64_MAX;
 }
 
 void SystemEnvironment::reset_for_tests() {

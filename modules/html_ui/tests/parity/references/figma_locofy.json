@@ -1,0 +1,252 @@
+{
+ "viewport": [
+  800,
+  600
+ ],
+ "boxes": [
+  {
+   "path": "html",
+   "id": "",
+   "tag": "html",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 580,
+   "text": []
+  },
+  {
+   "path": "html>body",
+   "id": "",
+   "tag": "body",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 580,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)",
+   "id": "",
+   "tag": "div",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 580,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)>header:nth-child(1)",
+   "id": "",
+   "tag": "header",
+   "x": 20,
+   "y": 12,
+   "w": 760,
+   "h": 24,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)>header:nth-child(1)>img:nth-child(1)",
+   "id": "",
+   "tag": "img",
+   "x": 20,
+   "y": 12,
+   "w": 24,
+   "h": 24,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)>header:nth-child(1)>div:nth-child(2)",
+   "id": "",
+   "tag": "div",
+   "x": 728.766,
+   "y": 14,
+   "w": 51.234,
+   "h": 20,
+   "text": [
+    [
+     728.766,
+     14,
+     51.234,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(1)>h1:nth-child(2)",
+   "id": "",
+   "tag": "h1",
+   "x": 20,
+   "y": 60,
+   "w": 420,
+   "h": 96,
+   "text": [
+    [
+     20,
+     64,
+     308.75,
+     39
+    ],
+    [
+     20,
+     112,
+     215.578,
+     39
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(1)>button:nth-child(3)",
+   "id": "",
+   "tag": "button",
+   "x": 20,
+   "y": 180,
+   "w": 120,
+   "h": 44,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)>button:nth-child(3)>div:nth-child(1)",
+   "id": "",
+   "tag": "div",
+   "x": 40,
+   "y": 192,
+   "w": 80,
+   "h": 20,
+   "text": [
+    [
+     43.781,
+     192,
+     72.422,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(1)>section:nth-child(4)",
+   "id": "",
+   "tag": "section",
+   "x": 20,
+   "y": 248,
+   "w": 720,
+   "h": 320,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)>section:nth-child(4)>div:nth-child(1)",
+   "id": "",
+   "tag": "div",
+   "x": 20,
+   "y": 248,
+   "w": 352,
+   "h": 152,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)>section:nth-child(4)>div:nth-child(1)>div:nth-child(1)",
+   "id": "",
+   "tag": "div",
+   "x": 36,
+   "y": 264,
+   "w": 24,
+   "h": 24,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)>section:nth-child(4)>div:nth-child(1)>div:nth-child(2)",
+   "id": "",
+   "tag": "div",
+   "x": 36,
+   "y": 288,
+   "w": 320,
+   "h": 20,
+   "text": [
+    [
+     36,
+     288,
+     31.719,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(1)>section:nth-child(4)>div:nth-child(2)",
+   "id": "",
+   "tag": "div",
+   "x": 388,
+   "y": 248,
+   "w": 352,
+   "h": 152,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)>section:nth-child(4)>div:nth-child(2)>div:nth-child(1)",
+   "id": "",
+   "tag": "div",
+   "x": 404,
+   "y": 264,
+   "w": 24,
+   "h": 24,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)>section:nth-child(4)>div:nth-child(2)>div:nth-child(2)",
+   "id": "",
+   "tag": "div",
+   "x": 404,
+   "y": 288,
+   "w": 320,
+   "h": 20,
+   "text": [
+    [
+     404,
+     288,
+     41.016,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(1)>section:nth-child(4)>div:nth-child(3)",
+   "id": "",
+   "tag": "div",
+   "x": 20,
+   "y": 416,
+   "w": 352,
+   "h": 152,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)>section:nth-child(4)>div:nth-child(3)>div:nth-child(1)",
+   "id": "",
+   "tag": "div",
+   "x": 36,
+   "y": 432,
+   "w": 24,
+   "h": 24,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)>section:nth-child(4)>div:nth-child(3)>div:nth-child(2)",
+   "id": "",
+   "tag": "div",
+   "x": 36,
+   "y": 456,
+   "w": 320,
+   "h": 20,
+   "text": [
+    [
+     36,
+     456,
+     43.156,
+     20
+    ]
+   ]
+  }
+ ],
+ "fixture": "figma_locofy",
+ "tolerance": 0,
+ "generator": {
+  "browser": "chrome (system)",
+  "version": "159.0.8154.112"
+ }
+}

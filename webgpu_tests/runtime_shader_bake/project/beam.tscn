@@ -1,0 +1,8 @@
+[gd_scene format=3]
+
+[node name="Beam" type="Node2D"]
+
+[node name="Light" type="PointLight2D" parent="."]
+position = Vector2(640, 360)
+shape = 1
+volumetric_intensity = 1.0

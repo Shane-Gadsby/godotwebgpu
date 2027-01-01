@@ -1,0 +1,111 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://main.gd" id="1"]
+
+[sub_resource type="StandardMaterial3D" id="mred"]
+albedo_color = Color(0.9, 0.1, 0.1, 1)
+roughness = 0.6
+subsurf_scatter_enabled = true
+subsurf_scatter_strength = 0.5
+
+[sub_resource type="StandardMaterial3D" id="mblue"]
+albedo_color = Color(0.1, 0.2, 0.9, 1)
+roughness = 0.6
+
+[sub_resource type="StandardMaterial3D" id="mgreen"]
+albedo_color = Color(0.1, 0.8, 0.1, 1)
+roughness = 0.6
+
+[sub_resource type="StandardMaterial3D" id="myellow"]
+albedo_color = Color(0.9, 0.8, 0.1, 1)
+roughness = 0.6
+
+[sub_resource type="BoxMesh" id="bred"]
+material = SubResource("mred")
+
+[sub_resource type="BoxMesh" id="bblue"]
+material = SubResource("mblue")
+
+[sub_resource type="BoxMesh" id="bgreen"]
+material = SubResource("mgreen")
+
+[sub_resource type="BoxMesh" id="byellow"]
+material = SubResource("myellow")
+
+[sub_resource type="World3D" id="world_once"]
+
+[sub_resource type="World3D" id="world_clear"]
+
+[sub_resource type="ViewportTexture" id="tOnce"]
+viewport_path = NodePath("Once")
+
+[sub_resource type="ViewportTexture" id="tClear"]
+viewport_path = NodePath("Clear")
+
+[node name="Main" type="Node3D"]
+script = ExtResource("1")
+
+[node name="Camera" type="Camera3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 3)
+current = true
+
+[node name="Light" type="DirectionalLight3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 0.8, 0.6, 0, -0.6, 0.8, 0, 2, 2)
+shadow_enabled = true
+
+[node name="red" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -1.2, 0, 0)
+mesh = SubResource("bred")
+
+[node name="blue" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.3, 0, 0)
+mesh = SubResource("bblue")
+
+[node name="Once" type="SubViewport" parent="."]
+world_3d = SubResource("world_once")
+size = Vector2i(120, 120)
+render_target_update_mode = 1
+
+[node name="Camera" type="Camera3D" parent="Once"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 3)
+current = true
+
+[node name="Light" type="DirectionalLight3D" parent="Once"]
+transform = Transform3D(1, 0, 0, 0, 0.8, 0.6, 0, -0.6, 0.8, 0, 2, 2)
+shadow_enabled = true
+
+[node name="green" type="MeshInstance3D" parent="Once"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0)
+mesh = SubResource("bgreen")
+
+[node name="ShowOnce" type="TextureRect" parent="."]
+offset_left = 510.0
+offset_top = 20.0
+offset_right = 630.0
+offset_bottom = 140.0
+texture = SubResource("tOnce")
+
+[node name="Clear" type="SubViewport" parent="."]
+world_3d = SubResource("world_clear")
+transparent_bg = true
+size = Vector2i(120, 120)
+render_target_update_mode = 4
+
+[node name="Camera" type="Camera3D" parent="Clear"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 3)
+current = true
+
+[node name="Light" type="DirectionalLight3D" parent="Clear"]
+transform = Transform3D(1, 0, 0, 0, 0.8, 0.6, 0, -0.6, 0.8, 0, 2, 2)
+shadow_enabled = true
+
+[node name="yellow" type="MeshInstance3D" parent="Clear"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0)
+mesh = SubResource("byellow")
+
+[node name="ShowClear" type="TextureRect" parent="."]
+offset_left = 510.0
+offset_top = 180.0
+offset_right = 630.0
+offset_bottom = 300.0
+texture = SubResource("tClear")

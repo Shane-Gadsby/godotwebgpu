@@ -368,6 +368,11 @@ layout(set = 1, binding = 0, std140) uniform SceneDataBlock {
 }
 scene_data_block;
 
+// For code after the shader's `projection_matrix` macro, which cannot name the member itself.
+vec3 scene_view_vector(vec3 p_vertex) {
+	return scene_view_vector(scene_data_block.data.projection_matrix, p_vertex, vec3(0.0));
+}
+
 struct InstanceData {
 	highp mat3x4 transform;
 	vec4 compressed_aabb_position_pad; // Only .xyz is used. .w is padding.

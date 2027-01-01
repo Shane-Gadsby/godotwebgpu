@@ -32,9 +32,11 @@
 
 #ifdef GLES3_ENABLED
 
+#include "core/templates/local_vector.h"
 #include "core/templates/rid_owner.h"
 #include "core/templates/self_list.h"
 #include "drivers/gles3/shaders/canvas.glsl.gen.h"
+#include "drivers/gles3/shaders/fog_volume.glsl.gen.h"
 #include "drivers/gles3/shaders/particles.glsl.gen.h"
 #include "drivers/gles3/shaders/scene.glsl.gen.h"
 #include "drivers/gles3/shaders/sky.glsl.gen.h"
@@ -86,6 +88,9 @@ struct Shader {
 
 struct MaterialData {
 	void update_uniform_buffer(const HashMap<StringName, ShaderLanguage::ShaderNode::Uniform> &p_uniforms, const uint32_t *p_uniform_offsets, const HashMap<StringName, Variant> &p_parameters, uint8_t *p_buffer, uint32_t p_buffer_size);
+	// Sky materials: Colors are written to the uniform block as linear light.
+	bool linear_color = false;
+
 	void update_textures(const HashMap<StringName, Variant> &p_parameters, const HashMap<StringName, HashMap<int, RID>> &p_default_textures, const Vector<ShaderCompiler::GeneratedCode::Texture> &p_texture_uniforms, RID *p_textures, bool p_use_linear_color);
 	RID get_default_texture_id(ShaderLanguage::DataType p_type, ShaderLanguage::ShaderNode::Uniform::Hint p_hint);
 
@@ -103,7 +108,13 @@ protected:
 	GLuint uniform_buffer = GLuint(0);
 	Vector<RID> texture_cache;
 
+public:
+	// The units after the first that `bind_uniforms()` may take.
+
 private:
+	// The parameters to write over the block already uploaded; null to rebuild all of it.
+	const LocalVector<StringName> *changed_params = nullptr;
+	void _update_changed_uniforms(const HashMap<StringName, ShaderLanguage::ShaderNode::Uniform> &p_uniforms, const uint32_t *p_uniform_offsets, const HashMap<StringName, Variant> &p_parameters);
 	friend class MaterialStorage;
 	RID self;
 	List<RID>::Element *global_buffer_E = nullptr;
@@ -123,6 +134,8 @@ struct Material {
 	uint32_t shader_id = 0;
 	bool uniform_dirty = false;
 	bool texture_dirty = false;
+	// Single values changed since the last upload, when the whole block doesn't have to be rebuilt.
+	LocalVector<StringName> dirty_params;
 	HashMap<StringName, Variant> params;
 	int32_t priority = 0;
 	RID next_pass;
@@ -151,9 +164,13 @@ struct CanvasShaderData : public ShaderData {
 	// Make sure to add the init to `set_code` whenever adding new members.
 
 	bool valid;
+	// A program of this shader did not link in the driver: the canvas draws its items without the material from then on.
+	bool link_failed;
 	RID version;
 
 	Vector<ShaderCompiler::GeneratedCode::Texture> texture_uniforms;
+	int texture_units = 0; // Units the textures take, from unit 1.
+	int sampled_units = 0; // With the screen, depth and global uniform textures the code reads.
 
 	Vector<uint32_t> ubo_offsets;
 	uint32_t ubo_size;
@@ -168,6 +185,8 @@ struct CanvasShaderData : public ShaderData {
 	bool uses_time;
 	bool uses_custom0;
 	bool uses_custom1;
+	bool uses_vertex_id = false;
+	bool unshaded; // No light touches what it draws.
 
 	uint64_t vertex_input_mask;
 
@@ -190,6 +209,16 @@ struct CanvasMaterialData : public MaterialData {
 	virtual void update_parameters(const HashMap<StringName, Variant> &p_parameters, bool p_uniform_dirty, bool p_textures_dirty);
 	virtual void bind_uniforms();
 	virtual ~CanvasMaterialData();
+
+	// HDR 2D, after bind_uniforms(): swaps in the block with the colors linear, and finds which of the source_color textures
+	// bound are sRGB encoded.
+	void bind_linear_colors();
+	uint32_t source_color_mask = 0;
+
+private:
+	const HashMap<StringName, Variant> *parameters = nullptr; // The material's own.
+	GLuint linear_uniform_buffer = 0; // Made for the first linear target that draws it.
+	bool linear_dirty = true;
 };
 
 MaterialData *_create_canvas_material_func(ShaderData *p_shader);
@@ -214,6 +243,8 @@ struct SkyShaderData : public ShaderData {
 	bool uses_position;
 	bool uses_half_res;
 	bool uses_quarter_res;
+	bool uses_half_res_color;
+	bool uses_quarter_res_color;
 	bool uses_light;
 
 	virtual void set_code(const String &p_Code);
@@ -228,6 +259,11 @@ ShaderData *_create_sky_shader_func();
 
 struct SkyMaterialData : public MaterialData {
 	SkyShaderData *shader_data = nullptr;
+	// Set by bind_uniforms(), for the shader's uniform of that name.
+	uint32_t source_color_mask = 0;
+
+	SkyMaterialData() { linear_color = true; }
+
 	bool uniform_set_updated = false;
 
 	virtual void set_render_priority(int p_priority) {}
@@ -239,6 +275,46 @@ struct SkyMaterialData : public MaterialData {
 
 MaterialData *_create_sky_material_func(ShaderData *p_shader);
 
+/* Fog Materials (FogVolume) */
+
+struct FogShaderData : public ShaderData {
+	// All these members are (re)initialized in `set_code`.
+	bool valid = false;
+	RID version;
+
+	Vector<ShaderCompiler::GeneratedCode::Texture> texture_uniforms;
+
+	Vector<uint32_t> ubo_offsets;
+	uint32_t ubo_size = 0;
+
+	String code;
+
+	bool uses_time = false;
+
+	virtual void set_code(const String &p_code);
+	virtual bool is_animated() const;
+	virtual bool casts_shadows() const;
+	virtual RenderingServerTypes::ShaderNativeSourceCode get_native_source_code() const;
+	virtual ~FogShaderData();
+};
+
+ShaderData *_create_fog_shader_func();
+
+struct FogMaterialData : public MaterialData {
+	FogShaderData *shader_data = nullptr;
+	// Set by bind_uniforms(), for the shader's uniform of that name.
+	uint32_t source_color_mask = 0;
+
+	FogMaterialData() { linear_color = true; }
+
+	virtual void set_render_priority(int p_priority) {}
+	virtual void set_next_pass(RID p_pass) {}
+	virtual void update_parameters(const HashMap<StringName, Variant> &p_parameters, bool p_uniform_dirty, bool p_textures_dirty);
+	virtual void bind_uniforms();
+};
+
+MaterialData *_create_fog_material_func(ShaderData *p_shader);
+
 /* Scene Materials */
 
 struct SceneShaderData : public ShaderData {
@@ -247,8 +323,7 @@ struct SceneShaderData : public ShaderData {
 		BLEND_MODE_ADD,
 		BLEND_MODE_SUB,
 		BLEND_MODE_MUL,
-		BLEND_MODE_PREMULT_ALPHA,
-		BLEND_MODE_ALPHA_TO_COVERAGE
+		BLEND_MODE_PREMULT_ALPHA
 	};
 
 	enum DepthDraw {
@@ -293,6 +368,8 @@ struct SceneShaderData : public ShaderData {
 	RID version;
 
 	Vector<ShaderCompiler::GeneratedCode::Texture> texture_uniforms;
+	int texture_units = 0; // Units the textures take, from unit 0.
+	int sampled_units = 0; // With the renderer's textures the code reads: screen, depth and global uniforms.
 
 	Vector<uint32_t> ubo_offsets;
 	uint32_t ubo_size;
@@ -313,6 +390,7 @@ struct SceneShaderData : public ShaderData {
 	bool uses_point_size;
 	bool uses_alpha;
 	bool uses_alpha_clip;
+	bool uses_alpha_antialiasing;
 	bool uses_blend_alpha;
 	bool uses_depth_prepass_alpha;
 	bool uses_discard;
@@ -322,12 +400,23 @@ struct SceneShaderData : public ShaderData {
 	bool wireframe;
 
 	bool unshaded;
+	bool uses_vertex_lighting;
+	bool uses_shadow_to_opacity;
 	bool uses_vertex;
 	bool uses_position;
+	bool writes_depth;
+	bool writes_z_clip_scale;
+	bool uses_skip_vertex_transform;
+	// The code reads a built-in that differs between a draw of one mesh and an instanced draw of many
+	// (INSTANCE_ID, or a model matrix outside the vertex stage), so its surfaces are never merged.
+	bool uses_per_draw_builtins;
 	bool uses_sss;
 	bool uses_transmittance;
 	bool uses_screen_texture;
 	bool uses_screen_texture_mipmaps;
+	// How the screen texture is sampled. It is one texture on one unit: with several uniforms, the one that asks for most.
+	RSE::CanvasItemTextureFilter screen_texture_filter = RSE::CANVAS_ITEM_TEXTURE_FILTER_LINEAR_WITH_MIPMAPS;
+	RSE::CanvasItemTextureRepeat screen_texture_repeat = RSE::CANVAS_ITEM_TEXTURE_REPEAT_ENABLED;
 	bool uses_depth_texture;
 	bool uses_normal_texture;
 	bool uses_bent_normal_texture;
@@ -351,6 +440,17 @@ struct SceneShaderData : public ShaderData {
 	uint64_t vertex_input_mask;
 
 	virtual void set_code(const String &p_Code);
+
+	// Whether a surface's shadow may be drawn with the default material: the shader leaves the shape of what it draws
+	// alone. The cull mode does not count: the shadow pass sets it from the surface's own material. DEPTH counts only for a
+	// shader that does not cull back faces, whose program Forward+ keeps for the shadow.
+	_FORCE_INLINE_ bool uses_shared_shadow_material() const {
+		return !uses_particle_trails && !writes_modelview_or_projection && !uses_vertex && !uses_position && !uses_point_size && !writes_z_clip_scale && !uses_skip_vertex_transform && !uses_discard && !uses_depth_prepass_alpha && !uses_alpha_clip && !uses_alpha_antialiasing && !uses_world_coordinates && !wireframe && !(writes_depth && cull_mode != RSE::CULL_MODE_BACK);
+	}
+	// The same for the depth pre-pass, which the color pass tests against to the bit.
+	_FORCE_INLINE_ bool uses_shared_depth_material() const {
+		return uses_shared_shadow_material() && !writes_depth;
+	}
 	virtual bool is_animated() const;
 	virtual bool casts_shadows() const;
 	virtual RenderingServerTypes::ShaderNativeSourceCode get_native_source_code() const;
@@ -367,6 +467,7 @@ struct SceneMaterialData : public MaterialData {
 	uint32_t index = 0;
 	RID next_pass;
 	uint8_t priority = 0;
+	uint32_t linear_texture_mask = 0; // Found by bind_uniforms().
 	virtual void set_render_priority(int p_priority);
 	virtual void set_next_pass(RID p_pass);
 	virtual void update_parameters(const HashMap<StringName, Variant> &p_parameters, bool p_uniform_dirty, bool p_textures_dirty);
@@ -526,7 +627,8 @@ struct GlobalShaderUniforms {
 	bool *buffer_dirty_regions = nullptr;
 	uint32_t buffer_dirty_region_count = 0;
 
-	uint32_t buffer_size;
+	uint32_t buffer_size; // The most slots that may be used: the project setting, clamped to what the hardware takes.
+	uint32_t buffer_capacity = 0; // The slots the arrays and the texture hold now. Grows with use.
 
 	bool must_update_texture_materials = false;
 	bool must_update_buffer_materials = false;
@@ -544,6 +646,7 @@ private:
 	GlobalShaderUniforms global_shader_uniforms;
 
 	int32_t _global_shader_uniform_allocate(uint32_t p_elements);
+	void _global_shader_uniform_reserve(uint32_t p_capacity);
 	void _global_shader_uniform_store_in_buffer(int32_t p_index, RSE::GlobalShaderParameterType p_type, const Variant &p_value);
 	void _global_shader_uniform_mark_buffer_dirty(int32_t p_index, int32_t p_elements);
 
@@ -610,6 +713,7 @@ public:
 	struct Shaders {
 		CanvasShaderGLES3 canvas_shader;
 		SkyShaderGLES3 sky_shader;
+		FogVolumeShaderGLES3 fog_volume_shader;
 		SceneShaderGLES3 scene_shader;
 		ParticlesShaderGLES3 particles_process_shader;
 		TexBlitShaderGLES3 tex_blit_shader;
@@ -618,6 +722,7 @@ public:
 		ShaderCompiler compiler_scene;
 		ShaderCompiler compiler_particles;
 		ShaderCompiler compiler_sky;
+		ShaderCompiler compiler_fog;
 		ShaderCompiler compiler_tex_blit;
 	} shaders;
 

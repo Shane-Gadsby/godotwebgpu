@@ -181,6 +181,8 @@ layout(set = 1, binding = 2) uniform texture3D sdfgi_occlusion_texture;
 layout(set = 0, binding = 15, std140) uniform Params {
 	vec2 fog_frustum_size_begin;
 	vec2 fog_frustum_size_end;
+	vec2 fog_frustum_center_begin;
+	vec2 fog_frustum_center_end;
 
 	float fog_frustum_end;
 	float ambient_inject;
@@ -326,6 +328,14 @@ float texture_linear_depth(texture2D p_tex, vec2 p_uv) {
 	return mix(mix(g.w, g.z, f.x), mix(g.x, g.y, f.x), f.y);
 }
 
+// The distance along a spot light's axis of a depth in its shadow map (reversed: 1 at the near plane, 0 at the range).
+// The near plane is the one RendererSceneCull gives the shadow camera.
+float spot_shadow_distance(float depth, float inv_range) {
+	float range = 1.0 / inv_range;
+	float near = min(0.025, range);
+	return near * range / max(depth * (range - near) + near, 1e-6);
+}
+
 #define TEMPORAL_FRAMES 16
 
 const vec3 halton_map[TEMPORAL_FRAMES] = vec3[](
@@ -379,6 +389,7 @@ void main() {
 	view_pos.xy = (fog_unit_pos.xy * 2.0 - 1.0) * mix(params.fog_frustum_size_begin, params.fog_frustum_size_end, vec2(fog_unit_pos.z));
 	view_pos.z = -params.fog_frustum_end * fog_unit_pos.z;
 	view_pos.y = -view_pos.y;
+	view_pos.xy += mix(params.fog_frustum_center_begin, params.fog_frustum_center_end, vec2(fog_unit_pos.z));
 
 	vec4 reprojected_density = vec4(0.0);
 	float reproject_amount = 0.0;
@@ -386,6 +397,7 @@ void main() {
 	if (params.use_temporal_reprojection) {
 		vec3 prev_view = (params.to_prev_view * vec4(view_pos, 1.0)).xyz;
 		//undo transform into prev view
+		prev_view.xy -= mix(params.fog_frustum_center_begin, params.fog_frustum_center_end, vec2(prev_view.z / -params.fog_frustum_end));
 		prev_view.y = -prev_view.y;
 		//z back to unit size
 		prev_view.z /= -params.fog_frustum_end;
@@ -416,6 +428,7 @@ void main() {
 			view_pos.xy = (fog_unit_pos.xy * 2.0 - 1.0) * mix(params.fog_frustum_size_begin, params.fog_frustum_size_end, vec2(fog_unit_pos.z));
 			view_pos.z = -params.fog_frustum_end * fog_unit_pos.z;
 			view_pos.y = -view_pos.y;
+			view_pos.xy += mix(params.fog_frustum_center_begin, params.fog_frustum_center_end, vec2(fog_unit_pos.z));
 		}
 	}
 
@@ -635,7 +648,8 @@ void main() {
 							vec4 v = vec4(view_pos, 1.0);
 
 							vec4 splane = (spot_lights.data[light_index].shadow_matrix * v);
-							splane.z -= spot_lights.data[light_index].shadow_bias;
+							// Added, as for surfaces: depth is reversed, so a larger value is nearer the light.
+							splane.z += spot_lights.data[light_index].shadow_bias;
 							float safe_w = abs(splane.w) > 1e-6 ? splane.w : (splane.w >= 0.0 ? 1e-6 : -1e-6);
 							splane /= safe_w;
 
@@ -643,7 +657,9 @@ void main() {
 
 							float depth = texture_linear_depth(shadow_depth_atlas, pos.xy);
 
-							shadow_attenuation = mix(1.0 - spot_lights.data[light_index].shadow_opacity, 1.0, exp(min(0.0, (pos.z - depth)) / spot_lights.data[light_index].inv_radius * INV_FOG_FADE));
+							// The fade is per metre behind the occluder, and a spot's shadow map holds perspective depth.
+							float behind = spot_shadow_distance(depth, spot_lights.data[light_index].inv_radius) - spot_shadow_distance(pos.z, spot_lights.data[light_index].inv_radius);
+							shadow_attenuation = mix(1.0 - spot_lights.data[light_index].shadow_opacity, 1.0, exp(min(0.0, behind) * INV_FOG_FADE));
 						}
 						total_light += light * attenuation * shadow_attenuation * henyey_greenstein(dot(safe_normalize(light_rel_vec), safe_normalize(view_pos)), params.phase_g) * spot_lights.data[light_index].volumetric_fog_energy;
 					}
@@ -829,7 +845,8 @@ void main() {
 						occ_pos *= sdfgi.occlusion_renormalize;
 						float occlusion = dot(textureLod(sampler3D(sdfgi_occlusion_texture, linear_sampler), occ_pos, 0.0), occ_mask);
 
-						weight *= max(occlusion, 0.01);
+						// A tiny floor, so probes the point cannot see do not leak in; see gi.glsl.
+						weight *= max(occlusion, 0.000001);
 					}
 
 					// Compute ambient texture position

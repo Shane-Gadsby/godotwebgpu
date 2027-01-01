@@ -358,7 +358,7 @@ void Fixer::move_import_to_top() {
 		bool any_rule = false;
 		for (int top : sheet.data.top_level) {
 			const CssRule &r = sheet.data.rules[top];
-			const bool leading = r.type == CSS_RULE_IMPORT || (r.type == CSS_RULE_UNKNOWN_AT && r.at_name == StringName("charset"));
+			const bool leading = r.type == CSS_RULE_IMPORT || (r.type == CSS_RULE_UNKNOWN_AT && r.at().at_name == StringName("charset"));
 			if (!leading) {
 				if (!any_rule) {
 					insert_at = r.span.begin;

@@ -486,9 +486,12 @@ HtmlUIEditorTools::~HtmlUIEditorTools() {
 }
 
 void HtmlUIEditorTools::build_toolbar(Container *p_bar) {
-	edit_toggle = memnew(CheckButton);
-	edit_toggle->set_text(TTR("Move and resize"));
-	edit_toggle->set_tooltip_text(TTR("Drag the selected element in the preview to move it, drag a handle to resize it. The result is written as CSS. Hold Alt to turn snapping off for one drag, Shift to keep a move on one axis."));
+	edit_toggle = memnew(Button);
+	edit_toggle->set_name("MoveResizeTool");
+	edit_toggle->set_toggle_mode(true);
+	edit_toggle->set_theme_type_variation("FlatButton");
+	edit_toggle->set_accessibility_name(TTRC("Move and Resize"));
+	edit_toggle->set_tooltip_text(TTR("Move and Resize: drag the selected element in the preview to move it, drag a handle to resize it. The result is written as CSS. Hold Alt to turn snapping off for one drag, Shift to keep a move on one axis."));
 	edit_toggle->connect(SceneStringName(toggled), callable_mp(this, &HtmlUIEditorTools::_edit_toggled));
 	p_bar->add_child(edit_toggle);
 	write_target = memnew(OptionButton);
@@ -496,10 +499,13 @@ void HtmlUIEditorTools::build_toolbar(Container *p_bar) {
 	write_target->add_item(TTR("Write to the matched rule"), 1);
 	write_target->set_tooltip_text(TTR("Where a move or resize goes: the element's own style attribute, or the rule that already styles it."));
 	p_bar->add_child(write_target);
-	snap_check = memnew(CheckBox);
-	snap_check->set_text(TTR("Snap"));
+	snap_check = memnew(Button);
+	snap_check->set_name("SnapTool");
+	snap_check->set_toggle_mode(true);
+	snap_check->set_theme_type_variation("FlatButton");
+	snap_check->set_accessibility_name(TTRC("Snap"));
 	snap_check->set_pressed(true);
-	snap_check->set_tooltip_text(TTR("Snap to the edges and centres of the siblings and the parent."));
+	snap_check->set_tooltip_text(TTR("Snap: snap to the edges and centres of the siblings and the parent."));
 	snap_check->connect(SceneStringName(toggled), callable_mp(this, &HtmlUIEditorTools::_snap_toggled));
 	p_bar->add_child(snap_check);
 }
@@ -517,8 +523,7 @@ void HtmlUIEditorTools::build_overlay(Control *p_stage) {
 }
 
 void HtmlUIEditorTools::build_tabs(TabContainer *p_tabs) {
-	p_tabs->set_custom_minimum_size(Size2(HtmlUI::PreviewLayout::MIN_PANELS, 0) * EDSCALE); // The tabs scroll when they do not fit: the preview keeps its room.
-	p_tabs->set_clip_tabs(true);
+	p_tabs->set_clip_tabs(true); // The tabs scroll when they do not fit: the preview keeps its room.
 	VBoxContainer *box = memnew(VBoxContainer);
 	box->set_name(TTR("Warnings"));
 	p_tabs->add_child(box);
@@ -554,6 +559,26 @@ void HtmlUIEditorTools::set_snap(bool p_on) {
 	snap_check->set_pressed(p_on);
 }
 
+Control *HtmlUIEditorTools::get_edit_toggle() const {
+	return edit_toggle;
+}
+
+Control *HtmlUIEditorTools::get_snap_check() const {
+	return snap_check;
+}
+
+bool HtmlUIEditorTools::is_visual_editing() const {
+	return edit_toggle && edit_toggle->is_pressed();
+}
+
+bool HtmlUIEditorTools::is_snap() const {
+	return snap_check && snap_check->is_pressed();
+}
+
+bool HtmlUIEditorTools::is_write_to_rule() const {
+	return write_target && write_target->get_selected() == 1;
+}
+
 bool HtmlUIEditorTools::select_element_by_id(const String &p_id) {
 	for (int n = 1; n < editor->tree.nodes.size(); n++) {
 		const HtmlUI::HtmlSourceNode &node = editor->tree.get(n);
@@ -583,7 +608,7 @@ void HtmlUIEditorTools::_visual_click(const Point2 &p_point) {
 	if (!hv) {
 		return;
 	}
-	Ref<HtmlElement> el = hv->get_element_at(p_point);
+	Ref<HtmlElement> el = hv->get_element_at_point(p_point);
 	if (el.is_valid()) {
 		editor->_select_node(editor->_node_for_element(el));
 	}
@@ -823,7 +848,7 @@ void HtmlUIEditorTools::_warning_activated() {
 	const String file = w.get("file", String());
 	const int line = w.get("line", 1);
 	if (file == editor->path) {
-		editor->source_toggle->set_pressed(true);
+		editor->show_source(true);
 		editor->code_edit->set_caret_line(CLAMP(line - 1, 0, editor->code_edit->get_line_count() - 1));
 		editor->code_edit->set_caret_column(MAX(0, (int)w.get("column", 1) - 1));
 		editor->code_edit->center_viewport_to_caret();

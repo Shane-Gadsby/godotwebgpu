@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="MetaHumanHairShadow" inherits="SkeletonModifier3D" api_type="core" experimental="" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../../../doc/class.xsd">
+	<brief_description>
+		Keeps a MetaHuman's hair density grids on its head, for the shadows of the hair on itself and on the skin.
+	</brief_description>
+	<description>
+		Added by the MetaHuman importer under the character's [Skeleton3D] (see [code]metahuman/hair/density_shadow[/code] and [code]metahuman/hair/skin_occlusion[/code] in [EditorSceneFormatImporterMetaHuman]). It gives the materials of the hair and skin meshes their [MetaHumanHairDensity] grid, and whenever the head bone moves it gives each of those meshes the matrix from the posed skeleton back to the grid. The grids are rigid with the head: hair that hangs on to the shoulders moves with the head here.
+		While the node is off ([member SkeletonModifier3D.active] is [code]false[/code]), out of the tree or freed, the grids would not follow the head, so the meshes are shaded without them: the hair by its baked occlusion, as with [code]metahuman/hair/density_shadow[/code] off, and the skin without the darkening from the hair above it. Switching the node on again brings the grids back. The same goes for a mesh the node does not list. A character imported before this needs a Reimport.
+	</description>
+	<tutorials>
+	</tutorials>
+	<members>
+		<member name="hair_density" type="MetaHumanHairDensity" setter="set_hair_density" getter="get_hair_density">
+			The scalp hair with the head filled in, which the hair's own shaders march towards each light.
+		</member>
+		<member name="hair_meshes" type="NodePath[]" setter="set_hair_meshes" getter="get_hair_meshes" default="[]">
+			The [MeshInstance3D]s that use [member hair_density].
+		</member>
+		<member name="head_bone" type="StringName" setter="set_head_bone" getter="get_head_bone" default="&amp;&quot;head&quot;">
+			The bone the grids are rigid with.
+		</member>
+		<member name="skin_density" type="MetaHumanHairDensity" setter="set_skin_density" getter="get_skin_density">
+			Every drawn groom, without the head, which darkens the skin near it.
+		</member>
+		<member name="skin_meshes" type="NodePath[]" setter="set_skin_meshes" getter="get_skin_meshes" default="[]">
+			The [MeshInstance3D]s that use [member skin_density].
+		</member>
+	</members>
+</class>

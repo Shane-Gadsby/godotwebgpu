@@ -186,19 +186,21 @@ bool is_disabled(const Dom &p_dom, NodeId p_node) {
 	return (p_dom.get(p_node).state & STATE_DISABLED) || p_dom.has_attribute(p_node, names().disabled);
 }
 
-// Writes an attribute without marking style or layout dirty: only the paint changes (a typed value, a range thumb).
-void write_attr_quiet(HtmlView &p_view, Dom &p_dom, NodeId p_node, const StringName &p_name, const String &p_value) {
+// Writes an attribute without marking style or layout dirty: only the paint changes (a typed value, a range thumb). p_painted: the part that
+// shows it, when the control's own paint does not read it.
+void write_attr_quiet(HtmlView &p_view, Dom &p_dom, NodeId p_node, const StringName &p_name, const String &p_value, NodeId p_painted = INVALID_NODE) {
 	Node &node = p_dom.get_mut(p_node);
-	for (Attribute &a : node.attributes) {
+	for (uint32_t i = 0; i < node.attributes.size(); i++) {
+		Attribute &a = node.attributes[i];
 		if (a.name == p_name) {
 			if (a.value == p_value) {
 				return;
 			}
 			a.value = p_value;
-			a.span = SourceSpan();
-			a.value_span = SourceSpan();
+			p_dom.set_attribute_spans(p_node, i, SourceSpan(), SourceSpan());
+			p_view.get_forms().note_changed(p_node); // prepare() works its text out again
 			p_dom.note_touched(p_node, p_name); // sync_parts() looks at this control with the next change
-			p_dom.mark_dirty(p_node, DIRTY_PAINT);
+			p_dom.mark_dirty(p_painted != INVALID_NODE ? p_painted : p_node, DIRTY_PAINT);
 			p_view.queue_update();
 			return;
 		}
@@ -301,29 +303,69 @@ FormControls::Kind FormControls::kind_of(const Dom &p_dom, NodeId p_node) {
 	const Names &n = names();
 	if (tag == n.input) {
 		const String *t = p_dom.get_attribute(p_node, n.type);
-		const String type = t ? t->strip_edges().to_lower() : String();
-		if (type.is_empty() || type == "text" || type == "password" || type == "number" || type == "email" || type == "search" || type == "url" || type == "tel") {
+		if (!t) {
 			return KIND_TEXT;
 		}
-		if (type == "checkbox") {
+		// The type is the attribute's text with the white space around it taken off and in lower case. kind_of() is asked every frame
+		// a field has the focus and in paint and key handling, so an ASCII type (every one there is) is compared where it stands, with
+		// no string made; one with other characters in it takes the slow way, as it always did.
+		const char32_t *c = t->ptr();
+		int from = 0, to = t->length();
+		while (from < to && c[from] <= 32) {
+			from++;
+		}
+		while (to > from && c[to - 1] <= 32) {
+			to--;
+		}
+		bool ascii = true;
+		for (int i = from; i < to; i++) {
+			if (c[i] > 127) {
+				ascii = false;
+				break;
+			}
+		}
+		String slow;
+		if (!ascii) {
+			slow = t->strip_edges().to_lower();
+		}
+		const auto is = [&](const char *p_name) {
+			if (!ascii) {
+				return slow == p_name;
+			}
+			int i = from;
+			for (; i < to && *p_name; i++, p_name++) {
+				char32_t ch = c[i];
+				if (ch >= 'A' && ch <= 'Z') {
+					ch += 'a' - 'A';
+				}
+				if (ch != (char32_t)*p_name) {
+					return false;
+				}
+			}
+			return i == to && !*p_name;
+		};
+		if (from == to || is("text") || is("password") || is("number") || is("email") || is("search") || is("url") || is("tel")) {
+			return KIND_TEXT;
+		}
+		if (is("checkbox")) {
 			return KIND_CHECKBOX;
 		}
-		if (type == "radio") {
+		if (is("radio")) {
 			return KIND_RADIO;
 		}
-		if (type == "range") {
+		if (is("range")) {
 			return KIND_RANGE;
 		}
-		if (type == "button" || type == "submit" || type == "reset") {
+		if (is("button") || is("submit") || is("reset")) {
 			return KIND_BUTTON;
 		}
-		if (type == "date" || type == "time" || type == "datetime-local" || type == "month" || type == "week") {
+		if (is("date") || is("time") || is("datetime-local") || is("month") || is("week")) {
 			return KIND_DATETIME;
 		}
-		if (type == "color") {
+		if (is("color")) {
 			return KIND_COLOR;
 		}
-		if (type == "file") {
+		if (is("file")) {
 			return KIND_FILE;
 		}
 		return KIND_NONE;
@@ -361,9 +403,10 @@ bool FormControls::is_labelable(const Dom &p_dom, NodeId p_node) {
 	return tag == n.button || tag == n.meter || tag == n.progress || tag == n.select || tag == n.textarea || tag == SNAME("output");
 }
 
-NodeId FormControls::find_form(const Dom &p_dom, NodeId p_node) {
+// The form element p_node is in or names with `form`, whoever wrote either.
+static NodeId enclosing_form(const Dom &p_dom, NodeId p_node) {
 	if (const String *id = p_dom.get_attribute(p_node, names().form_attr)) {
-		NodeId f = const_cast<Dom &>(p_dom).get_element_by_id(StringName(*id));
+		NodeId f = p_dom.get_referenced_element(p_node, StringName(*id));
 		if (f != INVALID_NODE && p_dom.get(f).tag == names().form) {
 			return f;
 		}
@@ -375,6 +418,12 @@ NodeId FormControls::find_form(const Dom &p_dom, NodeId p_node) {
 		}
 	}
 	return INVALID_NODE;
+}
+
+NodeId FormControls::find_form(const Dom &p_dom, NodeId p_node) {
+	// A confined mod's control is no part of a form of the game's: not its validity, its submission or its radio groups.
+	const NodeId form = enclosing_form(p_dom, p_node);
+	return p_dom.reaches_out(p_node, form) ? INVALID_NODE : form;
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -437,6 +486,7 @@ void FormControls::_write_text_value(HtmlView &p_view, NodeId p_node, const Stri
 		const NodeId text = first_text_child(dom, p_node, only);
 		if (only && !toggles) {
 			dom.get_mut(text).text = p_value;
+			states.mark(p_node);
 			dom.mark_dirty(p_node, DIRTY_PAINT);
 		} else {
 			dom.set_text_content(p_node, p_value);
@@ -445,6 +495,11 @@ void FormControls::_write_text_value(HtmlView &p_view, NodeId p_node, const Stri
 		dom.set_attribute(p_node, names().value, p_value);
 	} else {
 		write_attr_quiet(p_view, dom, p_node, names().value, p_value);
+	}
+	if (const ComputedStyle *fs = p_view.style_result.get(dom, p_node)) {
+		if (fs->field_sizing_content) {
+			dom.mark_dirty(p_node, DIRTY_LAYOUT); // field-sizing: content: the box is as big as what is typed
+		}
 	}
 	p_view.queue_update();
 }
@@ -460,10 +515,17 @@ String FormControls::_display_string(const Dom &p_dom, NodeId p_node, const Stri
 	return p_value;
 }
 
-void FormControls::_touch(HtmlView &p_view, NodeId p_node) {
+// The caret appeared or went (a blink): nothing of the control's value, validity or accessibility changed, only the paint of it.
+void FormControls::_touch_caret(HtmlView &p_view, NodeId p_node) {
 	p_view.dom.mark_dirty(p_node, DIRTY_PAINT);
 	p_view.queue_update();
-	p_view.a11y.mark_dirty(); // the caret and the selection are in the accessibility tree
+}
+
+void FormControls::_touch(HtmlView &p_view, NodeId p_node) {
+	states.mark(p_node);
+	p_view.dom.mark_dirty(p_node, DIRTY_PAINT);
+	p_view.queue_update();
+	p_view.a11y_mark_dirty(); // the caret and the selection are in the accessibility tree
 	if (will_validate(p_view.dom, p_node)) {
 		refresh_validity(p_view, p_node);
 	}
@@ -488,11 +550,7 @@ String FormControls::get_value(HtmlView &p_view, NodeId p_node) {
 			return files.is_empty() ? String() : "C:\\fakepath\\" + files[0].get_file();
 		}
 		case KIND_COLOR: {
-			const String v = attr_of(dom, p_node, names().value).strip_edges().to_lower();
-			if (v.length() == 7 && v[0] == '#' && v.substr(1).is_valid_hex_number(false)) {
-				return v;
-			}
-			return "#000000";
+			return color_value(dom, p_node); // sanitised: #rrggbb, #rrggbbaa with `alpha`, black when it is none
 		}
 		case KIND_CHECKBOX:
 		case KIND_RADIO: {
@@ -539,11 +597,13 @@ void FormControls::set_value(HtmlView &p_view, NodeId p_node, const String &p_va
 			if (have && *have == nv) {
 				break; // the value it has: no thumb to move, nothing to repaint or validate
 			}
-			write_attr_quiet(p_view, dom, p_node, names().value, nv);
+			// What shows the value is where the thumb is: the part before it, not the control, asks to be painted (task 1008).
+			const NodeId filled = _find_part(dom, p_node, HTML_FORM_PART("slider-progress"));
+			write_attr_quiet(p_view, dom, p_node, names().value, nv, filled);
 			parts_wanted = true; // The next update places the thumb. No value of a range is invalid.
-			dom.mark_dirty(p_node, DIRTY_PAINT);
+			dom.mark_dirty(filled != INVALID_NODE ? filled : p_node, DIRTY_PAINT);
 			p_view.queue_update();
-			p_view.a11y.mark_dirty();
+			p_view.a11y_mark_dirty();
 		} break;
 		case KIND_SELECT: {
 			LocalVector<NodeId> options;
@@ -587,7 +647,7 @@ void FormControls::check_radio(HtmlView &p_view, NodeId p_node) {
 	if (!group.is_empty()) {
 		const NodeId form = find_form(dom, p_node);
 		for (NodeId o = dom.next_in_tree_order(dom.get_document(), dom.get_document()); o != INVALID_NODE; o = dom.next_in_tree_order(o, dom.get_document())) {
-			if (o != p_node && kind_of(dom, o) == KIND_RADIO && attr_of(dom, o, names().name) == group && find_form(dom, o) == form && (dom.get(o).state & STATE_CHECKED)) {
+			if (o != p_node && kind_of(dom, o) == KIND_RADIO && attr_of(dom, o, names().name) == group && find_form(dom, o) == form && dom.get(o).inert == dom.get(p_node).inert && (dom.get(o).state & STATE_CHECKED)) {
 				p_view._set_checked(o, false);
 			}
 		}
@@ -867,7 +927,7 @@ void FormControls::_submit_implicitly(HtmlView &p_view, NodeId p_node) {
 	// form has only one field that blocks implicit submission.
 	Dom &dom = p_view.dom;
 	const NodeId form = find_form(dom, p_node);
-	if (form == INVALID_NODE) {
+	if (form == INVALID_NODE || dom.reaches_out(p_node, form)) {
 		return;
 	}
 	NodeId submit = INVALID_NODE;
@@ -1224,7 +1284,7 @@ bool FormControls::_range_key(HtmlView &p_view, NodeId p_node, const Ref<InputEv
 	const bool rtl = rs && rs->direction == DIRECTION_RTL;
 	// A vertical slider (Chrome 159): Down moves along a track that runs down the page and Up along one that runs up it; Right adds and Left
 	// subtracts, the other way round in sideways-lr, whatever the direction.
-	HashMap<NodeId, BoxId>::ConstIterator fit = p_view.layout_tree.node_to_box.find(p_node);
+	NodeBoxMap::ConstIterator fit = p_view.layout_tree.node_to_box.find(p_node);
 	const uint8_t frame = fit ? p_view.layout_tree.boxes[fit->value].frame : (uint8_t)FRAME_H;
 	const bool vertical = frame_vertical(frame);
 	const bool down = range_runs_down(rs, frame);
@@ -1269,7 +1329,7 @@ bool FormControls::_range_key(HtmlView &p_view, NodeId p_node, const Ref<InputEv
 
 bool FormControls::_set_range_from_point(HtmlView &p_view, NodeId p_node, Vector2 p_point, bool p_fire) {
 	Dom &dom = p_view.dom;
-	HashMap<NodeId, BoxId>::ConstIterator it = p_view.layout_tree.node_to_box.find(p_node);
+	NodeBoxMap::ConstIterator it = p_view.layout_tree.node_to_box.find(p_node);
 	if (!it) {
 		return false;
 	}
@@ -1278,13 +1338,13 @@ bool FormControls::_set_range_from_point(HtmlView &p_view, NodeId p_node, Vector
 	// The thumb travels the track less its own width: where the pointer puts its centre is the value.
 	Rect2 c = p_view.layout_tree.boxes[it->value].content_rect();
 	float thumb_w = 16.0f;
-	const NodeId track = _find_part(dom, p_node, "slider-track");
-	const NodeId thumb = _find_part(dom, p_node, "slider-thumb");
-	HashMap<NodeId, BoxId>::ConstIterator tit = track != INVALID_NODE ? p_view.layout_tree.node_to_box.find(track) : HashMap<NodeId, BoxId>::ConstIterator();
+	const NodeId track = _find_part(dom, p_node, HTML_FORM_PART("slider-track"));
+	const NodeId thumb = _find_part(dom, p_node, HTML_FORM_PART("slider-thumb"));
+	NodeBoxMap::ConstIterator tit = track != INVALID_NODE ? p_view.layout_tree.node_to_box.find(track) : NodeBoxMap::ConstIterator();
 	if (tit) {
 		c = p_view.layout_tree.boxes[tit->value].content_rect(); // the thumb travels inside the track's border
 	}
-	HashMap<NodeId, BoxId>::ConstIterator hit = thumb != INVALID_NODE ? p_view.layout_tree.node_to_box.find(thumb) : HashMap<NodeId, BoxId>::ConstIterator();
+	NodeBoxMap::ConstIterator hit = thumb != INVALID_NODE ? p_view.layout_tree.node_to_box.find(thumb) : NodeBoxMap::ConstIterator();
 	if (hit) {
 		const Box &tb = p_view.layout_tree.boxes[hit->value];
 		// the margin box: Chrome's thumb overhangs the track (and its border) by two pixels at each end
@@ -1319,6 +1379,9 @@ bool FormControls::key_down(HtmlView &p_view, NodeId p_node, const Ref<InputEven
 	Dom &dom = p_view.dom;
 	if (p_node == INVALID_NODE || !dom.is_alive(p_node) || is_disabled(dom, p_node)) {
 		return false;
+	}
+	if (p_view.rare.is_made() && p_view.rare->context_menu.field != INVALID_NODE && _menu_key(p_view, p_event)) {
+		return true; // the context menu of a text field is open: it takes the arrows, Enter and Escape
 	}
 	const Kind key_kind = kind_of(dom, p_node);
 	if (popup_node == p_node && (key_kind == KIND_DATETIME || key_kind == KIND_COLOR)) {
@@ -1374,7 +1437,7 @@ bool FormControls::key_down(HtmlView &p_view, NodeId p_node, const Ref<InputEven
 			const NodeId form = find_form(dom, p_node);
 			LocalVector<NodeId> members;
 			for (NodeId o = dom.next_in_tree_order(dom.get_document(), dom.get_document()); o != INVALID_NODE; o = dom.next_in_tree_order(o, dom.get_document())) {
-				if (kind_of(dom, o) == KIND_RADIO && attr_of(dom, o, names().name) == group && find_form(dom, o) == form && !is_disabled(dom, o)) {
+				if (kind_of(dom, o) == KIND_RADIO && attr_of(dom, o, names().name) == group && find_form(dom, o) == form && dom.get(o).inert == dom.get(p_node).inert && !is_disabled(dom, o)) {
 					members.push_back(o);
 				}
 			}
@@ -1399,6 +1462,37 @@ bool FormControls::key_down(HtmlView &p_view, NodeId p_node, const Ref<InputEven
 	}
 }
 
+bool FormControls::pad_step(HtmlView &p_view, NodeId p_node, Key p_key) {
+	Dom &dom = p_view.dom;
+	if (p_node == INVALID_NODE || !dom.is_alive(p_node) || is_disabled(dom, p_node) || popup_node == p_node) {
+		return false;
+	}
+	const bool sideways = p_key == Key::LEFT || p_key == Key::RIGHT;
+	bool owns = false;
+	switch (kind_of(dom, p_node)) {
+		case KIND_RANGE: {
+			NodeBoxMap::ConstIterator fit = p_view.layout_tree.node_to_box.find(p_node);
+			const bool vertical = fit && frame_vertical(p_view.layout_tree.boxes[fit->value].frame);
+			owns = vertical ? !sideways : sideways;
+		} break;
+		case KIND_SELECT: {
+			const String *size = dom.get_attribute(p_node, SNAME("size"));
+			const bool list = dom.has_attribute(p_node, SNAME("multiple")) || (size && size->strip_edges().is_valid_int() && size->strip_edges().to_int() > 1);
+			owns = sideways && !list;
+		} break;
+		default:
+			break;
+	}
+	if (!owns) {
+		return false;
+	}
+	Ref<InputEventKey> key;
+	key.instantiate();
+	key->set_keycode(p_key);
+	key->set_pressed(true);
+	return key_down(p_view, p_node, key);
+}
+
 // ---------------------------------------------------------------------------------------------------------------------
 // Pointer
 
@@ -1406,6 +1500,9 @@ bool FormControls::mouse_press(HtmlView &p_view, NodeId p_node, NodeId p_hit, co
 	Dom &dom = p_view.dom;
 	if (p_event->get_button_index() != MouseButton::LEFT) {
 		return false;
+	}
+	if (context_menu_press(p_view, p_hit)) {
+		return true; // an item of the context menu of a text field
 	}
 	// The resize corner of a textarea or a scrollable box: the drag starts on the part's host.
 	if (p_node != INVALID_NODE && dom.is_alive(p_node) && dom.get(p_node).internal && dom.get(p_node).tag == SNAME("-godot-pe-resizer") && dom.get(p_node).parent != INVALID_NODE) {
@@ -1423,7 +1520,7 @@ bool FormControls::mouse_press(HtmlView &p_view, NodeId p_node, NodeId p_hit, co
 	if (kind == KIND_NONE || is_disabled(dom, node)) {
 		return false;
 	}
-	HashMap<NodeId, BoxId>::ConstIterator it = p_view.layout_tree.node_to_box.find(node);
+	NodeBoxMap::ConstIterator it = p_view.layout_tree.node_to_box.find(node);
 	if (!it) {
 		return false;
 	}
@@ -1571,13 +1668,13 @@ bool FormControls::mouse_press(HtmlView &p_view, NodeId p_node, NodeId p_hit, co
 
 bool FormControls::_switch_press(HtmlView &p_view, NodeId p_node, const Vector2 &p_pos) {
 	Dom &dom = p_view.dom;
-	const NodeId track = _find_part(dom, p_node, "switch-track");
-	const NodeId thumb = _find_part(dom, p_node, "switch-thumb");
+	const NodeId track = _find_part(dom, p_node, HTML_FORM_PART("switch-track"));
+	const NodeId thumb = _find_part(dom, p_node, HTML_FORM_PART("switch-thumb"));
 	if (track == INVALID_NODE || thumb == INVALID_NODE || is_disabled(dom, p_node)) {
 		return false;
 	}
-	HashMap<NodeId, BoxId>::ConstIterator tr = p_view.layout_tree.node_to_box.find(track);
-	HashMap<NodeId, BoxId>::ConstIterator th = p_view.layout_tree.node_to_box.find(thumb);
+	NodeBoxMap::ConstIterator tr = p_view.layout_tree.node_to_box.find(track);
+	NodeBoxMap::ConstIterator th = p_view.layout_tree.node_to_box.find(thumb);
 	if (!tr || !th) {
 		return false;
 	}
@@ -1607,7 +1704,7 @@ void FormControls::_switch_drag(HtmlView &p_view, const Vector2 &p_pos) {
 	const ComputedStyle *st = p_view.style_result.get(dom, switch_node);
 	const bool rtl = st && st->direction == DIRECTION_RTL;
 	switch_offset = CLAMP(switch_start + (rtl ? -dx : dx), 0.0f, switch_travel);
-	const NodeId thumb = _find_part(dom, switch_node, "switch-thumb");
+	const NodeId thumb = _find_part(dom, switch_node, HTML_FORM_PART("switch-thumb"));
 	if (thumb != INVALID_NODE) {
 		_set_part_style(p_view, thumb, vformat("transition:none;transform:translateX(%spx)", String::num((rtl ? -switch_offset : switch_offset), 2)));
 	}
@@ -1641,12 +1738,13 @@ void FormControls::mouse_motion(HtmlView &p_view, const Ref<InputEventMouseMotio
 		if (!p_event->get_button_mask().has_flag(MouseButtonMask::LEFT) || !dom.is_alive(color_drag_node)) {
 			color_drag_node = INVALID_NODE;
 		} else {
-			_color_pointer(p_view, color_drag_node, color_drag_hue, p_event->get_position());
+			_color_pointer(p_view, color_drag_node, color_drag_part, p_event->get_position());
 		}
 	}
 	// Events fired below run script, which may add states: walk a copy of the keys.
 	LocalVector<NodeId> active;
-	for (const KeyValue<NodeId, State> &kv : states) {
+	const StateMap &const_states = states; // (a walk that writes nothing stamps no state)
+	for (const KeyValue<NodeId, State> &kv : const_states) {
 		if (kv.value.dragging || kv.value.range_dragging) {
 			active.push_back(kv.key);
 		}
@@ -1662,7 +1760,7 @@ void FormControls::mouse_motion(HtmlView &p_view, const Ref<InputEventMouseMotio
 			st.range_dragging = false;
 			continue;
 		}
-		HashMap<NodeId, BoxId>::ConstIterator it = p_view.layout_tree.node_to_box.find(node);
+		NodeBoxMap::ConstIterator it = p_view.layout_tree.node_to_box.find(node);
 		if (!it) {
 			continue;
 		}
@@ -1712,7 +1810,7 @@ void FormControls::mouse_release(HtmlView &p_view, const Ref<InputEventMouseButt
 		switch_node = INVALID_NODE;
 		if (switch_moved && dom.is_alive(node)) {
 			const bool want = switch_offset > switch_travel / 2.0f;
-			const NodeId thumb = _find_part(dom, node, "switch-thumb");
+			const NodeId thumb = _find_part(dom, node, HTML_FORM_PART("switch-thumb"));
 			if (thumb != INVALID_NODE) {
 				_set_part_style(p_view, thumb, String()); // back to the style sheet's position: the thumb slides on from where it was let go
 			}
@@ -1729,7 +1827,7 @@ void FormControls::mouse_release(HtmlView &p_view, const Ref<InputEventMouseButt
 		const NodeId node = cancel_node;
 		const NodeId part = cancel_part;
 		cancel_node = cancel_part = INVALID_NODE;
-		HashMap<NodeId, BoxId>::ConstIterator pit = p_view.layout_tree.node_to_box.find(part);
+		NodeBoxMap::ConstIterator pit = p_view.layout_tree.node_to_box.find(part);
 		if (dom.is_alive(node) && pit && p_view.layout_tree.boxes[pit->value].border_rect.has_point(p_event->get_position() + p_view._scroll_of_ancestors(pit->value)) && !_get_text_value(dom, node).is_empty()) {
 			State &cst = _state(dom, node);
 			_write_text_value(p_view, node, String());
@@ -1920,6 +2018,9 @@ void FormControls::focus_changed(HtmlView &p_view, NodeId p_old, NodeId p_new) {
 	if (popup_node != INVALID_NODE && p_new != popup_node) {
 		close_popup(p_view);
 	}
+	if (p_view.rare.is_made() && p_view.rare->context_menu.field != INVALID_NODE && p_new != p_view.rare->context_menu.field) {
+		context_menu_close(p_view);
+	}
 	for (const NodeId n : { p_old, p_new }) {
 		if (n != INVALID_NODE && dom.is_alive(n) && kind_of(dom, n) == KIND_DATETIME) {
 			_state(dom, n).dt_typed = String();
@@ -1977,9 +2078,10 @@ void FormControls::ime_update(HtmlView &p_view) {
 	}
 	String t;
 	Vector2i sel;
-	if (p_view.ime_test_override) {
-		t = p_view.ime_test_text;
-		sel = p_view.ime_test_selection;
+	const bool ime_test = p_view.rare.is_made() && p_view.rare->ime_test_override;
+	if (ime_test) {
+		t = p_view.rare->ime_test_text;
+		sel = p_view.rare->ime_test_selection;
 	} else {
 		DisplayServer *ds = DisplayServer::get_singleton();
 		if (!ds) {
@@ -1995,7 +2097,7 @@ void FormControls::ime_update(HtmlView &p_view) {
 	}
 	// A composition that starts while the window is not the focused one belongs to another window (LineEdit ignores it too).
 	const Window *w = p_view.get_window();
-	if (w && !p_view.ime_test_override && !w->has_focus() && !t.is_empty()) {
+	if (w && !ime_test && !w->has_focus() && !t.is_empty()) {
 		return;
 	}
 	st.ime_text = t;
@@ -2079,7 +2181,7 @@ bool FormControls::_spin_press(HtmlView &p_view, NodeId p_control, NodeId p_part
 
 // -1 for the lower half of the spin button (down), 1 for the upper (up), 0 when the part has no box.
 int FormControls::_spin_half(HtmlView &p_view, NodeId p_part, const Vector2 &p_pos) const {
-	HashMap<NodeId, BoxId>::ConstIterator it = p_view.layout_tree.node_to_box.find(p_part);
+	NodeBoxMap::ConstIterator it = p_view.layout_tree.node_to_box.find(p_part);
 	if (!it) {
 		return 0;
 	}
@@ -2105,7 +2207,7 @@ void FormControls::hover_parts(HtmlView &p_view, NodeId p_node, const Vector2 &p
 		dom.remove_attribute(spin_hover_part, half_attr);
 	}
 	spin_hover_part = part;
-	HashMap<NodeId, BoxId>::ConstIterator it = p_view.layout_tree.node_to_box.find(part);
+	NodeBoxMap::ConstIterator it = p_view.layout_tree.node_to_box.find(part);
 	const Vector2 pos = it ? p_pos + p_view._scroll_of_ancestors(it->value) : p_pos;
 	const String want = _spin_half(p_view, part, pos) > 0 ? "up" : "down";
 	const String *cur = dom.get_attribute(part, half_attr);
@@ -2115,6 +2217,9 @@ void FormControls::hover_parts(HtmlView &p_view, NodeId p_node, const Vector2 &p
 }
 
 void FormControls::tick(HtmlView &p_view, double p_delta) {
+	if (p_view.rare.is_made() && p_view.rare->context_menu.paste_field != INVALID_NODE) {
+		_paste_poll(p_view); // a paste from the context menu that waits for the clipboard (the web)
+	}
 	if (spin_node != INVALID_NODE) {
 		if (!p_view.dom.is_alive(spin_node)) {
 			spin_node = INVALID_NODE;
@@ -2136,7 +2241,7 @@ void FormControls::tick(HtmlView &p_view, double p_delta) {
 	if (!is_text_field(p_view.dom, node)) {
 		return;
 	}
-	State *st = states.getptr(node);
+	State *st = states.peek(node); // (the blink and the IME position are not what prepare() works the text out from)
 	if (!st || st->generation != p_view.dom.get(node).generation) {
 		return;
 	}
@@ -2145,13 +2250,13 @@ void FormControls::tick(HtmlView &p_view, double p_delta) {
 		st->blink = 0.0;
 		if (!st->caret_on) {
 			st->caret_on = true;
-			_touch(p_view, node);
+			_touch_caret(p_view, node);
 		}
 	} else if (st->blink >= CARET_BLINK_HALF_PERIOD) {
 		st->blink = Math::fmod(st->blink, (double)CARET_BLINK_HALF_PERIOD);
 		st->caret_on = !st->caret_on;
 		if (st->anchor == st->caret) {
-			_touch(p_view, node);
+			_touch_caret(p_view, node); // a blink repaints the field: no validity, no accessibility tree
 		}
 	}
 	if (!_is_editable(p_view.dom, node)) {
@@ -2289,7 +2394,7 @@ void FormControls::activate_label(HtmlView &p_view, NodeId p_label, NodeId p_cli
 	Dom &dom = p_view.dom;
 	NodeId control = INVALID_NODE;
 	if (const String *target = dom.get_attribute(p_label, names().for_attr)) {
-		control = dom.get_element_by_id(StringName(*target));
+		control = dom.get_referenced_element(p_label, StringName(*target));
 		if (!is_labelable(dom, control)) {
 			control = INVALID_NODE;
 		}
@@ -2301,7 +2406,7 @@ void FormControls::activate_label(HtmlView &p_view, NodeId p_label, NodeId p_cli
 			}
 		}
 	}
-	if (control == INVALID_NODE || control == p_clicked || is_disabled(dom, control)) {
+	if (control == INVALID_NODE || control == p_clicked || is_disabled(dom, control) || dom.reaches_out(p_label, control)) {
 		return;
 	}
 	switch (kind_of(dom, control)) {
@@ -2320,16 +2425,24 @@ void FormControls::activate_label(HtmlView &p_view, NodeId p_label, NodeId p_cli
 // ---------------------------------------------------------------------------------------------------------------------
 // prepare(): shape text, place the caret, the selection and the scroll
 
-void FormControls::prepare(const Dom &p_dom, const StyleResult &p_styles, LayoutTree &p_tree, NodeId p_focused, bool p_layout_fresh) {
-	// Forget the state of elements that are gone.
-	LocalVector<NodeId> dead;
-	for (const KeyValue<NodeId, State> &kv : states) {
-		if (!p_dom.is_alive(kv.key, kv.value.generation)) {
-			dead.push_back(kv.key);
+void FormControls::prepare(const Dom &p_dom, const StyleResult &p_styles, LayoutTree &p_tree, NodeId p_focused, bool p_layout_fresh, uint32_t p_style_stamp, bool p_force) {
+	// Whether anything a control's text is worked out from may have changed since the last time: the layout, the document's content (a
+	// value or placeholder written by a script, an option), a computed style, which control has the focus, or a new tree. When none did,
+	// only a control something stamped (the user typed in it, moved its caret, scrolled it) or whose box moved is worked out again.
+	const bool stable = prepared && !p_force && !p_layout_fresh && prepared_tree == &p_tree && text_boxes_tree == &p_tree && prepared_content_version == p_dom.get_content_version() && prepared_style_stamp == p_style_stamp && prepared_focus == p_focused;
+	prepared = false;
+	// Forget the state of elements that are gone (only a change of the document can make one).
+	if (!stable) {
+		LocalVector<NodeId> dead;
+		const StateMap &const_states = states;
+		for (const KeyValue<NodeId, State> &kv : const_states) {
+			if (!p_dom.is_alive(kv.key, kv.value.generation)) {
+				dead.push_back(kv.key);
+			}
 		}
-	}
-	for (NodeId n : dead) {
-		states.erase(n);
+		for (NodeId n : dead) {
+			states.erase(n);
+		}
 	}
 	if (!TextServerManager::get_singleton() || TextServerManager::get_singleton()->get_primary_interface().is_null()) {
 		return;
@@ -2357,10 +2470,24 @@ void FormControls::prepare(const Dom &p_dom, const StyleResult &p_styles, Layout
 		if (box.type != BOX_REPLACED || box.node == INVALID_NODE || !p_dom.is_alive(box.node)) {
 			continue;
 		}
+		if (stable) {
+			const State *known = states.peek(box.node);
+			if (known && known->generation == p_dom.get(box.node).generation && !states.is_stale(*known) && known->built_style == box.style && known->built_rect == box.border_rect && box.text_fragments.size() >= known->lines.size() && (known->shaped_ok || !box.style)) {
+				continue; // as it was built: the text, the caret and the selection are what they were
+			}
+		}
 		const Kind kind = kind_of(p_dom, box.node);
 		State &st = _state(p_dom, box.node);
 		_build_text(p_dom, p_styles, p_tree, b, box.node, kind, st, p_focused);
+		st.built_style = box.style;
+		st.built_rect = box.border_rect;
+		states.built(st);
 	}
+	prepared = true;
+	prepared_tree = &p_tree;
+	prepared_content_version = p_dom.get_content_version();
+	prepared_style_stamp = p_style_stamp;
+	prepared_focus = p_focused;
 }
 
 // The grapheme boundaries of a shaped line, as x offsets from its visual left edge (0 first, the width last).
@@ -2460,6 +2587,7 @@ void FormControls::_apply_ellipsis(Box &p_box, State &p_state, const ComputedSty
 }
 
 void FormControls::_build_text(const Dom &p_dom, const StyleResult &p_styles, LayoutTree &p_tree, BoxId p_box, NodeId p_node, Kind p_kind, State &p_state, NodeId p_focused) {
+	cost_stats.text_builds++;
 	Box &box = p_tree.boxes[p_box];
 	const ComputedStyle *style = box.style;
 	TextServer *ts = TS.ptr();
@@ -2538,7 +2666,7 @@ void FormControls::_build_text(const Dom &p_dom, const StyleResult &p_styles, La
 			if (t != SNAME("-godot-pe-inner-spin-button") && t != SNAME("-godot-pe-search-cancel-button") && t != SNAME("-godot-pe-calendar-picker-indicator")) {
 				continue;
 			}
-			HashMap<NodeId, BoxId>::ConstIterator pit = p_tree.node_to_box.find(c);
+			NodeBoxMap::ConstIterator pit = p_tree.node_to_box.find(c);
 			if (!pit) {
 				continue;
 			}
@@ -2562,7 +2690,7 @@ void FormControls::_build_text(const Dom &p_dom, const StyleResult &p_styles, La
 
 	// Colours (pseudo-element styles read here: paint has no style result).
 	st.text_color = style->color;
-	st.caret_color = style->caret_auto ? style->color : style->caret_color;
+	st.caret_color = style->inherited_ui().caret_auto ? style->color : style->inherited_ui().caret_color;
 	st.placeholder_color = PLACEHOLDER_DEFAULT;
 	st.selection_bg = style->scheme_dark ? SELECTION_DEFAULT_DARK : SELECTION_DEFAULT;
 	st.selection_fg = Color(1, 1, 1, 1);
@@ -2707,8 +2835,8 @@ void FormControls::_build_text(const Dom &p_dom, const StyleResult &p_styles, La
 	}
 
 	// text-overflow: ellipsis (Chrome: a field that is being edited clips instead).
-	bool ellipsize = !multiline && style->text_overflow == TEXT_OVERFLOW_ELLIPSIS && !(editable && focused) && !st.has_ime && !st.lines.is_empty() && st.text_width > content.size.x + 0.01f;
-	if (multiline && style->text_overflow == TEXT_OVERFLOW_ELLIPSIS && !(editable && focused) && !st.has_ime) {
+	bool ellipsize = !multiline && style->misc().text_overflow == TEXT_OVERFLOW_ELLIPSIS && !(editable && focused) && !st.has_ime && !st.lines.is_empty() && st.text_width > content.size.x + 0.01f;
+	if (multiline && style->misc().text_overflow == TEXT_OVERFLOW_ELLIPSIS && !(editable && focused) && !st.has_ime) {
 		for (const Line &l : st.lines) {
 			ellipsize = ellipsize || l.width > content.size.x + 0.01f;
 		}
@@ -2836,9 +2964,11 @@ void FormControls::_build_text(const Dom &p_dom, const StyleResult &p_styles, La
 			TextFragment &f = box.text_fragments.write[i];
 			const float alpha_frame = f.baseline;
 			f.rect = st.to_page.rect(f.rect);
-			st.to_page.baseline(alpha_frame, false, f.baseline, f.baseline_x);
+			bool now_x = f.baseline_x;
+			st.to_page.baseline(alpha_frame, false, f.baseline, now_x);
+			f.baseline_x = now_x;
 			f.flow = st.flow;
-			f.alpha_baseline = f.baseline;
+			f.set_alpha_baseline(f.baseline);
 			f.central = false;
 			f.orientation = TEXT_ORIENTATION_SIDEWAYS;
 			if (upright_ok) {

@@ -205,6 +205,7 @@ private:
 		bool started_load : 1;
 		bool finished_load : 1;
 		bool connections_propagated : 1;
+		bool has_own_task : 1; // task_id is a pool task queued for this load, not the one of the load that wanted it.
 
 		struct ResourceChangedConnection {
 			Resource *source = nullptr;
@@ -220,7 +221,8 @@ private:
 				use_sub_threads(false),
 				started_load(false),
 				finished_load(false),
-				connections_propagated(false) {}
+				connections_propagated(false),
+				has_own_task(false) {}
 	};
 	static void _run_load_task(void *p_userdata);
 
@@ -234,7 +236,6 @@ private:
 
 	static HashMap<String, ThreadLoadTask> thread_load_tasks;
 	static HashMap<int, String> thread_waiting_on;
-	static LocalVector<int> yielders;
 	static bool cleaning_tasks;
 
 	static HashMap<String, LoadToken *> user_load_tokens;

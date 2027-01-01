@@ -32,6 +32,7 @@
 
 #ifdef GLES3_ENABLED
 
+#include "drivers/gles3/rasterizer_util_gles3.h"
 #include "drivers/gles3/storage/config.h"
 #include "drivers/gles3/storage/texture_storage.h"
 #include "drivers/gles3/storage/utilities.h"
@@ -60,24 +61,9 @@ LightShafts::LightShafts() {
 }
 
 LightShafts::~LightShafts() {
-	_free_buffers();
 	glDeleteBuffers(1, &screen_triangle);
 	glDeleteVertexArrays(1, &screen_triangle_array);
 	shader.version_free(shader_version);
-}
-
-void LightShafts::_free_buffers() {
-	for (int i = 0; i < 3; i++) {
-		if (fbos[i] != 0) {
-			glDeleteFramebuffers(1, &fbos[i]);
-			fbos[i] = 0;
-		}
-		if (textures[i] != 0) {
-			GLES3::Utilities::get_singleton()->texture_free_data(textures[i]);
-			textures[i] = 0;
-		}
-	}
-	size = Size2i();
 }
 
 void LightShafts::_draw_screen_triangle() {
@@ -86,53 +72,31 @@ void LightShafts::_draw_screen_triangle() {
 	glBindVertexArray(0);
 }
 
-GLuint LightShafts::process(const Parameters &p_params) {
+GLuint LightShafts::process(const Parameters &p_params, Ref<ScratchBuffers> &r_buffers) {
 	ERR_FAIL_COND_V(p_params.color == 0 || p_params.depth == 0, 0);
 
 	// A quarter of the width and height, as the RD renderers.
 	const Size2i buffer_size = Size2i(MAX(p_params.color_size.x / 4, 1), MAX(p_params.color_size.y / 4, 1));
-	if (buffer_size != size) {
-		_free_buffers();
-		// Half float where the device can render to it (core GLES 3 filters it); otherwise RGB10_A2, holding a quarter
-		// of the light so values up to 4 fit, as the frame itself with glow.
-		const bool use_float = GLES3::Config::get_singleton()->float_texture_supported;
-		encode_scale = use_float ? 1.0f : 0.25f;
-		for (int i = 0; i < 3; i++) {
-			glGenTextures(1, &textures[i]);
-			glActiveTexture(GL_TEXTURE0);
-			glBindTexture(GL_TEXTURE_2D, textures[i]);
-			if (use_float) {
-				glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, buffer_size.x, buffer_size.y, 0, GL_RGBA, GL_HALF_FLOAT, nullptr);
-			} else {
-				glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB10_A2, buffer_size.x, buffer_size.y, 0, GL_RGBA, GL_UNSIGNED_INT_2_10_10_10_REV, nullptr);
-			}
-			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_BASE_LEVEL, 0);
-			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, 0);
-			GLES3::Utilities::get_singleton()->texture_allocated_data(textures[i], buffer_size.x * buffer_size.y * (use_float ? 8 : 4), i == 0 ? "Light shafts mask" : (i == 1 ? "Light shafts prefiltered" : "Light shafts"));
-
-			glGenFramebuffers(1, &fbos[i]);
-			glBindFramebuffer(GL_FRAMEBUFFER, fbos[i]);
-			glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, textures[i], 0);
-			GLenum status = glCheckFramebufferStatus(GL_FRAMEBUFFER);
-			if (status != GL_FRAMEBUFFER_COMPLETE) {
-				WARN_PRINT_ONCE("Could not create the light shafts buffers, status: " + GLES3::TextureStorage::get_singleton()->get_framebuffer_error(status));
-				_free_buffers();
-				glBindTexture(GL_TEXTURE_2D, 0);
-				glBindFramebuffer(GL_FRAMEBUFFER, GLES3::TextureStorage::system_fbo);
-				return 0;
-			}
+	// Half float where the device can render to it (core GLES 3 filters it); otherwise RGB10_A2, holding a quarter of the
+	// light so values up to 4 fit, as the frame itself with glow.
+	const bool use_float = GLES3::Config::get_singleton()->float_texture_supported;
+	encode_scale = use_float ? 1.0f : 0.25f;
+	static const char *const label = "Light shafts buffers";
+	const GLenum internal_format = use_float ? GL_RGBA16F : GL_RGB10_A2;
+	if (r_buffers.is_null() || !r_buffers->matches(label, buffer_size, internal_format)) {
+		r_buffers.unref(); // First, so a resize does not hold both.
+		r_buffers = ScratchBuffers::acquire(label, 3, buffer_size, internal_format, GL_RGBA, use_float ? GL_HALF_FLOAT : GL_UNSIGNED_INT_2_10_10_10_REV, use_float ? 8 : 4);
+		if (r_buffers.is_null()) {
+			return 0;
 		}
-		size = buffer_size;
 	}
+	const GLuint *textures = r_buffers->textures;
+	const GLuint *fbos = r_buffers->fbos;
 
 	glDisable(GL_BLEND);
 	glDisable(GL_DEPTH_TEST);
 	glDepthMask(GL_FALSE);
-	glViewport(0, 0, size.x, size.y);
+	glViewport(0, 0, buffer_size.x, buffer_size.y);
 
 	const RendererEnvironmentStorage::LightShafts &settings = p_params.settings;
 	const float decay = MAX(settings.decay, 0.01f);
@@ -143,6 +107,8 @@ GLuint LightShafts::process(const Parameters &p_params) {
 		if (!shader.version_bind_shader(shader_version, LightShaftsShaderGLES3::MODE_MASK)) {
 			return 0;
 		}
+		// Each pass writes its whole buffer, so there is nothing to load first.
+		RasterizerUtilGLES3::invalidate_framebuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0);
 		glActiveTexture(GL_TEXTURE0);
 		glBindTexture(GL_TEXTURE_2D, p_params.color);
 		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
@@ -154,6 +120,7 @@ GLuint LightShafts::process(const Parameters &p_params) {
 
 		shader.version_set_uniform(LightShaftsShaderGLES3::PIXEL_SIZE, 1.0f / p_params.color_size.x, 1.0f / p_params.color_size.y, shader_version, LightShaftsShaderGLES3::MODE_MASK);
 		shader.version_set_uniform(LightShaftsShaderGLES3::LUMINANCE_MULTIPLIER, p_params.luminance_multiplier, shader_version, LightShaftsShaderGLES3::MODE_MASK);
+		shader.version_set_uniform(LightShaftsShaderGLES3::SOURCE_LINEAR, p_params.source_linear ? 1.0f : 0.0f, shader_version, LightShaftsShaderGLES3::MODE_MASK);
 		shader.version_set_uniform(LightShaftsShaderGLES3::THRESHOLD, settings.threshold, shader_version, LightShaftsShaderGLES3::MODE_MASK);
 		shader.version_set_uniform(LightShaftsShaderGLES3::ENCODE_SCALE, encode_scale, shader_version, LightShaftsShaderGLES3::MODE_MASK);
 		_draw_screen_triangle();
@@ -174,6 +141,7 @@ GLuint LightShafts::process(const Parameters &p_params) {
 		if (!shader.version_bind_shader(shader_version, mode)) {
 			return 0;
 		}
+		RasterizerUtilGLES3::invalidate_framebuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0);
 		glActiveTexture(GL_TEXTURE0);
 		glBindTexture(GL_TEXTURE_2D, textures[pass]);
 		shader.version_set_uniform(LightShaftsShaderGLES3::SUN, sun[0], sun[1], sun[2], sun[3], shader_version, mode);
@@ -187,7 +155,6 @@ GLuint LightShafts::process(const Parameters &p_params) {
 	glBindTexture(GL_TEXTURE_2D, 0);
 	glEnable(GL_DEPTH_TEST);
 	glDepthMask(GL_TRUE);
-	ShaderGLES3::use_program(0);
 	glBindFramebuffer(GL_FRAMEBUFFER, GLES3::TextureStorage::system_fbo);
 	return textures[2];
 }

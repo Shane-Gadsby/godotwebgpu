@@ -33,6 +33,8 @@
 #include "../../css/css_types.h"
 #include "../../view/html_view.h"
 #include "cdp_domains.h"
+#include "cdp_evaluate.h"
+#include "cdp_output.h"
 #include "cdp_page.h"
 #include "cdp_server.h"
 #include "cdp_session.h"
@@ -43,7 +45,7 @@
 namespace HtmlUI {
 
 // The console: Runtime and Log, the page's entries (HtmlConsole) as the protocol's console messages, and the few queries Runtime.evaluate
-// understands. There is no JavaScript in a page of the UI screen, and the console says so.
+// understands. There is no JavaScript: a running game's page also takes Godot expressions (cdp_evaluate.cpp), the UI screen's does not.
 //
 // Which event carries what:
 //  - a handler's failure with its element still in the page: Runtime.consoleAPICalled (type error or warning) whose arguments name the event,
@@ -344,6 +346,8 @@ static void _sync_lint(CdpSession &p_session, HtmlView *p_view) {
 }
 
 static void _deliver_session(CdpSession &p_session) {
+	cdp_output_deliver(p_session); // The game's own output belongs to no page.
+	cdp_evaluate_tick(p_session); // An input that waits for a signal may have waited long enough.
 	CdpPage *page = p_session.get_page();
 	const bool runtime = p_session.is_domain_enabled("Runtime");
 	const bool log = p_session.is_domain_enabled("Log");
@@ -603,29 +607,6 @@ public:
 };
 } // namespace
 
-static Dictionary _error_object(const String &p_class, const String &p_message) {
-	Dictionary d;
-	d["type"] = "object";
-	d["subtype"] = "error";
-	d["className"] = p_class;
-	d["description"] = p_class + ": " + p_message;
-	return d;
-}
-
-// The answer for an evaluation that threw: the result is the error, and exceptionDetails says it was uncaught (what Chrome sends).
-static void _evaluate_throws(CdpResponse &r_response, const String &p_class, const String &p_message) {
-	const Dictionary error = _error_object(p_class, p_message);
-	Dictionary details;
-	details["exceptionId"] = 1;
-	details["text"] = "Uncaught";
-	details["lineNumber"] = 0;
-	details["columnNumber"] = 0;
-	details["exception"] = error;
-	details["executionContextId"] = EXECUTION_CONTEXT;
-	r_response.result["result"] = error;
-	r_response.result["exceptionDetails"] = details;
-}
-
 static String _node_label(const Dom &p_dom, NodeId p_node) {
 	const Node &n = p_dom.get(p_node);
 	String label = String(n.tag);
@@ -653,7 +634,7 @@ static void _evaluate_query(CdpSession &p_session, const Query &p_query, CdpResp
 	CdpPage *page = p_session.get_page();
 	HtmlView *view = page->get_view();
 	if (!view) {
-		_evaluate_throws(r_response, "Error", "No page is open on the UI screen.");
+		cdp_evaluate_throws(r_response, "Error", "No page is open on the UI screen.");
 		return;
 	}
 	const Dom &dom = view->get_dom();
@@ -661,7 +642,7 @@ static void _evaluate_query(CdpSession &p_session, const Query &p_query, CdpResp
 		const NodeId selected = page->get_selected_node();
 		if (selected == INVALID_NODE || !dom.is_alive(selected)) {
 			if (!p_query.member.is_empty()) {
-				_evaluate_throws(r_response, "TypeError", vformat("Cannot read properties of undefined (reading '%s')", p_query.member));
+				cdp_evaluate_throws(r_response, "TypeError", vformat("Cannot read properties of undefined (reading '%s')", p_query.member));
 				return;
 			}
 			Dictionary undefined;
@@ -675,7 +656,7 @@ static void _evaluate_query(CdpSession &p_session, const Query &p_query, CdpResp
 	SelectorList list;
 	if (!css_parse_selector_list(p_query.selector, list)) {
 		const String on = p_query.function == "querySelector" || p_query.function == "querySelectorAll" ? "'Document'" : "'CommandLineAPI'";
-		_evaluate_throws(r_response, "SyntaxError", vformat("Failed to execute '%s' on %s: '%s' is not a valid selector.", p_query.function, on, p_query.selector));
+		cdp_evaluate_throws(r_response, "SyntaxError", vformat("Failed to execute '%s' on %s: '%s' is not a valid selector.", p_query.function, on, p_query.selector));
 		return;
 	}
 	Vector<int64_t> found;
@@ -691,7 +672,7 @@ static void _evaluate_query(CdpSession &p_session, const Query &p_query, CdpResp
 	}
 	if (p_query.kind == QUERY_ONE) {
 		if (found.is_empty() && !p_query.member.is_empty()) {
-			_evaluate_throws(r_response, "TypeError", vformat("Cannot read properties of null (reading '%s')", p_query.member));
+			cdp_evaluate_throws(r_response, "TypeError", vformat("Cannot read properties of null (reading '%s')", p_query.member));
 			return;
 		}
 		if (found.is_empty()) {
@@ -765,13 +746,18 @@ static void _runtime_evaluate(CdpSession &p_session, const Dictionary &p_params,
 	Query query;
 	ExpressionParser parser(text);
 	if (!parser.parse(query)) {
+		if (p_session.get_page()->console_runs_expressions()) {
+			// An expression of the game: `model.gold * 2`, `$0.text_content`, `Engine.get_frames_drawn()` (cdp_evaluate.cpp).
+			cdp_evaluate_expression(p_session, p_params, text, r_response);
+			return;
+		}
 		if (parser.looked_like_query && !parser.error.is_empty()) {
 			const int colon = parser.error.find(":");
-			_evaluate_throws(r_response, parser.error.left(colon), parser.error.substr(colon + 2));
+			cdp_evaluate_throws(r_response, parser.error.left(colon), parser.error.substr(colon + 2));
 			return;
 		}
 		// What the frontend sends to itself at start (completion probes, `1+1`) and what a person types.
-		_evaluate_throws(r_response, "Error", "There is no JavaScript in a page of the UI screen. This console answers $0, $('selector'), $$('selector'), document.querySelector('selector') and document.querySelectorAll('selector').");
+		cdp_evaluate_throws(r_response, "Error", "The UI screen's preview runs no expressions, and a page runs no JavaScript. This console answers $0, $('selector'), $$('selector'), document.querySelector('selector') and document.querySelectorAll('selector'); a running game's page also takes expressions such as model.gold * 2.");
 		return;
 	}
 	_evaluate_query(p_session, query, r_response);
@@ -828,6 +814,18 @@ static void _runtime_get_properties(CdpSession &p_session, const Dictionary &p_p
 		if (object_id.substr(5).is_valid_int() && page->id_to_node(object_id.substr(5).to_int(), node)) {
 			cdp_events_node_properties(p_session, node, result);
 		}
+	} else if (object_id.begins_with("godot-scope:")) {
+		// A scope of a frame of the game stopped at a breakpoint (cdp_debugger.h builds the id as godot-scope:<frame>:<scope>).
+		const Vector<String> parts = object_id.split(":");
+		if (parts.size() != 3 || !cdp_evaluate_frame_scope(p_session, parts[1].to_int(), parts[2].to_int(), result)) {
+			r_response.fail(CDP_ERROR_SERVER, "The game is not stopped in that frame.");
+			return;
+		}
+	} else if (object_id.begins_with("obj:")) {
+		if (!cdp_evaluate_properties(p_session, p_params, object_id, result, internal)) {
+			r_response.fail(CDP_ERROR_SERVER, "Could not find object with given id");
+			return;
+		}
 	} else if (!cdp_events_object_properties(p_session, object_id, result, internal)) {
 		r_response.fail(CDP_ERROR_SERVER, "Could not find object with given id");
 		return;
@@ -845,14 +843,12 @@ static void _runtime_release_object(CdpSession &p_session, const Dictionary &p_p
 	if (state.lists.erase(id)) {
 		state.list_order.erase(id);
 	}
+	cdp_evaluate_release(p_session, id);
 }
 
 static void _runtime_release_object_group(CdpSession &p_session, const Dictionary &p_params, CdpResponse &r_response) {
 	// The lists belong to no group the client names; the ones of a console session go when the console is cleared or the client leaves.
-}
-
-static void _runtime_no_javascript(CdpSession &p_session, const Dictionary &p_params, CdpResponse &r_response) {
-	r_response.fail(CDP_ERROR_SERVER, "A page in the UI screen has no JavaScript to run.");
+	cdp_evaluate_release_group(p_session, cdp_get_string(p_params, "objectGroup"));
 }
 
 static void _runtime_enable(CdpSession &p_session, const Dictionary &p_params, CdpResponse &r_response) {
@@ -872,6 +868,7 @@ static void _runtime_enable(CdpSession &p_session, const Dictionary &p_params, C
 	params["context"] = context;
 	p_session.send_event("Runtime.executionContextCreated", params);
 	cdp_console_enabled(p_session);
+	cdp_output_enabled(p_session);
 }
 
 static void _log_enable(CdpSession &p_session, const Dictionary &p_params, CdpResponse &r_response) {
@@ -915,7 +912,7 @@ void cdp_register_console(CdpMethodTable &r_methods) {
 	r_methods["Runtime.disable"] = [](CdpSession &p_session, const Dictionary &p_params, CdpResponse &r_response) { p_session.set_domain_enabled("Runtime", false); };
 	r_methods["Runtime.evaluate"] = _runtime_evaluate;
 	r_methods["Runtime.getProperties"] = _runtime_get_properties;
-	r_methods["Runtime.callFunctionOn"] = _runtime_no_javascript;
+	cdp_register_evaluate(r_methods); // Runtime.compileScript, globalLexicalScopeNames and callFunctionOn
 	r_methods["Runtime.releaseObject"] = _runtime_release_object;
 	r_methods["Runtime.releaseObjectGroup"] = _runtime_release_object_group;
 	r_methods["Runtime.discardConsoleEntries"] = _clear;

@@ -32,6 +32,7 @@
 
 #include "core/templates/fixed_vector.h"
 #include "scene/3d/node_3d.h"
+#include "servers/audio/audio_reflections.h"
 #include "servers/audio/audio_server_constants.h"
 #include "servers/audio/audio_server_enums.h"
 
@@ -133,6 +134,17 @@ private:
 	bool use_occlusion = true;
 	float occlusion_gain = 1.0f;
 	float occlusion_cutoff_hz = 0.0f;
+	float occlusion_low_gain = 1.0f;
+	// Early reflections: the echoes the tracer last found, for which listener, and whether the server has any taps.
+	bool use_early_reflections = true;
+	AudioReflections::Slots reflection_slots;
+	ObjectID reflection_listener;
+	AudioReflections::Taps reflection_taps;
+	bool reflections_sent = false;
+	void _apply_reflections(const Ref<AudioStreamPlayback> &p_playback);
+	// Diffraction: how far round the sound comes to the listener named (AudioDiffraction::get_bend()); zero: straight.
+	Vector3 diffraction_bend;
+	ObjectID diffraction_listener;
 	void _apply_occlusion(const Ref<AudioStreamPlayback> &p_playback);
 	// Path-traced reverb: the send (the sound at its own volume, without the distance, times reverb_send) the last
 	// _update_panning() chose.
@@ -146,6 +158,8 @@ private:
 	// sound as it arrives there (its distance attenuation, the nearest listener's).
 	float reverb_aperture = 1.0f;
 	float reverb_coupling = 0.0f;
+	// The bus the sound plays on (the player's, or an Area3D's override), whose volume, mute and solo scale the send.
+	StringName reverb_source_bus;
 	float _get_reverb_own_send() const;
 	float _get_reverb_listener_send() const;
 	void _apply_reverb(const Ref<AudioStreamPlayback> &p_playback);
@@ -242,6 +256,13 @@ public:
 	bool is_using_occlusion() const;
 	float get_occlusion_gain() const;
 	float get_occlusion_cutoff_frequency() const;
+	float get_occlusion_low_frequency_gain() const;
+	void set_use_early_reflections(bool p_enable);
+	bool is_using_early_reflections() const;
+	TypedArray<Dictionary> get_early_reflections() const;
+	bool get_reflection_query(AudioOcclusionQuery &r_query) const;
+	void set_reflection_result(const AudioReflections::Slots &p_slots, ObjectID p_listener);
+	Vector3 get_diffraction_direction() const;
 	void set_use_reverb(bool p_enable);
 	bool is_using_reverb() const;
 	void set_reverb_send(float p_send);
@@ -264,7 +285,7 @@ public:
 	bool get_reverb_source_position(Vector3 &r_position) const;
 	bool _get_trace_query(AudioOcclusionQuery &r_query, bool p_for_occlusion) const;
 #endif
-	void set_occlusion_result(float p_gain, float p_cutoff_hz);
+	void set_occlusion_result(float p_gain, float p_cutoff_hz, float p_low_gain = 1.0f, const Vector3 &p_bend = Vector3(), ObjectID p_listener = ObjectID());
 
 	bool has_stream_playback();
 	Ref<AudioStreamPlayback> get_stream_playback();

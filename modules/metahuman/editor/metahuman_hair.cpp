@@ -43,11 +43,16 @@ void MetaHumanSkinSurface::set_from_arrays(const Array &p_arrays) {
 	const PackedVector3Array vertices = p_arrays[Mesh::ARRAY_VERTEX];
 	const PackedInt32Array arr_bones = p_arrays[Mesh::ARRAY_BONES];
 	const PackedFloat32Array arr_weights = p_arrays[Mesh::ARRAY_WEIGHTS];
+	const PackedVector3Array arr_normals = p_arrays[Mesh::ARRAY_NORMAL];
 	ERR_FAIL_COND(arr_bones.size() != vertices.size() * 8 || arr_weights.size() != vertices.size() * 8);
 	positions.resize(vertices.size());
 	bones.resize(arr_bones.size());
 	weights.resize(arr_weights.size());
 	cells.clear();
+	normals.resize(arr_normals.size() == vertices.size() ? vertices.size() : 0);
+	for (uint32_t i = 0; i < normals.size(); i++) {
+		normals[i] = arr_normals[i];
+	}
 	for (int i = 0; i < vertices.size(); i++) {
 		positions[i] = vertices[i];
 		cells[_cell(vertices[i])].push_back(i);
@@ -98,12 +103,14 @@ void MetaHumanSkinSurface::get_weights(int p_vertex, int *r_bones, float *r_weig
 
 namespace {
 
+// Knuth's multiplicative hash spreads the kept curves evenly over the scalp.
+uint32_t _curve_order(uint32_t p_curve) {
+	return (p_curve * 2654435761u) % 10000u;
+}
+
+// The sets of a smaller fraction are subsets of those of a larger one, as the thinning needs.
 bool _keep_curve(uint32_t p_curve, float p_fraction) {
-	if (p_fraction >= 1.0) {
-		return true;
-	}
-	// Knuth's multiplicative hash spreads the kept curves evenly over the scalp.
-	return float((p_curve * 2654435761u) % 10000u) < p_fraction * 10000.0f;
+	return p_fraction >= 1.0 || float(_curve_order(p_curve)) < p_fraction * 10000.0f;
 }
 
 // Points of one curve, resampled to at most p_max_points by arc length.
@@ -144,12 +151,235 @@ void _curve_points(const MetaHumanGroom &p_groom, uint32_t p_curve, int p_max_po
 	}
 }
 
+struct Grid {
+	Vector3i size;
+	Vector3 origin;
+	float voxel = 0.003;
+
+	int index(int p_x, int p_y, int p_z) const { return (p_z * size.y + p_y) * size.x + p_x; }
+	int count() const { return size.x * size.y * size.z; }
+	bool inside(int p_x, int p_y, int p_z) const { return p_x >= 0 && p_y >= 0 && p_z >= 0 && p_x < size.x && p_y < size.y && p_z < size.z; }
+	Vector3 point(float p_x, float p_y, float p_z) const { return origin + Vector3(p_x, p_y, p_z) * voxel; }
+};
+
+void _blur(const Grid &p_grid, LocalVector<float> &r_field) {
+	LocalVector<float> tmp;
+	for (int axis = 0; axis < 3; axis++) {
+		tmp = r_field;
+		for (int z = 0; z < p_grid.size.z; z++) {
+			for (int y = 0; y < p_grid.size.y; y++) {
+				for (int x = 0; x < p_grid.size.x; x++) {
+					float sum = 0.0;
+					for (int d = -1; d <= 1; d++) {
+						const int nx = x + (axis == 0 ? d : 0);
+						const int ny = y + (axis == 1 ? d : 0);
+						const int nz = z + (axis == 2 ? d : 0);
+						sum += (d == 0 ? 2.0f : 1.0f) * (p_grid.inside(nx, ny, nz) ? tmp[p_grid.index(nx, ny, nz)] : 0.0f);
+					}
+					r_field[p_grid.index(x, y, z)] = sum * 0.25f;
+				}
+			}
+		}
+	}
+}
+
 Vector3 _perpendicular(const Vector3 &p_dir) {
 	const Vector3 axis = Math::abs(p_dir.y) < 0.9 ? Vector3(0, 1, 0) : Vector3(1, 0, 0);
 	return p_dir.cross(axis).normalized();
 }
 
 } // namespace
+
+MetaHumanHair::GroomKind MetaHumanHair::groom_kind(const String &p_name, const String &p_material_type) {
+	const String type = p_material_type.to_lower();
+	const String name = p_name.to_lower();
+	if (type == "eyebrows" || name.contains("eyebrow")) {
+		return GROOM_EYEBROWS;
+	}
+	if (type == "eyelashes_groom" || name.contains("eyelash")) {
+		return GROOM_EYELASHES;
+	}
+	if (type == "peach_fuzz" || name.contains("fuzz")) {
+		return GROOM_FUZZ;
+	}
+	// Before "hair": a "facial_hair" groom is no scalp hair.
+	if (type == "mustache" || type == "moustache" || name.contains("mustache") || name.contains("moustache")) {
+		return GROOM_MUSTACHE;
+	}
+	if (type == "beard" || name.contains("beard") || type.contains("facial") || name.contains("facial") || name.contains("stubble")) {
+		return GROOM_BEARD;
+	}
+	if (type == "hair" || name.contains("hair")) {
+		return GROOM_SCALP;
+	}
+	return GROOM_UNKNOWN;
+}
+
+bool MetaHumanHair::groom_color_is_color(const MetaHumanGroom &p_groom) {
+	if (p_groom.colors.is_empty()) {
+		return false;
+	}
+	Color low(1e9, 1e9, 1e9);
+	Color high(-1e9, -1e9, -1e9);
+	for (const Color &c : p_groom.colors) {
+		low = Color(MIN(low.r, c.r), MIN(low.g, c.g), MIN(low.b, c.b));
+		high = Color(MAX(high.r, c.r), MAX(high.g, c.g), MAX(high.b, c.b));
+	}
+	const bool white = low.r > 0.99f && low.g > 0.99f && low.b > 0.99f;
+	const bool no_blue = high.b <= 0.0f;
+	const bool coordinates = high.r - low.r > 0.9f && high.g - low.g > 0.9f;
+	return !white && !no_blue && !coordinates;
+}
+
+void MetaHumanHair::resample_strand(const MetaHumanGroom &p_groom, uint32_t p_curve, int p_average, LocalVector<Vector3> &r_points, LocalVector<float> &r_widths, LocalVector<Color> &r_colors) {
+	const uint32_t begin = p_groom.curve_offsets[p_curve];
+	const uint32_t count = p_groom.get_curve_size(p_curve);
+	if (p_average <= 1 || count <= 4) {
+		_curve_points(p_groom, p_curve, 0, r_points, r_widths, r_colors);
+		return;
+	}
+	// Arc length and the angle turned so far, per source point.
+	LocalVector<float> lengths;
+	LocalVector<float> turns;
+	lengths.resize(count);
+	turns.resize(count);
+	lengths[0] = 0.0f;
+	turns[0] = 0.0f;
+	Vector3 previous;
+	for (uint32_t i = 1; i < count; i++) {
+		const Vector3 segment = p_groom.points[begin + i] - p_groom.points[begin + i - 1];
+		lengths[i] = lengths[i - 1] + segment.length();
+		const Vector3 dir = segment.normalized();
+		turns[i] = turns[i - 1] + (i > 1 && !dir.is_zero_approx() && !previous.is_zero_approx() ? previous.angle_to(dir) : 0.0f);
+		if (!dir.is_zero_approx()) {
+			previous = dir;
+		}
+	}
+	const float total = MAX(lengths[count - 1], 1e-9f);
+	const float turn = turns[count - 1];
+	// A point per 15 degrees on top of the ends; p_average is what a strand turning 100 degrees gets.
+	const int points = CLAMP((int)Math::round(p_average * (0.4f + 0.6f * turn / Math::deg_to_rad(100.0f))), 4, p_average * 2);
+	if (count <= (uint32_t)points) {
+		_curve_points(p_groom, p_curve, 0, r_points, r_widths, r_colors);
+		return;
+	}
+	// Place them evenly in a mix of length and turning, so bends get more and no span is left bare.
+	const float bend_share = turn > 1e-3f ? 0.6f : 0.0f;
+	LocalVector<float> measure;
+	measure.resize(count);
+	for (uint32_t i = 0; i < count; i++) {
+		measure[i] = (1.0f - bend_share) * lengths[i] / total + (bend_share > 0.0f ? bend_share * turns[i] / turn : 0.0f);
+	}
+	const bool has_widths = !p_groom.widths.is_empty();
+	const bool has_colors = !p_groom.colors.is_empty();
+	r_points.clear();
+	r_widths.clear();
+	r_colors.clear();
+	uint32_t segment = 0;
+	for (int s = 0; s < points; s++) {
+		const float target = measure[count - 1] * s / (points - 1);
+		while (segment + 2 < count && measure[segment + 1] < target) {
+			segment++;
+		}
+		const float span = MAX(measure[segment + 1] - measure[segment], 1e-9f);
+		const float t = CLAMP((target - measure[segment]) / span, 0.0f, 1.0f);
+		r_points.push_back(p_groom.points[begin + segment].lerp(p_groom.points[begin + segment + 1], t));
+		r_widths.push_back(has_widths ? Math::lerp(p_groom.widths[begin + segment], p_groom.widths[begin + segment + 1], t) : 0.0001f);
+		r_colors.push_back(has_colors ? p_groom.colors[begin + segment].lerp(p_groom.colors[begin + segment + 1], t) : Color(1, 1, 1));
+	}
+}
+
+void MetaHumanHair::HairVolume::build(const MetaHumanGroom &p_groom) {
+	field.clear();
+	AABB bounds;
+	bool first = true;
+	for (uint32_t c = 0; c < p_groom.get_curve_count(); c++) {
+		if (p_groom.is_guide[c]) {
+			continue;
+		}
+		for (uint32_t i = p_groom.curve_offsets[c]; i < p_groom.curve_offsets[c + 1]; i++) {
+			if (first) {
+				bounds = AABB(p_groom.points[i], Vector3());
+				first = false;
+			} else {
+				bounds.expand_to(p_groom.points[i]);
+			}
+		}
+	}
+	if (first) {
+		return;
+	}
+	voxel = MAX(0.004f, bounds.get_longest_axis_size() / 200.0f);
+	const int pad = 4;
+	origin = bounds.position - Vector3(pad, pad, pad) * voxel;
+	size = Vector3i((bounds.size / voxel).ceil()) + Vector3i(pad * 2 + 1, pad * 2 + 1, pad * 2 + 1);
+	center = bounds.get_center();
+	Grid grid;
+	grid.voxel = voxel;
+	grid.origin = origin;
+	grid.size = size;
+	field.resize(grid.count());
+	for (float &f : field) {
+		f = 0.0f;
+	}
+	for (uint32_t c = 0; c < p_groom.get_curve_count(); c++) {
+		if (p_groom.is_guide[c]) {
+			continue;
+		}
+		for (uint32_t i = p_groom.curve_offsets[c]; i + 1 < p_groom.curve_offsets[c + 1]; i++) {
+			const Vector3 a = p_groom.points[i];
+			const Vector3 b = p_groom.points[i + 1];
+			const int steps = MAX(1, (int)Math::ceil(a.distance_to(b) / (voxel * 0.5f)));
+			for (int s = 0; s <= steps; s++) {
+				const Vector3 p = (a.lerp(b, float(s) / steps) - origin) / voxel;
+				if (grid.inside((int)p.x, (int)p.y, (int)p.z)) {
+					field[grid.index((int)p.x, (int)p.y, (int)p.z)] = 1.0f;
+				}
+			}
+		}
+	}
+	for (int i = 0; i < 2; i++) {
+		_blur(grid, field);
+	}
+}
+
+float MetaHumanHair::HairVolume::_sample(const Vector3 &p_point) const {
+	const Vector3 p = (p_point - origin) / voxel;
+	const int x = (int)Math::floor(p.x);
+	const int y = (int)Math::floor(p.y);
+	const int z = (int)Math::floor(p.z);
+	if (x < 0 || y < 0 || z < 0 || x >= size.x || y >= size.y || z >= size.z) {
+		return 0.0f;
+	}
+	return field[(z * size.y + y) * size.x + x];
+}
+
+Vector3 MetaHumanHair::HairVolume::outward(const Vector3 &p_point) const {
+	// Down the density, taken over a few voxels, plus a little away from the middle of the hair for the
+	// points where the density is level (deep inside, and in thin sheets).
+	const float h = voxel * 2.0f;
+	const Vector3 gradient(
+			_sample(p_point + Vector3(h, 0, 0)) - _sample(p_point - Vector3(h, 0, 0)),
+			_sample(p_point + Vector3(0, h, 0)) - _sample(p_point - Vector3(0, h, 0)),
+			_sample(p_point + Vector3(0, 0, h)) - _sample(p_point - Vector3(0, 0, h)));
+	const Vector3 away = (p_point - center).normalized();
+	const Vector3 out = away * 0.35f - gradient;
+	return out.length_squared() > 1e-8f ? out.normalized() : Vector3(0, 1, 0);
+}
+
+float MetaHumanHair::HairVolume::light_at(const Vector3 &p_point, const Vector3 &p_outward) const {
+	if (field.is_empty()) {
+		return 1.0f;
+	}
+	// Meters of hair between the point and the outside.
+	float depth = 0.0f;
+	for (int i = 1; i <= 16; i++) {
+		if (_sample(p_point + p_outward * (voxel * i)) > 0.25f) {
+			depth += voxel;
+		}
+	}
+	return 0.25f + 0.75f * Math::exp(-depth / 0.012f);
+}
 
 bool MetaHumanHair::build_strands(const MetaHumanGroom &p_groom, const MetaHumanSkinSurface &p_surface, const StrandSettings &p_settings, Array &r_arrays, float &r_max_width) {
 	PackedVector3Array vertices;
@@ -162,6 +392,7 @@ bool MetaHumanHair::build_strands(const MetaHumanGroom &p_groom, const MetaHuman
 	PackedFloat32Array weights;
 	PackedInt32Array indices;
 	PackedFloat32Array custom0;
+	PackedFloat32Array custom1;
 	const bool guided = p_settings.with_guides && p_groom.sim_curve_a.size() == p_groom.get_curve_count() && p_groom.sim_weight_a.size() == p_groom.get_curve_count();
 
 	r_max_width = 0.0;
@@ -175,14 +406,38 @@ bool MetaHumanHair::build_strands(const MetaHumanGroom &p_groom, const MetaHuman
 	LocalVector<Vector3> points;
 	LocalVector<float> widths;
 	LocalVector<Color> point_colors;
+	LocalVector<Vector3> outwards;
+	LocalVector<float> lights;
 	int root_bones[8];
 	float root_weights[8];
 	for (uint32_t c = 0; c < p_groom.get_curve_count(); c++) {
 		if (p_groom.is_guide[c] || !_keep_curve(c, p_settings.strand_fraction) || p_groom.get_curve_size(c) < 2) {
 			continue;
 		}
-		_curve_points(p_groom, c, p_settings.max_points, points, widths, point_colors);
-		p_surface.get_weights(p_surface.nearest(points[0]), root_bones, root_weights);
+		resample_strand(p_groom, c, p_settings.max_points, points, widths, point_colors);
+		const uint32_t kept = p_settings.kept_points;
+		if (p_settings.kept_points >= 2 && points.size() > kept) {
+			for (uint32_t i = 1; i < kept; i++) {
+				const uint32_t from = i * (points.size() - 1) / (kept - 1);
+				points[i] = points[from];
+				widths[i] = widths[from];
+				point_colors[i] = point_colors[from];
+			}
+			points.resize(kept);
+			widths.resize(kept);
+			point_colors.resize(kept);
+		}
+		outwards.resize(points.size());
+		lights.resize(points.size());
+		const int root = p_surface.nearest(points[0]);
+		for (uint32_t i = 0; i < points.size(); i++) {
+			outwards[i] = p_settings.volume ? p_settings.volume->outward(points[i]) : Vector3();
+			lights[i] = p_settings.volume ? p_settings.volume->light_at(points[i], outwards[i]) : 1.0f;
+			if (p_settings.skin_normals) {
+				outwards[i] = p_surface.get_normal(root);
+			}
+		}
+		p_surface.get_weights(root, root_bones, root_weights);
 		const float seed = float((c * 2246822519u) % 1000u) / 999.0f;
 
 		float total = 0.0;
@@ -201,7 +456,9 @@ bool MetaHumanHair::build_strands(const MetaHumanGroom &p_groom, const MetaHuman
 			if (dir.is_zero_approx()) {
 				dir = Vector3(0, -1, 0);
 			}
-			const Vector3 normal = _perpendicular(dir);
+			// Kept perpendicular to the strand: mesh compression stores the tangent relative to the normal.
+			Vector3 normal = outwards[i] - dir * dir.dot(outwards[i]);
+			normal = normal.length_squared() > 1e-6 ? normal.normalized() : _perpendicular(dir);
 			const float t = total > 0.0 ? along / total : 0.0;
 			for (int side = 0; side < 2; side++) {
 				vertices.push_back(points[i]);
@@ -212,7 +469,10 @@ bool MetaHumanHair::build_strands(const MetaHumanGroom &p_groom, const MetaHuman
 				tangents.push_back(1.0);
 				uvs.push_back(Vector2(side, t));
 				uv2s.push_back(Vector2(widths[i] / r_max_width, seed));
-				colors.push_back(point_colors[i]);
+				if (p_settings.with_rank) {
+					custom1.push_back(float(_curve_order(c)) / (10000.0f * CLAMP(p_settings.strand_fraction, 0.0001f, 1.0f)));
+				}
+				colors.push_back(Color(point_colors[i].r, point_colors[i].g, point_colors[i].b, lights[i]));
 				for (int k = 0; k < 8; k++) {
 					bones.push_back(root_bones[k]);
 					weights.push_back(root_weights[k]);
@@ -254,6 +514,9 @@ bool MetaHumanHair::build_strands(const MetaHumanGroom &p_groom, const MetaHuman
 	if (guided) {
 		r_arrays[Mesh::ARRAY_CUSTOM0] = custom0;
 	}
+	if (p_settings.with_rank) {
+		r_arrays[Mesh::ARRAY_CUSTOM1] = custom1;
+	}
 	return true;
 }
 
@@ -270,17 +533,6 @@ void MetaHumanHair::resample_curve(const MetaHumanGroom &p_groom, uint32_t p_cur
 // Shell --------------------------------------------------------------------------------------------
 
 namespace {
-
-struct Grid {
-	Vector3i size;
-	Vector3 origin;
-	float voxel = 0.003;
-
-	int index(int p_x, int p_y, int p_z) const { return (p_z * size.y + p_y) * size.x + p_x; }
-	int count() const { return size.x * size.y * size.z; }
-	bool inside(int p_x, int p_y, int p_z) const { return p_x >= 0 && p_y >= 0 && p_z >= 0 && p_x < size.x && p_y < size.y && p_z < size.z; }
-	Vector3 point(float p_x, float p_y, float p_z) const { return origin + Vector3(p_x, p_y, p_z) * voxel; }
-};
 
 // One pass of a separable 3-wide max (dilate) or min (erode) along each axis.
 void _morph(const Grid &p_grid, LocalVector<uint8_t> &r_cells, bool p_dilate) {
@@ -299,27 +551,6 @@ void _morph(const Grid &p_grid, LocalVector<uint8_t> &r_cells, bool p_dilate) {
 						v = p_dilate ? MAX(v, n) : MIN(v, n);
 					}
 					r_cells[p_grid.index(x, y, z)] = v;
-				}
-			}
-		}
-	}
-}
-
-void _blur(const Grid &p_grid, LocalVector<float> &r_field) {
-	LocalVector<float> tmp;
-	for (int axis = 0; axis < 3; axis++) {
-		tmp = r_field;
-		for (int z = 0; z < p_grid.size.z; z++) {
-			for (int y = 0; y < p_grid.size.y; y++) {
-				for (int x = 0; x < p_grid.size.x; x++) {
-					float sum = 0.0;
-					for (int d = -1; d <= 1; d++) {
-						const int nx = x + (axis == 0 ? d : 0);
-						const int ny = y + (axis == 1 ? d : 0);
-						const int nz = z + (axis == 2 ? d : 0);
-						sum += (d == 0 ? 2.0f : 1.0f) * (p_grid.inside(nx, ny, nz) ? tmp[p_grid.index(nx, ny, nz)] : 0.0f);
-					}
-					r_field[p_grid.index(x, y, z)] = sum * 0.25f;
 				}
 			}
 		}

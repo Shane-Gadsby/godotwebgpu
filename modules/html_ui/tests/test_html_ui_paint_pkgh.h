@@ -101,7 +101,7 @@ TEST_CASE("[HtmlUI][Paint] a translucent text stroke is one group that fades onc
 			strokes += op.text_part == 1 ? 1 : 0;
 			whole += op.text_part == 0 ? 1 : 0;
 			if (op.text_part == 1) {
-				CHECK_MESSAGE(op.stroke_color.a == 1.0f, "the group applies the stroke's opacity, so its colour is opaque");
+				CHECK_MESSAGE(op.x().stroke_color.a == 1.0f, "the group applies the stroke's opacity, so its colour is opaque");
 			}
 		}
 	}
@@ -112,7 +112,7 @@ TEST_CASE("[HtmlUI][Paint] a translucent text stroke is one group that fades onc
 	for (const PaintOp &op : list.ops) {
 		if (op.type == PAINT_PUSH_LAYER && op.group_opacity) {
 			found_group = true;
-			CHECK(op.opacity == doctest::Approx(0.5f));
+			CHECK(op.x().opacity == doctest::Approx(0.5f));
 		}
 	}
 	CHECK(found_group);
@@ -132,7 +132,7 @@ TEST_CASE("[HtmlUI][Paint] a translucent text stroke has a group for each glyph 
 			text++;
 		}
 		if (op.type == PAINT_TEXT && op.text_part == 1) {
-			ranges[text - 1].push_back(Vector2i(op.glyph_from, op.glyph_to));
+			ranges[text - 1].push_back(Vector2i(op.x().glyph_from, op.x().glyph_to));
 		}
 	}
 	REQUIRE(ranges[0].size() == 1);
@@ -341,6 +341,60 @@ TEST_CASE("[HtmlUI][Paint] an outline is painted before the positioned boxes aft
 	CHECK_MESSAGE(outline_a < blue_box, "the positioned box is over the outline");
 	REQUIRE(outline_c >= 0);
 	CHECK_MESSAGE((push_clip >= 0 && pop_clip > outline_c), "the outline of a child is drawn inside its parent's clip");
+	memdelete(view);
+}
+
+// The boxes of the clips that are open where the outline of p_box is drawn (and whether it is inside a scroll layer of one of them).
+static Vector<BoxId> clips_around_outline(const DisplayList &p_list, BoxId p_box, bool *r_scrolled = nullptr) {
+	Vector<BoxId> open;
+	Vector<Vector2> layers;
+	for (const PaintOp &op : p_list.ops) {
+		if (op.type == PAINT_PUSH_CLIP) {
+			open.push_back(op.box);
+		} else if (op.type == PAINT_POP_CLIP) {
+			open.resize(MAX(0, open.size() - 1));
+		} else if (op.type == PAINT_PUSH_LAYER) {
+			layers.push_back(op.x().transform.get_origin());
+		} else if (op.type == PAINT_POP_LAYER) {
+			layers.resize(MAX(0, layers.size() - 1));
+		} else if (op.type == PAINT_OUTLINE && op.box == p_box) {
+			if (r_scrolled) {
+				*r_scrolled = false;
+				for (const Vector2 &offset : layers) {
+					*r_scrolled = *r_scrolled || offset != Vector2();
+				}
+			}
+			return open;
+		}
+	}
+	return open;
+}
+
+// Task 1012: an overflow: hidden box that is no paint layer (not positioned) left the outlines of what is inside it to the layer's list,
+// drawn after its clip was popped.
+TEST_CASE("[HtmlUI][Paint] an outline is clipped by an overflow box that is not positioned, its own outline is not") {
+	HtmlView *view = make_view("<div id=clip style='width:120px;height:40px;overflow:hidden;outline:2px solid blue'>"
+							   "<div id=a style='height:8px;background:#ccc;outline:12px solid red'></div>"
+							   "<div id=inner style='width:80px;height:20px;overflow:hidden'><div id=b style='height:8px'></div></div></div>"
+							   "<div id=sc style='width:120px;height:40px;overflow:auto'><div id=c style='height:30px;margin-top:30px;outline:4px solid red'></div><div style='height:90px'></div></div>");
+	const LayoutTree &tree = view->get_layout_tree();
+	auto box_of = [&](const String &p_id) { return *tree.node_to_box.getptr(view->get_element_by_id(p_id)->get_node()); };
+	const BoxId clip = box_of("clip");
+	CHECK(clips_around_outline(view->get_display_list(), box_of("a")) == Vector<BoxId>({ clip }));
+	CHECK_MESSAGE(clips_around_outline(view->get_display_list(), clip).is_empty(), "the box's own outline is outside its clip");
+
+	// An outline that appears later, in an incremental build, is inside both clips as well.
+	view->get_element_by_id("b")->set_style("outline", "6px solid green");
+	view->update_now();
+	CHECK(clips_around_outline(view->get_display_list(), box_of("b")) == Vector<BoxId>({ clip, box_of("inner") }));
+	CHECK(clips_around_outline(view->get_display_list(), box_of("a")) == Vector<BoxId>({ clip }));
+
+	// In a scroller the outline moves with the content.
+	view->get_element_by_id("sc")->scroll_to(Vector2(0, 20));
+	view->update_now();
+	bool scrolled = false;
+	CHECK(clips_around_outline(view->get_display_list(), box_of("c"), &scrolled) == Vector<BoxId>({ box_of("sc") }));
+	CHECK_MESSAGE(scrolled, "the outline is inside the scroll layer");
 	memdelete(view);
 }
 

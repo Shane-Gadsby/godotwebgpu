@@ -46,6 +46,9 @@
 
 class HtmlView;
 
+// The tag of an internal part of a control, made once at the place that asks (a part is looked for each time a control is laid out).
+#define HTML_FORM_PART(m_name) SNAME("-godot-pe-" m_name)
+
 namespace HtmlUI {
 
 struct FindHighlights;
@@ -54,6 +57,24 @@ struct FindHighlights;
 // touch text selection (view/html_view_touch_selection.cpp) share it.
 void clipboard_write(const String &p_text);
 String clipboard_read();
+
+// What the context menu of a text field keeps while it is open, and the paste it waits for on the web (view/form_context_menu.cpp). Most
+// views never open one, so it lives in HtmlView::Rare, made on first use.
+struct ContextMenuState {
+	NodeId field = INVALID_NODE; // the field the menu is open on
+	uint32_t generation = 0;
+	NodeId highlight = INVALID_NODE; // the row the keyboard, the pad or the pointer is on
+	Vector2 anchor; // where it opened, view coordinates
+	String pointer; // "mouse", "touch", "keyboard" or "gamepad": which device asked, on the part as data-godot-pointer
+	// A paste on the web: reading the clipboard is asynchronous there and clipboard_read() answers with the last text it saw, so the paste
+	// waits for the text that arrives (or, when the clipboard did not change, for the answer it started with).
+	NodeId paste_field = INVALID_NODE;
+	uint32_t paste_generation = 0;
+	String paste_baseline;
+	uint64_t paste_started_ms = 0;
+	uint64_t paste_polled_ms = 0;
+	int async_clipboard = -1; // test seam: 1 or 0 stands in for "the clipboard is asynchronous (the web)"; -1 asks the platform
+};
 
 // Native form controls (HTML Standard section 4.10): the editing state, the input handling and the painting of
 // <input> (text, password, number, email, search, url, tel, checkbox, radio, range, button types), <textarea>,
@@ -149,7 +170,7 @@ private:
 		// The picker: the date its cursor is on, the month it shows, the time column the keys are in, the colour, the files.
 		int pk_year = 2000, pk_month = 1, pk_day = 1, pk_hour = 12, pk_minute = 0, pk_column = 0;
 		bool pk_months = false; // the date picker shows the year's months (the month drop-down of Chrome's calendar) instead of the days
-		float col_h = 0.0f, col_s = 0.0f, col_v = 0.0f;
+		float col_h = 0.0f, col_s = 0.0f, col_v = 0.0f, col_a = 1.0f; // the colour picker's hue, saturation, value and opacity
 		Vector<String> files;
 		bool edited_since_focus = false; // `input` fired while it had the focus
 		bool interacted = false; // The user changed it (or tried to submit): :user-invalid and :user-valid apply.
@@ -215,9 +236,65 @@ private:
 		Color find_bg = Color(1, 1, 0); // ::search-text and ::search-text:current backgrounds (find in page)
 		Color find_current_bg = Color(1, 0.588f, 0.196f);
 		bool has_selection_fg = false;
+		// StateMap: when something that can write to this state last asked for it, and when prepare() last built it (changed > built: build it).
+		uint64_t changed = 1;
+		uint64_t built = 0;
+		Rect2 built_rect; // the box's border rectangle and style it was built for
+		const ComputedStyle *built_style = nullptr;
 	};
 
-	HashMap<NodeId, State> states;
+	// The states, with a note of which one a caller may have changed since prepare() last worked it out: every access that can write
+	// (getptr(), operator[], a walk that is not const) stamps the state, and prepare() leaves a text control alone when nothing stamped it
+	// (task 726). A read goes through the const overloads or peek(), which stamp nothing.
+	struct StateMap {
+		typedef HashMap<NodeId, State> Map;
+		Map map;
+		uint64_t serial = 1;
+		uint64_t all_changed = 0; // a walk that could write to any of them
+		State *getptr(NodeId p_node) {
+			State *s = map.getptr(p_node);
+			if (s) {
+				s->changed = ++serial;
+			}
+			return s;
+		}
+		const State *getptr(NodeId p_node) const { return map.getptr(p_node); }
+		State *peek(NodeId p_node) { return map.getptr(p_node); }
+		void mark(NodeId p_node) {
+			if (State *s = map.getptr(p_node)) {
+				s->changed = ++serial;
+			}
+		}
+		State &operator[](NodeId p_node) {
+			State &s = map[p_node];
+			s.changed = ++serial;
+			return s;
+		}
+		void built(State &p_state) { p_state.built = ++serial; }
+		bool is_stale(const State &p_state) const { return p_state.changed > p_state.built || all_changed > p_state.built; }
+		bool erase(NodeId p_node) { return map.erase(p_node); }
+		void clear() { map.clear(); }
+		bool is_empty() const { return map.is_empty(); }
+		Map::Iterator begin() {
+			all_changed = ++serial;
+			return map.begin();
+		}
+		Map::Iterator end() { return map.end(); }
+		Map::ConstIterator begin() const { return map.begin(); }
+		Map::ConstIterator end() const { return map.end(); }
+	};
+	StateMap states;
+	// What prepare() worked out its controls from the last time: when none of it changed, a control nothing stamped is left as it is.
+	bool prepared = false;
+	uint64_t prepared_content_version = 0;
+	uint32_t prepared_style_stamp = 0;
+	NodeId prepared_focus = INVALID_NODE;
+	const LayoutTree *prepared_tree = nullptr;
+	// get_validity(): the radio buttons of each (form, name), found by one walk of the document while its content stays as it is.
+	HashMap<String, LocalVector<NodeId>> radio_groups;
+	uint64_t radio_groups_version = UINT64_MAX;
+	const Dom *radio_groups_dom = nullptr;
+	const LocalVector<NodeId> *_radio_group(const Dom &p_dom, NodeId p_form, const String &p_name, bool p_inert);
 	// prepare(): the boxes of the text controls (text, textarea, button, select) found when the tree last changed, so a frame with no
 	// layout does not look at every box of the page for them.
 	LocalVector<BoxId> text_boxes;
@@ -236,6 +313,16 @@ private:
 	uint32_t bubble_generation = 0;
 	String bubble_message;
 	uint64_t bubble_started_ms = 0;
+	// The context menu of a text field (view/form_context_menu.cpp); its state is HtmlView::Rare::context_menu.
+	void _menu_build(HtmlView &p_view, NodeId p_field, const String &p_pointer);
+	void _menu_set_highlight(HtmlView &p_view, NodeId p_row);
+	void _menu_move(HtmlView &p_view, int p_step, bool p_to_end);
+	bool _menu_key(HtmlView &p_view, const Ref<InputEventKey> &p_event);
+	bool _menu_activate(HtmlView &p_view, NodeId p_row);
+	void _menu_perform(HtmlView &p_view, NodeId p_field, const String &p_action);
+	void _menu_enabled(HtmlView &p_view, NodeId p_field, bool &r_undo, bool &r_redo, bool &r_cut, bool &r_copy, bool &r_paste, bool &r_all);
+	NodeId _menu_row_of(const Dom &p_dom, NodeId p_node) const;
+	void _paste_poll(HtmlView &p_view);
 	// The open <select> picker (at most one: it is a popup, and light dismiss closes the one that was open).
 	NodeId popup_node = INVALID_NODE;
 	uint32_t popup_generation = 0;
@@ -257,6 +344,12 @@ private:
 	uint32_t sync_stats_hosts = 0;
 	uint32_t sync_stats_full = 0;
 	uint32_t sync_stats_incremental = 0;
+	// Work counters for the tests (tasks 722 and 726): what the form layer did, so a change shows as a count and not only as a time.
+	struct CostStats {
+		uint32_t validity_refreshes = 0; // refresh_validity() calls (a control's validity and its form's)
+		uint32_t text_builds = 0; // _build_text() runs: a text control's shaping, caret and selection worked out again
+		uint32_t rescans = 0; // _rescan_controls() runs: the whole document walked for controls
+	} cost_stats;
 	static bool _touch_is_local(const Dom &p_dom, const Touch &p_touch, HashSet<NodeId> &r_dirty);
 	void _sync_host(HtmlView &p_view, NodeId p_host);
 	void _rescan_controls(const Dom &p_dom);
@@ -286,6 +379,7 @@ private:
 	bool _text_key(HtmlView &p_view, NodeId p_node, const Ref<InputEventKey> &p_event);
 	bool _undo_redo(HtmlView &p_view, NodeId p_node, State &p_state, bool p_redo);
 	void _touch(HtmlView &p_view, NodeId p_node);
+	void _touch_caret(HtmlView &p_view, NodeId p_node); // only how the caret looks changed (a blink)
 	void _commit_change(HtmlView &p_view, NodeId p_node);
 	void _submit_implicitly(HtmlView &p_view, NodeId p_node);
 	void _update_ime_position(HtmlView &p_view, NodeId p_node, State &p_state);
@@ -320,8 +414,11 @@ private:
 	bool _picker_move(HtmlView &p_view, NodeId p_node, int p_dx, int p_dy);
 	bool _picker_press(HtmlView &p_view, NodeId p_node, NodeId p_hit, const Vector2 &p_pos);
 	void _set_datetime_value(HtmlView &p_view, NodeId p_node, const String &p_value);
-	void _color_pointer(HtmlView &p_view, NodeId p_node, bool p_hue, const Vector2 &p_pos);
+	void _color_pointer(HtmlView &p_view, NodeId p_node, int p_part, const Vector2 &p_pos); // p_part: 0 area, 1 hue, 2 opacity
+	void _color_commit(HtmlView &p_view, NodeId p_node, bool p_change);
 	void _open_file_dialog(HtmlView &p_view, NodeId p_node);
+	static bool _sandbox_path_ok(HtmlView &p_view, const String &p_path);
+	static String _sandbox_start_dir(HtmlView &p_view);
 	NodeId color_drag_node = INVALID_NODE;
 	// textarea resize: the drag in progress (view/form_parts.cpp).
 	NodeId resize_node = INVALID_NODE;
@@ -361,7 +458,7 @@ private:
 	bool _dl_key(HtmlView &p_view, NodeId p_field, const Ref<InputEventKey> &p_event);
 	void _dl_choose(HtmlView &p_view, NodeId p_field, NodeId p_row);
 	NodeId _dl_row_of(const Dom &p_dom, NodeId p_node) const;
-	bool color_drag_hue = false;
+	int color_drag_part = 0; // 0 area, 1 hue, 2 opacity
 	bool _list_press(HtmlView &p_view, NodeId p_select, NodeId p_hit, const Ref<InputEventMouseButton> &p_event);
 	void _set_option_selected(HtmlView &p_view, NodeId p_select, NodeId p_option, bool p_on);
 	void _select_range(HtmlView &p_view, NodeId p_select, const LocalVector<NodeId> &p_options, NodeId p_from, NodeId p_to);
@@ -378,7 +475,7 @@ private:
 	void _sync_range(HtmlView &p_view, NodeId p_node);
 	void _sync_progress(HtmlView &p_view, NodeId p_node);
 	void _sync_meter(HtmlView &p_view, NodeId p_node);
-	static NodeId _find_part(const Dom &p_dom, NodeId p_host, const char *p_name);
+	static NodeId _find_part(const Dom &p_dom, NodeId p_host, const StringName &p_tag); // HTML_FORM_PART("slider-track")
 
 	// Constraint validation (view/form_validation.cpp).
 	void _controls_of(const Dom &p_dom, NodeId p_node, LocalVector<NodeId> &r_controls) const;
@@ -443,6 +540,28 @@ public:
 	static NodeId bubble_part(const Dom &p_dom, NodeId p_host);
 	bool bubble_showing() const { return bubble_node != INVALID_NODE; }
 
+	// ---- The context menu of a text field ----
+	// The default action of a `contextmenu` event that nobody cancelled: p_target is the element it was fired at, p_pos where the pointer
+	// is (view coordinates), p_pointer "mouse", "touch", "keyboard" or "gamepad". Opens the menu when p_target is (inside) an <input> or
+	// <textarea> that can have one (not disabled, no data-godot-context-menu="off"). True when it opened.
+	bool context_menu_show(HtmlView &p_view, NodeId p_target, const Vector2 &p_pos, const String &p_pointer);
+	void context_menu_close(HtmlView &p_view);
+	bool context_menu_is_open(const HtmlView &p_view) const;
+	// Whether p_node (a node the pointer hit) is the menu or inside it.
+	bool context_menu_owns(const HtmlView &p_view, NodeId p_node) const;
+	NodeId context_menu_field(const HtmlView &p_view) const;
+	static NodeId context_menu_part(const Dom &p_dom, NodeId p_host);
+	// A left press on the menu: chooses the item under it. True when p_hit is in the menu (the press is the menu's).
+	bool context_menu_press(HtmlView &p_view, NodeId p_hit);
+	// The pointer is over p_node: the item under it is the highlighted one.
+	void context_menu_hover(HtmlView &p_view, NodeId p_node);
+	// ui_up, ui_down, ui_accept, ui_cancel (gamepad) while the menu is open. True when consumed.
+	bool context_menu_nav(HtmlView &p_view, const Ref<InputEvent> &p_event);
+	// After layout: puts the menu where it opened, inside the view. True when that changed a style (layout again).
+	bool place_context_menu(HtmlView &p_view);
+	// Test seam: stands in for the platform's clipboard being asynchronous (the web).
+	void set_async_clipboard_for_test(HtmlView &p_view, bool p_async);
+
 	// ---- Parts and the select picker ----
 	// Makes the internal elements every control needs (and removes the ones it no longer does), and refreshes what they show.
 	// Runs before the style pass when the DOM changed.
@@ -452,6 +571,12 @@ public:
 	uint32_t get_sync_hosts() const { return sync_stats_hosts; }
 	uint32_t get_sync_full_count() const { return sync_stats_full; }
 	uint32_t get_sync_incremental_count() const { return sync_stats_incremental; }
+	uint32_t get_validity_refresh_count() const { return cost_stats.validity_refreshes; }
+	uint32_t get_text_build_count() const { return cost_stats.text_builds; }
+	uint32_t get_rescan_count() const { return cost_stats.rescans; }
+	// Process-wide: regular expressions compiled for a `pattern` attribute, and DOM nodes visited looking for the members of a radio group.
+	static uint64_t get_pattern_parse_count();
+	static uint64_t get_radio_visit_count();
 	bool popup_open() const { return popup_node != INVALID_NODE; }
 	// The open picker has a highlighted option to scroll into view, which needs the layout it has now.
 	bool popup_needs_placing() const { return popup_node != INVALID_NODE && popup_scroll_pending; }
@@ -474,6 +599,8 @@ public:
 	bool popup_nav(HtmlView &p_view, const Ref<InputEvent> &p_event);
 	// The files a file input holds, for the script (the paths) and tests.
 	Vector<String> get_files(NodeId p_node) const;
+	// The value of a colour input as the page reads it: the attribute made valid for its `alpha` and `colorspace` (view/form_pickers.cpp).
+	static String color_value(const Dom &p_dom, NodeId p_node);
 	// The file dialog answered (a callback of the display server).
 	// Files dropped with the pointer over p_node: they go to the file input there, and true says one took them.
 	bool drop_files(HtmlView &p_view, NodeId p_node, const Vector<String> &p_paths);
@@ -511,7 +638,10 @@ public:
 	void clear();
 	// After layout, before the display list: shapes every text control, caret, selection and scroll. p_layout_fresh is
 	// true when the box tree was rebuilt since the last call.
-	void prepare(const Dom &p_dom, const StyleResult &p_styles, LayoutTree &p_tree, NodeId p_focused, bool p_layout_fresh);
+	// p_style_stamp is StyleEngine::get_computed_stamp(); p_force says the whole display is made again (a new raster scale, a theme).
+	void prepare(const Dom &p_dom, const StyleResult &p_styles, LayoutTree &p_tree, NodeId p_focused, bool p_layout_fresh, uint32_t p_style_stamp = 0, bool p_force = true);
+	// A control's value or attribute was written without the DOM saying so (a typed value): prepare() works its text out again.
+	void note_changed(NodeId p_node) { states.mark(p_node); }
 	// Ops for the content of a replaced form-control box. Returns false when p_box is not one of ours.
 	// p_find: the find in page matches (a text field's matches are painted behind its text, as a text node's are).
 	bool paint_control(const Dom &p_dom, const LayoutTree &p_tree, BoxId p_box, Vector<PaintOp> &r_ops, const FindHighlights *p_find = nullptr) const;
@@ -519,12 +649,18 @@ public:
 	// placeholder (Chrome finds it); the bullets of a password are not text. False for any other element.
 	bool find_text(const Dom &p_dom, NodeId p_node, String &r_text) const;
 	// Caret blink. Marks the focused field for repaint when the caret toggles.
+	// (the caret blink of a focused field is the view's to ask: a focused view ticks)
+	bool needs_tick() const { return spin_node != INVALID_NODE || bubble_node != INVALID_NODE; }
 	void tick(HtmlView &p_view, double p_delta);
 	// The caret blinks while a text field has focus. Off, it stays visible (tests and golden screenshots: HtmlUITester).
 	void set_caret_blink_enabled(bool p_enabled) { caret_blink_enabled = p_enabled; }
 	bool is_caret_blink_enabled() const { return caret_blink_enabled; }
 	// A key press on the focused element. True when it was consumed.
 	bool key_down(HtmlView &p_view, NodeId p_node, const Ref<InputEventKey> &p_event);
+	// A D-pad or stick step (p_key: Key::UP, DOWN, LEFT or RIGHT) on the focused p_node. A range slider takes the directions along
+	// its track and a closed drop-down select takes left and right, as their keys do; everything else (and the other directions)
+	// is left to the focus, so a pad can always move on. True when it changed (or tried to change) the value.
+	bool pad_step(HtmlView &p_view, NodeId p_node, Key p_key);
 	// A left button press on p_node (after focus was handled). Returns true when it started an interaction.
 	bool mouse_press(HtmlView &p_view, NodeId p_node, NodeId p_hit, const Ref<InputEventMouseButton> &p_event);
 	void mouse_motion(HtmlView &p_view, const Ref<InputEventMouseMotion> &p_event);

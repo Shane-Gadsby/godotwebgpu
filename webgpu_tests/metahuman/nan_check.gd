@@ -26,7 +26,7 @@ func _report(ok: bool, what: String) -> void:
 func _forced(mat: ShaderMaterial, control: bool) -> ShaderMaterial:
 	var code := mat.shader.code.replace(VERTEX_LINE, "v_coverage = -1e-9;")
 	if control:
-		var i := code.find("\tALPHA = ")
+		var i := code.find("\tALPHA = pow(clamp(v_coverage, 0.0, 1.0), coverage_exponent) * opacity * (")
 		code = code.substr(0, i) + OLD_ALPHA + code.substr(code.find("\n", i) + 1)
 	var sh := Shader.new()
 	sh.code = code
@@ -64,7 +64,7 @@ func _initialize() -> void:
 			strands[mi] = m
 			_report(not m.shader.code.contains("pow(v_coverage,"), "%s: the strand shader clamps v_coverage before pow()" % mi.name)
 			# The blended brows and lashes are the ones in front of the face.
-			if not m.shader.code.contains("ALPHA = pow"):
+			if m.shader.code.contains("#define HAIR_SCALP"):
 				mi.visible = false
 	_report(strands.size() > 0, "found the groom strand meshes (%d)" % strands.size())
 

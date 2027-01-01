@@ -243,6 +243,42 @@ def include_file_in_gles3_header(filename: str, header_data: GLES3HeaderStruct, 
     return header_data
 
 
+def strip_glsl(lines):
+    """Drops comments, blank lines and leading and trailing white space: the browser gets this text for every program."""
+    out = []
+    in_block = False  # Inside a /* */ comment.
+    continued = False  # The last line kept ends in a backslash: the next one, even if empty, belongs to it.
+    for line in lines:
+        code = ""
+        i = 0
+        while i < len(line):
+            if in_block:
+                end = line.find("*/", i)
+                if end < 0:
+                    break
+                in_block = False
+                i = end + 2
+                code += " "
+                continue
+            single = line.find("//", i)
+            block = line.find("/*", i)
+            if single >= 0 and (block < 0 or single < block):
+                code += line[i:single]
+                break
+            if block >= 0:
+                code += line[i:block]
+                in_block = True
+                i = block + 2
+                continue
+            code += line[i:]
+            break
+        code = code.strip()
+        if code or (continued and not in_block):
+            out.append(code)
+            continued = code.endswith("\\")
+    return out
+
+
 def build_gles3_header(filename: str, shader: str) -> None:
     include_file_in_gles3_header(shader, header_data := GLES3HeaderStruct(), 0)
     out_file_class = (
@@ -577,8 +613,8 @@ protected:
 """)
 
         # Store the code of both stages in a single compressed buffer, as null-terminated strings.
-        vertex_code = "\n".join(header_data.vertex_lines).encode() + b"\n\0"
-        fragment_code = "\n".join(header_data.fragment_lines).encode() + b"\n\0"
+        vertex_code = "\n".join(strip_glsl(header_data.vertex_lines)).encode() + b"\n\0"
+        fragment_code = "\n".join(strip_glsl(header_data.fragment_lines)).encode() + b"\n\0"
         buffer = vertex_code + fragment_code
         compressed = compress_buffer(buffer)
 

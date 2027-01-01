@@ -30,6 +30,9 @@
 
 #include "paragraph_cache.h"
 
+#include "font_stats.h"
+#include "text_stats.h"
+
 #include "core/object/callable_mp.h"
 #include "core/templates/hash_map.h"
 #include "core/templates/hashfuncs.h"
@@ -75,6 +78,8 @@ void font_changed(uint64_t p_font_id) {
 uint64_t hash_bytes(const PackedByteArray &p_data) {
 	const uint8_t *p = p_data.ptr();
 	const size_t n = (size_t)p_data.size();
+	font_work_counters().file_hashes.increment();
+	font_work_counters().bytes_hashed.add((int64_t)n);
 	uint64_t h1 = 0x9E3779B97F4A7C15ull ^ n;
 	uint64_t h2 = 0xC2B2AE3D27D4EB4Full + n;
 	size_t i = 0;
@@ -149,6 +154,8 @@ uint64_t face_settings_key(TextServer *p_ts, const RID &p_rid) {
 	return k;
 }
 
+uint64_t memo_font_key(const Ref<Font> &p_font, int p_depth);
+
 uint64_t compute_font_key(const Ref<Font> &p_font, int p_depth) {
 	TextServer *ts = text_server();
 	uint64_t k = 0x464F4E54ull;
@@ -164,7 +171,7 @@ uint64_t compute_font_key(const Ref<Font> &p_font, int p_depth) {
 			identified = true;
 		}
 	} else if (Ref<FontVariation> fv = p_font; fv.is_valid()) {
-		k = mix(k, 0x56 + compute_font_key(fv->get_base_font(), p_depth + 1));
+		k = mix(k, 0x56 + memo_font_key(fv->get_base_font(), p_depth + 1));
 		k = mix(k, hash_variant(fv->get_variation_opentype()));
 		k = mix(k, (uint64_t)hash_murmur3_one_float(fv->get_variation_embolden()));
 		k = mix(k, hash_variant(fv->get_variation_transform()));
@@ -187,7 +194,7 @@ uint64_t compute_font_key(const Ref<Font> &p_font, int p_depth) {
 	}
 	const TypedArray<Font> fallbacks = p_font->get_fallbacks();
 	for (int i = 0; i < fallbacks.size(); i++) {
-		k = mix(k, 0x46 + compute_font_key(fallbacks[i], p_depth + 1));
+		k = mix(k, 0x46 + memo_font_key(fallbacks[i], p_depth + 1));
 	}
 	const TypedArray<RID> rids = p_font->get_rids();
 	for (int i = 0; i < rids.size(); i++) {
@@ -219,6 +226,13 @@ struct Entry {
 	int32_t holders = 0;
 	int32_t cost = 0; // what it holds in the text server, estimated: see entry_cost()
 	Vector<FontSnapshot> fonts;
+	bool reused = false; // handed out by signature again after it was made: the same text is laid out more than once
+	bool digit_copy = false; // made by paragraph_cache_with_digits(): its box may write other digits into it
+	uint64_t twin_key = 0; // where a text that differs from it in digits alone finds it (Cache::by_twin), or 0
+	bool is_line = false; // cut from another entry (paragraph_cache_line()): the entry it was cut from holds it
+	// The lines cut from it, by (start, length): each is an entry of its own that this one holds once, and gives back when it is freed.
+	HashMap<uint64_t, RID> lines;
+	int32_t line_cost = 0; // what they are worth, which is part of `cost`
 	// The entries with no holder, in the order they were let go of (a map's elements stay where they are in memory).
 	Entry *older = nullptr;
 	Entry *newer = nullptr;
@@ -227,6 +241,7 @@ struct Entry {
 struct Cache {
 	HashMap<uint64_t, Entry> by_paragraph; // RID id -> entry: every paragraph the cache knows, held or not
 	HashMap<uint64_t, uint64_t> by_signature; // signature -> RID id: the ones that may be handed out
+	HashMap<uint64_t, uint64_t> by_twin; // the signature of a text with its digits all alike -> RID id: the newest paragraph shaped from such a text
 	int64_t available = 0; // the cost of the entries with no holder
 	Entry *oldest = nullptr; // of those
 	Entry *newest = nullptr;
@@ -293,21 +308,39 @@ void free_entry(uint64_t p_rid_id) {
 	if (!it) {
 		return;
 	}
-	HashMap<uint64_t, uint64_t>::Iterator sig = c.by_signature.find(it->value.signature);
+	HashMap<uint64_t, uint64_t>::Iterator sig = it->value.is_line ? c.by_signature.end() : c.by_signature.find(it->value.signature);
 	if (sig && sig->value == p_rid_id) {
 		c.by_signature.remove(sig);
+	}
+	if (it->value.twin_key != 0) {
+		HashMap<uint64_t, uint64_t>::Iterator twin = c.by_twin.find(it->value.twin_key);
+		if (twin && twin->value == p_rid_id) {
+			c.by_twin.remove(twin);
+		}
+	}
+	LocalVector<RID> lines; // given back below: a line that something still holds goes on until it lets go
+	for (const KeyValue<uint64_t, RID> &kv : it->value.lines) {
+		lines.push_back(kv.value);
 	}
 	if (TextServer *ts = text_server()) {
 		ts->free_rid(it->value.rid);
 	}
 	c.by_paragraph.remove(it);
+	for (const RID &line : lines) {
+		paragraph_cache_release(line);
+	}
 }
 
 } // namespace
 
-uint64_t paragraph_font_key(const Ref<Font> &p_font) {
-	if (p_font.is_null()) {
-		return 0;
+namespace {
+
+// A font's key, remembered by the font: the base font and the fallbacks of a chain are the same few files for every chain of a page, so a
+// chain's key reads theirs from here and each font file's bytes are hashed once (the key of a chain once hashed every file of it again:
+// task 708, TXT-5). A font that changes tells it (its `changed`, which a FontVariation passes on from its base and fallbacks).
+uint64_t memo_font_key(const Ref<Font> &p_font, int p_depth) {
+	if (p_font.is_null() || p_depth > 8) {
+		return compute_font_key(p_font, p_depth); // (a chain this deep is cut short: its key is not the font's own)
 	}
 	const uint64_t id = p_font->get_instance_id();
 	HashMap<uint64_t, FontKeyEntry> &keys = font_keys();
@@ -327,18 +360,31 @@ uint64_t paragraph_font_key(const Ref<Font> &p_font) {
 		}
 		sweep_at = MAX(4096u, (uint32_t)keys.size() * 2);
 	}
-	FontKeyEntry &e = keys[id];
-	if (e.valid) {
-		return e.key;
+	if (const FontKeyEntry *known = keys.getptr(id)) {
+		if (known->valid) {
+			return known->key;
+		}
 	}
-	e.key = compute_font_key(p_font, 0);
+	// (the key of a font asks for the keys of its base and fallbacks, which add to the table: the entry is looked up again after)
+	const uint64_t key = compute_font_key(p_font, p_depth);
 	cache().stats.font_keys_computed++;
+	FontKeyEntry &e = keys[id];
+	e.key = key;
 	e.valid = true;
 	if (!e.watching) {
 		e.watching = true;
 		p_font->connect_changed(callable_mp_static(&font_changed).bind(id));
 	}
 	return e.key;
+}
+
+} // namespace
+
+uint64_t paragraph_font_key(const Ref<Font> &p_font) {
+	if (p_font.is_null()) {
+		return 0;
+	}
+	return memo_font_key(p_font, 0);
 }
 
 RID paragraph_cache_acquire(uint64_t p_signature) {
@@ -374,11 +420,12 @@ RID paragraph_cache_acquire(uint64_t p_signature) {
 		c.stats.shared_hits++;
 	}
 	e->holders++;
+	e->reused = true;
 	c.stats.hits++;
 	return e->rid;
 }
 
-void paragraph_cache_register(RID p_paragraph, uint64_t p_signature, const Vector<Ref<Font>> &p_fonts) {
+void paragraph_cache_register(RID p_paragraph, uint64_t p_signature, const Vector<Ref<Font>> &p_fonts, uint64_t p_twin_key) {
 	Cache &c = cache();
 	if (!c.enabled) {
 		return; // not tracked: paragraph_cache_release() frees it
@@ -414,6 +461,10 @@ void paragraph_cache_register(RID p_paragraph, uint64_t p_signature, const Vecto
 		}
 	}
 	c.by_signature[p_signature] = p_paragraph.get_id();
+	if (p_twin_key != 0) {
+		e.twin_key = p_twin_key;
+		c.by_twin[p_twin_key] = p_paragraph.get_id();
+	}
 	c.by_paragraph[p_paragraph.get_id()] = e;
 	c.held += e.cost;
 	c.held_peak = MAX(c.held_peak, c.held);
@@ -438,11 +489,112 @@ RID paragraph_cache_with_digits(RID p_paragraph, const String &p_text) {
 	e.rid = made;
 	e.holders = 1;
 	e.fonts = from->fonts;
+	e.digit_copy = true;
 	e.cost = entry_cost(made);
 	c.by_paragraph[made.get_id()] = e; // (in no signature's name: it is freed when its last holder lets go)
 	c.held += e.cost;
 	c.held_peak = MAX(c.held_peak, c.held);
 	c.stats.digit_copies++;
+	text_work().digit_objects_made++;
+	return made;
+}
+
+RID paragraph_cache_twin(uint64_t p_twin_key, const String &p_text, uint64_t p_signature) {
+	Cache &c = cache();
+	TextServer *ts = text_server();
+	HashMap<uint64_t, uint64_t>::Iterator twin = c.by_twin.find(p_twin_key);
+	if (!c.enabled || !ts || !twin) {
+		return RID();
+	}
+	const Entry *from = c.by_paragraph.getptr(twin->value);
+	if (!from || from->digit_copy || from->is_line || !snapshot_current(*from)) {
+		return RID();
+	}
+	const RID made = ts->shaped_text_duplicate_with_digits(from->rid, p_text);
+	if (!made.is_valid()) {
+		return RID();
+	}
+	Entry e;
+	e.rid = made;
+	e.holders = 1;
+	e.fonts = from->fonts;
+	e.signature = p_signature;
+	e.twin_key = p_twin_key;
+	e.cost = entry_cost(made);
+	// Another paragraph under this signature (kept by its holders) stops being handed out: the newest wins (as in paragraph_cache_register()).
+	if (HashMap<uint64_t, uint64_t>::Iterator old = c.by_signature.find(p_signature)) {
+		const uint64_t old_id = old->value;
+		c.by_signature.remove(old);
+		if (Entry *o = c.by_paragraph.getptr(old_id); o && o->holders == 0) {
+			c.take(*o);
+			free_entry(old_id);
+		}
+	}
+	c.by_signature[p_signature] = made.get_id();
+	c.by_twin[p_twin_key] = made.get_id();
+	c.by_paragraph[made.get_id()] = e;
+	c.held += e.cost;
+	c.held_peak = MAX(c.held_peak, c.held);
+	c.stats.digit_copies++;
+	text_work().digit_objects_made++;
+	return made;
+}
+
+bool paragraph_cache_set_digits(RID p_digit_copy, const String &p_text) {
+	Cache &c = cache();
+	Entry *e = c.by_paragraph.getptr(p_digit_copy.get_id());
+	TextServer *ts = text_server();
+	if (!c.enabled || !ts || !e || !e->digit_copy || e->holders != 2 || !e->lines.is_empty()) {
+		return false;
+	}
+	if (!ts->shaped_text_set_digits(p_digit_copy, p_text)) {
+		return false;
+	}
+	c.stats.digits_in_place++;
+	text_work().digits_in_place++;
+	return true;
+}
+
+RID paragraph_cache_line(RID p_paragraph, int p_start, int p_length) {
+	Cache &c = cache();
+	TextServer *ts = text_server();
+	if (!ts) {
+		return RID();
+	}
+	Entry *parent = c.enabled ? c.by_paragraph.getptr(p_paragraph.get_id()) : nullptr;
+	// (Lines are kept for a paragraph that is laid out more than once: a text shaped to be shown once, a counter's, would only pay to register them.)
+	const bool shared = parent && parent->holders > 0 && parent->reused && !parent->digit_copy && !parent->is_line;
+	const uint64_t key = ((uint64_t)(uint32_t)p_start << 32) | (uint64_t)(uint32_t)p_length;
+	if (shared) {
+		if (const RID *known = parent->lines.getptr(key)) {
+			if (Entry *line = c.by_paragraph.getptr(known->get_id())) {
+				line->holders++;
+				text_work().line_cache_hits++;
+				return *known;
+			}
+		}
+	}
+	text_work().line_substrs++;
+	const RID made = ts->shaped_text_substr(p_paragraph, p_start, p_length);
+	if (!made.is_valid() || !shared) {
+		return made;
+	}
+	// What the lines of one paragraph may be worth: a few times the paragraph (a width animation cuts new ones as the breaks move).
+	const int32_t cost = entry_cost(made);
+	if ((int64_t)parent->line_cost + cost > (int64_t)(parent->cost - parent->line_cost) * 3 + 128 * 1024) {
+		return made; // the caller's alone
+	}
+	Entry line;
+	line.rid = made;
+	line.holders = 2; // the paragraph's, and the caller's
+	line.is_line = true;
+	c.by_paragraph[made.get_id()] = line;
+	parent = c.by_paragraph.getptr(p_paragraph.get_id()); // (looked up again: the table grew)
+	parent->lines[key] = made;
+	parent->line_cost += cost;
+	parent->cost += cost;
+	c.held += cost;
+	c.held_peak = MAX(c.held_peak, c.held);
 	return made;
 }
 
@@ -473,7 +625,7 @@ void paragraph_cache_release(RID p_paragraph) {
 	}
 	c.held -= e.cost;
 	const uint64_t id = p_paragraph.get_id();
-	HashMap<uint64_t, uint64_t>::Iterator sig = c.by_signature.find(e.signature);
+	HashMap<uint64_t, uint64_t>::Iterator sig = e.is_line ? c.by_signature.end() : c.by_signature.find(e.signature);
 	if (!sig || sig->value != id) {
 		free_entry(id); // no longer handed out (a newer one replaced it, or a font changed)
 		return;
@@ -508,10 +660,13 @@ void paragraph_cache_clear() {
 ParagraphCacheStats paragraph_cache_stats() {
 	Cache &c = cache();
 	ParagraphCacheStats s = c.stats;
-	s.entries = (int32_t)c.by_paragraph.size();
+	s.entries = 0;
 	s.held = 0;
 	for (const KeyValue<uint64_t, Entry> &kv : c.by_paragraph) {
-		s.held += kv.value.holders > 0 ? 1 : 0;
+		if (!kv.value.is_line) { // (a line is part of the paragraph it was cut from)
+			s.entries++;
+			s.held += kv.value.holders > 0 ? 1 : 0;
+		}
 	}
 	return s;
 }

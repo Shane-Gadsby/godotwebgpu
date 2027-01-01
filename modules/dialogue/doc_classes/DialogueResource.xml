@@ -1,0 +1,321 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="DialogueResource" inherits="Resource" api_type="core" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../../../doc/class.xsd">
+	<brief_description>
+		A conversation written in a [code].talk[/code] file (or the speakers of a [code].cast[/code] file).
+	</brief_description>
+	<description>
+		A [DialogueResource] is a [code].talk[/code] file loaded as a resource: the text of the file, and the tree it was read into. A [DialogueRunner] plays it. The text is the truth: the file is plain text a writer edits in the script editor, and everything an editor does without text (a graph, a script, a tool) changes the tree and writes the text back out, so a conversation can be made entirely from text or entirely from nodes and either one reads the other.
+		[b]The syntax (braces).[/b] A file is a list of [i]nodes[/i], each a named block of lines, choices, commands and jumps:
+		[codeblock lang=text]
+		// res://dialogue/marra.talk
+		use cast "res://dialogue/lighthouse.cast"
+		speaker marra "Marra" portrait:res://art/marra.png color:#e6b450
+
+		node start {
+		    cue camera close_up marra
+		    marra (tired): The lantern is failing.  #id:mar-0001
+		    //: She means the lamp, not a person.
+		    marra (hopeful): Will you carry it?  #id:mar-0002
+		    - I will.  #id:mar-0003 {
+		        set Quest.lantern = "carried"
+		        do Lighthouse.dim_lamp()
+		        marra: Then take it.  #id:mar-0004
+		        -&gt; END
+		    }
+		    - Not today.  [once]  #id:mar-0005 {
+		        -&gt; start
+		    }
+		    - I can buy oil.  [if Player.coins &gt;= 3] [locked "Costs 3 coins"]  #id:mar-0006 {
+		        set Player.coins -= 3
+		    }
+		}
+		[/codeblock]
+		[b]Lines[/b] are [code]speaker (mood): text[/code], with [code][once][/code], [code][if expression][/code] and [code]#tag[/code] or [code]#key:value[/code] at the end. The text may hold BBCode, and [code]{expression}[/code] is replaced by its value. [code]#id:[/code] is the line's ID, what translations and voice-over are keyed by. [b]A tag is one word:[/b] [code]#key[/code] or [code]#key:value[/code] with no space inside, and only the tags at the very end of the line are read, each one in turn from the end. A value with a space in it ([code]#dir:soft and slow[/code], or [code]#dir:"soft and slow"[/code]) is not a tag: the reading stops at it, so it stays in the line's text, and so does every tag written before it, an [code]#id:[/code] included (the line then has no ID, and the checker's [code]line.no_id[/code] warning says so). Use [code]#dir:soft[/code], or [code]#dir:soft_and_slow[/code] (a name the game maps to a longer one), and put long stage directions in a [code]//:[/code] note; [code]//:[/code] above a line is a note for the translator, and [code]//[/code] is a comment.
+		[b]Choices[/b] are [code]- text[/code] with a body in braces. [code][if][/code] hides a choice, [code][locked "reason"][/code] after it shows the choice greyed with the reason instead, [code][once][/code] takes it away once chosen, and [code][fallback][/code] shows only when nothing else can be chosen.
+		[b]Commands.[/b] [code]set name = expression[/code] (also [code]+=[/code], [code]-=[/code], [code]*=[/code], [code]/=[/code]), [code]do expression[/code] (waits if it returns a [Signal] or a coroutine), [code]cue name args...[/code] (data for the game: the runner's [signal DialogueRunner.cue]), [code]if condition { } else if condition { } else { }[/code], [code]-&gt; node[/code], [code]-&gt; file:node[/code], [code]-&gt; END[/code], and [code]call file:node[/code], which runs another node and comes back. A [code]node name when condition {[/code] only starts when the condition passes; several nodes may share a name and the first whose condition passes starts. A [code]pool name { }[/code] holds lines that are picked from instead of played in order (barks). Expressions are Godot [Expression]s.
+		[b]Barks.[/b] A pool and its lines take rules in brackets: [code][cooldown 20s][/code] (a line is not said again for that long, a pool is not used again), [code][actor_cooldown 8s][/code] (the same actor does not use it again for that long), [code][priority 2][/code] (the highest priority is picked first, and a bark cuts off a lower one that is showing; a line with none takes its pool's), [code][weight 3][/code] (how likely a line is among those that match equally well), [code][interrupt][/code] (may also cut off a bark of the same priority) and [code][hold][/code] (nothing cuts it off). Among lines of the same priority the one that asks the most of the moment wins: the parts of its [code][if a and b][/code] condition (counted at [code]and[/code] and [code]&amp;&amp;[/code]) plus one for [code][once][/code]. [DialogueBarks] plays them over [DialogueActor]s.
+		[b]Editing without text.[/b] Every statement of the tree has a number. [method get_statement] returns one as a [Dictionary], [method add_statement], [method update_statement], [method move_statement] and [method remove_statement] change the tree, and [member source] (or [method write]) writes it as text a writer can read: comments, translator notes, blank lines, line IDs and node positions are all kept, and reading the written text gives the same tree back. A graph editor uses exactly these.
+		[b]Node positions[/b] for a graph are kept in the file as [code]//@layout name x y[/code] lines at the end, which a writer can ignore. [code]//@next-id[/code] there records the highest line ID number given, so an ID is never given twice.
+		[b]Other files.[/b] [code]file:node[/code] names [code]file.talk[/code] beside this file or in [code]res://dialogue/[/code]. Loading a file never fails because of what is in it: [method get_problems] lists what is wrong, and a runner refuses a file with errors.
+		Reading, checking and making a file from code:
+		[codeblocks]
+		[gdscript]
+		var talk := DialogueResource.new()
+		talk.source = """
+		speaker marra "Marra"
+		node start {
+		    marra: The lantern is failing.  #id:mar-0001
+		    - I will.  #id:mar-0002 {
+		        -&gt; END
+		    }
+		}
+		"""
+		print(talk.is_valid())          # true: the file reads with no errors
+		print(talk.get_node_names())    # ["start"]
+		print(talk.get_problems())      # [] (each problem is a Dictionary: file, line, column, severity, code, message)
+
+		# The same file made without text, then written out as text:
+		var built := DialogueResource.new()
+		built.add_speaker("marra", "Marra")
+		var start := built.add_node("start")
+		built.add_line(start, "marra", "The lantern is failing.")
+		built.add_jump(built.add_choice(start, "I will."), "END")
+		built.assign_line_ids("mar")
+		print(built.write())            # the text of the file, ready to save
+		[/gdscript]
+		[/codeblocks]
+	</description>
+	<tutorials>
+	</tutorials>
+	<methods>
+		<method name="add_choice">
+			<return type="int" />
+			<param index="0" name="parent" type="int" />
+			<param index="1" name="text" type="String" />
+			<param index="2" name="block" type="int" default="0" />
+			<param index="3" name="index" type="int" default="-1" />
+			<description>
+				Adds a choice with a body to the statement [param parent] (a node, a pool, another choice or an [code]if[/code]), into the run of choices at the end of its block, or a new run when the block does not end with one. [param index] is where a new run goes. Returns the new choice's statement number, or [code]0[/code] when [param parent] does not exist.
+			</description>
+		</method>
+		<method name="add_jump">
+			<return type="int" />
+			<param index="0" name="parent" type="int" />
+			<param index="1" name="target" type="String" />
+			<param index="2" name="block" type="int" default="0" />
+			<param index="3" name="index" type="int" default="-1" />
+			<description>
+				Adds [code]-&gt; target[/code] to the block of [param parent] (a node, a choice...). [param target] is a node name, [code]file:node[/code] or [code]END[/code]. This is how a graph editor wires one node to another. Returns the statement number.
+			</description>
+		</method>
+		<method name="add_line">
+			<return type="int" />
+			<param index="0" name="parent" type="int" />
+			<param index="1" name="speaker" type="String" />
+			<param index="2" name="text" type="String" />
+			<param index="3" name="mood" type="String" default="&quot;&quot;" />
+			<param index="4" name="block" type="int" default="0" />
+			<param index="5" name="index" type="int" default="-1" />
+			<description>
+				Adds a line said by [param speaker] to a block of [param parent]. [param index] is the place in the block ([code]-1[/code] is the end). Returns the statement number, or [code]0[/code] when it could not be added.
+			</description>
+		</method>
+		<method name="add_node">
+			<return type="int" />
+			<param index="0" name="name" type="String" />
+			<param index="1" name="when" type="String" default="&quot;&quot;" />
+			<param index="2" name="index" type="int" default="-1" />
+			<description>
+				Adds a node called [param name] to the file, with the guard [param when] (an expression, empty for none). Returns its statement number.
+			</description>
+		</method>
+		<method name="add_pool">
+			<return type="int" />
+			<param index="0" name="name" type="String" />
+			<param index="1" name="index" type="int" default="-1" />
+			<description>
+				Adds a pool called [param name] to the file. Returns its statement number.
+			</description>
+		</method>
+		<method name="add_speaker">
+			<return type="int" />
+			<param index="0" name="id" type="String" />
+			<param index="1" name="display_name" type="String" default="&quot;&quot;" />
+			<param index="2" name="props" type="Dictionary" default="{}" />
+			<description>
+				Declares a speaker above the first node. [param props] holds the speaker's [code]portrait[/code], [code]color[/code], [code]voice[/code] and any other key. Returns the statement number.
+			</description>
+		</method>
+		<method name="add_statement">
+			<return type="int" />
+			<param index="0" name="parent" type="int" />
+			<param index="1" name="block" type="int" />
+			<param index="2" name="index" type="int" />
+			<param index="3" name="spec" type="Dictionary" />
+			<description>
+				Adds a statement made from [param spec] into block [param block] of the statement [param parent] ([code]0[/code] is the top level of the file), at [param index] ([code]-1[/code] is the end). [param spec] has the keys [method get_statement] returns, with a [code]"type"[/code]: [code]comment[/code], [code]use_cast[/code], [code]speaker[/code], [code]node[/code], [code]pool[/code], [code]line[/code], [code]choices[/code], [code]choice[/code], [code]if[/code], [code]set[/code], [code]do[/code], [code]cue[/code], [code]jump[/code] or [code]call[/code]. Keys left out take their defaults. Which keys each type uses:
+				[codeblock lang=text]
+				type        keys
+				comment     text
+				use_cast    name (the path of the .cast file)
+				speaker     name (the id), display (the name shown), props ({"color": "#e6b450", "portrait": "res://a.png"})
+				node        name, expr (the when guard)
+				pool        name, expr (the when guard), cooldown, actor_cooldown, priority, weight
+				line        speaker, mood, text, cond, once, tags, notes, and for barks cooldown, actor_cooldown, priority, weight, interrupt, hold
+				choices     (none: its choice statements are its children, in block 0)
+				choice      text, cond, once, fallback, locked, locked_reason, braced, tags, notes
+				if          expr (the condition), elif; its children go in block 0 (then) and block 1 (else)
+				set         name (what is set, like Quest.met), op ("=", "+=", "-=", "*=" or "/="), expr (the value)
+				do          expr
+				cue         name, args (an array of strings)
+				jump, call  target (node, file:node or END)
+				[/codeblock]
+				Every type also takes [code]comment[/code], the [code]//[/code] comment after the statement on its line (the text after the [code]//[/code], with no [code]//[/code] of its own; empty for none). A line or choice with nothing for a comment to follow (no modifier, tag or ID) has its comment written on the line above instead. The condition of an [code]if[/code] is [code]expr[/code]. [code]cond[/code] is the [code][if ...][/code] [i]modifier[/i] of a line or a choice, so an [code]if[/code] statement given only a [code]cond[/code] is written with an empty condition. A [code]"children"[/code] array of specs is added inside the new statement. An [code]if[/code] holds its "then" in block 0 and its "else" in block 1. Returns the new statement's number, or [code]0[/code] on failure.
+			</description>
+		</method>
+		<method name="assign_line_ids">
+			<return type="int" />
+			<param index="0" name="prefix" type="String" default="&quot;&quot;" />
+			<description>
+				Gives every line and choice that has no [code]#id[/code] one, [code]prefix-0001[/code] and up, above every number used before, and above any number given before even if that line was deleted. An empty [param prefix] is the prefix the file's IDs already have, or else the first three letters of the file's name made different from every other conversation's prefix in the project (a translation or a recording is found by the ID alone, so IDs must not repeat across files). Returns how many IDs were made.
+			</description>
+		</method>
+		<method name="find_node_id" qualifiers="const">
+			<return type="int" />
+			<param index="0" name="name" type="String" />
+			<description>
+				Returns the statement number of the first node or pool called [param name], or [code]0[/code].
+			</description>
+		</method>
+		<method name="format">
+			<return type="void" />
+			<description>
+				Replaces [member source] with the tree written out the way the writer lays it out (four spaces, two spaces before modifiers and tags). Comments, notes, line IDs and blank lines stay.
+			</description>
+		</method>
+		<method name="get_cast_files" qualifiers="const">
+			<return type="PackedStringArray" />
+			<description>
+				Returns the paths named by the [code]use cast "..."[/code] lines.
+			</description>
+		</method>
+		<method name="get_children_ids" qualifiers="const">
+			<return type="PackedInt32Array" />
+			<param index="0" name="parent" type="int" />
+			<param index="1" name="block" type="int" default="0" />
+			<description>
+				Returns the statement numbers in block [param block] of [param parent], in order. [code]0[/code] is the top level of the file. A node, pool, choice and choice run have block 0, an [code]if[/code] has 0 and, when it has an else, 1.
+			</description>
+		</method>
+		<method name="get_line_ids" qualifiers="const">
+			<return type="PackedStringArray" />
+			<description>
+				Returns every [code]#id[/code] of a line or choice, in the order written.
+			</description>
+		</method>
+		<method name="get_node_names" qualifiers="const">
+			<return type="PackedStringArray" />
+			<description>
+				Returns the names of the nodes, each once, in the order written.
+			</description>
+		</method>
+		<method name="get_node_position" qualifiers="const">
+			<return type="Vector2" />
+			<param index="0" name="name" type="String" />
+			<description>
+				Returns where a graph editor put the node, or [code]Vector2(0, 0)[/code] when it has no position ([method has_node_position]).
+			</description>
+		</method>
+		<method name="get_node_positions" qualifiers="const">
+			<return type="Dictionary" />
+			<description>
+				Returns the positions as a [Dictionary] of node name to [Vector2].
+			</description>
+		</method>
+		<method name="get_pool_names" qualifiers="const">
+			<return type="PackedStringArray" />
+			<description>
+				Returns the names of the pools, each once.
+			</description>
+		</method>
+		<method name="get_problems">
+			<return type="Array" />
+			<param index="0" name="check_other_files" type="bool" default="true" />
+			<description>
+				Returns what is wrong with the file, each as a [Dictionary] with [code]file[/code], [code]line[/code] and [code]column[/code] (1-based), [code]severity[/code] ([code]"error"[/code], [code]"warning"[/code] or [code]"info"[/code]), [code]code[/code] and [code]message[/code]. Errors are syntax mistakes, a jump to a node that is not there and an expression that does not parse. A line or choice with no [code]#id[/code] is a warning, as is a file that is named and not found. With [param check_other_files] [code]false[/code] a jump to another file is not looked at.
+			</description>
+		</method>
+		<method name="get_speakers" qualifiers="const">
+			<return type="Dictionary" />
+			<description>
+				Returns the speakers this file declares, as a [Dictionary] of speaker id to a [Dictionary] with [code]name[/code] and the properties written ([code]portrait[/code], [code]color[/code], [code]voice[/code]...). The speakers of a cast file are in that file's resource.
+			</description>
+		</method>
+		<method name="get_statement" qualifiers="const">
+			<return type="Dictionary" />
+			<param index="0" name="id" type="int" />
+			<description>
+				Returns the statement with this number as a [Dictionary]: [code skip-lint]id[/code], [code]type[/code], [code]line[/code] and [code]column[/code] it was read from (0 when made by code), [code]blank_before[/code], [code]name[/code], [code]display[/code], [code]speaker[/code], [code]mood[/code], [code]text[/code], [code]expr[/code] (a node's [code]when[/code], an [code]if[/code] condition, the value of a [code]set[/code], a [code]do[/code] expression), [code]op[/code], [code]target[/code], [code]args[/code], [code]notes[/code], [code]cond[/code] (the [code][if][/code] modifier), [code]once[/code], [code]fallback[/code], [code]locked[/code], [code]locked_reason[/code], [code]cooldown[/code], [code]actor_cooldown[/code], [code]has_priority[/code], [code]priority[/code], [code]weight[/code], [code]interrupt[/code], [code]hold[/code] (the bark rules, see below), [code]braced[/code], [code]elif[/code], [code]is_note[/code], [code]tags[/code] (a [Dictionary] of one-word values: see the tag rule in the class description), [code]props[/code] and [code]blocks[/code] (an array of [PackedInt32Array] of the numbers inside). Returns an empty [Dictionary] when there is no such statement.
+			</description>
+		</method>
+		<method name="has_node" qualifiers="const">
+			<return type="bool" />
+			<param index="0" name="name" type="String" />
+			<description>
+				Returns [code]true[/code] when the file has a node or pool called [param name].
+			</description>
+		</method>
+		<method name="has_node_position" qualifiers="const">
+			<return type="bool" />
+			<param index="0" name="name" type="String" />
+			<description>
+				Returns [code]true[/code] when the node has a position.
+			</description>
+		</method>
+		<method name="is_valid">
+			<return type="bool" />
+			<description>
+				Returns [code]true[/code] when the file read with no syntax errors. A runner will only play a valid file.
+			</description>
+		</method>
+		<method name="move_statement">
+			<return type="int" enum="Error" />
+			<param index="0" name="id" type="int" />
+			<param index="1" name="parent" type="int" />
+			<param index="2" name="block" type="int" />
+			<param index="3" name="index" type="int" />
+			<description>
+				Moves a statement, with everything inside it, to block [param block] of [param parent] at [param index]. A statement cannot be moved into itself.
+			</description>
+		</method>
+		<method name="remove_node_position">
+			<return type="void" />
+			<param index="0" name="name" type="String" />
+			<description>
+				Forgets the position saved for the node [param name] (its [code]//@layout[/code] line is removed from the file when it is next written). The graph editor then lays that node out again automatically.
+			</description>
+		</method>
+		<method name="remove_statement">
+			<return type="int" enum="Error" />
+			<param index="0" name="id" type="int" />
+			<description>
+				Deletes a statement and everything inside it.
+			</description>
+		</method>
+		<method name="rename_node">
+			<return type="int" />
+			<param index="0" name="old_name" type="String" />
+			<param index="1" name="new_name" type="String" />
+			<description>
+				Renames the nodes and pools called [param old_name], and every jump and call in this file that names them. Returns how many jumps and calls changed, or [code]-1[/code] when [param new_name] is not a name.
+			</description>
+		</method>
+		<method name="set_node_position">
+			<return type="void" />
+			<param index="0" name="name" type="String" />
+			<param index="1" name="position" type="Vector2" />
+			<description>
+				Sets where a graph editor draws the node. It is kept in the file as a [code]//@layout[/code] line.
+			</description>
+		</method>
+		<method name="update_statement">
+			<return type="int" enum="Error" />
+			<param index="0" name="id" type="int" />
+			<param index="1" name="spec" type="Dictionary" />
+			<description>
+				Changes the keys of [param spec] on a statement and leaves the rest. The keys are those of [method get_statement].
+			</description>
+		</method>
+		<method name="write">
+			<return type="String" />
+			<description>
+				Returns the tree written as text, whether or not it was changed since it was read.
+			</description>
+		</method>
+	</methods>
+	<members>
+		<member name="source" type="String" setter="set_source" getter="get_source" default="&quot;&quot;">
+			The text of the file. Setting it reads it again (and problems are found, never thrown). Reading it gives the text that was set, or, after the tree was changed with the edit methods, the tree written out.
+		</member>
+	</members>
+</class>

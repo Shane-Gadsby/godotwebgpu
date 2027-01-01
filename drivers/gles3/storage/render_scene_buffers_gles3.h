@@ -32,7 +32,11 @@
 
 #ifdef GLES3_ENABLED
 
+#include "drivers/gles3/effects/auto_exposure.h"
+#include "drivers/gles3/effects/depth_of_field.h"
 #include "drivers/gles3/effects/glow.h"
+#include "drivers/gles3/effects/scratch_buffers.h"
+#include "drivers/gles3/effects/volumetric_fog.h"
 #include "servers/rendering/storage/render_scene_buffers.h"
 
 #include <platform_gl.h>
@@ -44,14 +48,15 @@ public:
 	Size2i internal_size; // Size of the buffer we render 3D content to.
 	Size2i target_size; // Size of our output buffer (render target).
 	RSE::ViewportScaling3DMode scaling_3d_mode = RSE::VIEWPORT_SCALING_3D_MODE_OFF;
-	//float fsr_sharpness = 0.2f;
-	//RSE::ViewportScreenSpaceAA screen_space_aa = RSE::VIEWPORT_SCREEN_SPACE_AA_DISABLED;
+	float upscale_sharpness = -1.0f; // FSR sharpness to sharpen the upscale with; negative for none.
+	RSE::ViewportScreenSpaceAA screen_space_aa = RSE::VIEWPORT_SCREEN_SPACE_AA_DISABLED;
 	//bool use_taa = false;
-	//bool use_debanding = false;
+	bool use_debanding = false;
 	uint32_t view_count = 1;
 	bool emulate_multiview = false;
 	bool apply_environment_effects_in_post = false;
 	bool apply_canvas_bg_exposure = false;
+	bool scene_linear = false; // The 3D buffers hold linear light in a float format (set_linear_scene()).
 
 	RID render_target;
 
@@ -82,18 +87,40 @@ public:
 	FBDEF internal3d; // buffers used to either render 3D (scaled/post) or to resolve MSAA into
 
 	FBDEF backbuffer3d; // our back buffer
+	// The back buffer's levels below the first, for materials that read the screen texture by level. Allocated on first
+	// use: one framebuffer for each level of each view.
+	int backbuffer3d_levels = 1;
+	LocalVector<GLuint> backbuffer3d_level_fbos;
+
+	FBDEF ssao_depth; // the depth pre-pass of multisampled render buffers, resolved for SSAO
 
 	// Buffers for our glow implementation
+	// A sky shader's half and quarter resolution passes, seen from this viewport. Allocated on first use.
+	struct SKY_PASS {
+		GLuint color = 0; // A 2D texture, or a 2D array with a layer for each view.
+		GLuint fbo = 0;
+	} sky_passes[2];
+
 	struct GLOW {
-		GLES3::Glow::Level levels[4];
+		GLES3::Glow::Level levels[GLES3::Glow::BUFFER_COUNT];
 	} glow;
+
+	// Scratch buffers of the effects this viewport runs, null while they are off.
+	Ref<GLES3::ScratchBuffers> light_shafts_buffers;
+	Ref<GLES3::ScratchBuffers> camera_finish_buffers;
+	Ref<GLES3::ScratchBuffers> ssao_buffers;
+	// This view's froxel grid, kept for temporal reprojection; null without volumetric fog.
+	Ref<GLES3::VolumetricFogBuffers> volumetric_fog_buffers;
+	GLES3::DepthOfField::Buffers dof_buffers;
+	// Auto exposure and what it has adapted to, kept when the buffers are resized.
+	GLES3::AutoExposure::Buffers auto_exposure_buffers;
 
 private:
 	void _check_render_buffers();
+	void _set_color_format();
 	void _clear_msaa3d_buffers();
 	void _clear_intermediate_buffers();
 	void _clear_back_buffers();
-	void _clear_glow_buffers();
 
 	void _rt_attach_textures(GLuint p_color, GLuint p_depth, GLsizei p_samples, uint32_t p_view_count, bool p_depth_has_stencil);
 	GLuint _rt_get_cached_fbo(GLuint p_color, GLuint p_depth, GLsizei p_samples, uint32_t p_view_count, bool p_depth_has_stencil);
@@ -105,16 +132,32 @@ public:
 	void configure_for_probe(Size2i p_size);
 
 	virtual void set_anisotropic_filtering_level(RSE::ViewportAnisotropicFiltering p_anisotropic_filtering_level) override {}
-	virtual void set_fsr_sharpness(float p_fsr_sharpness) override {}
+	virtual void set_fsr_sharpness(float p_fsr_sharpness) override {} // Read in configure().
 	virtual void set_texture_mipmap_bias(float p_texture_mipmap_bias) override {}
-	virtual void set_use_debanding(bool p_use_debanding) override {}
+	virtual void set_use_debanding(bool p_use_debanding) override { use_debanding = p_use_debanding; }
 	void set_apply_environment_effects_in_post(bool p_apply_environment_effects_in_post);
 	void set_apply_canvas_bg_exposure(bool p_apply_canvas_bg_exposure);
+	// Needs a float color buffer. The buffers are made again when it changes.
+	void set_linear_scene(bool p_linear);
+	_FORCE_INLINE_ bool is_scene_linear() const { return scene_linear; }
 
 	void free_render_buffer_data();
 
-	void check_backbuffer(bool p_need_color, bool p_need_depth); // Check if we need to initialize our backbuffer.
+	void check_backbuffer(bool p_need_color, bool p_need_depth, bool p_need_mipmaps = false); // Check if we need to initialize our backbuffer.
+	void generate_backbuffer_mipmaps(uint32_t p_first_view, uint32_t p_view_count, float p_value_scale);
+	bool has_backbuffer_mipmaps() const { return backbuffer3d_levels > 1; }
 	void check_glow_buffers(); // Check if we need to initialize our glow buffers.
+	void clear_glow_buffers();
+
+	// Pass 0 is the half resolution one, pass 1 the quarter resolution one.
+	Size2i get_sky_pass_size(int p_pass) const { return Size2i(MAX(internal_size.x >> (p_pass + 1), 1), MAX(internal_size.y >> (p_pass + 1), 1)); }
+	GLuint get_sky_pass_texture(int p_pass) const { return sky_passes[p_pass].color; }
+	GLuint ensure_sky_pass_fbo(int p_pass); // 0 if it can't be made.
+	void clear_sky_pass_buffers();
+
+	GLuint get_ssao_depth_buffer(); // Allocated on first use.
+	GLuint get_ssao_depth_fbo() const { return ssao_depth.fbo; }
+	void clear_ssao_depth_buffer();
 
 	GLuint get_render_fbo(int p_view = -1);
 	void attach_backbuffer_layer(uint32_t p_view);
@@ -160,11 +203,13 @@ public:
 	_FORCE_INLINE_ Size2i get_internal_size() const { return internal_size; }
 	_FORCE_INLINE_ Size2i get_target_size() const { return target_size; }
 	_FORCE_INLINE_ RSE::ViewportScaling3DMode get_scaling_3d_mode() const { return scaling_3d_mode; }
-	//_FORCE_INLINE_ float get_fsr_sharpness() const { return fsr_sharpness; }
+	_FORCE_INLINE_ float get_upscale_sharpness() const { return upscale_sharpness; }
 	_FORCE_INLINE_ RSE::ViewportMSAA get_msaa_3d() const { return msaa3d.mode; }
-	//_FORCE_INLINE_ RSE::ViewportScreenSpaceAA get_screen_space_aa() const { return screen_space_aa; }
+	_FORCE_INLINE_ bool get_use_fxaa() const { return screen_space_aa == RSE::VIEWPORT_SCREEN_SPACE_AA_FXAA; }
 	//_FORCE_INLINE_ bool get_use_taa() const { return use_taa; }
-	//_FORCE_INLINE_ bool get_use_debanding() const { return use_debanding; }
+	bool get_use_debanding() const;
+	// True when the scene's shaders tonemap, so the post pass has nothing left to apply to what they drew.
+	_FORCE_INLINE_ bool is_source_finished() const { return !apply_environment_effects_in_post; }
 };
 
 #endif // GLES3_ENABLED

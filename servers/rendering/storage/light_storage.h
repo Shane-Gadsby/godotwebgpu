@@ -168,6 +168,9 @@ public:
 
 	/* REFLECTION ATLAS */
 
+	// How many of a probe's six faces the cull renders in one frame.
+	virtual int reflection_probe_get_faces_per_step() const { return 6; }
+
 	virtual RID reflection_atlas_create() = 0;
 	virtual void reflection_atlas_free(RID p_ref_atlas) = 0;
 	virtual void reflection_atlas_set_size(RID p_ref_atlas, int p_reflection_size, int p_reflection_count) = 0;
@@ -228,6 +231,17 @@ public:
 	virtual void shadow_atlas_set_size(RID p_atlas, int p_size, bool p_use_16_bits = true) = 0;
 	virtual void shadow_atlas_set_quadrant_subdivision(RID p_atlas, int p_quadrant, int p_subdivision) = 0;
 	virtual bool shadow_atlas_update_light(RID p_atlas, RID p_light_instance, float p_coverage, uint64_t p_light_version) = 0;
+
+	// The faces (bit per face, in the order they are culled in) of an omni light's cube shadow in this atlas that no longer hold
+	// `p_face_versions`, and the record of one that was drawn. SHADOW_FACE_CULLED on a recorded version: only the casters
+	// this camera needs were drawn, so the face is drawn again, whole (r_only_culled). A storage that keeps no record draws
+	// all six faces every time.
+	static constexpr uint64_t SHADOW_FACE_CULLED = uint64_t(1) << 63;
+	virtual uint8_t shadow_atlas_get_stale_faces(RID p_atlas, RID p_light_instance, const uint64_t *p_face_versions, uint8_t &r_only_culled) {
+		r_only_culled = 0;
+		return 0x3f;
+	}
+	virtual void shadow_atlas_set_drawn_face(RID p_atlas, RID p_light_instance, int p_face, uint64_t p_version) {}
 
 	virtual void shadow_atlas_update(RID p_atlas) = 0;
 

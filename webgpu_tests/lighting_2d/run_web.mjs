@@ -25,7 +25,7 @@ await new Promise((resolve) => {
 	server.listen(0, '127.0.0.1', resolve);
 });
 
-const browser = await launchChrome({ mode: 'real', headless: false });
+const browser = await launchChrome({ mode: 'real', headless: false, webglOnGpu: !!process.env.WEBGL });
 const page = await browser.newPage();
 const errors = [];
 const warnings = [];

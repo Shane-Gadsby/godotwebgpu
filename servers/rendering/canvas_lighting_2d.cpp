@@ -58,10 +58,11 @@ void register_project_settings() {
 
 Settings read_settings() {
 	Settings settings;
-	settings.light_selection = LightSelection(CLAMP(int(GLOBAL_GET("rendering/2d/lighting/light_selection")), 0, 1));
-	settings.order_independent_blend = GLOBAL_GET("rendering/2d/lighting/order_independent_blend");
-	settings.directional_item_mask = GLOBAL_GET("rendering/2d/lighting/directional_lights_use_item_mask");
-	settings.tiled_lights = GLOBAL_GET("rendering/2d/lighting/tiled_lights");
+	// Cached until the settings change: this runs for every canvas of every frame.
+	settings.light_selection = LightSelection(CLAMP(GLOBAL_GET_CACHED(int, "rendering/2d/lighting/light_selection"), 0, 1));
+	settings.order_independent_blend = GLOBAL_GET_CACHED(bool, "rendering/2d/lighting/order_independent_blend");
+	settings.directional_item_mask = GLOBAL_GET_CACHED(bool, "rendering/2d/lighting/directional_lights_use_item_mask");
+	settings.tiled_lights = GLOBAL_GET_CACHED(bool, "rendering/2d/lighting/tiled_lights");
 	return settings;
 }
 
@@ -78,7 +79,107 @@ static float _light_importance(const RendererCanvasRender::Item *p_item, const R
 	return brightness * area / (distance + 1.0f);
 }
 
-uint32_t select_item_lights(const RendererCanvasRender::Item *p_item, RendererCanvasRender::Light *p_lights, LightSelection p_selection, uint32_t p_max_lights, uint8_t *r_render_index, uint16_t &r_shadow_mask, uint32_t &r_candidates) {
+void LightGrid::_cell_range(const Rect2 &p_rect, int &r_x_from, int &r_x_to, int &r_y_from, int &r_y_to) const {
+	// Clamped before the cast, which also sends NaN to the first cell.
+	const auto cell = [](real_t p_at, int p_cells) {
+		return p_at > 0 ? (p_at < p_cells - 1 ? int(p_at) : p_cells - 1) : 0;
+	};
+	const Vector2 from = (p_rect.position - origin) * scale;
+	const Vector2 to = (p_rect.position + p_rect.size - origin) * scale;
+	r_x_from = cell(from.x, COLUMNS);
+	r_x_to = cell(to.x, COLUMNS);
+	r_y_from = cell(from.y, ROWS);
+	r_y_to = cell(to.y, ROWS);
+}
+
+void LightGrid::build(const RendererCanvasRender::Light *p_lights) {
+	count = 0;
+	tests = 0;
+	Rect2 bounds;
+	for (const RendererCanvasRender::Light *light = p_lights; light && count < MAX_LIGHTS; light = light->next_ptr) {
+		if (light->render_index_cache < 0) {
+			continue;
+		}
+		bounds = count == 0 ? light->rect_cache : bounds.merge(light->rect_cache);
+		lights[count++] = light;
+	}
+	if (!is_active()) {
+		return;
+	}
+
+	words = (count + 63) / 64;
+	origin = bounds.position;
+	scale = Vector2(bounds.size.x > 0 ? real_t(COLUMNS) / bounds.size.x : 0, bounds.size.y > 0 ? real_t(ROWS) / bounds.size.y : 0);
+	memset(cells, 0, sizeof(cells));
+	for (uint32_t i = 0; i < count; i++) {
+		int x_from, x_to, y_from, y_to;
+		_cell_range(lights[i]->rect_cache, x_from, x_to, y_from, y_to);
+		for (int y = y_from; y <= y_to; y++) {
+			for (int x = x_from; x <= x_to; x++) {
+				cells[y * COLUMNS + x][i / 64] |= uint64_t(1) << (i % 64);
+			}
+		}
+	}
+}
+
+uint32_t LightGrid::gather(const Rect2 &p_rect, const RendererCanvasRender::Light **r_lights) const {
+	int x_from, x_to, y_from, y_to;
+	_cell_range(p_rect, x_from, x_to, y_from, y_to);
+	// An item over so many cells that reading them costs more than testing every light.
+	if (uint32_t((x_to - x_from + 1) * (y_to - y_from + 1)) * words >= count) {
+		memcpy(r_lights, lights, count * sizeof(lights[0]));
+		return count;
+	}
+
+	uint64_t near_mask[MASK_WORDS] = {};
+	for (int y = y_from; y <= y_to; y++) {
+		for (int x = x_from; x <= x_to; x++) {
+			for (uint32_t w = 0; w < words; w++) {
+				near_mask[w] |= cells[y * COLUMNS + x][w];
+			}
+		}
+	}
+
+	uint32_t found = 0;
+	for (uint32_t w = 0; w < words; w++) {
+		uint32_t i = w * 64;
+		for (uint64_t bits = near_mask[w]; bits; bits >>= 1, i++) {
+			if (bits & 1) {
+				r_lights[found++] = lights[i];
+			}
+		}
+	}
+	return found;
+}
+
+static _FORCE_INLINE_ bool _light_reaches(const RendererCanvasRender::Item *p_item, const RendererCanvasRender::Light *p_light) {
+	return p_light->render_index_cache >= 0 && p_item->light_mask & p_light->item_mask && p_item->z_final >= p_light->z_min && p_item->z_final <= p_light->z_max && p_item->global_rect_cache.intersects(p_light->rect_cache);
+}
+
+bool item_has_light(const RendererCanvasRender::Item *p_item, const RendererCanvasRender::Light *p_lights, LightGrid *p_grid) {
+	if (p_grid && p_grid->is_active()) {
+		const RendererCanvasRender::Light *near_lights[LightGrid::MAX_LIGHTS];
+		const uint32_t near_count = p_grid->gather(p_item->global_rect_cache, near_lights);
+		for (uint32_t i = 0; i < near_count; i++) {
+			p_grid->tests++;
+			if (_light_reaches(p_item, near_lights[i])) {
+				return true;
+			}
+		}
+		return false;
+	}
+	for (const RendererCanvasRender::Light *light = p_lights; light; light = light->next_ptr) {
+		if (p_grid) {
+			p_grid->tests++;
+		}
+		if (_light_reaches(p_item, light)) {
+			return true;
+		}
+	}
+	return false;
+}
+
+uint32_t select_item_lights(const RendererCanvasRender::Item *p_item, RendererCanvasRender::Light *p_lights, LightSelection p_selection, uint32_t p_max_lights, uint8_t *r_render_index, uint16_t &r_shadow_mask, uint32_t &r_candidates, LightGrid *p_grid) {
 	typedef RendererCanvasRender::Light Light;
 	const uint32_t max_lights = MIN(p_max_lights, uint32_t(MAX_ITEM_LIGHTS));
 	// Every light of the render can reach the item (256 at most), so this holds them all.
@@ -103,12 +204,27 @@ uint32_t select_item_lights(const RendererCanvasRender::Item *p_item, RendererCa
 		return 0;
 	}
 
-	for (const Light *light = p_lights; light; light = light->next_ptr) {
-		if (light->render_index_cache >= 0 && p_item->light_mask & light->item_mask && p_item->z_final >= light->z_min && p_item->z_final <= light->z_max && p_item->global_rect_cache.intersects(light->rect_cache)) {
+	const auto test = [&](const Light *p_light) {
+		if (_light_reaches(p_item, p_light)) {
 			candidates_total++;
 			if (candidate_count < MAX_CANDIDATES) {
-				candidates[candidate_count++] = light;
+				candidates[candidate_count++] = p_light;
 			}
+		}
+	};
+	if (p_grid && p_grid->is_active()) {
+		const Light *near_lights[LightGrid::MAX_LIGHTS];
+		const uint32_t near_count = p_grid->gather(p_item->global_rect_cache, near_lights);
+		p_grid->tests += near_count;
+		for (uint32_t i = 0; i < near_count; i++) {
+			test(near_lights[i]);
+		}
+	} else {
+		for (const Light *light = p_lights; light; light = light->next_ptr) {
+			if (p_grid) {
+				p_grid->tests++;
+			}
+			test(light);
 		}
 	}
 	r_candidates = candidates_total;
@@ -285,13 +401,6 @@ void build_tile_lists(const RendererCanvasRender::Light *p_lights, const Size2i 
 		}
 	}
 	lists.item_checks = !items_all_pass;
-}
-
-void FrameState::warn_tiled_lights_unsupported() {
-	if (settings.tiled_lights && !warned_tiled_unsupported) {
-		warned_tiled_unsupported = true;
-		WARN_PRINT("2D lighting: rendering/2d/lighting/tiled_lights is on, but the Compatibility renderer does not support tiled lights. It keeps drawing at most 15 lights per canvas item. Use Forward+ or Mobile (or the web export) for tiled lights.");
-	}
 }
 
 void FrameState::note_tile_overflow(uint32_t p_pairs) {

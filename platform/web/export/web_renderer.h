@@ -117,6 +117,11 @@ inline String get_webgl_executable(const String &p_name) {
 	return p_name + ".webgl";
 }
 
+// The WebGPU build's glue on its own in a fallback export: `<name>.webgpu.js`.
+inline String get_webgpu_glue(const String &p_name) {
+	return p_name + ".webgpu.js";
+}
+
 inline bool is_rd_method(const String &p_rendering_method) {
 	return p_rendering_method == "forward_plus" || p_rendering_method == "mobile";
 }

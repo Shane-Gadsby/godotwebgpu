@@ -1,0 +1,34 @@
+/* Light: a pale panel, ink text and one blue accent. A theme is only this: --dlg-* variables on :root. Copy it to start your own. */
+:root {
+	--dlg-bg: #fbfaf7;
+	--dlg-fg: #1d2330;
+	--dlg-muted: #667085;
+	--dlg-accent: #2f6fed;
+	--dlg-border: #d3d8e2;
+	--dlg-scrim: rgba(235, 238, 246, 0.72);
+	--dlg-name-fg: #2f6fed;
+	--dlg-focus: #2f6fed;
+	--dlg-choice-bg: #ffffff;
+	--dlg-choice-fg: #1d2330;
+	--dlg-choice-hover-bg: #eaf0ff;
+	--dlg-choice-border: #cdd4e2;
+	--dlg-choice-radius: 12px;
+	--dlg-radius: 16px;
+	--dlg-border-width: 1px;
+	--dlg-shadow: 0 10px 30px rgba(40, 52, 82, 0.18);
+	--dlg-clip: none;
+	--dlg-font: "Inter", "Noto Sans", sans-serif;
+	--dlg-name-font: "Inter", "Noto Sans", sans-serif;
+	--dlg-name-transform: none;
+	--dlg-bubble-bg: #ffffff;
+	--dlg-bubble-fg: #1d2330;
+	--dlg-bubble-reply-bg: #fff4c6;
+	--dlg-bubble-reply-fg: #1d2330;
+	--dlg-vn-band-bg: linear-gradient(to bottom, transparent, rgba(251, 250, 247, 0.93) 30%);
+	--dlg-chat-me-bg: #2f6fed;
+	--dlg-chat-them-bg: #e9edf5;
+	--dlg-chat-them-fg: #1d2330;
+	--dlg-sub-bar-bg: #0b0d12;
+	--dlg-wheel-item-radius: 999px;
+	--dlg-vn-choice-radius: 999px;
+}

@@ -42,6 +42,53 @@ half D_GGX(half NoH, half roughness, hvec3 n, hvec3 h) {
 }
 
 #ifdef LIGHT_TRANSMITTANCE_USED
+// Where to read the shadow map for the light through a thin part (subsurface transmittance): the lookup moves inward
+// along the normal by the light's transmittance bias, so that it lands on the object at its outline, and the depth
+// compared is that of the receiver's own plane along the ray to that point (board task 1165; the shadow clipmap does
+// the same in shadow_clipmap_level_thickness()). Taking the moved point's depth instead shortens every thickness by
+// the bias, some 5 cm with a sun's cascades. p_ray is the direction the light travels through that point; all in one
+// space where the surface is at p_vertex with the unit normal p_normal.
+vec3 shadow_transmittance_point(vec3 p_vertex, vec3 p_normal, vec3 p_ray, float p_bias) {
+	float c = dot(p_normal, p_ray);
+	// Kept off zero where the surface is seen edge on by the light.
+	c = (c < 0.0 ? -1.0 : 1.0) * max(abs(c), 0.1);
+	return p_vertex - p_normal * p_bias + p_ray * (p_bias / c);
+}
+
+// How far the sun's light travelled through the part to reach p_vertex (view space, unit normal p_normal), read from
+// the cascade that holds it. Forward+ and Forward Mobile both call this.
+float directional_shadow_thickness(uint p_light, vec3 p_vertex, vec3 p_normal) {
+	float depth_z = -p_vertex.z;
+	mat4 shadow_matrix;
+	float bias;
+	float z_range;
+
+	if (depth_z < directional_lights.data[p_light].shadow_split_offsets.x) {
+		shadow_matrix = directional_lights.data[p_light].shadow_matrix1;
+		bias = directional_lights.data[p_light].shadow_transmittance_bias.x;
+		z_range = directional_lights.data[p_light].shadow_z_range.x;
+	} else if (depth_z < directional_lights.data[p_light].shadow_split_offsets.y) {
+		shadow_matrix = directional_lights.data[p_light].shadow_matrix2;
+		bias = directional_lights.data[p_light].shadow_transmittance_bias.y;
+		z_range = directional_lights.data[p_light].shadow_z_range.y;
+	} else if (depth_z < directional_lights.data[p_light].shadow_split_offsets.z) {
+		shadow_matrix = directional_lights.data[p_light].shadow_matrix3;
+		bias = directional_lights.data[p_light].shadow_transmittance_bias.z;
+		z_range = directional_lights.data[p_light].shadow_z_range.z;
+	} else {
+		shadow_matrix = directional_lights.data[p_light].shadow_matrix4;
+		bias = directional_lights.data[p_light].shadow_transmittance_bias.w;
+		z_range = directional_lights.data[p_light].shadow_z_range.w;
+	}
+
+	vec4 trans_coord = shadow_matrix * vec4(shadow_transmittance_point(p_vertex, p_normal, -directional_lights.data[p_light].direction, bias), 1.0);
+	trans_coord /= trans_coord.w;
+
+	float shadow_z = textureLod_linear_depth(directional_shadow_atlas, trans_coord.xy);
+
+	return (trans_coord.z - shadow_z) * z_range;
+}
+
 #ifdef SSS_MODE_SKIN
 hvec3 SSS_skin(half NdotL, half transmittance_depth, half transmittance_z, half transmittance_boost, hvec4 transmittance_color, hvec3 light_color) {
 	half scale = half(8.25) / transmittance_depth;
@@ -112,10 +159,59 @@ hvec3 f0_Clear_Coat_To_Surface(hvec3 f0) {
 	return clamp(f0 * (f0 * (half(0.941892) - half(0.263008) * f0) + half(0.346479)) - half(0.0285998), half(0.0), half(1.0));
 }
 
+#ifdef DIFFUSE_OREN_NAYAR
+// EON, the energy preserving Oren-Nayar model: J. Portsmouth, P. Kutz and S. Hill, "EON: A Practical Energy-Preserving
+// Rough Diffuse BRDF", Journal of Computer Graphics Techniques 14(1), 2025 (http://jcgt.org/published/0014/01/06/).
+// Written from the paper's equations; r is the material's roughness.
+
+// Directional albedo of the single scattering lobe at albedo 1 (equation 12), with G_F from the fit of equation 14.
+// 0.2877934 is 1/2 - 2/(3 pi) of A_F = 1 / (1 + (1/2 - 2/(3 pi)) r) (equation 11).
+half eon_single_albedo(half mu, half r) {
+	half m = half(1.0) - mu;
+	half g_over_pi = m * (half(0.0571085289) + m * (half(0.491881867) + m * (half(-0.332181442) + m * half(0.0714429953))));
+	return (half(1.0) + r * g_over_pi) / (half(1.0) + half(0.2877934) * r);
+}
+
+// Its average over the view angle (equation 15): 0.0724882 is 2/3 - 28/(15 pi).
+half eon_average_albedo(half r) {
+	return (half(1.0) + half(0.0724882) * r) / (half(1.0) + half(0.2877934) * r);
+}
+
+// Albedo of the multiple scattering lobe (equations 18 and 19), divided by the surface's albedo, which the shader
+// multiplies the diffuse light by at the end.
+hvec3 eon_multiple_albedo(hvec3 albedo, half average) {
+	hvec3 rho = clamp(albedo, hvec3(0.0), hvec3(1.0));
+	return rho * average / (hvec3(1.0) - rho * (half(1.0) - average));
+}
+
+// What a uniform sky is reflected by, divided by the albedo: the two lobes' directional albedos (equations 12 and 20).
+// For a white surface it is 1 at every angle.
+hvec3 eon_ambient_albedo(hvec3 albedo, half ndotv, half r) {
+	half single_albedo = eon_single_albedo(ndotv, r);
+	return hvec3(single_albedo) + eon_multiple_albedo(albedo, eon_average_albedo(r)) * (half(1.0) - single_albedo);
+}
+
+// BRDF (equations 10, 11 and 19) times N.L, divided by the albedo.
+hvec3 eon_brdf_NL(hvec3 albedo, half r, half ndotl, half ndotv, half ldotv) {
+	half s = ldotv - ndotl * ndotv;
+	half s_over_t = s > half(0.0) ? s / max(ndotl, ndotv) : s;
+	half single_lobe = (half(1.0) + r * s_over_t) / (half(1.0) + half(0.2877934) * r);
+	half average = eon_average_albedo(r);
+	half missed = max(half(0.0), half(1.0) - eon_single_albedo(ndotl, r)) * max(half(0.0), half(1.0) - eon_single_albedo(ndotv, r));
+	hvec3 multiple_lobe = eon_multiple_albedo(albedo, average) * (missed / max(half(1.0) - average, half(1e-4)));
+	return (hvec3(single_lobe) + multiple_lobe) * (ndotl * half(1.0 / M_PI));
+}
+#endif // DIFFUSE_OREN_NAYAR
+
 // Added to the GGX alpha of the next light_compute() call: an omni or spot light with a specular size (meters) seen from
 // a distance widens its highlight to about that angular size, roughness widening as in Karis 2013 (alpha + size / 2d).
 // GGX's own normalization lowers the peak as the lobe widens, so a near-mirror no longer shows a clipped point.
 half light_specular_alpha_widen = half(0.0);
+
+#ifdef SPECULAR_LOBES_USED
+// SPECULAR_LOBES: two GGX lobes instead of one, at ROUGHNESS times x and times y, z being how much of the second.
+hvec3 light_specular_lobes = hvec3(1.0, 1.0, 0.0);
+#endif
 
 // A light flickering on AC mains, seen by the row of a rolling shutter that exposes from p_time for p_exposure seconds:
 // 1 + depth * cos(2 pi * pulse * t + phase) averaged over the exposure, as RendererLightStorage::light_flicker_factor().
@@ -131,6 +227,161 @@ float light_flicker_row(float p_pulse_frequency, float p_depth, float p_phase, f
 float light_flicker_row_time(vec2 p_screen_uv) {
 	return scene_data_block.data.flicker_timing.x + scene_data_block.data.flicker_timing.z * (p_screen_uv.y - 0.5);
 }
+
+#ifdef LIGHT_CLEARCOAT_LAYER_USED
+// Clear coat as a layer over the base (task 1104): tint, thickness, and Fresnel on the way in and on the way out. After
+// the coat of OpenPBR (Academy Software Foundation, "OpenPBR Surface" specification 1.1) and of Autodesk Standard
+// Surface: Beer-Lambert along both refracted paths, the tint being what a round trip at normal incidence keeps at a
+// thickness of 1. Total internal reflection under the coat is left out.
+hvec3 cc_layer_absorption = hvec3(1.0); // tint ^ thickness.
+
+// One over the cosine of the ray inside the coat (Snell's law, IOR 1.5).
+half cc_layer_path(half mu) {
+	return inversesqrt(half(1.0) - (half(1.0) - mu * mu) / half(2.25));
+}
+
+// What passes the coat's surface once (Schlick's Fresnel, F0 0.04).
+half cc_layer_entry(half mu, half amount) {
+	return half(1.0) - mix(half(0.04), half(1.0), SchlickFresnel(mu)) * amount;
+}
+
+// What the coat's colour leaves of light that crossed it along paths of this total length, in coat thicknesses times 2.
+hvec3 cc_layer_tint(half paths, half amount) {
+	return mix(hvec3(1.0), pow(cc_layer_absorption, hvec3(half(0.5) * paths)), amount);
+}
+
+// The mean of cc_layer_path() and of cc_layer_entry() for light from all around: 1.146, and 1 - 0.086 * amount (the
+// hemisphere's cosine weighted averages).
+#define CC_LAYER_DIFFUSE_PATH half(1.146)
+#define CC_LAYER_DIFFUSE_ENTRY(m_amount) (half(1.0) - half(0.086) * (m_amount))
+#endif // LIGHT_CLEARCOAT_LAYER_USED
+
+#ifdef LIGHT_IRIDESCENCE_USED
+// Thin film iridescence: the Fresnel term of glTF's KHR_materials_iridescence specification, which approximates L. Belcour and
+// P. Barla, "A Practical Extension to Microfacet Theory for the Modeling of Varying Iridescence", 2017. The interference is
+// integrated over the spectrum analytically and the result is in linear Rec. 709. Thickness is in nanometres.
+vec3 iridescence_sensitivity(float opd, vec3 shift) {
+	float phase = 2.0 * M_PI * opd * 1.0e-9;
+	const vec3 val = vec3(5.4856e-13, 4.4201e-13, 5.2481e-13);
+	const vec3 pos = vec3(1.6810e+06, 1.7953e+06, 2.2084e+06);
+	const vec3 var = vec3(4.3278e+09, 9.3046e+09, 6.6121e+09);
+	vec3 xyz = val * sqrt(2.0 * M_PI * var) * cos(pos * phase + shift) * exp(-phase * phase * var);
+	xyz.x += 9.7470e-14 * sqrt(2.0 * M_PI * 4.5282e+09) * cos(2.2399e+06 * phase + shift.x) * exp(-4.5282e+09 * phase * phase);
+	xyz /= 1.0685e-7;
+	const mat3 xyz_to_rec709 = mat3(
+			3.2404542, -0.9692660, 0.0556434,
+			-1.5371385, 1.8760108, -0.2040259,
+			-0.4985314, 0.0415560, 1.0572252);
+	return xyz_to_rec709 * xyz;
+}
+
+// A film of the given index in air over a base that reflects base_f0 head on, seen at cos_theta.
+vec3 iridescence_thin_film(float film_ior, float thickness, vec3 base_f0, float cos_theta) {
+	float cos2_sq = 1.0 - (1.0 - cos_theta * cos_theta) / (film_ior * film_ior);
+	if (cos2_sq < 0.0) {
+		return vec3(1.0); // Total internal reflection.
+	}
+	float cos2 = sqrt(cos2_sq);
+
+	float r0 = (film_ior - 1.0) / (film_ior + 1.0);
+	float r12 = mix(r0 * r0, 1.0, pow(1.0 - cos_theta, 5.0));
+	float t121 = 1.0 - r12;
+
+	vec3 sqrt_f0 = sqrt(clamp(base_f0, vec3(0.0), vec3(0.999)) + 0.0001);
+	vec3 base_ior = (1.0 + sqrt_f0) / (1.0 - sqrt_f0);
+	vec3 r1 = (base_ior - film_ior) / (base_ior + film_ior);
+	vec3 r23 = mix(r1 * r1, vec3(1.0), pow(1.0 - cos2, 5.0));
+
+	// Base phases: pi where the ray meets a lower index, 0 elsewhere. Air is never denser than the film.
+	vec3 phi = vec3(M_PI) + mix(vec3(0.0), vec3(M_PI), lessThan(base_ior, vec3(film_ior)));
+	float opd = 2.0 * film_ior * thickness * cos2;
+
+	vec3 r123_sq = clamp(r12 * r23, 1e-5, 0.9999);
+	vec3 r123 = sqrt(r123_sq);
+	vec3 rs = t121 * t121 * r23 / (1.0 - r123_sq);
+
+	vec3 result = r12 + rs; // The term without interference.
+	vec3 cm = rs - t121;
+	for (int m = 1; m <= 2; m++) {
+		cm *= r123;
+		result += cm * 2.0 * iridescence_sensitivity(float(m) * opd, float(m) * phi);
+	}
+	return clamp(result, vec3(0.0), vec3(1.0));
+}
+
+// Set by iridescence_setup() before any light is computed. The film's Fresnel term is evaluated once, at the view angle, and
+// stands for the Fresnel term of the direct lights and of everything reflected (sky, probes, screen space and traced).
+hvec3 iridescence_fresnel = hvec3(0.0);
+half iridescence_amount = half(0.0);
+
+void iridescence_setup(float amount, float film_ior, float thickness, vec3 f0, float NdotV) {
+	iridescence_amount = half(thickness > 0.0 ? clamp(amount, 0.0, 1.0) : 0.0);
+	iridescence_fresnel = hvec3(iridescence_thin_film(max(film_ior, 1.0), thickness, f0, clamp(NdotV, 1e-4, 1.0)));
+}
+
+// The diffuse parts keep what the film does not reflect (the specification's rgb_mix()).
+half iridescence_base_scale() {
+	return half(1.0) - iridescence_amount * max(iridescence_fresnel.r, max(iridescence_fresnel.g, iridescence_fresnel.b));
+}
+#endif // LIGHT_IRIDESCENCE_USED
+
+#ifdef LIGHT_SHEEN_USED
+// The sheen lobe of glTF's KHR_materials_sheen specification: the "Charlie" distribution of A. Conty Estevez and C. Kulla,
+// "Production Friendly Microfacet Sheen BRDF", 2017, with the visibility term of D. Neubelt and M. Pettineo, "Crafting a
+// Next-Gen Material Pipeline for The Order: 1886", 2013 (the specification's cheaper option). Already multiplied by N.L.
+float sheen_brdf_NL(float alpha, float NdotH, float NdotL, float NdotV) {
+	float inv_alpha = 1.0 / alpha;
+	float sin2h = max(1.0 - NdotH * NdotH, 1e-6);
+	float D = (2.0 + inv_alpha) * pow(sin2h, 0.5 * inv_alpha) / (2.0 * M_PI);
+	return D * NdotL / (4.0 * max(NdotL + NdotV - NdotL * NdotV, 1e-4));
+}
+
+// Directional albedo of that lobe at colour 1 (what it reflects of light from all around towards a view at cosine mu),
+// r being SHEEN_ROUGHNESS. A fit to the numerical integral; webgpu_tests/furnace/sheen_albedo_fit.py checks it.
+float sheen_directional_albedo(float mu, float r) {
+	float x = 1.0 / r;
+	float a = -1.78380783 + r * (-1.09741658 + r * (1.38023980 + r * -0.68191584)) + x * 0.04463719;
+	float b = 3.77433203 + r * (-2.79205384 + r * 1.54103569) + x * (-0.46531075 + x * -0.02144501);
+	float c = -0.86357606 + r * (0.80775946 + r * -0.67934890) + x * (-1.42364231 + x * -0.02311779);
+	float d = -0.01040746 + r * (-0.31207890 + r * 0.15664922);
+	float e = 0.16450760 + x * 0.33878529;
+	// The last term is the margin that keeps the fit from reading below the integral.
+	return exp(a + mu * (b + mu * (c + mu * e))) / (mu + abs(d) + 0.02) + 0.01;
+}
+
+// Set by sheen_setup() before any light is computed.
+hvec3 sheen_reflectance = hvec3(0.0); // SHEEN * SHEEN_COLOR.
+float sheen_alpha = 0.25;
+half sheen_view_albedo = half(0.0); // The lobe's directional albedo for this view, at most 1.
+float sheen_norm = 1.0; // Brings the lobe back to 1 where it would reflect more than it receives.
+// What the lights and the sky or other ambient light give the sheen, and the coat above it lets through of the latter.
+hvec3 sheen_light = hvec3(0.0);
+hvec3 sheen_irradiance = hvec3(0.0);
+half sheen_coat_attenuation = half(1.0);
+// The clear coat's own reflections, which lie over the sheen and so are not dimmed by it.
+hvec3 sheen_coat_light = hvec3(0.0);
+hvec3 sheen_coat_ambient = hvec3(0.0);
+
+void sheen_setup(half sheen, hvec3 sheen_color, half sheen_roughness, half NdotV) {
+	sheen_reflectance = clamp(sheen_color * sheen, hvec3(0.0), hvec3(1.0));
+	float r = clamp(float(sheen_roughness), 0.07, 1.0);
+	sheen_alpha = r * r;
+	float albedo = sheen_directional_albedo(clamp(float(NdotV), 1e-4, 1.0), r);
+	sheen_norm = min(1.0, 1.0 / albedo);
+	sheen_view_albedo = half(min(albedo, 1.0));
+}
+
+// Layers the sheen over the finished base: the base keeps what the sheen does not reflect (the specification's albedo
+// scaling, by the view angle alone), and the sheen's own light is added. Ambient light reaches it as irradiance, which is
+// close for a lobe this wide.
+void sheen_layer(half ao, inout hvec3 diffuse_light, inout hvec3 ambient_light, inout hvec3 direct_specular_light, inout hvec3 indirect_specular_light) {
+	half base = half(1.0) - max(sheen_reflectance.r, max(sheen_reflectance.g, sheen_reflectance.b)) * sheen_view_albedo;
+	diffuse_light *= base;
+	ambient_light = ambient_light * base + sheen_irradiance * sheen_reflectance * sheen_view_albedo * sheen_coat_attenuation;
+	direct_specular_light = (direct_specular_light - sheen_coat_light * ao) * base + (sheen_light + sheen_coat_light) * ao;
+	indirect_specular_light = (indirect_specular_light - sheen_coat_ambient) * base + sheen_coat_ambient;
+}
+#endif // LIGHT_SHEEN_USED
 
 void light_compute(hvec3 N, hvec3 L, hvec3 V, half A, hvec3 light_color, bool is_directional, half attenuation, hvec3 f0, half roughness, half metallic, half specular_amount, hvec3 albedo, inout half alpha, vec2 screen_uv, hvec3 energy_compensation,
 #ifdef LIGHT_BACKLIGHT_USED
@@ -196,11 +447,14 @@ void light_compute(hvec3 N, hvec3 L, hvec3 V, half A, hvec3 light_color, bool is
 	float attenuation_highp = float(attenuation);
 	vec3 diffuse_light_highp = vec3(diffuse_light);
 	vec3 specular_light_highp = vec3(specular_light);
+	float specular_alpha_widening = is_directional ? 0.0 : float(light_specular_alpha_widen);
 	bool is_area = false;
 	vec3 area_diffuse = vec3(1.0);
 	vec3 area_specular = vec3(1.0);
 	vec3 area_diffuse_tex_color = vec3(1.0);
 	vec3 area_specular_tex_color = vec3(1.0);
+	vec3 area_vector = vec3(0.0);
+	vec3 area_color = vec3(1.0);
 
 #CODE : LIGHT
 
@@ -227,12 +481,16 @@ void light_compute(hvec3 N, hvec3 L, hvec3 V, half A, hvec3 light_color, bool is
 	diffuse_light += rim_light * rim * mix(hvec3(1.0), albedo, rim_tint) * light_color;
 #endif
 
+#ifdef LIGHT_CLEARCOAT_LAYER_USED
+	hvec3 cc_attenuation = hvec3(1.0); // What the base gets and gives through the coat.
+#else
 	half cc_attenuation = half(1.0);
+#endif
 
 	// We skip checking on attenuation on directional lights to avoid a branch that is not as beneficial for directional lights as the other ones.
 	if (is_directional || attenuation > HALF_FLT_MIN) {
 		half cNdotL = max(NdotL, half(0.0));
-#if defined(DIFFUSE_BURLEY) || defined(SPECULAR_SCHLICK_GGX) || defined(LIGHT_CLEARCOAT_USED)
+#if defined(DIFFUSE_BURLEY) || defined(SPECULAR_SCHLICK_GGX) || defined(LIGHT_CLEARCOAT_USED) || defined(LIGHT_SHEEN_USED)
 		hvec3 H = normalize(V + L);
 		half cLdotH = clamp(A + dot(L, H), half(0.0), half(1.0));
 #endif
@@ -246,19 +504,46 @@ void light_compute(hvec3 N, hvec3 L, hvec3 V, half A, hvec3 light_color, bool is
 		half Dr = D_GGX(ccNdotH, half(mix(half(0.001), half(0.1), clearcoat_roughness)), vertex_normal, H);
 		half Gr = V_Kelemen(cLdotH);
 		half Fr = mix(half(0.04), half(1.0), cLdotH5) * clearcoat;
+#ifdef LIGHT_CLEARCOAT_LAYER_USED
+		{
+			// The base's light goes in through the coat and comes out again. abs(): a backlight comes in from behind.
+			half cc_in = clamp(abs(dot(vertex_normal, L)), half(1e-4), half(1.0));
+			half cc_out = clamp(dot(vertex_normal, V), half(1e-4), half(1.0));
+			cc_attenuation = cc_layer_entry(cc_in, clearcoat) * cc_layer_entry(cc_out, clearcoat) *
+					cc_layer_tint(cc_layer_path(cc_in) + cc_layer_path(cc_out), clearcoat);
+		}
+#else
 		cc_attenuation = half(1.0) - Fr;
+#endif
 		half clearcoat_specular_brdf_NL = Dr * Gr * Fr * ccNdotL;
 		specular_light += clearcoat_specular_brdf_NL * light_color * attenuation * specular_amount;
+#ifdef LIGHT_SHEEN_USED
+		sheen_coat_light += clearcoat_specular_brdf_NL * light_color * attenuation * specular_amount;
+#endif
 #endif // LIGHT_CLEARCOAT_USED
 
+#ifdef LIGHT_SHEEN_USED
+		{
+			float sheen_NdotH = clamp(float(A) + dot(vec3(N), vec3(H)), 0.0, 1.0);
+			half sheen_brdf = half(sheen_brdf_NL(sheen_alpha, sheen_NdotH, float(cNdotL), float(cNdotV)) * sheen_norm);
+			sheen_light += sheen_reflectance * sheen_brdf * light_color * attenuation * cc_attenuation * specular_amount;
+		}
+#endif // LIGHT_SHEEN_USED
+
 		if (metallic < half(1.0)) {
+#if defined(DIFFUSE_OREN_NAYAR)
+			hvec3 diffuse_brdf_NL; // BRDF times N.L for calculating diffuse radiance, per channel
+#else
 			half diffuse_brdf_NL; // BRDF times N.L for calculating diffuse radiance
+#endif
 
 #if defined(DIFFUSE_LAMBERT_WRAP)
 			// Energy conserving lambert wrap shader.
 			// https://web.archive.org/web/20210228210901/http://blog.stevemcauley.com/2011/12/03/energy-conserving-wrapped-diffuse/
 			half op_roughness = half(1.0) + roughness;
 			diffuse_brdf_NL = max(half(0.0), (NdotL + roughness) / (op_roughness * op_roughness)) * half(1.0 / M_PI);
+#elif defined(DIFFUSE_OREN_NAYAR)
+			diffuse_brdf_NL = eon_brdf_NL(albedo, roughness, cNdotL, cNdotV, dot(L, V));
 #elif defined(DIFFUSE_TOON)
 
 			diffuse_brdf_NL = smoothstep(-roughness, max(roughness, half(0.01)), NdotL) * half(1.0 / M_PI);
@@ -311,8 +596,17 @@ void light_compute(hvec3 N, hvec3 L, hvec3 V, half A, hvec3 light_color, bool is
 		half D = D_GGX_anisotropic(cNdotH, ax, ay, XdotH, YdotH);
 		half G = V_GGX_anisotropic(ax, ay, dot(T, V), dot(T, L), dot(B, V), dot(B, L), cNdotV, cNdotL);
 #else // LIGHT_ANISOTROPY_USED
+#ifdef SPECULAR_LOBES_USED
+		hvec2 lobe_roughness = clamp(roughness * light_specular_lobes.xy, hvec2(0.02), hvec2(1.0));
+		hvec2 lobe_alpha = min(lobe_roughness * lobe_roughness + hvec2(light_specular_alpha_widen), hvec2(1.0));
+		half D = mix(D_GGX(cNdotH, lobe_alpha.x, N, H), D_GGX(cNdotH, lobe_alpha.y, N, H), light_specular_lobes.z);
+		// One visibility term, at the mean roughness, is close enough for both.
+		half mean_roughness = mix(lobe_roughness.x, lobe_roughness.y, light_specular_lobes.z);
+		half G = V_GGX(cNdotL, cNdotV, mean_roughness * mean_roughness);
+#else
 		half D = D_GGX(cNdotH, alpha_ggx, N, H);
 		half G = V_GGX(cNdotL, cNdotV, alpha_ggx);
+#endif // SPECULAR_LOBES_USED
 #endif // LIGHT_ANISOTROPY_USED
 	   // F
 #if !defined(LIGHT_CLEARCOAT_USED)
@@ -322,6 +616,9 @@ void light_compute(hvec3 N, hvec3 L, hvec3 V, half A, hvec3 light_color, bool is
 		// https://google.github.io/filament/Filament.html#lighting/occlusion/specularocclusion
 		half f90 = clamp(dot(f0, hvec3(50.0 * 0.33)), metallic, half(1.0));
 		hvec3 F = f0 + (f90 - f0) * cLdotH5;
+#ifdef LIGHT_IRIDESCENCE_USED
+		F = mix(F, iridescence_fresnel, iridescence_amount);
+#endif
 		hvec3 specular_brdf_NL = energy_compensation * cNdotL * D * F * G;
 		specular_light += specular_brdf_NL * light_color * attenuation * cc_attenuation * specular_amount;
 #endif
@@ -440,49 +737,155 @@ half sample_omni_pcf_shadow(texture2D shadow, float blur_scale, vec2 coord, vec4
 	return half(avg * (1.0 / float(sc_soft_shadow_samples())));
 }
 
-half sample_directional_soft_shadow(texture2D shadow, vec3 pssm_coord, vec2 tex_scale, float taa_frame_count) {
-	//find blocker
-	float blocker_count = 0.0;
-	float blocker_average = 0.0;
-
-	mat2 disk_rotation;
-	{
-		float r = quick_hash(gl_FragCoord.xy + vec2(taa_frame_count * 5.588238)) * 2.0 * M_PI;
-		float sr = sin(r);
-		float cr = cos(r);
-		disk_rotation = mat2(vec2(cr, -sr), vec2(sr, cr));
+// How the depth of the receiver's own plane changes per unit of the shadow map's uv, for a sun's orthographic map
+// (receiver plane depth bias, Isidoro, "Shadow Mapping: GPU-based Tips and Techniques", GDC 2006). p_matrix takes view
+// space to the map's uv and depth; p_normal is the surface's own, not the normal map's.
+vec2 directional_receiver_gradient(mat4 p_matrix, vec3 p_normal, vec3 p_light_dir) {
+	if (dot(p_normal, p_light_dir) < 0.1) {
+		return vec2(0.0); // Nearer to edge on than that (or facing away), the plane says nothing.
 	}
+	vec3 tangent = normalize(cross(p_normal, abs(p_normal.y) < 0.99 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0)));
+	vec3 a = (p_matrix * vec4(tangent, 0.0)).xyz;
+	vec3 b = (p_matrix * vec4(cross(p_normal, tangent), 0.0)).xyz;
+	float det = a.x * b.y - a.y * b.x;
+	if (det == 0.0) {
+		return vec2(0.0);
+	}
+	return vec2(a.z * b.y - a.y * b.z, a.x * b.z - a.z * b.x) / det;
+}
 
+// A ray's test against the map allows for what the caster's own surface changes across a texel, which the 2x2 texels
+// around the point say: their spread, of those that are over the receiver (the ones that are not are past the caster's
+// edge). Without it a sun low over a thin caster, a roof seen at a slant, leaks through: a tenth of the little way up to
+// it is less than the depth changes from one texel to the next. Depths are reversed, more is nearer to the light; no
+// reference ends below the receiver's own, which is what a sun without a size compares with.
+float shadow_trace_reference(vec4 p_depths, float p_receiver, float p_ref) {
+	float nearest = max(max(p_depths.x, p_depths.y), max(p_depths.z, p_depths.w));
+	vec4 over = mix(vec4(nearest), p_depths, greaterThan(p_depths, vec4(p_receiver)));
+	float spread = max(nearest - min(min(over.x, over.y), min(over.z, over.w)), 0.0);
+	return max(p_ref - spread, p_receiver);
+}
+
+// Contact hardening (the sun has an angular size): the shadow map is traced as a height field towards points on the
+// sun's disc. Seen from the light, a ray from the receiver towards one of them climbs one metre for every metre of t
+// while it moves tan(size) * d metres sideways (d: the point on the unit disc), so it moves along the map very slowly.
+// A sample of the map along that way that lies over the receiver gives a height h. If that surface is what the ray meets,
+// it meets it at t = h, so the map is read once more exactly there, with an ordinary shadow comparison. This is the
+// iteration of relief and parallax mapping (Policarpo, Oliveira and Comba, "Real-Time Relief Mapping on Arbitrary
+// Polygonal Surfaces", I3D 2005; Premecz, "Iterative Parallax Mapping with Slope Information", CESCG 2006) applied to
+// an area light: exact for a surface facing the sun, and close for a sloped one because the way along the map is so
+// slow. Each ray keeps its own occluder distance, so the penumbra is not an average over several casters, as with the
+// percentage-closer soft shadows (Fernando 2005) this replaces.
+//
+// The map's first surface is all there is to know: what lies behind it is not stored. A ray that passes under a floating
+// caster is let through by the second read (nothing is there at its height); a caster thinner than the gaps between the
+// samples' rays can be missed.
+// Two traces, picked by the soft shadow filter quality: up to Soft Medium (the default is Soft Low) the cheaper one, and
+// under Soft High and Soft Ultra the finer one, which takes a sample more a ray, sends a ray more before it gives up on
+// a point with nothing over it, and in a shadow clipmap does not end its rays at the casters' height. The sample count
+// is a specialization constant (16 and 32 for High and Ultra), so only the ubershader branches on it.
+bool shadow_trace_finer() {
+	return sc_directional_soft_shadow_samples() >= 16u;
+}
+#define SHADOW_TRACE_STEPS (shadow_trace_finer() ? 4 : 3) // Samples a ray.
+#define SHADOW_TRACE_LEAST_RAYS (shadow_trace_finer() ? 4u : 3u) // Rays that have to find nothing for the way out.
+#define SHADOW_TRACE_NEAREST 0.05 // Meters up the light where the first sample along a ray is.
+#define SHADOW_TRACE_WIDEST 1.5 // The radius in meters a penumbra can grow to.
+
+struct ShadowTrace {
+	uint rays;
+	float turn;
+	float shift;
+};
+
+// With a temporal filter a few rays average out over frames; without one there have to be enough in this frame, and the
+// pattern is the soft shadow filters' own: one disc of points, turned from pixel to pixel.
+ShadowTrace shadow_trace_setup(uint p_quality_samples, float p_taa_frame_count) {
+	bool temporal = any(notEqual(scene_data_block.data.taa_jitter, vec2(0.0)));
+	ShadowTrace trace;
+	trace.rays = temporal ? (p_quality_samples <= 4u ? 1u : (p_quality_samples <= 8u ? 2u : (p_quality_samples <= 16u ? 3u : 4u))) : clamp(p_quality_samples * 2u, 4u, 16u);
+	vec2 seed = gl_FragCoord.xy + vec2(p_taa_frame_count * 5.588238);
+	trace.turn = quick_hash(seed) * 2.0 * M_PI;
+	trace.shift = temporal ? quick_hash(seed.yx + vec2(47.0, 17.0)) : 0.5;
+	return trace;
+}
+
+// The point of the unit disc ray p_ray aims at. Golden ratio steps: any run of rays is spread over the disc.
+vec2 shadow_trace_way(ShadowTrace p_trace, uint p_ray) {
+	float angle = p_trace.turn + float(p_ray) * 2.399963;
+	return vec2(cos(angle), sin(angle)) * sqrt(fract(p_trace.shift + float(p_ray) * 0.618034));
+}
+
+// How far up the light sample p_step of ray p_ray is, between SHADOW_TRACE_NEAREST and p_furthest, more of them near.
+float shadow_trace_distance(ShadowTrace p_trace, uint p_ray, int p_step, float p_furthest) {
+	float along = (float(p_step) + fract(p_trace.shift + float(p_ray) * 0.754878)) / float(SHADOW_TRACE_STEPS);
+	return SHADOW_TRACE_NEAREST * pow(p_furthest / SHADOW_TRACE_NEAREST, along);
+}
+
+// One ray's test in a cascade, 0 or 1 from the texel under p_uv as the shadow sampler compares (nearest), with
+// shadow_trace_reference() over the same fetch.
+float shadow_trace_tap(texture2D p_shadow, vec2 p_uv, float p_receiver, float p_ref) {
+	vec2 size = vec2(textureSize(sampler2D(p_shadow, SAMPLER_NEAREST_CLAMP), 0));
+	vec2 second = step(vec2(0.5), fract(p_uv * size - 0.5));
+	// Components: x = (u0, v1), y = (u1, v1), z = (u1, v0), w = (u0, v0).
+	vec4 g = textureGather(sampler2D(p_shadow, SAMPLER_NEAREST_CLAMP), p_uv, 0);
+	float depth = mix(mix(g.w, g.z, second.x), mix(g.x, g.y, second.x), second.y);
+	return shadow_trace_reference(g, p_receiver, p_ref) > depth ? 1.0 : 0.0;
+}
+
+// The trace in a cascade. p_coord is the biased receiver in the map (uv and reversed depth), p_size the tangent of the
+// sun's angular size (scaled by the light's shadow_blur), p_normal the surface's own.
+half sample_directional_soft_shadow(texture2D shadow, mat4 p_matrix, vec3 p_coord, vec3 p_normal, vec3 p_light_dir, float p_size, float taa_frame_count) {
+	vec3 side = normalize(cross(p_light_dir, abs(p_light_dir.y) < 0.99 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0)));
+	// uv and depth per meter across the light (two axes) and towards it.
+	vec2 across_x = (p_matrix * vec4(side, 0.0)).xy;
+	vec2 across_y = (p_matrix * vec4(cross(p_light_dir, side), 0.0)).xy;
+	float up = max((p_matrix * vec4(p_light_dir, 0.0)).z, 0.000001);
+	vec2 gradient = directional_receiver_gradient(p_matrix, p_normal, p_light_dir);
+
+	ShadowTrace trace = shadow_trace_setup(sc_directional_soft_shadow_samples(), taa_frame_count);
+	// Nothing is nearer to the light than the near plane (casters beyond it are flattened onto it).
+	float furthest = clamp(SHADOW_TRACE_WIDEST / p_size, 8.0, 200.0);
+	furthest = max(min(furthest, (1.0 - p_coord.z) / up), SHADOW_TRACE_NEAREST * 2.0);
+
+	// Straight up from the receiver: what touches it, shared by every ray.
+	float above = textureLod_linear_depth(shadow, p_coord.xy) - p_coord.z;
+
+	float lit = 0.0;
+	bool seen = above > 0.0;
 	SPEC_CONSTANT_LOOP_ANNOTATION
-	for (uint i = 0; i < sc_directional_penumbra_shadow_samples(); i++) {
-		vec2 suv = pssm_coord.xy + (disk_rotation * scene_data_block.data.directional_penumbra_shadow_kernel[i].xy) * tex_scale;
-		float d = textureLod_linear_depth(shadow, suv);
-		if (d > pssm_coord.z) {
-			blocker_average += d;
-			blocker_count += 1.0;
+	for (uint i = 0u; i < trace.rays; i++) {
+		if (i == SHADOW_TRACE_LEAST_RAYS && !seen) {
+			return half(1.0); // The first rays found nothing over the receiver anywhere along their way.
 		}
-	}
-
-	if (blocker_count > 0.0) {
-		//blockers found, do soft shadow
-		blocker_average /= blocker_count;
-		float penumbra = (-pssm_coord.z + blocker_average) / (1.0 - blocker_average);
-		tex_scale *= penumbra;
-
-		float s = 0.0;
-
+		vec2 way = shadow_trace_way(trace, i) * p_size;
+		vec2 rate = across_x * way.x + across_y * way.y; // uv per meter up the ray.
+		float ray = 1.0;
+		float tried = 0.0; // The height last looked up, not to read the same again.
 		SPEC_CONSTANT_LOOP_ANNOTATION
-		for (uint i = 0; i < sc_directional_penumbra_shadow_samples(); i++) {
-			vec2 suv = pssm_coord.xy + (disk_rotation * scene_data_block.data.directional_penumbra_shadow_kernel[i].xy) * tex_scale;
-			s += textureProj(sampler2DShadow(shadow, shadow_sampler), vec4(suv, pssm_coord.z, 1.0));
+		for (int k = -1; k < SHADOW_TRACE_STEPS; k++) {
+			float over = above;
+			float plane = 0.0; // What of the depth over the receiver is the receiver's own plane, where it rises.
+			if (k >= 0) {
+				vec2 off = rate * shadow_trace_distance(trace, i, k, furthest);
+				over = textureLod_linear_depth(shadow, p_coord.xy + off) - p_coord.z;
+				plane = max(dot(gradient, off), 0.0);
+			}
+			if (over <= plane || abs(over - tried) <= 0.05 * over) {
+				continue;
+			}
+			seen = true;
+			tried = over;
+			float t = over / up;
+			// A tenth under, so that the depth's own steps still count; shadow_trace_tap() allows for the caster's slope.
+			ray = min(ray, shadow_trace_tap(shadow, p_coord.xy + rate * t, p_coord.z, p_coord.z + over * 0.9));
+			if (ray <= 0.0) {
+				break;
+			}
 		}
-
-		return half(s / float(sc_directional_penumbra_shadow_samples()));
-
-	} else {
-		//no blockers found, so no shadow
-		return half(1.0);
+		lit += ray;
 	}
+	return half(lit / float(trace.rays));
 }
 
 #endif // SHADOWS_DISABLED
@@ -494,6 +897,38 @@ half get_omni_attenuation(float distance, float inv_range, float decay) {
 	nd = max(1.0 - nd, 0.0);
 	nd *= nd; // nd^2
 	return half(nd * pow(max(distance, 0.0001), -decay));
+}
+
+// The screen space contact shadow of an omni, spot or area light, over its shadow map's shadow. Forward+ only.
+#ifndef USING_MOBILE_RENDERER
+half positional_contact_shadow(half p_shadow, uint p_sscs_index, half p_shadow_opacity, vec2 p_screen_uv) {
+	if (p_sscs_index == 0xFFFFFFFFu || !bool(implementation_data.ss_effects_flags & SCREEN_SPACE_EFFECTS_FLAGS_USE_SSCS)) {
+		return p_shadow;
+	}
+#ifdef USE_MULTIVIEW
+	float layer = float(p_sscs_index * 2u + uint(ViewIndex));
+#else
+	float layer = float(p_sscs_index);
+#endif
+	half contact = half(textureLod(sampler2DArray(sscs_buffer, SAMPLER_LINEAR_CLAMP), vec3(p_screen_uv, layer), 0.0).r);
+	return min(p_shadow, mix(half(1.0), contact, p_shadow_opacity));
+}
+#endif // !USING_MOBILE_RENDERER
+
+// Receiver plane depth for the soft shadow samples of the paraboloid maps (Isidoro, "Shadow Mapping: GPU-based Tips
+// and Techniques", GDC 2006): a sample off the centre ray sees the receiver itself at another distance, so comparing
+// it with the centre's distance makes a surface that the light grazes shadow itself. The sample's ray is met with the
+// receiver's plane (from the screen derivatives of the position, so normal maps do not tilt it). The distance is only
+// ever moved towards the light, which is where self-shadowing comes from, so no sample sees more occluders than
+// without it. There is no limit on how far: with a light just over a floor the plane falls away by many times the
+// sample's offset, and a limit of ten times it brought the stripes back.
+float receiver_plane_distance(vec3 p_plane, vec3 p_receiver, float p_distance, vec3 p_dir) {
+	float facing = dot(p_plane, p_dir);
+	float height = dot(p_plane, p_receiver);
+	if (facing * height <= 0.0) {
+		return p_distance; // The ray runs along the plane or away from it.
+	}
+	return min(height / facing, p_distance);
 }
 
 void light_process_omni(uint idx, vec3 vertex, hvec3 eye_vec, hvec3 normal, vec3 vertex_ddx, vec3 vertex_ddy, hvec3 f0, half roughness, half metallic, float taa_frame_count, hvec3 albedo, inout half alpha, vec2 screen_uv, hvec3 energy_compensation,
@@ -577,6 +1012,9 @@ void light_process_omni(uint idx, vec3 vertex, hvec3 eye_vec, hvec3 normal, vec3
 			vec3 bitangent = normalize(cross(tangent, basis_normal));
 			float z_norm = 1.0 - shadow_len * omni_lights.data[idx].inv_radius;
 
+			// The receiver's plane, in the shadow's space.
+			vec3 receiver_plane = mat3(omni_lights.data[idx].shadow_matrix) * cross(vertex_ddx, vertex_ddy);
+
 			tangent *= omni_lights.data[idx].soft_shadow_size * omni_lights.data[idx].soft_shadow_scale;
 			bitangent *= omni_lights.data[idx].soft_shadow_size * omni_lights.data[idx].soft_shadow_scale;
 
@@ -584,9 +1022,11 @@ void light_process_omni(uint idx, vec3 vertex, hvec3 eye_vec, hvec3 normal, vec3
 			for (uint i = 0; i < sc_penumbra_shadow_samples(); i++) {
 				vec2 disk = disk_rotation * scene_data_block.data.penumbra_shadow_kernel[i].xy;
 
-				vec3 pos = local_vert + tangent * disk.x + bitangent * disk.y;
-
-				pos = normalize(pos);
+				vec3 offset = tangent * disk.x + bitangent * disk.y;
+				vec3 pos = normalize(local_vert + offset);
+				float receiver = receiver_plane_distance(receiver_plane, local_vert, shadow_len, pos);
+				// The bias the filter below has too: without it the receiver counts as its own blocker.
+				float receiver_z = 1.0 - (receiver - omni_lights.data[idx].shadow_bias) * omni_lights.data[idx].inv_radius;
 
 				vec4 uv_rect = base_uv_rect;
 
@@ -601,7 +1041,7 @@ void light_process_omni(uint idx, vec3 vertex, hvec3 eye_vec, hvec3 normal, vec3
 				pos.xy = uv_rect.xy + pos.xy * uv_rect.zw;
 
 				float d = textureLod_linear_depth(shadow_atlas, pos.xy);
-				if (d > z_norm) {
+				if (d > receiver_z) {
 					blocker_average += d;
 					blocker_count += 1.0;
 				}
@@ -614,16 +1054,15 @@ void light_process_omni(uint idx, vec3 vertex, hvec3 eye_vec, hvec3 normal, vec3
 				tangent *= penumbra;
 				bitangent *= penumbra;
 
-				z_norm += omni_lights.data[idx].inv_radius * omni_lights.data[idx].shadow_bias;
-
 				shadow = half(0.0);
 
 				SPEC_CONSTANT_LOOP_ANNOTATION
 				for (uint i = 0; i < sc_penumbra_shadow_samples(); i++) {
 					vec2 disk = disk_rotation * scene_data_block.data.penumbra_shadow_kernel[i].xy;
-					vec3 pos = local_vert + tangent * disk.x + bitangent * disk.y;
-
-					pos = normalize(pos);
+					vec3 offset = tangent * disk.x + bitangent * disk.y;
+					vec3 pos = normalize(local_vert + offset);
+					float receiver = receiver_plane_distance(receiver_plane, local_vert, shadow_len, pos);
+					float receiver_z = 1.0 - (receiver - omni_lights.data[idx].shadow_bias) * omni_lights.data[idx].inv_radius;
 					pos = normalize(pos + normal_bias);
 
 					vec4 uv_rect = base_uv_rect;
@@ -637,7 +1076,7 @@ void light_process_omni(uint idx, vec3 vertex, hvec3 eye_vec, hvec3 normal, vec3
 
 					pos.xy = pos.xy * 0.5 + 0.5;
 					pos.xy = uv_rect.xy + pos.xy * uv_rect.zw;
-					shadow += half(textureProj(sampler2DShadow(shadow_atlas, shadow_sampler), vec4(pos.xy, z_norm, 1.0)));
+					shadow += half(textureProj(sampler2DShadow(shadow_atlas, shadow_sampler), vec4(pos.xy, receiver_z, 1.0)));
 				}
 
 				shadow /= half(sc_penumbra_shadow_samples());
@@ -671,6 +1110,11 @@ void light_process_omni(uint idx, vec3 vertex, hvec3 eye_vec, hvec3 normal, vec3
 		shadow = mix(half(1.0), rt_value, half(omni_lights.data[idx].shadow_opacity));
 	}
 #endif
+#ifndef USING_MOBILE_RENDERER
+	if (sc_positional_contact_shadows() && omni_attenuation > HALF_FLT_MIN) {
+		shadow = positional_contact_shadow(shadow, omni_lights.data[idx].sscs_index, half(omni_lights.data[idx].shadow_opacity), screen_uv);
+	}
+#endif
 #endif
 
 	vec3 color = omni_lights.data[idx].color;
@@ -689,7 +1133,10 @@ void light_process_omni(uint idx, vec3 vertex, hvec3 eye_vec, hvec3 normal, vec3
 		// Omni lights use direction.xy to store to store the offset between the two paraboloid regions
 		vec2 flip_offset = omni_lights.data[idx].direction.xy;
 
-		vec3 local_vert = (omni_lights.data[idx].shadow_matrix * vec4(vertex - normal * omni_lights.data[idx].transmittance_bias, 1.0)).xyz;
+		// In the light's space, where it sits at the origin.
+		vec3 trans_vertex = (omni_lights.data[idx].shadow_matrix * vec4(vertex, 1.0)).xyz;
+		vec3 trans_normal = mat3(omni_lights.data[idx].shadow_matrix) * vec3(normal);
+		vec3 local_vert = shadow_transmittance_point(trans_vertex, trans_normal, normalize(trans_vertex - trans_normal * omni_lights.data[idx].transmittance_bias), omni_lights.data[idx].transmittance_bias);
 
 		float shadow_len = length(local_vert); //need to remember shadow len from here
 		vec3 shadow_sample = normalize(local_vert);
@@ -944,6 +1391,11 @@ void light_process_spot(uint idx, vec3 vertex, hvec3 eye_vec, hvec3 normal, vec3
 		shadow = mix(half(1.0), rt_value, half(spot_lights.data[idx].shadow_opacity));
 	}
 #endif
+#ifndef USING_MOBILE_RENDERER
+	if (sc_positional_contact_shadows() && spot_attenuation > HALF_FLT_MIN) {
+		shadow = positional_contact_shadow(shadow, spot_lights.data[idx].sscs_index, half(spot_lights.data[idx].shadow_opacity), screen_uv);
+	}
+#endif
 #endif // SHADOWS_DISABLED
 
 	vec3 color = spot_lights.data[idx].color;
@@ -953,19 +1405,21 @@ void light_process_spot(uint idx, vec3 vertex, hvec3 eye_vec, hvec3 normal, vec3
 	transmittance_color.a *= spot_attenuation;
 #ifndef SHADOWS_DISABLED
 	if (spot_lights.data[idx].shadow_opacity > 0.001) {
-		vec4 splane = (spot_lights.data[idx].shadow_matrix * vec4(vertex - vec3(normal) * spot_lights.data[idx].transmittance_bias, 1.0));
+		vec3 trans_ray = normalize(vertex - vec3(normal) * spot_lights.data[idx].transmittance_bias - spot_lights.data[idx].position);
+		vec3 trans_vertex = shadow_transmittance_point(vertex, vec3(normal), trans_ray, spot_lights.data[idx].transmittance_bias);
+		vec4 splane = (spot_lights.data[idx].shadow_matrix * vec4(trans_vertex, 1.0));
 		splane /= splane.w;
 
 		vec3 shadow_uv = vec3(splane.xy * spot_lights.data[idx].atlas_rect.zw + spot_lights.data[idx].atlas_rect.xy, splane.z);
 		float shadow_z = textureLod_linear_depth(shadow_atlas, shadow_uv.xy);
 
-		shadow_z = shadow_z * 2.0 - 1.0;
+		// Reversed depth: 1 at the near plane the shadow was drawn with (RendererSceneCull), 0 at the range.
 		float z_far = 1.0 / spot_lights.data[idx].inv_radius;
-		float z_near = 0.01;
-		shadow_z = 2.0 * z_near * z_far / (z_far + z_near - shadow_z * (z_far - z_near));
+		float z_near = min(0.025, z_far);
+		shadow_z = z_near * z_far / (z_near + shadow_z * (z_far - z_near));
 
 		//distance to light plane
-		float z = dot(spot_dir, -light_rel_vec);
+		float z = dot(spot_dir, trans_vertex - spot_lights.data[idx].position);
 		transmittance_z = half(z - shadow_z);
 	}
 #endif // !SHADOWS_DISABLED
@@ -1025,6 +1479,21 @@ void light_process_spot(uint idx, vec3 vertex, hvec3 eye_vec, hvec3 normal, vec3
 
 			diffuse_light, specular_light);
 }
+
+// The mean of a value over the 2x2 pixels that are shaded together.
+float quad_average(float p_value) {
+	vec2 side = 0.5 - vec2(ivec2(gl_FragCoord.xy) & 1);
+	p_value += dFdxFine(p_value) * side.x;
+	return p_value + dFdyFine(p_value) * side.y;
+}
+
+// How many samples look for an area light's blockers: the count RendererSceneRenderRD made the kernel's zw for.
+uint area_blocker_samples() {
+	return sc_penumbra_shadow_samples() < 8 ? sc_penumbra_shadow_samples() : max(sc_penumbra_shadow_samples(), 12U);
+}
+
+// How far out a blocker still counts in an area light's search, in widths of its own penumbra.
+#define AREA_BLOCKER_REACH 4.0
 
 // implementation of area lights with Linearly Transformed Cosines (LTC): https://eheitzresearch.wordpress.com/415-2/
 void light_process_area(uint idx, vec3 vertex, hvec3 eye_vec, hvec3 normal, vec3 vertex_ddx, vec3 vertex_ddy, hvec3 f0, half roughness, half metallic, float taa_frame_count, hvec3 albedo, inout half alpha, vec2 screen_uv, hvec3 energy_compensation,
@@ -1106,7 +1575,10 @@ void light_process_area(uint idx, vec3 vertex, hvec3 eye_vec, hvec3 normal, vec3
 
 			mat2 disk_rotation;
 			{
-				float r = quick_hash(gl_FragCoord.xy + vec2(taa_frame_count * 5.588238)) * 2.0 * M_PI;
+				// A quarter turn between the four pixels of a quad, whose results are averaged below: together they sample
+				// four times as densely.
+				ivec2 pixel = ivec2(gl_FragCoord.xy);
+				float r = (quick_hash(vec2(pixel >> 1) + vec2(taa_frame_count * 5.588238)) + 0.25 * float((pixel.x & 1) + 2 * (pixel.y & 1))) * 2.0 * M_PI;
 				float sr = sin(r);
 				float cr = cos(r);
 				disk_rotation = mat2(vec2(cr, -sr), vec2(sr, cr));
@@ -1118,16 +1590,23 @@ void light_process_area(uint idx, vec3 vertex, hvec3 eye_vec, hvec3 normal, vec3
 			vec3 bitangent = normalize(cross(tangent, basis_normal));
 			float z_norm = 1.0 - shadow_len * inv_center_range;
 
+			// The receiver's plane, in the shadow's space.
+			vec3 receiver_plane = mat3(area_lights.data[idx].shadow_matrix) * cross(vertex_ddx, vertex_ddy);
+
 			tangent *= area_lights.data[idx].soft_shadow_size * area_lights.data[idx].soft_shadow_scale;
 			bitangent *= area_lights.data[idx].soft_shadow_size * area_lights.data[idx].soft_shadow_scale;
 
 			SPEC_CONSTANT_LOOP_ANNOTATION
-			for (uint i = 0; i < sc_penumbra_shadow_samples(); i++) {
-				vec2 disk = disk_rotation * scene_data_block.data.penumbra_shadow_kernel[i].xy;
+			for (uint i = 0; i < area_blocker_samples(); i++) {
+				// Much closer together towards the middle (zw): the disk is the light's size, and what is near the receiver
+				// only matters in a small part of it, which evenly spread samples find in some pixels and miss in others.
+				vec2 disk = disk_rotation * scene_data_block.data.penumbra_shadow_kernel[i].zw;
 
-				vec3 pos = local_vert + tangent * disk.x + bitangent * disk.y;
-
-				pos = normalize(pos);
+				vec3 offset = tangent * disk.x + bitangent * disk.y;
+				vec3 pos = normalize(local_vert + offset);
+				float receiver = receiver_plane_distance(receiver_plane, local_vert, shadow_len, pos);
+				// The bias the filter below has too: without it the receiver counts as its own blocker.
+				float receiver_z = 1.0 - (receiver - area_lights.data[idx].shadow_bias) * inv_center_range;
 
 				vec4 uv_rect = base_uv_rect;
 
@@ -1138,29 +1617,37 @@ void light_process_area(uint idx, vec3 vertex, hvec3 eye_vec, hvec3 normal, vec3
 				pos.xy = uv_rect.xy + pos.xy * uv_rect.zw;
 
 				float d = textureLod_linear_depth(shadow_atlas, pos.xy);
-				if (d > z_norm) {
-					blocker_average += d;
-					blocker_count += 1.0;
+				if (d > receiver_z) {
+					// How wide this blocker's penumbra is here. A blocker farther out than that hides nothing of the light from
+					// this point. One a little outside still counts, so that every pixel finds the penumbra's outer edge.
+					float blocker_penumbra = max(d - z_norm, 0.0) / max(1.0 - d, 0.0001);
+					float weight = clamp(AREA_BLOCKER_REACH - length(disk) / max(blocker_penumbra, 0.0001), 0.0, 1.0);
+					blocker_average += d * weight;
+					blocker_count += weight;
 				}
 			}
 
-			if (blocker_count > 0.0) {
+			blocker_average = quad_average(blocker_average);
+			blocker_count = quad_average(blocker_count);
+			float disk_pixels = 0.0;
+
+			if (blocker_count > 0.0001) {
 				//blockers found, do soft shadow
 				blocker_average /= blocker_count;
 				float penumbra = (-z_norm + blocker_average) / (1.0 - blocker_average);
+				disk_pixels = penumbra * length(tangent) / max(max(length(vertex_ddx), length(vertex_ddy)), 0.000001);
 				tangent *= penumbra;
 				bitangent *= penumbra;
-
-				z_norm += inv_center_range * area_lights.data[idx].shadow_bias;
 
 				shadow = half(0.0);
 
 				SPEC_CONSTANT_LOOP_ANNOTATION
 				for (uint i = 0; i < sc_penumbra_shadow_samples(); i++) {
 					vec2 disk = disk_rotation * scene_data_block.data.penumbra_shadow_kernel[i].xy;
-					vec3 pos = local_vert + tangent * disk.x + bitangent * disk.y;
-
-					pos = normalize(pos);
+					vec3 offset = tangent * disk.x + bitangent * disk.y;
+					vec3 pos = normalize(local_vert + offset);
+					float receiver = receiver_plane_distance(receiver_plane, local_vert, shadow_len, pos);
+					float receiver_z = 1.0 - (receiver - area_lights.data[idx].shadow_bias) * inv_center_range;
 					pos = normalize(pos + normal_bias);
 
 					vec4 uv_rect = base_uv_rect;
@@ -1170,7 +1657,7 @@ void light_process_area(uint idx, vec3 vertex, hvec3 eye_vec, hvec3 normal, vec3
 
 					pos.xy = pos.xy * 0.5 + 0.5;
 					pos.xy = uv_rect.xy + pos.xy * uv_rect.zw;
-					shadow += half(textureProj(sampler2DShadow(shadow_atlas, shadow_sampler), vec4(pos.xy, z_norm, 1.0)));
+					shadow += half(textureProj(sampler2DShadow(shadow_atlas, shadow_sampler), vec4(pos.xy, receiver_z, 1.0)));
 				}
 
 				shadow /= half(sc_penumbra_shadow_samples());
@@ -1180,6 +1667,9 @@ void light_process_area(uint idx, vec3 vertex, hvec3 eye_vec, hvec3 normal, vec3
 				//no blockers found, so no shadow
 				shadow = half(1.0);
 			}
+
+			// Averaged only where the penumbra is wide on the screen, so that a sharp contact keeps its full resolution.
+			shadow = half(mix(float(shadow), quad_average(float(shadow)), clamp(quad_average(disk_pixels) * 0.125 - 0.5, 0.0, 1.0)));
 		} else {
 			vec4 uv_rect = base_uv_rect;
 
@@ -1192,6 +1682,11 @@ void light_process_area(uint idx, vec3 vertex, hvec3 eye_vec, hvec3 normal, vec3
 			depth = 1.0 - depth;
 			shadow = mix(half(1.0), sample_omni_pcf_shadow(shadow_atlas, area_lights.data[idx].soft_shadow_scale / shadow_sample.z, pos, uv_rect, vec2(0), depth, taa_frame_count), half(area_lights.data[idx].shadow_opacity));
 		}
+	}
+#endif
+#if !defined(USING_MOBILE_RENDERER) && !defined(SHADOWS_DISABLED)
+	if (sc_positional_contact_shadows() && light_attenuation_raw > HALF_FLT_MIN) {
+		shadow = positional_contact_shadow(shadow, area_lights.data[idx].sscs_index, half(area_lights.data[idx].shadow_opacity), screen_uv);
 	}
 #endif
 	light_attenuation_ltc = light_attenuation_ltc * shadow;
@@ -1219,6 +1714,9 @@ void light_process_area(uint idx, vec3 vertex, hvec3 eye_vec, hvec3 normal, vec3
 	ltc_evaluate_specular(vec3(normal), vec3(eye_vec), roughness, points, area_lights.data[idx].projector_rect, max_mipmap, area_light_atlas, SAMPLER_LINEAR_WITH_MIPMAPS_CLAMP, SAMPLER_LINEAR_CLAMP, ltc_lut1, ltc_lut2, ltc_specular, ltc_fresnel, ltc_specular_tex_color);
 	half f90 = clamp(dot(f0, hvec3(50.0 * 0.33)), metallic, half(1.0));
 	fresnel_color = f0 * max(half(ltc_fresnel.x), half(0.0)) + (f90 - f0) * max(half(ltc_fresnel.y), half(0.0));
+#ifdef LIGHT_IRIDESCENCE_USED
+	fresnel_color = mix(fresnel_color, iridescence_fresnel * max(half(ltc_fresnel.x), half(0.0)), iridescence_amount);
+#endif
 #endif
 
 #if defined(LIGHT_CODE_USED) && defined(AREA_LIGHT_CODE_USED)
@@ -1266,9 +1764,21 @@ void light_process_area(uint idx, vec3 vertex, hvec3 eye_vec, hvec3 normal, vec3
 	vec3 diffuse_light_highp = vec3(diffuse_light);
 	vec3 specular_light_highp = vec3(specular_light);
 	bool is_directional = false;
+	float specular_alpha_widening = 0.0;
 	bool is_area = true;
 	vec3 area_diffuse = ltc_diffuse * ltc_diffuse_tex_color;
 	vec3 area_specular = ltc_specular * vec3(fresnel_color) * ltc_specular_tex_color;
+	// The rectangle's vector irradiance over the whole sphere, which the normal does not clip (a fiber is lit from
+	// behind too): Lambert's formula with Hill's edge integral, as in ltc_evaluate(). The compiler drops it when
+	// the shader does not read it.
+	vec3 area_n0 = normalize(points[0]);
+	vec3 area_n1 = normalize(points[1]);
+	vec3 area_n2 = normalize(points[2]);
+	vec3 area_n3 = normalize(points[3]);
+	vec3 area_vector = (integrate_edge_hill(area_n0, area_n1) + integrate_edge_hill(area_n1, area_n2) + integrate_edge_hill(area_n2, area_n3) + integrate_edge_hill(area_n3, area_n0)) / (2.0 * M_PI);
+	area_vector *= dot(area_vector, light_highp) < 0.0 ? -1.0 : 1.0;
+	area_vector *= min(1.0, 1.0 / max(length(area_vector), 1e-6));
+	vec3 area_color = area_lights.data[idx].projector_rect != vec4(0.0) ? fetch_ltc_filtered_texture_with_form_factor(area_lights.data[idx].projector_rect, points, max_mipmap, area_light_atlas, SAMPLER_LINEAR_WITH_MIPMAPS_CLAMP) : vec3(1.0);
 
 #CODE : LIGHT
 
@@ -1279,7 +1789,11 @@ void light_process_area(uint idx, vec3 vertex, hvec3 eye_vec, hvec3 normal, vec3
 #else
 	half specular_amount = half(area_lights.data[idx].specular_amount);
 	half area = a_len * b_len;
+#ifdef LIGHT_CLEARCOAT_LAYER_USED
+	hvec3 cc_attenuation = hvec3(1.0); // What the base gets and gives through the coat.
+#else
 	half cc_attenuation = half(1.0);
+#endif
 
 #if defined(LIGHT_TRANSMITTANCE_USED) || defined(LIGHT_BACKLIGHT_USED) || defined(LIGHT_RIM_USED) || defined(DIFFUSE_TOON)
 	hvec3 isotropic_light_color = hvec3(1.0); // independent of normal
@@ -1302,7 +1816,9 @@ void light_process_area(uint idx, vec3 vertex, hvec3 eye_vec, hvec3 normal, vec3
 			vec4 uv_rect = area_lights.data[idx].atlas_rect;
 			uv_rect.xy += texel_size;
 			uv_rect.zw -= texel_size * 2.0;
-			vec3 local_vert = (area_lights.data[idx].shadow_matrix * vec4(vertex - vec3(normal) * area_lights.data[idx].transmittance_bias, 1.0)).xyz;
+			vec3 trans_vertex = (area_lights.data[idx].shadow_matrix * vec4(vertex, 1.0)).xyz;
+			vec3 trans_normal = mat3(area_lights.data[idx].shadow_matrix) * vec3(normal);
+			vec3 local_vert = shadow_transmittance_point(trans_vertex, trans_normal, normalize(trans_vertex - trans_normal * area_lights.data[idx].transmittance_bias), area_lights.data[idx].transmittance_bias);
 
 			float shadow_len = length(local_vert); //need to remember shadow len from here
 			vec3 shadow_sample = normalize(local_vert);
@@ -1319,11 +1835,22 @@ void light_process_area(uint idx, vec3 vertex, hvec3 eye_vec, hvec3 normal, vec3
 			transmittance_z = half((depth - shadow_z) / inv_center_range);
 		}
 #endif
+		// The facing term is that of the direction the light comes from, -1 from straight behind, as the other lights'
+		// NdotL. ltc_diffuse is clipped at the surface's horizon, so it is 0 there and never negative, and nothing came
+		// through without a transmittance boost. The direction is the rectangle's vector irradiance over the whole
+		// sphere (Lambert's formula with Hill's edge integral, as in ltc_evaluate()), turned towards the light.
+		vec3 trans_n0 = normalize(points[0]);
+		vec3 trans_n1 = normalize(points[1]);
+		vec3 trans_n2 = normalize(points[2]);
+		vec3 trans_n3 = normalize(points[3]);
+		vec3 trans_to_light = integrate_edge_hill(trans_n0, trans_n1) + integrate_edge_hill(trans_n1, trans_n2) + integrate_edge_hill(trans_n2, trans_n3) + integrate_edge_hill(trans_n3, trans_n0);
+		trans_to_light *= dot(trans_to_light, points[0] + points[2]) < 0.0 ? -1.0 : 1.0;
+		half trans_NdotL = half(dot(vec3(normal), trans_to_light / max(length(trans_to_light), 1e-6)));
 		// transmission can't use ltc_diffuse_tex_color, because for backface pixels texture would have to be sampled for opposite normal direction.
 #ifdef SSS_MODE_SKIN
-		diffuse_light += SSS_skin(half(ltc_diffuse), transmittance_depth, transmittance_z, transmittance_boost, transmittance_color, color * isotropic_light_color * area);
+		diffuse_light += SSS_skin(trans_NdotL, transmittance_depth, transmittance_z, transmittance_boost, transmittance_color, color * isotropic_light_color * area);
 #else
-		diffuse_light += SSS(half(ltc_diffuse), transmittance_depth, transmittance_z, transmittance_boost, transmittance_color, color * isotropic_light_color * area);
+		diffuse_light += SSS(trans_NdotL, transmittance_depth, transmittance_z, transmittance_boost, transmittance_color, color * isotropic_light_color * area);
 #endif
 	}
 #endif //LIGHT_TRANSMITTANCE_USED
@@ -1338,9 +1865,26 @@ void light_process_area(uint idx, vec3 vertex, hvec3 eye_vec, hvec3 normal, vec3
 	vec2 cc_fresnel;
 	ltc_evaluate_specular(vec3(vertex_normal), vec3(eye_vec), sqrt(mix(0.001, 0.1, float(clearcoat_roughness))), points, area_lights.data[idx].projector_rect, max_mipmap, area_light_atlas, SAMPLER_LINEAR_WITH_MIPMAPS_CLAMP, SAMPLER_LINEAR_CLAMP, ltc_lut1, ltc_lut2, cc_specular_ltc, cc_fresnel, cc_specular_tex_color);
 	half Fr = (half(0.04) * max(half(cc_fresnel.x), half(0.0)) + half(1.0 - 0.04) * max(half(cc_fresnel.y), half(0.0))) * clearcoat;
+#ifdef LIGHT_CLEARCOAT_LAYER_USED
+	{
+		// No path per direction for an area: the way out is the view's, the way in that of light from all around.
+		half cc_out = clamp(dot(vertex_normal, eye_vec), half(1e-4), half(1.0));
+		cc_attenuation = cc_layer_entry(cc_out, clearcoat) * CC_LAYER_DIFFUSE_ENTRY(clearcoat) *
+				cc_layer_tint(cc_layer_path(cc_out) + CC_LAYER_DIFFUSE_PATH, clearcoat);
+	}
+#else
 	cc_attenuation = half(1.0) - Fr;
+#endif
 	specular_light += half(cc_specular_ltc) * hvec3(cc_specular_tex_color) * Fr * color * light_attenuation_ltc * specular_amount;
+#ifdef LIGHT_SHEEN_USED
+	sheen_coat_light += half(cc_specular_ltc) * hvec3(cc_specular_tex_color) * Fr * color * light_attenuation_ltc * specular_amount;
+#endif
 #endif // LIGHT_CLEARCOAT_USED
+
+#ifdef LIGHT_SHEEN_USED
+	// No transformed cosine table for this lobe: the area's irradiance, as for ambient light.
+	sheen_light += sheen_reflectance * sheen_view_albedo * half(ltc_diffuse) * hvec3(ltc_diffuse_tex_color) * color * light_attenuation_ltc * cc_attenuation * specular_amount;
+#endif // LIGHT_SHEEN_USED
 
 	if (metallic < half(1.0)) {
 #if defined(DIFFUSE_TOON)
@@ -1351,7 +1895,12 @@ void light_process_area(uint idx, vec3 vertex, hvec3 eye_vec, hvec3 normal, vec3
 		half diffuse_brdf_NL = smoothstep(-roughness, max(roughness, half(0.01)), NdotL) * half(1.0 / M_PI);
 		diffuse_light += diffuse_brdf_NL * isotropic_light_color * color * area * light_attenuation * cc_attenuation;
 #else
+#ifdef DIFFUSE_OREN_NAYAR
+		// An area light's integral is Lambert's: scaled by what the model reflects of light from all around.
+		diffuse_light += half(ltc_diffuse) * hvec3(ltc_diffuse_tex_color) * color * light_attenuation_ltc * cc_attenuation * eon_ambient_albedo(albedo, max(dot(normal, eye_vec), half(1e-4)), roughness);
+#else
 		diffuse_light += half(ltc_diffuse) * hvec3(ltc_diffuse_tex_color) * color * light_attenuation_ltc * cc_attenuation;
+#endif // DIFFUSE_OREN_NAYAR
 #endif // DIFFUSE_TOON
 
 #if defined(LIGHT_BACKLIGHT_USED)
@@ -1484,7 +2033,7 @@ void reflection_process(uint ref_index, vec3 vertex, hvec3 ref_vec, hvec3 normal
 
 			float roughness_lod = MAX_ROUGHNESS_LOD;
 			vec2 ambient_uv = vec3_to_oct_with_border(local_amb_vec, border_size);
-			ambient_out.rgb = hvec3(textureLod(sampler2DArray(reflection_atlas, DEFAULT_SAMPLER_LINEAR_WITH_MIPMAPS_CLAMP), vec3(ambient_uv, reflections.data[ref_index].index), roughness_lod).rgb);
+			ambient_out.rgb = hvec3(textureLod(sampler2DArray(reflection_atlas, DEFAULT_SAMPLER_LINEAR_WITH_MIPMAPS_CLAMP), vec3(ambient_uv, reflections.data[ref_index].index), roughness_lod).rgb) * REFLECTION_MULTIPLIER;
 			ambient_out.rgb *= half(reflections.data[ref_index].exposure_normalization);
 			ambient_out.a = ambient_blend * half(reflections.data[ref_index].intensity);
 			ambient_out.rgb *= ambient_out.a;

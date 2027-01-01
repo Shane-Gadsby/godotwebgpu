@@ -35,22 +35,22 @@ body {
  * IN when it arrives and OUT when it is popped, while the screen below keeps its own, so what is behind the stack only ever gets
  * darker as screens are pushed and lighter as they are popped.
  */
-:is(.ui-screen, .ui-dialogue) > * {
+:is(.ui-screen, .ui-dialogue, .dlg) > * {
 	transition: opacity var(--ui-speed) ease-out, transform var(--ui-speed) ease-out;
 }
 .ui-screen { transition: background-color var(--ui-speed) ease-out; }
 
-html.-godot-screen-entering :is(.ui-screen, .ui-dialogue) > * { opacity: 0; transform: translateY(1rem); }
-html.-godot-screen-leaving :is(.ui-screen, .ui-dialogue) > * { opacity: 0; transform: translateY(-1rem); }
-html.-godot-screen-inactive :is(.ui-screen, .ui-dialogue) > * { opacity: 0; }  /* covered: gone from under the next screen, back when it is popped */
+html.-godot-screen-entering :is(.ui-screen, .ui-dialogue, .dlg) > * { opacity: 0; transform: translateY(1rem); }
+html.-godot-screen-leaving :is(.ui-screen, .ui-dialogue, .dlg) > * { opacity: 0; transform: translateY(-1rem); }
+html.-godot-screen-inactive :is(.ui-screen, .ui-dialogue, .dlg) > * { opacity: 0; }  /* covered: gone from under the next screen, back when it is popped */
 html.-godot-screen-entering .ui-screen:not(.ui-screen--solid),
 html.-godot-screen-leaving .ui-screen:not(.ui-screen--solid) { background-color: transparent; }
 
 @media (prefers-reduced-motion: reduce) {
-	:is(.ui-screen, .ui-dialogue) > *,
+	:is(.ui-screen, .ui-dialogue, .dlg) > *,
 	.ui-screen { transition: none; }
-	html.-godot-screen-entering :is(.ui-screen, .ui-dialogue) > *,
-	html.-godot-screen-leaving :is(.ui-screen, .ui-dialogue) > * { transform: none; }
+	html.-godot-screen-entering :is(.ui-screen, .ui-dialogue, .dlg) > *,
+	html.-godot-screen-leaving :is(.ui-screen, .ui-dialogue, .dlg) > * { transform: none; }
 }
 
 h1, h2, h3, p { margin: 0; }
@@ -147,6 +147,16 @@ button:hover {
 	border-color: var(--ui-border-strong);
 }
 
+/* Focus rings. A focused control wears a box-shadow (--ui-focus-ring, or -inset inside the edge of what a window clips) and a border colour, and the
+   kit's rules for them weigh no more than one type or class and the state (`button:focus`, `.ui-credits-scroll:focus-visible`), so a rule of
+   your own with the same shape wins when your sheet comes after: `button:focus-visible { box-shadow: none; }`. The outline the user agent would
+   draw on top is removed by one rule that weighs nothing (the first below), so an outline of yours (`:focus-visible { outline: 3px dashed gold; }`)
+   shows. The look is also tokens (tokens.css): --ui-focus (colour), --ui-focus-ring, --ui-focus-ring-inset, --ui-focus-ring-danger, and
+   --dlg-focus-ring and --dlg-focus-ring-inset for the dialogue box; `none` in any of them hides that ring. Focus itself never depends on a ring. */
+:where(.ui-screen, .ui-hud, .ui-dialogue, dialog) :where(button):focus,
+:where(select, input[type=text], input[type=search], .ui-credits-scroll, .ui-board-list, .ui-tree-body, .ui-tree-hcell, .ui-tree-row):focus,
+:where(.ui-credits-section) a:focus { outline: none; }
+
 /* The focus box is drawn over the others: it is made only by a rule that names :focus. */
 button:focus {
 	border-color: var(--ui-focus);
@@ -162,19 +172,20 @@ button:disabled {
 }
 
 /* After the states, so they win on a tie: a page's button has no outline and moves a pixel when pressed. */
-:is(.ui-screen, .ui-hud, .ui-dialogue, dialog) button:focus { outline: none; }
 :is(.ui-screen, .ui-hud, .ui-dialogue, dialog) button:active { transform: translateY(1px); }
 
-button.primary {
+/* A variation does not outrank a state: each is written for an enabled button, with :where(:not(:disabled)) to add no specificity, so
+   button:disabled above wins on a primary or a danger button as it does on a plain one. */
+button.primary:where(:not(:disabled)) {
 	background: var(--ui-accent);
 	border-color: var(--ui-accent-hover);
 	color: var(--ui-text-on-accent);
 }
-button.primary:hover,
-button.primary:focus { background: var(--ui-accent-hover); }
+button.primary:where(:not(:disabled)):hover,
+button.primary:where(:not(:disabled)):focus { background: var(--ui-accent-hover); }
 
-button.danger { border-color: var(--ui-danger); }
-button.danger:focus { border-color: var(--ui-danger); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ui-danger) 45%, transparent); }
+button.danger:where(:not(:disabled)) { border-color: var(--ui-danger); }
+button.danger:focus { border-color: var(--ui-danger); box-shadow: var(--ui-focus-ring-danger); }
 
 button.ghost { background: transparent; border-color: transparent; }
 
@@ -252,7 +263,7 @@ input[type=search] {
 }
 select:focus,
 input[type=text]:focus,
-input[type=search]:focus { border-color: var(--ui-focus); box-shadow: var(--ui-focus-ring); outline: none; }
+input[type=search]:focus { border-color: var(--ui-focus); box-shadow: var(--ui-focus-ring); }
 
 input[type=checkbox] {
 	appearance: none;
@@ -282,8 +293,11 @@ input[type=range] { accent-color: var(--ui-accent); height: 1.6rem; }
 	list-style: none;
 	flex-wrap: wrap; /* a long language wraps to a second row instead of scrolling out of reach */
 }
-.ui-tabs button { background: transparent; border-color: transparent; white-space: nowrap; }
-.ui-tabs button[aria-selected=true] { background: var(--ui-surface-raised); border-color: var(--ui-accent); color: var(--ui-accent); }
+.ui-tabs button { white-space: nowrap; }
+/* A tab at rest has no box; under the pointer it gets the button's own, and a disabled tab keeps none (its muted text says it). */
+.ui-tabs button:where(:not(:hover)) { background: transparent; border-color: transparent; }
+/* The tab that is open stays as it is under the pointer: it already is the strongest thing in the row. A disabled one is not open. */
+.ui-tabs button[aria-selected=true]:where(:not(:disabled)) { background: var(--ui-surface-raised); border-color: var(--ui-accent); color: var(--ui-accent); }
 
 .ui-tabpanel[hidden] { display: none; }
 
@@ -448,11 +462,12 @@ ui-meter.-low .ui-meter-fill { animation: ui-pulse 0.9s ease-in-out infinite alt
 	background: var(--ui-surface-sunken);
 	font-weight: var(--ui-weight-bold);
 }
-.hud-hotbar li.-selected { border-color: var(--ui-accent); box-shadow: var(--ui-focus-ring); }
+.hud-hotbar li.-selected { border-color: var(--ui-accent); box-shadow: var(--ui-selected-ring); }
 .hud-hotbar li img { width: 70%; height: 70%; object-fit: contain; }
 .hud-hotbar li .key { position: absolute; left: 0.25rem; top: 0.1rem; color: var(--ui-text-muted); font-size: 0.7rem; }
 .hud-hotbar li .qty { position: absolute; right: 0.3rem; bottom: 0.1rem; font-size: 0.75rem; }
-.hud-ammo { font-size: 2.2rem; font-weight: var(--ui-weight-bold); font-variant-numeric: tabular-nums; }
+/* The readout has a backing of its own: it sits over a game of any brightness, and white numbers on a white sky are gone. */
+.hud-ammo { display: inline-block; padding: 0.2rem 0.9rem; border-radius: var(--ui-radius); background: var(--ui-scrim); font-size: 2.2rem; font-weight: var(--ui-weight-bold); font-variant-numeric: tabular-nums; }
 .hud-ammo small { color: var(--ui-text-muted); font-size: 1rem; }
 
 /* ---------------------------------------------------------------------------------------------------------------------
@@ -494,7 +509,7 @@ ui-meter.-low .ui-meter-fill { animation: ui-pulse 0.9s ease-in-out infinite alt
 .ui-slot.rare .icon { color: var(--ui-rarity-rare); }
 .ui-slot.epic { border-color: var(--ui-rarity-epic); }
 .ui-slot.epic .icon { color: var(--ui-rarity-epic); }
-.ui-slot.-selected { box-shadow: var(--ui-focus-ring); }
+.ui-slot.-selected { box-shadow: var(--ui-selected-ring); }
 
 .ui-item-name { font-family: var(--ui-font-display); font-size: 1.5rem; font-weight: var(--ui-weight-bold); }
 .ui-badge { display: inline-block; margin: 0.4rem 0 0.8rem; padding: 0.1rem 0.6rem; border: 1px solid currentColor; border-radius: var(--ui-radius); font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.1em; }
@@ -512,8 +527,8 @@ ui-meter.-low .ui-meter-fill { animation: ui-pulse 0.9s ease-in-out infinite alt
    ------------------------------------------------------------------------------------------------------------------ */
 
 .ui-dialogue { box-sizing: border-box; display: flex; flex-direction: column; justify-content: flex-end; min-height: 100vh; padding: 2rem 4rem 2rem; }
-.dlg-box { display: flex; gap: 1.4rem; align-items: flex-start; }
-.dlg-portrait {
+.ui-line-box { display: flex; gap: 1.4rem; align-items: flex-start; }
+.ui-line-portrait {
 	display: flex;
 	flex: 0 0 5.5rem;
 	align-items: center;
@@ -528,15 +543,15 @@ ui-meter.-low .ui-meter-fill { animation: ui-pulse 0.9s ease-in-out infinite alt
 	font-size: 2.6rem;
 	font-weight: var(--ui-weight-bold);
 }
-.dlg-portrait img { width: 100%; height: 100%; border-radius: inherit; }
-.dlg-body { flex: 1 1 auto; min-width: 0; }
-.dlg-speaker { color: var(--ui-accent); font-family: var(--ui-font-display); font-size: 1.2rem; text-transform: var(--ui-title-transform); letter-spacing: var(--ui-title-spacing); margin-bottom: 0.4rem; }
-.dlg-text { font-size: 1.15rem; line-height: 1.5; min-height: 3.5rem; }
-.dlg-choices { display: flex; flex-direction: column; gap: 0.5rem; margin: 1rem 0 0; padding: 0; list-style: none; -godot-focus-wrap: wrap; }
-.dlg-choices button { width: 100%; text-align: left; text-transform: none; letter-spacing: 0; font-weight: 400; }
-.dlg-choices button .n { display: inline-block; min-width: 1.6rem; color: var(--ui-accent); font-weight: var(--ui-weight-bold); }
-.dlg-advance { display: flex; align-items: center; justify-content: flex-end; gap: 0.5rem; margin-top: 0.6rem; color: var(--ui-text-muted); font-size: 0.9rem; }
-.dlg-advance:empty, .dlg-advance[hidden] { display: none; }
+.ui-line-portrait img { width: 100%; height: 100%; border-radius: inherit; }
+.ui-line-body { flex: 1 1 auto; min-width: 0; }
+.ui-line-speaker { color: var(--ui-accent); font-family: var(--ui-font-display); font-size: 1.2rem; text-transform: var(--ui-title-transform); letter-spacing: var(--ui-title-spacing); margin-bottom: 0.4rem; }
+.ui-line-text { font-size: 1.15rem; line-height: 1.5; min-height: 3.5rem; }
+.ui-line-choices { display: flex; flex-direction: column; gap: 0.5rem; margin: 1rem 0 0; padding: 0; list-style: none; -godot-focus-wrap: wrap; }
+.ui-line-choices button { width: 100%; text-align: left; text-transform: none; letter-spacing: 0; font-weight: 400; }
+.ui-line-choices button .n { display: inline-block; min-width: 1.6rem; color: var(--ui-accent); font-weight: var(--ui-weight-bold); }
+.ui-line-advance { display: flex; align-items: center; justify-content: flex-end; gap: 0.5rem; margin-top: 0.6rem; color: var(--ui-text-muted); font-size: 0.9rem; }
+.ui-line-advance:empty, .ui-line-advance[hidden] { display: none; }
 
 /* ---------------------------------------------------------------------------------------------------------------------
    Shop
@@ -556,6 +571,67 @@ ui-meter.-low .ui-meter-fill { animation: ui-pulse 0.9s ease-in-out infinite alt
 .ui-stepper button { min-width: var(--ui-touch-min); padding: 0.2rem; }
 .ui-stepper output { min-width: 2rem; text-align: center; font-variant-numeric: tabular-nums; }
 .ui-shop-tabs { display: none; }
+
+/* ---------------------------------------------------------------------------------------------------------------------
+   Loading, save slots, credits, game over, leaderboard
+   ------------------------------------------------------------------------------------------------------------------ */
+
+.ui-loading { justify-content: space-between; }
+.ui-loading-body { width: min(36rem, 100%); }
+.ui-progress { height: 0.7rem; margin-top: 0.8rem; overflow: hidden; border: 1px solid var(--ui-border-strong); border-radius: var(--ui-radius); background: var(--ui-surface-sunken); }
+.ui-progress .fill { height: 100%; width: 0%; background: var(--ui-accent); transition: width var(--ui-speed) ease-out; }
+.ui-loading .ui-value { min-width: 0; margin-top: 0.4rem; text-align: left; }
+.ui-tip { margin-top: 2rem; min-height: 3em; color: var(--ui-text-muted); font-size: 1.05rem; line-height: 1.5; }
+@media (prefers-reduced-motion: reduce) {
+	.ui-progress .fill { transition: none; }
+}
+
+.ui-saves { flex: 1 1 auto; min-height: 0; max-width: 62rem; width: 100%; overflow-y: auto; }
+.ui-save-list { display: flex; flex-direction: column; gap: 0.6rem; margin: 0; padding: 0; list-style: none; }
+.ui-save { display: flex; gap: 0.5rem; align-items: stretch; }
+.ui-save-main { display: flex; flex: 1 1 auto; align-items: center; gap: 1rem; min-width: 0; padding: 0.5rem 0.8rem; text-align: left; text-transform: none; letter-spacing: 0; font-weight: 400; }
+.ui-save-main .thumb { display: flex; flex: 0 0 7rem; align-items: center; justify-content: center; box-sizing: border-box; width: 7rem; height: 4rem; overflow: hidden; border-radius: var(--ui-radius); background: var(--ui-surface-sunken); color: var(--ui-text-muted); font-size: 1.4rem; font-weight: var(--ui-weight-bold); }
+.ui-save-main .thumb img { width: 100%; height: 100%; object-fit: cover; }
+.ui-save-main .info { display: flex; flex: 1 1 auto; flex-direction: column; align-items: flex-start; min-width: 0; text-align: left; }
+.ui-save-main .name { font-weight: var(--ui-weight-bold); }
+.ui-save-main .meta { color: var(--ui-text-muted); font-size: 0.85rem; }
+.ui-save.-empty .name { color: var(--ui-text-muted); font-weight: 400; }
+.ui-save-delete { flex: 0 0 auto; min-width: var(--ui-touch-min); padding: 0.2rem; }
+
+.ui-credits .ui-header { text-align: center; }
+.ui-credits-scroll { flex: 1 1 auto; min-height: 0; overflow-y: auto; text-align: center; scrollbar-width: thin; }
+/* A scroll region the keyboard or the pad is on shows the kit's ring, inside its edge (the screen's padding is what the ring would need outside). */
+.ui-credits-scroll:focus-visible { box-shadow: var(--ui-focus-ring-inset); }
+.ui-credits-section { padding: 2.4rem 0; }
+.ui-credits-section h2 { margin-bottom: 1rem; color: var(--ui-accent); font-family: var(--ui-font-display); font-size: 1.1rem; text-transform: uppercase; letter-spacing: 0.16em; }
+.ui-credits-section ul { margin: 0; padding: 0; list-style: none; }
+.ui-credits-section li { padding: 0.35rem 0; }
+.ui-credits-section .role { display: block; color: var(--ui-text-muted); font-size: 0.85rem; text-transform: uppercase; letter-spacing: 0.1em; }
+.ui-credits-section .name { font-size: 1.3rem; }
+.ui-credits-section a { color: var(--ui-text); text-decoration: underline; }
+:where(.ui-credits-section) a:focus { box-shadow: var(--ui-focus-ring); border-radius: var(--ui-radius); }
+
+.ui-gameover { align-items: center; justify-content: center; text-align: center; }
+.ui-gameover .ui-panel { width: 100%; max-width: 24rem; }
+.ui-gameover.defeat .ui-title { color: var(--ui-danger); }
+.ui-gameover.victory .ui-title { color: var(--ui-success); }
+.ui-gameover .ui-title--hero { font-size: var(--ui-title-size); }
+.ui-gameover .ui-menu { width: auto; margin-top: 1.4rem; }
+.ui-gameover .ui-menu button { text-align: center; }
+.ui-gameover .ui-actionbar { position: absolute; left: 4rem; right: 4rem; bottom: 1.2rem; }
+
+.ui-board { display: flex; flex: 1 1 auto; flex-direction: column; min-height: 0; max-width: 46rem; width: 100%; padding: 0.6rem; }
+.ui-board-head, .ui-board-row { display: grid; grid-template-columns: 4rem 1fr 8rem; align-items: center; gap: 0.8rem; box-sizing: border-box; padding: 0 1rem; }
+.ui-board-head { height: 2.2rem; color: var(--ui-text-muted); font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.1em; }
+.ui-board-list { flex: 1 1 0; min-height: 0; overflow: auto; border-radius: var(--ui-radius); scrollbar-width: thin; }
+.ui-board-list:focus { box-shadow: var(--ui-focus-ring); }
+.ui-board-row { height: 48px; overflow: hidden; border-radius: var(--ui-radius); transition: none; }
+.ui-board-row.-odd { background: var(--ui-surface-sunken); }
+.ui-board-row.-me { background: color-mix(in srgb, var(--ui-accent) 24%, transparent); color: var(--ui-text); font-weight: var(--ui-weight-bold); }
+.ui-board-row .rank { color: var(--ui-text-muted); font-variant-numeric: tabular-nums; }
+.ui-board-row .player { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.ui-board-row .score, .ui-board-head .score { text-align: right; font-variant-numeric: tabular-nums; }
+.ui-board .ui-note { margin: 1rem; text-align: center; }
 
 /* ---------------------------------------------------------------------------------------------------------------------
    Native Controls (the Theme reads these through ui.css; a page ignores the ones it has no element for)
@@ -588,13 +664,16 @@ ProgressBar { background: var(--ui-surface-sunken); border: 1px solid var(--ui-b
 	.ui-split .side { flex: 0 0 auto; }
 	.ui-shop-lists { flex-direction: column; }
 	.ui-dialogue { padding: 1rem; }
-	.dlg-portrait { flex-basis: 3.4rem; width: 3.4rem; height: 3.4rem; font-size: 1.6rem; }
+	.ui-line-portrait { flex-basis: 3.4rem; width: 3.4rem; height: 3.4rem; font-size: 1.6rem; }
 	.ui-hud { padding: 1rem; }
 	ui-meter { width: 11rem; }
 	.hud-minimap { width: 5.5rem; height: 5.5rem; }
 	.hud-tr { max-width: 12rem; }
 	.hud-bl { display: none; }
 	.hud-hotbar li { width: 2.8rem; height: 2.8rem; }
+	.ui-save-main .thumb { flex-basis: 4.5rem; width: 4.5rem; height: 3rem; }
+	.ui-board-head, .ui-board-row { grid-template-columns: 2.6rem 1fr 6rem; gap: 0.4rem; padding: 0 0.5rem; }
+	.ui-gameover .ui-actionbar { left: 1.2rem; right: 1.2rem; }
 }
 
 /* One list at a time on a narrow screen: the shop's Buy and Sell tabs. */
@@ -602,3 +681,47 @@ ProgressBar { background: var(--ui-surface-sunken); border: 1px solid var(--ui-b
 	.ui-shop-tabs { display: flex; }
 	.ui-shop-lists > [data-hidden] { display: none; }
 }
+
+/* ---------------------------------------------------------------------------------------------------------------------
+   <ui-tree>: a tree with columns (components/ui-tree.gd)
+   ------------------------------------------------------------------------------------------------------------------ */
+
+ui-tree { display: block; height: 20rem; min-height: 6rem; --tree-cols: minmax(240px, 1fr); --tree-min: 0px; }
+.ui-tree-grid {
+	display: flex; flex-direction: column; height: 100%; box-sizing: border-box; overflow: hidden;
+	background: var(--ui-surface-sunken); border: var(--ui-border-width) var(--ui-border-style) var(--ui-border); border-radius: var(--ui-radius);
+}
+.ui-tree-head { display: grid; grid-template-columns: var(--tree-cols); min-width: var(--tree-min); flex: 0 0 auto; height: 2.2rem; background: var(--ui-surface-raised); border-bottom: var(--ui-border-width) solid var(--ui-border-strong); }
+.ui-tree-hcell { position: relative; display: flex; align-items: center; gap: 0.4rem; padding: 0 0.7rem; min-width: 0; overflow: hidden; white-space: nowrap; font-weight: var(--ui-weight-bold); text-transform: var(--ui-label-transform); letter-spacing: var(--ui-label-spacing); font-size: 0.85rem; color: var(--ui-text-muted); }
+.ui-tree-hcell.sortable { cursor: pointer; }
+.ui-tree-hcell.sortable:hover { color: var(--ui-text); background: var(--ui-surface-hover); }
+.ui-tree-hcell:focus { color: var(--ui-text); box-shadow: var(--ui-focus-ring-inset); }
+.ui-tree-htext { overflow: hidden; text-overflow: ellipsis; }
+.ui-tree-sortmark { font-size: 0.6rem; color: var(--ui-accent); }
+.ui-tree-grip { position: absolute; top: 0; right: 0; bottom: 0; width: 8px; cursor: col-resize; touch-action: none; }
+.ui-tree-grip::after { content: ""; position: absolute; top: 25%; bottom: 25%; right: 3px; width: 1px; background: var(--ui-border-strong); }
+.ui-tree-grip:hover::after { background: var(--ui-accent); width: 2px; }
+.ui-tree-body { flex: 1 1 auto; min-height: 0; overflow: auto; }
+/* The body takes the tab stop while no row is active (or the active row is not built): it shows the ring, and a row shows its own once it has the focus. */
+.ui-tree-body:focus-visible { box-shadow: var(--ui-focus-ring-inset); }
+.ui-tree-row { display: grid; grid-template-columns: var(--tree-cols); min-width: var(--tree-min); height: 32px; box-sizing: border-box; align-items: stretch; transition: none; }
+.ui-tree-row.odd { background: color-mix(in srgb, var(--ui-surface-raised) 35%, transparent); }
+.ui-tree-row:hover { background: var(--ui-surface-hover); }
+.ui-tree-row.selected { background: color-mix(in srgb, var(--ui-accent) 28%, transparent); }
+.ui-tree-row:focus { box-shadow: var(--ui-focus-ring-inset); }
+.ui-tree-cell { display: flex; align-items: center; min-width: 0; padding: 0 0.7rem; overflow: hidden; white-space: nowrap; }
+.ui-tree-text { overflow: hidden; text-overflow: ellipsis; }
+.ui-tree-indent { flex: 0 0 auto; height: 1px; }
+.ui-tree-twisty { flex: 0 0 auto; width: 18px; height: 18px; margin-right: 2px; position: relative; cursor: pointer; }
+.ui-tree-twisty::before { content: ""; position: absolute; left: 6px; top: 5px; border-style: solid; border-width: 4px 0 4px 6px; border-color: transparent transparent transparent var(--ui-text-muted); transition: none; }
+.ui-tree-twisty.open::before { left: 4px; top: 7px; border-width: 6px 4px 0 4px; border-color: var(--ui-text-muted) transparent transparent transparent; }
+.ui-tree-twisty.leaf { cursor: default; }
+.ui-tree-twisty.leaf::before { display: none; }
+.ui-tree-check { flex: 0 0 auto; position: relative; width: 16px; height: 16px; margin-right: 8px; box-sizing: border-box; cursor: pointer; border: 2px solid var(--ui-border-strong); border-radius: 3px; background: var(--ui-surface); }
+.ui-tree-check.on { background: var(--ui-accent); border-color: var(--ui-accent); }
+.ui-tree-check.on::after { content: ""; position: absolute; left: 3px; top: 0; width: 4px; height: 8px; border: solid var(--ui-text-on-accent); border-width: 0 2px 2px 0; transform: rotate(45deg); }
+.ui-tree-check.mixed { border-color: var(--ui-accent); }
+.ui-tree-check.mixed::after { content: ""; position: absolute; left: 2px; right: 2px; top: 5px; height: 2px; background: var(--ui-accent); }
+.ui-tree-cell.editing { overflow: visible; }
+input.ui-tree-edit[type=text] { flex: 1 1 auto; min-width: 0; min-height: 0; height: 26px; padding: 0 0.5rem; margin: 0 -0.35rem; border-radius: 3px; }
+input.ui-tree-edit[type=text]:focus { box-shadow: none; }

@@ -1,0 +1,9 @@
+config_version=5
+
+[application]
+
+config/name="pipeline_free_while_loading"
+
+[rendering]
+
+renderer/rendering_method="forward_plus"

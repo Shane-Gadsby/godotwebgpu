@@ -1,0 +1,9 @@
+config_version=5
+
+[application]
+
+config/name="html_ui_blur_steps"
+
+[rendering]
+
+textures/vram_compression/import_etc2_astc=true

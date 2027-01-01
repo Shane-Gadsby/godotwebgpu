@@ -1175,6 +1175,10 @@ Files extracted from upstream source:
 - `re-spirv.h`
 - `LICENSE`
 
+Patches:
+
+- `0001-inlined-variables-without-own-variables.patch` (this fork: a crash when the entry point has no local variable)
+
 
 ## rvo2
 

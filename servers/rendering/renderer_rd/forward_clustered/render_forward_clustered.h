@@ -35,6 +35,7 @@
 #include "servers/rendering/renderer_rd/cluster_builder_rd.h"
 #include "servers/rendering/renderer_rd/effects/fsr2.h"
 #include "servers/rendering/renderer_rd/effects/fsr3/fsr3.h"
+#include "servers/rendering/renderer_rd/effects/history_resolve.h"
 #ifdef DLSS_ENABLED
 #include "drivers/vulkan/dlss_vulkan.h"
 #endif
@@ -43,6 +44,7 @@
 #include "servers/rendering/renderer_rd/effects/raytracing_scene.h"
 #include "servers/rendering/renderer_rd/effects/shadow_clipmap_rd.h"
 #include "servers/rendering/renderer_rd/effects/ss_effects.h"
+#include "servers/rendering/renderer_rd/effects/strand_hair.h"
 #include "servers/rendering/renderer_rd/effects/taa.h"
 #include "servers/rendering/renderer_rd/environment/atmosphere.h"
 #include "servers/rendering/renderer_rd/environment/clouds.h"
@@ -62,6 +64,8 @@
 
 #define RB_TEX_SPECULAR SNAME("specular")
 #define RB_TEX_SPECULAR_MSAA SNAME("specular_msaa")
+#define RB_TEX_SSS_ALBEDO SNAME("sss_albedo")
+#define RB_TEX_SSS_ALBEDO_MSAA SNAME("sss_albedo_msaa")
 #define RB_TEX_NORMAL_ROUGHNESS SNAME("normal_roughness")
 #define RB_TEX_NORMAL_ROUGHNESS_MSAA SNAME("normal_roughness_msaa")
 #define RB_TEX_VOXEL_GI SNAME("voxel_gi")
@@ -125,6 +129,13 @@ public:
 	public:
 		ClusterBuilderRD *cluster_builder = nullptr;
 
+		// See _wait_for_first_draw_pipelines(). Kept when the buffers are configured again.
+		bool first_draw_done = false;
+		uint64_t first_draw_wait_start = 0;
+
+		// The last frame the cluster held one of each element, 0 for never. See _cluster_has_element().
+		uint64_t cluster_element_frame[ClusterBuilderRD::ELEMENT_TYPE_MAX] = {};
+
 		struct SSEffectsData {
 			Projection ssil_last_frame_projections[RendererSceneRender::MAX_RENDER_VIEWS];
 			Transform3D ssil_last_frame_transform;
@@ -153,6 +164,11 @@ public:
 		RID get_specular() const { return render_buffers->get_texture(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_SPECULAR); }
 		RID get_specular(uint32_t p_layer) { return render_buffers->get_texture_slice(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_SPECULAR, p_layer, 0); }
 		RID get_specular_msaa(uint32_t p_layer) { return render_buffers->get_texture_slice(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_SPECULAR_MSAA, p_layer, 0); }
+
+		void ensure_sss_albedo();
+		bool has_sss_albedo() const { return render_buffers->has_texture(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_SSS_ALBEDO); }
+		RID get_sss_albedo(uint32_t p_layer) { return render_buffers->get_texture_slice(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_SSS_ALBEDO, p_layer, 0); }
+		RID get_sss_albedo_msaa(uint32_t p_layer) { return render_buffers->get_texture_slice(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_SSS_ALBEDO_MSAA, p_layer, 0); }
 
 		void ensure_normal_roughness_texture();
 		bool has_normal_roughness() const { return render_buffers->has_texture(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_NORMAL_ROUGHNESS); }
@@ -196,7 +212,7 @@ public:
 #endif
 
 		RID get_color_only_fb();
-		RID get_color_pass_fb(uint32_t p_color_pass_flags);
+		RID get_color_pass_fb(uint32_t p_color_pass_flags, bool p_sss_albedo = false);
 		RID get_depth_fb(DepthFrameBufferType p_type = DEPTH_FB);
 		RID get_specular_only_fb();
 		RID get_velocity_only_fb();
@@ -208,6 +224,8 @@ public:
 
 		static RD::DataFormat get_specular_format();
 		static uint32_t get_specular_usage_bits(bool p_resolve, bool p_msaa, bool p_storage);
+		static RD::DataFormat get_sss_albedo_format();
+		static uint32_t get_sss_albedo_usage_bits(bool p_resolve, bool p_msaa);
 		static RD::DataFormat get_normal_roughness_format();
 		static uint32_t get_normal_roughness_usage_bits(bool p_resolve, bool p_msaa, bool p_storage);
 		static RD::DataFormat get_rr_guide_format();
@@ -332,6 +350,7 @@ private:
 
 	// When changing any of these enums, remember to change the corresponding enums in the shader files as well.
 	enum {
+		INSTANCE_DATA_FLAG_DITHER_INVERT = 1 << 0, // A dithered fade that keeps the pixels a fading-out one drops.
 		INSTANCE_DATA_FLAG_MULTIMESH_INDIRECT = 1 << 2,
 		INSTANCE_DATA_FLAGS_DYNAMIC = 1 << 3,
 		INSTANCE_DATA_FLAGS_NON_UNIFORM_SCALE = 1 << 4,
@@ -359,6 +378,9 @@ private:
 		SCREEN_SPACE_EFFECTS_FLAGS_USE_SSR = (1 << 2),
 		SCREEN_SPACE_EFFECTS_FLAGS_RESOLVE_SSR = (1 << 3),
 		SCREEN_SPACE_EFFECTS_FLAGS_USE_SSCS = (1 << 4),
+		SCREEN_SPACE_EFFECTS_FLAGS_USE_SSS = (1 << 5),
+		SCREEN_SPACE_EFFECTS_FLAGS_USE_BENT_NORMALS = (1 << 6),
+		SCREEN_SPACE_EFFECTS_FLAGS_CUTOUTS_ONLY = (1 << 7),
 	};
 
 	void _setup_weather_ubo();
@@ -379,7 +401,7 @@ private:
 			float sdf_to_bounds[16];
 
 			int32_t sdf_offset[3];
-			uint32_t pad2;
+			uint32_t sdf_stable_voxels;
 
 			int32_t sdf_size[3];
 			uint32_t gi_upscale_for_msaa;
@@ -428,12 +450,15 @@ private:
 			uint32_t weather_dry_layers;
 			uint32_t weather_mask_enabled;
 			uint32_t weather_debug;
-			uint32_t weather_pad1;
+			uint32_t weather_volume_count;
 
 			float weather_mask_rect[4];
 
+			float weather_volumes[RSE::WEATHER_DRY_VOLUME_MAX * 16];
+
 			// After everything a web build's shader reads: only the native atmosphere's shaders declare it.
 			float atmosphere_moon_illumination[4];
+			float atmosphere_overcast[4];
 		};
 
 		struct PushConstantUbershader {
@@ -541,10 +566,11 @@ private:
 
 		bool used_screen_texture = false;
 		bool used_normal_texture = false;
-		// The contact shadow setting is on and a shadowed directional light allows them (_contact_shadows_wanted()).
+		// The contact shadow setting is on and some light will draw them (_contact_shadows_wanted(), _select_positional_contact_shadows()).
 		bool contact_shadows_used = false;
 		bool used_depth_texture = false;
 		bool used_sss = false;
+		bool sss_pass_runs = false; // The opaque pass' output goes through sub surface scattering.
 		bool used_lightmap = false;
 		bool used_opaque_stencil = false;
 
@@ -572,7 +598,7 @@ private:
 
 	static RenderForwardClustered *singleton;
 
-	uint32_t _setup_environment(const RenderDataRD *p_render_data, bool p_no_fog, const Size2i &p_screen_size, const Size2 &p_viewport_size, const Color &p_default_bg_color, bool p_opaque_render_buffers = false, bool p_apply_alpha_multiplier = false, bool p_pancake_shadows = false);
+	uint32_t _setup_environment(const RenderDataRD *p_render_data, bool p_no_fog, const Size2i &p_screen_size, const Size2 &p_viewport_size, const Color &p_default_bg_color, bool p_opaque_render_buffers = false, bool p_apply_alpha_multiplier = false, bool p_pancake_shadows = false, bool p_cutout_screen_effects = false);
 	void _setup_voxelgis(const PagedArray<RID> &p_voxelgis);
 	void _setup_lightmaps(const RenderDataRD *p_render_data, const PagedArray<RID> &p_lightmaps, const Transform3D &p_cam_transform);
 
@@ -588,6 +614,7 @@ private:
 
 				// This value is not part of the sort key as there are no more available bits.
 				uint32_t uses_lightmap_specular : 1;
+				uint32_t uses_dithered_fade : 1; // Not in the sort key either.
 			};
 			uint32_t value;
 		};
@@ -635,6 +662,7 @@ private:
 			FLAG_USES_PARTICLE_TRAILS = 65536,
 			FLAG_USES_MOTION_VECTOR = 131072,
 			FLAG_USES_STENCIL = 262144,
+			FLAG_TEMPORAL_CUTOUT = 524288, // Drawn with the opaque surfaces while FSR 2 or FSR 3 upscales.
 		};
 
 		union SortKey {
@@ -670,6 +698,7 @@ private:
 		uint32_t flags = 0;
 		uint32_t surface_index = 0;
 		bool uses_lightmap_specular = false;
+		bool uses_dithered_fade = false; // Set while the render list is filled.
 		uint32_t color_pass_inclusion_mask = 0;
 
 		void *surface = nullptr;
@@ -767,6 +796,7 @@ private:
 		bool instanced = false;
 		bool uses_opaque = false;
 		bool uses_transparent = false;
+		bool uses_temporal_cutout = false; // Also needs the opaque pipelines while a motion pass is in use.
 		bool uses_depth = false;
 		bool can_use_lightmap = false;
 	};
@@ -790,6 +820,8 @@ private:
 				uint32_t use_shadow_cubemaps : 1;
 				uint32_t use_shadow_dual_paraboloid : 1;
 				uint32_t use_rr_guide : 1;
+				uint32_t use_sss_albedo : 1;
+				uint32_t use_combined_specular : 1; // A view draws opaque surfaces without separate specular while others need it.
 			};
 		};
 	};
@@ -797,19 +829,20 @@ private:
 	GlobalPipelineData global_pipeline_data_compiled = {};
 	GlobalPipelineData global_pipeline_data_required = {};
 
-	typedef Pair<SceneShaderForwardClustered::ShaderData *, SceneShaderForwardClustered::ShaderData::PipelineKey> ShaderPipelinePair;
-
 	void _update_global_pipeline_data_requirements_from_project();
 	void _update_global_pipeline_data_requirements_from_light_storage();
+	void _guess_global_pipeline_data_requirements_from_shaders();
 	void _geometry_instance_add_surface_with_material(GeometryInstanceForwardClustered *ginstance, uint32_t p_surface, SceneShaderForwardClustered::MaterialData *p_material, uint32_t p_material_id, uint32_t p_shader_id, RID p_mesh);
 	void _geometry_instance_add_surface_with_material_chain(GeometryInstanceForwardClustered *ginstance, uint32_t p_surface, SceneShaderForwardClustered::MaterialData *p_material, RID p_mat_src, RID p_mesh);
 	void _geometry_instance_add_surface(GeometryInstanceForwardClustered *ginstance, uint32_t p_surface, RID p_material, RID p_mesh);
 	void _geometry_instance_update(RenderGeometryInstance *p_geometry_instance);
-	void _mesh_compile_pipeline_for_surface(SceneShaderForwardClustered::ShaderData *p_shader, void *p_mesh_surface, bool p_ubershader, bool p_instanced_surface, RSE::PipelineSource p_source, SceneShaderForwardClustered::ShaderData::PipelineKey &r_pipeline_key, Vector<ShaderPipelinePair> *r_pipeline_pairs = nullptr);
-	void _mesh_compile_pipelines_for_surface(const SurfacePipelineData &p_surface, const GlobalPipelineData &p_global, RSE::PipelineSource p_source, Vector<ShaderPipelinePair> *r_pipeline_pairs = nullptr);
+	void _mesh_compile_pipeline_for_surface(SceneShaderForwardClustered::ShaderData *p_shader, void *p_mesh_surface, bool p_ubershader, bool p_instanced_surface, RSE::PipelineSource p_source, SceneShaderForwardClustered::ShaderData::PipelineKey &r_pipeline_key, LocalVector<Ref<PipelineCompilation>> *r_compilations = nullptr);
+	void _mesh_compile_pipelines_for_surface(const SurfacePipelineData &p_surface, const GlobalPipelineData &p_global, RSE::PipelineSource p_source, LocalVector<Ref<PipelineCompilation>> *r_compilations = nullptr);
 	void _mesh_generate_all_pipelines_for_surface_cache(GeometryInstanceSurfaceDataCache *p_surface_cache, const GlobalPipelineData &p_global);
 	void _update_dirty_geometry_instances();
 	void _update_dirty_geometry_pipelines();
+	bool _wait_for_first_draw_pipelines(RenderBufferDataForwardClustered *p_rb_data);
+	bool _cluster_has_element(const Ref<RenderBufferDataForwardClustered> &p_rb_data, ClusterBuilderRD::ElementType p_type) const;
 
 	// Global data about the scene that can be used to pre-allocate resources without relying on culling.
 	struct GlobalSurfaceData {
@@ -817,6 +850,7 @@ private:
 		bool normal_texture_used = false;
 		bool depth_texture_used = false;
 		bool sss_used = false;
+		bool sss_world_radius_used = false;
 	} global_surface_data;
 
 	/* Render List */
@@ -952,12 +986,15 @@ private:
 	RendererRD::FSR2Effect *fsr2_effect = nullptr;
 	// Made the first time a viewport asks for FSR 3, so its shaders compile only for a game that uses it.
 	RendererRD::FSR3Effect *fsr3_effect = nullptr;
+	RendererRD::HistoryResolve *history_resolve = nullptr;
 	RendererRD::SSEffects *ss_effects = nullptr;
 
 #ifdef METAL_MFXTEMPORAL_ENABLED
 	RendererRD::MFXTemporalEffect *mfx_temporal_effect = nullptr;
 #endif
 	RendererRD::MotionVectorsStore *motion_vectors_store = nullptr;
+	// Made the first time a frame has strand hair.
+	RendererRD::StrandHairComposite *strand_hair_composite = nullptr;
 
 	/* Cluster builder */
 
@@ -983,13 +1020,20 @@ private:
 
 	/* Render Scene */
 	void _process_ssao(Ref<RenderSceneBuffersRD> p_render_buffers, RID p_environment, const RID *p_normal_buffers, const Projection *p_projections);
+	bool _gtao_bent_normals_active(RID p_environment);
 	void _process_gtao(Ref<RenderSceneBuffersRD> p_render_buffers, RID p_environment, const RID *p_normal_buffers, const Projection *p_projections, float p_taa_frame_count); // GTAO
 	void _process_ssil(Ref<RenderSceneBuffersRD> p_render_buffers, RID p_environment, const RID *p_normal_buffers, const Projection *p_projections, const Transform3D &p_transform);
 	void _process_ssr(Ref<RenderSceneBuffersRD> p_render_buffers, RID p_environment, const RID *p_normal_slices, const Projection *p_projections, const Vector3 *p_eye_offsets, const Transform3D &p_transform);
-	void _process_sscs(Ref<RenderSceneBuffersRD> p_render_buffers, const Projection *p_projections, const Transform3D &p_transform, const LocalVector<int> &p_contact_shadows, const RenderShadowData *p_render_shadows, float p_taa_frame_count);
+	void _process_sscs(Ref<RenderSceneBuffersRD> p_render_buffers, const Projection *p_projections, const Transform3D &p_transform, const LocalVector<int> &p_contact_shadows, const LocalVector<RID> &p_positional_contact_shadows, const RenderShadowData *p_render_shadows, float p_taa_frame_count);
 	void _copy_framebuffer_to_ss_effects(Ref<RenderSceneBuffersRD> p_render_buffers, bool p_use_ssil, bool p_use_ssr);
 	void _pre_opaque_render(RenderDataRD *p_render_data, bool p_use_ssao, bool p_use_ssil, bool p_use_ssr, bool p_use_sscs, bool p_use_gi, const RID *p_normal_roughness_slices, const RID *p_voxel_gi_buffer_slices);
-	void _process_sss(Ref<RenderSceneBuffersRD> p_render_buffers, const Projection &p_camera);
+	// The lights, shadow maps and fog the strand hair is shaded with.
+	// Where a directional shadow's cascade goes in the atlas.
+	Rect2i _directional_shadow_rect(RID p_light_instance, RID p_light, int p_pass) const;
+	void _render_strand_hair_shadows(const RenderDataRD *p_render_data);
+	void _setup_strand_hair_input(const RenderDataRD *p_render_data, RendererRD::StrandHairSource::Input &r_input);
+	void _resolve_depth(Ref<RenderSceneBuffersRD> p_render_buffers, uint32_t p_view, int p_samples);
+	void _process_sss(Ref<RenderSceneBuffersRD> p_render_buffers, const Projection &p_camera, bool p_sss_albedo);
 
 	/* Hardware ray tracing (native Vulkan ray queries), all in render_forward_clustered_raytracing.cpp. */
 	struct RaytracingState {
@@ -1011,6 +1055,9 @@ private:
 		bool ray_reconstruction = false;
 		RID tlas;
 		RSE::ViewportRaytracingQuality quality[RSE::VIEWPORT_RAYTRACING_FEATURE_MAX] = {};
+		// The render's world space radiance cache, where the setting asks for one; null otherwise.
+		Ref<RendererRD::RaytracingWorldCache> world_cache;
+		uint32_t hit_light_hash = 0; // Of the lights the last _raytracing_hit_shading() handed over.
 	} rt;
 
 	void _raytracing_begin(RenderDataRD *p_render_data, bool p_is_reflection_probe);
@@ -1018,6 +1065,7 @@ private:
 	void _raytracing_ensure_created();
 	void _raytracing_collect_surfaces(const RaytracingInstance &p_instance, LocalVector<RendererRD::RaytracingScene::Surface> &r_surfaces);
 	bool _contact_shadows_wanted(const RenderDataRD *p_render_data) const;
+	void _select_positional_contact_shadows(RenderDataRD *p_render_data) const;
 	bool _raytracing_shadows_active() const { return rt.active && rt.quality[RSE::VIEWPORT_RAYTRACING_SHADOWS] != RSE::VIEWPORT_RAYTRACING_QUALITY_OFF; }
 	void _raytracing_process_shadows(RenderDataRD *p_render_data, const LocalVector<int> &p_directional_shadows);
 	void _raytracing_process_ao(RenderDataRD *p_render_data, RID p_normal_roughness);
@@ -1025,7 +1073,8 @@ private:
 	void _raytracing_process_reflections(RenderDataRD *p_render_data, RID p_normal_roughness);
 	bool _raytracing_reflections_active() const { return rt.active && rt.quality[RSE::VIEWPORT_RAYTRACING_REFLECTIONS] != RSE::VIEWPORT_RAYTRACING_QUALITY_OFF; }
 	void _raytracing_process_gi(RenderDataRD *p_render_data, RID p_normal_roughness);
-	void _raytracing_hit_shading(RenderDataRD *p_render_data, uint32_t p_shadows, bool p_detail);
+	void _raytracing_hit_shading(RenderDataRD *p_render_data, uint32_t p_shadows, bool p_detail, bool p_cache_sharp = false);
+	void _raytracing_update_world_cache(RenderDataRD *p_render_data);
 	bool _raytracing_gi_active() const { return rt.active && rt.quality[RSE::VIEWPORT_RAYTRACING_GLOBAL_ILLUMINATION] != RSE::VIEWPORT_RAYTRACING_QUALITY_OFF; }
 	Rect2i _raytracing_light_screen_rect(RenderDataRD *p_render_data, const Vector3 &p_position, float p_radius);
 
@@ -1076,9 +1125,11 @@ public:
 
 	// Cached directional shadow clipmaps (webgpu_notes/TASKS.md 2.89).
 	RID shadow_clipmap_dummy_ubo; // What the scene shader's clipmap binding reads while there is no clipmap.
+	RendererRD::ShadowClipmapRD *shadow_clipmap_effect = nullptr;
 	RID shadow_clipmap_dummy_depth; // The depth array the same binding holds then, on a device that types bindings by texture (WebGPU).
 	virtual bool shadow_clipmap_is_supported() const override;
 	virtual uint64_t shadow_clipmap_prepare(const Ref<RenderSceneBuffers> &p_render_buffers, uint32_t p_resolution, uint32_t p_levels) override;
+	virtual uint32_t shadow_clipmap_get_near_wanted(const Ref<RenderSceneBuffers> &p_render_buffers) override;
 	virtual void shadow_clipmap_set_frame(const Ref<RenderSceneBuffers> &p_render_buffers, const void *p_gpu_data, RID p_light, float p_max_distance) override;
 	virtual bool atmosphere_is_supported() const override { return atmosphere != nullptr; }
 	virtual bool volumetric_clouds_is_supported() const override { return clouds != nullptr && atmosphere != nullptr; }

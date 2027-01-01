@@ -53,6 +53,9 @@ private:
 	GLuint quad = 0;
 	GLuint quad_array = 0;
 
+	// For the two blurs that fill mipmap levels. Nothing stays attached to them between calls.
+	GLuint mip_framebuffers[2] = {};
+
 public:
 	static CopyEffects *get_singleton();
 
@@ -60,12 +63,16 @@ public:
 	~CopyEffects();
 
 	// These functions assume that a framebuffer and texture are bound already. They only manage the shader, uniforms, and vertex array.
-	void copy_to_rect(const Rect2 &p_rect, bool p_linear_to_srgb = false);
+	void copy_to_rect(const Rect2 &p_rect, bool p_linear_to_srgb = false, bool p_srgb_to_linear = false);
+	void copy_panorama_to_dp(const Rect2 &p_rect);
 	void copy_to_rect_3d(const Rect2 &p_rect, float p_layer, int p_type, float p_lod = 0.0f, bool p_linear_to_srgb = false);
 	void copy_with_lens_distortion(const Rect2 &p_rect, float p_layer, const Vector2 &p_eye_center, float p_k1, float p_k2, float p_upscale, float p_aspect_ration, bool p_linear_to_srgb = false);
 	void copy_to_and_from_rect(const Rect2 &p_rect);
 	void copy_screen(float p_multiply = 1.0);
-	void copy_with_exposure(float p_exposure, float p_multiply);
+	// Draws one level of the 3D screen texture from the texture on unit 0, whose base level is the level above.
+	void linear_mipmap(bool p_array, int p_layer, float p_value_scale);
+	// p_linear_output: leave the result in linear light.
+	void copy_with_exposure(float p_exposure, float p_multiply, bool p_linear_output = false);
 	void copy_cube_to_rect(const Rect2 &p_rect);
 	void copy_cube_to_panorama(float p_mip_level);
 	void bilinear_blur(GLuint p_source_texture, int p_mipmap_count, const Rect2i &p_region);

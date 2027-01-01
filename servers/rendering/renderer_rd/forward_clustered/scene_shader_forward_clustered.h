@@ -134,6 +134,13 @@ public:
 				uint32_t use_lightmap_specular : 1;
 				uint32_t material_feedback : 1;
 				uint32_t light_extras : 1; // LightStorage::get_positional_light_extras_used(): specular size, flicker per row.
+				uint32_t positional_contact_shadows : 1; // RenderDataRD::positional_contact_shadows is not empty.
+				uint32_t dithered_fade : 1; // A visibility range fade that discards instead of blending.
+				uint32_t cluster_has_omni_light : 1; // These four: RenderForwardClustered::_cluster_has_element().
+				uint32_t cluster_has_spot_light : 1;
+				uint32_t cluster_has_decal : 1;
+				uint32_t cluster_has_reflection_probe : 1;
+				uint32_t use_fog : 1; // Environment fog of either mode, not volumetric fog.
 			};
 		};
 
@@ -265,6 +272,7 @@ public:
 		bool uses_vertex = false;
 		bool uses_position = false;
 		bool uses_sss = false;
+		bool uses_sss_world_radius = false;
 		bool uses_transmittance = false;
 		bool uses_screen_texture = false;
 		bool uses_depth_texture = false;
@@ -273,6 +281,7 @@ public:
 		bool uses_vertex_time = false;
 		bool uses_fragment_time = false;
 		bool writes_modelview_or_projection = false;
+		bool writes_depth = false;
 		bool uses_world_coordinates = false;
 		bool uses_screen_texture_mipmaps = false;
 		bool uses_z_clip_scale = false;
@@ -294,6 +303,17 @@ public:
 			bool no_depth_draw = depth_draw == DEPTH_DRAW_DISABLED;
 			bool no_depth_test = depth_test != DEPTH_TEST_ENABLED;
 			return has_alpha || has_read_screen_alpha || no_depth_draw || no_depth_test;
+		}
+
+		// An alpha to coverage cut-out: in the alpha pass only to feather its edges. FSR 2 and FSR 3 jitter edges
+		// smooth themselves, but read the alpha that pass writes as their reactive mask, and need the motion vectors
+		// it cannot write. With one of them the renderer draws such a material as a plain scissor (or hash) instead.
+		_FORCE_INLINE_ bool is_temporal_cutout() const {
+			bool has_read_screen_alpha = uses_screen_texture || uses_depth_texture || uses_normal_texture;
+			bool no_depth_draw = depth_draw == DEPTH_DRAW_DISABLED;
+			bool no_depth_test = depth_test != DEPTH_TEST_ENABLED;
+			bool reads_stencil = stencil_enabled && (stencil_flags & STENCIL_FLAG_READ);
+			return alpha_antialiasing_mode != ALPHA_ANTIALIASING_OFF && uses_alpha_clip && uses_alpha_antialiasing && !uses_depth_prepass_alpha && !has_read_screen_alpha && !no_depth_draw && !no_depth_test && !reads_stencil;
 		}
 
 		_FORCE_INLINE_ bool uses_depth_in_alpha_pass() const {
@@ -402,9 +422,15 @@ public:
 	String base_general_defines;
 	static String _raytracing_define();
 	static void _refresh_general_defines();
+	// Whether any material shader compiled so far has subsurface scattering, and with sss_world_radius.
+	bool sss_shader_loaded = false;
+	bool sss_world_radius_shader_loaded = false;
 	void set_default_specialization(const ShaderSpecialization &p_specialization);
 	void enable_multiview_shader_group();
 	void enable_advanced_shader_group(bool p_needs_multiview = false);
+	// enable_advanced_shader_group(), but false (and nothing compiled) while the shader cache extras that hold the group
+	// are on their way. See ShaderRD::enable_group_when_available().
+	bool enable_advanced_shader_group_when_available(bool p_needs_multiview = false);
 	void enable_raytracing_guides_shader_group();
 	bool is_multiview_shader_group_enabled() const;
 	bool is_advanced_shader_group_enabled(bool p_multiview) const;

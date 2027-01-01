@@ -49,8 +49,25 @@ struct HyphenationLimits {
 	int after = 0;
 };
 
+// What the hyphenation has done since the process began (or reset_stats()), for the tests that hold its cost: counted where the work
+// is done, not estimated by a test.
+struct HyphenationStats {
+	uint64_t patterns_parsed = 0; // patterns read into a dictionary (the built-in ones are read at first use)
+	uint64_t dictionary_blocks = 0; // heap blocks made to hold dictionaries (a map element, a string, a vector each)
+	uint64_t lookup_strings = 0; // Strings made to look a word or a language up
+	uint64_t probes = 0; // places looked at in a dictionary: a pattern looked up, or a step down the trie
+	uint64_t words_walked = 0; // words the patterns were run over
+	uint64_t memo_hits = 0; // words answered from the memory of earlier ones
+	uint64_t kern_shapings = 0; // lone letters shaped by the layout to measure the kerning lost at a break (counted by the layout)
+};
+
 class Hyphenation {
 public:
+	static HyphenationStats &stats();
+	static void reset_stats();
+	// Lets go of the built-in dictionaries and what was remembered of words (they are read again at first use). For tests that
+	// measure first use, and for a game that wants the memory back.
+	static void unload_builtin();
 	// Registers the patterns of a language (a hyph-utf8 `*.pat.txt`: one pattern a line, digits between the letters, `.` where a word
 	// begins or ends, `%` comments), replacing what was registered for it. p_language is a language tag as lang takes it.
 	static void register_patterns(const String &p_language, const String &p_patterns);

@@ -43,11 +43,10 @@ uniform sampler2D depth_buffer; // texunit:1
 uniform vec2 pixel_size;
 uniform float luminance_multiplier;
 uniform float threshold;
+uniform float source_linear;
 
-// The same approximation as tonemap_inc.glsl's, which post.glsl decodes the frame with.
-vec3 srgb_to_linear(vec3 color) {
-	return color * (color * (color * 0.305306011 + 0.682171111) + 0.012522878);
-}
+// The frame is decoded as post.glsl decodes it.
+#include "../srgb_inc.glsl"
 
 void main() {
 	vec3 mask = vec3(0.0);
@@ -59,7 +58,10 @@ void main() {
 		if (depth > 0.0) {
 			continue;
 		}
-		vec3 color = srgb_to_linear(max(textureLod(source_color, uv, 0.0).rgb / luminance_multiplier, vec3(0.0)));
+		vec3 color = max(textureLod(source_color, uv, 0.0).rgb / luminance_multiplier, vec3(0.0));
+		if (source_linear < 0.5) {
+			color = srgb_to_linear(color);
+		}
 		float luminance = dot(color, vec3(0.2126, 0.7152, 0.0722)); // ITU-R BT.709 luma of linear light.
 		mask += color * (max(luminance - threshold, 0.0) / max(luminance, 1e-4));
 	}

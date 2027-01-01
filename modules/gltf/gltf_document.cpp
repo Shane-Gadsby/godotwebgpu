@@ -3248,7 +3248,7 @@ Error GLTFDocument::_parse_materials(Ref<GLTFState> p_state) {
 	}
 
 	for (const KeyValue<String, int> &kv : unsupported_extension_counts) {
-		print_verbose(vformat("glTF: Ignoring %s on %d material(s).", kv.key, kv.value));
+		WARN_VERBOSE(vformat("glTF: Ignoring %s on %d material(s).", kv.key, kv.value));
 	}
 	if (p_state->json.has("extensions")) {
 		const Dictionary &root_extensions = p_state->json["extensions"];
@@ -7039,10 +7039,13 @@ HashSet<String> GLTFDocument::get_supported_gltf_extensions_hashset() {
 	supported_extensions.insert("KHR_materials_clearcoat");
 	supported_extensions.insert("KHR_materials_emissive_strength");
 	supported_extensions.insert("KHR_materials_ior");
+	supported_extensions.insert("KHR_materials_iridescence");
 	supported_extensions.insert("KHR_materials_pbrSpecularGlossiness");
+	supported_extensions.insert("KHR_materials_sheen");
 	supported_extensions.insert("KHR_materials_specular");
 	supported_extensions.insert("KHR_materials_transmission");
 	supported_extensions.insert("KHR_materials_unlit");
+	supported_extensions.insert("KHR_materials_volume");
 	supported_extensions.insert("KHR_node_visibility");
 	supported_extensions.insert("KHR_texture_transform");
 	for (Ref<GLTFDocumentExtension> ext : get_all_gltf_document_extensions()) {

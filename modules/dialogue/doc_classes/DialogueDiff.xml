@@ -1,0 +1,91 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="DialogueDiff" inherits="Object" api_type="core" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../../../doc/class.xsd">
+	<brief_description>
+		A readable "what changed in the story" between two versions of a [code].talk[/code] file.
+	</brief_description>
+	<description>
+		Compares two versions of a conversation by structure instead of by line of text, so a writer can review a change. Nodes are matched by name (a node that was renamed is found by the line IDs inside it), lines and choices by their [code]#id[/code] (so an edited line is one changed line, and a line moved to another node is one moved line, not a removal and an addition), and conditions, jumps, [code]set[/code], [code]do[/code] and [code]cue[/code] commands by what they say. A line with no ID is matched by position, so an edit in place still counts as a change. Comments, blank lines, node positions ([code]//@layout[/code]) and white space are not changes. All methods are static.
+		A diff is a [Dictionary]:
+		[codeblock lang=text]
+		old_name, new_name   the names the two sides were given
+		empty                true when nothing in the story changed
+		summary              { added, removed, changed, moved, nodes_added, nodes_removed, nodes_changed }
+		changes              an Array of changes, in the order of the new file (what was removed last)
+		[/codeblock]
+		Each change is a [Dictionary]:
+		[codeblock lang=text]
+		kind        "added", "removed", "changed" or "moved"
+		what        "node", "pool", "line", "choice", "if", "set", "do", "cue", "jump", "call", "speaker" or "cast"
+		node        the node it is in ("" for speakers and cast files)
+		id          the #id of a line or choice
+		old_line    the line in the old file (0 if it is new)
+		new_line    the line in the new file (0 if it is gone)
+		old_text    the statement as it was written (empty if it is new)
+		new_text    the statement as it is written now (empty if it is gone)
+		context     where it sits: choice "I will." &gt; if Quest.met_keeper
+		from_node   for a move to another node, the node it came from
+		details     an Array of Strings: text: "old" -&gt; "new", condition: ..., [once] added, renamed from `x`...
+		[/codeblock]
+		[codeblocks]
+		[gdscript]
+		var diff := DialogueDiff.compare_with_git("res://dialogue/marra.talk")
+		print(DialogueDiff.to_text(diff))
+		[/gdscript]
+		[/codeblocks]
+		From the command line: [code]godot --headless --dialogue-diff old.talk new.talk[/code], or [code]godot --headless --path project --dialogue-diff --git[/code] for every changed or new [code].talk[/code] file against the last commit; add [code]--html[/code] for a page to attach to a review. The Dialogue editor has a Changes tab.
+		[b]Note:[/b] Only in the editor build: an export template does not have this class, to keep it out of a web game's download, and a script that names it does not run in an exported game.
+	</description>
+	<tutorials>
+	</tutorials>
+	<methods>
+		<method name="change_title" qualifiers="static">
+			<return type="String" />
+			<param index="0" name="change" type="Dictionary" />
+			<description>
+				One change as a line for a list: a marker ([code]+[/code] added, [code]-[/code] removed, [code]~[/code] changed, [code]&gt;[/code] moved), what it is, its ID and line, and where it sits.
+			</description>
+		</method>
+		<method name="compare" qualifiers="static">
+			<return type="Dictionary" />
+			<param index="0" name="old_text" type="String" />
+			<param index="1" name="new_text" type="String" />
+			<param index="2" name="old_name" type="String" default="&quot;&quot;" />
+			<param index="3" name="new_name" type="String" default="&quot;&quot;" />
+			<description>
+				Compares the text of two versions. [param old_name] and [param new_name] are only labels for the report.
+			</description>
+		</method>
+		<method name="compare_files" qualifiers="static">
+			<return type="Dictionary" />
+			<param index="0" name="old_path" type="String" />
+			<param index="1" name="new_path" type="String" />
+			<description>
+				Compares two files. If one cannot be read, the result has an [code]error[/code] entry and nothing else.
+			</description>
+		</method>
+		<method name="compare_with_git" qualifiers="static">
+			<return type="Dictionary" />
+			<param index="0" name="path" type="String" />
+			<param index="1" name="revision" type="String" default="&quot;HEAD&quot;" />
+			<param index="2" name="current_text" type="Variant" default="null" />
+			<description>
+				Compares [param path] as [param revision] has it with the file now, or with [param current_text] (a [String]) when you have text that is not saved. A file that is not in that revision is compared with an empty one, so all of it is new. It runs [code]git[/code], so it needs git on the path and the file inside a work tree; if not, the result has an [code]error[/code] entry.
+			</description>
+		</method>
+		<method name="to_html" qualifiers="static">
+			<return type="String" />
+			<param index="0" name="diff" type="Dictionary" />
+			<param index="1" name="title" type="String" default="&quot;&quot;" />
+			<description>
+				A diff as one HTML page with its own style: a block for each change, coloured by kind, grouped by node. Text from the file is escaped.
+			</description>
+		</method>
+		<method name="to_text" qualifiers="static">
+			<return type="String" />
+			<param index="0" name="diff" type="Dictionary" />
+			<description>
+				A diff as plain text, grouped by node, a line for each change and an indented line for each detail.
+			</description>
+		</method>
+	</methods>
+</class>

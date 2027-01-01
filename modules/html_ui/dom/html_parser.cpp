@@ -31,6 +31,7 @@
 #include "html_parser.h"
 
 #include "core/error/error_macros.h"
+#include "core/templates/hash_map.h"
 #include "core/templates/local_vector.h"
 #include "core/variant/variant.h"
 
@@ -248,6 +249,10 @@ struct Converter {
 	int32_t base_depth = 0; // Levels above the first node converted.
 	int32_t skipped_too_many = 0;
 	int32_t skipped_too_deep = 0;
+	// What lexbor's ids stand for, made once per parse: an element's tag and an attribute's name are interned (a String, a lock, a look-up) on
+	// their first sight in the page and by a table look-up after that.
+	HashMap<uint64_t, StringName> tag_names;
+	HashMap<uint64_t, StringName> attribute_names;
 
 	Converter(Dom &p_dom, const lxb_char_t *p_base, size_t p_length) :
 			dom(p_dom), base(p_base), length(p_length) {
@@ -285,6 +290,40 @@ struct Converter {
 		return p_data ? String::utf8(reinterpret_cast<const char *>(p_data), p_length) : String();
 	}
 
+	// The text of the white space between tags, which is one of a handful of strings in a page indented by hand ("\n\t\t"): the nodes
+	// of equal white space share one buffer (a String copy shares), where each held a block of its own (task 693).
+	LocalVector<String> blank_texts;
+
+	String text_string(const lxb_char_t *p_data, size_t p_length) {
+		if (!p_data || p_length == 0 || p_length > 64) {
+			return to_string(p_data, p_length);
+		}
+		for (size_t i = 0; i < p_length; i++) {
+			const lxb_char_t c = p_data[i];
+			if (c != ' ' && c != '\t' && c != '\n' && c != '\r' && c != '\f') {
+				return to_string(p_data, p_length);
+			}
+		}
+		for (const String &known : blank_texts) {
+			if ((size_t)known.length() != p_length) {
+				continue;
+			}
+			const char32_t *k = known.ptr();
+			size_t i = 0;
+			while (i < p_length && k[i] == (char32_t)p_data[i]) {
+				i++;
+			}
+			if (i == p_length) {
+				return known;
+			}
+		}
+		String made = to_string(p_data, p_length);
+		if (blank_texts.size() < 32) {
+			blank_texts.push_back(made);
+		}
+		return made;
+	}
+
 	struct Frame {
 		lxb_dom_node_t *iterator = nullptr; // The next lexbor child to convert.
 		lxb_dom_node_t *lexbor_node = nullptr; // The element the frame is the children of; null for the base frame.
@@ -298,9 +337,20 @@ struct Converter {
 		lxb_dom_element_t *element = lxb_dom_interface_element(p_node);
 		size_t name_length = 0;
 		const lxb_char_t *name = lxb_dom_element_local_name(element, &name_length);
-		const NodeId id = dom.create_element(StringName(to_string(name, name_length)));
+		const StringName *known_tag = tag_names.getptr((uint64_t)p_node->local_name);
+		if (!known_tag) {
+			known_tag = &tag_names.insert((uint64_t)p_node->local_name, StringName(to_string(name, name_length)))->value;
+		}
+		const NodeId id = dom.create_element(*known_tag);
 
 		// Attributes: the tree builder dropped duplicates and left them in source order.
+		uint32_t attribute_count = 0;
+		for (lxb_dom_attr_t *a = element->first_attr; a; a = a->next) {
+			attribute_count++;
+		}
+		if (attribute_count > 0) {
+			dom.get_mut(id).attributes.reserve(attribute_count);
+		}
 		for (lxb_dom_attr_t *a = element->first_attr; a; a = a->next) {
 			size_t attr_name_length = 0;
 			const lxb_char_t *attr_name = lxb_dom_attr_qualified_name(a, &attr_name_length);
@@ -308,28 +358,43 @@ struct Converter {
 			const lxb_char_t *value = lxb_dom_attr_value(a, &value_length);
 
 			Attribute attribute;
-			String name_text = to_string(attr_name, attr_name_length);
-			if ((name_text.begins_with("bind:class.") || name_text.begins_with("bind:style.--")) && in_buffer(a->node.src_begin) && offset_of(a->node.src_begin) + attr_name_length <= length) {
-				name_text = to_string(a->node.src_begin, attr_name_length); // the tokenizer lower-cased it; a class name and a custom property name keep their case
+			if (attr_name_length >= 5 && memcmp(attr_name, "bind:", 5) == 0) {
+				String name_text = to_string(attr_name, attr_name_length);
+				if ((name_text.begins_with("bind:class.") || name_text.begins_with("bind:style.--")) && in_buffer(a->node.src_begin) && offset_of(a->node.src_begin) + attr_name_length <= length) {
+					name_text = to_string(a->node.src_begin, attr_name_length); // the tokenizer lower-cased it; a class name and a custom property name keep their case
+				}
+				attribute.name = StringName(normalize_attribute_name(name_text));
+			} else {
+				// (The id of the name lexbor wrote it by: the qualified one, or the local one when the attribute has no prefix.)
+				const uint64_t name_id = a->qualified_name != 0 ? (uint64_t)a->qualified_name : (uint64_t)a->node.local_name;
+				const StringName *known = attribute_names.getptr(name_id);
+				if (!known) {
+					known = &attribute_names.insert(name_id, StringName(normalize_attribute_name(to_string(attr_name, attr_name_length))))->value;
+				}
+				attribute.name = *known;
 			}
-			attribute.name = StringName(normalize_attribute_name(name_text));
 			attribute.value = to_string(value, value_length);
+			SourceSpan attribute_span;
+			SourceSpan attribute_value_span;
 			if (in_buffer(a->node.src_begin) && in_buffer(a->node.src_end)) {
 				const size_t name_begin = offset_of(a->node.src_begin);
 				size_t attr_end = offset_of(a->node.src_end);
 				if (in_buffer(a->node.src_aux_begin) && in_buffer(a->node.src_aux_end)) {
 					const size_t value_begin = offset_of(a->node.src_aux_begin);
 					const size_t value_end = offset_of(a->node.src_aux_end);
-					attribute.value_span = span_of(value_begin, value_end);
+					attribute_value_span = span_of(value_begin, value_end);
 					attr_end = value_end;
 					// The closing quote is part of `name="value"` but not of the value.
 					if (value_begin > 0 && (base[value_begin - 1] == '"' || base[value_begin - 1] == '\'') && value_end < length && base[value_end] == base[value_begin - 1]) {
 						attr_end = value_end + 1;
 					}
 				}
-				attribute.span = span_of(name_begin, attr_end);
+				attribute_span = span_of(name_begin, attr_end);
 			}
-			dom.get_mut(id).attributes.push_back(attribute);
+			dom.get_mut(id).attributes.push_back(std::move(attribute));
+			if (attribute_span.is_valid() || attribute_value_span.is_valid()) {
+				dom.set_attribute_spans(id, dom.get(id).attributes.size() - 1, attribute_span, attribute_value_span);
+			}
 		}
 		dom.refresh_attribute_caches(id);
 
@@ -349,18 +414,17 @@ struct Converter {
 			r_end_tag_end = _scan_tag_end(base, length, offset_of(p_node->src_aux_end));
 		}
 
-		Node &n = dom.get_mut(id);
-		n.start_tag_span = r_start_tag;
+		dom.set_start_tag_span(id, r_start_tag);
 		return id;
 	}
 
 	NodeId make_text(lxb_dom_node_t *p_node, int32_t &r_end) {
 		lxb_dom_character_data_t *data = lxb_dom_interface_character_data(p_node);
-		const NodeId id = dom.create_text(to_string(data->data.data, data->data.length));
+		const NodeId id = dom.create_text(text_string(data->data.data, data->data.length));
 		r_end = -1;
 		if (in_buffer(p_node->src_begin) && in_buffer(p_node->src_end)) {
 			const SourceSpan s = span_of(offset_of(p_node->src_begin), offset_of(p_node->src_end));
-			dom.get_mut(id).span = s;
+			dom.set_span(id, s);
 			r_end = s.end;
 		}
 		return id;
@@ -383,7 +447,7 @@ struct Converter {
 			}
 			const size_t end = _scan_comment_end(base, length, start);
 			const SourceSpan s = span_of(start, end);
-			dom.get_mut(id).span = s;
+			dom.set_span(id, s);
 			r_end = s.end;
 		}
 		return id;
@@ -401,7 +465,7 @@ struct Converter {
 			}
 			span.begin = p_frame.start_tag.begin;
 			span.end = end;
-			dom.get_mut(p_frame.dom_node).span = span;
+			dom.set_span(p_frame.dom_node, span);
 		}
 		r_extent = end;
 	}
@@ -489,17 +553,19 @@ struct Converter {
 
 static void _report_skipped(const Converter &p_converter, Vector<String> *r_errors) {
 	if (p_converter.skipped_too_many > 0) {
-		const String message = vformat("The page has more than %d nodes (html_ui/limits/max_dom_nodes); %d more were left out.", p_converter.dom.get_max_nodes(), p_converter.skipped_too_many);
-		WARN_PRINT(message);
+		const String message = vformat("The page has more than %d nodes (html_ui/limits/max_dom_nodes); %d more were left out. Raise the limit, or show less at once (a list that shows a page of rows at a time).", p_converter.dom.get_max_nodes(), p_converter.skipped_too_many);
 		if (r_errors) {
-			r_errors->push_back("1:1: " + message);
+			r_errors->push_back("1:1: " + message); // HtmlView::load_html_string() tells it, with the page's file
+		} else {
+			WARN_PRINT(message);
 		}
 	}
 	if (p_converter.skipped_too_deep > 0) {
-		const String message = vformat("The page nests deeper than %d levels (html_ui/limits/max_dom_depth); %d nodes below that were left out.", p_converter.dom.get_max_depth(), p_converter.skipped_too_deep);
-		WARN_PRINT(message);
+		const String message = vformat("The page nests deeper than %d levels (html_ui/limits/max_dom_depth); %d nodes below that were left out. Raise the limit, or flatten the markup.", p_converter.dom.get_max_depth(), p_converter.skipped_too_deep);
 		if (r_errors) {
 			r_errors->push_back("1:1: " + message);
+		} else {
+			WARN_PRINT(message);
 		}
 	}
 }
@@ -620,6 +686,7 @@ Error html_parse_document(const String &p_source, Dom &r_dom, Vector<String> *r_
 			_collect_errors(parser, converter, p_source, *r_errors);
 		}
 		_report_skipped(converter, r_errors);
+		r_dom.trim_source();
 	}
 
 	lxb_html_document_destroy(document);

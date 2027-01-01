@@ -52,11 +52,11 @@ done until the docs that describe it say so. Update them as part of the same pie
 source misc/scripts/ccache_env.sh       # before any scons run by hand, and again after emsdk_env.sh. Never set CCACHE_DIR
 
 # Native editor, with CI's flags (werror, extra warnings, tests) in every tree, so the shared ccache hits. Never compiles drivers/webgpu:
-scons platform=linuxbsd target=editor webgpu=yes dev_mode=yes -j$(nproc)
+scons platform=linuxbsd target=editor webgpu=yes dev_mode=yes -j$(($(nproc)-1))
 
 # Web template (Emscripten 6.0.12), the only build that compiles the WebGPU driver:
 source ~/emsdk/emsdk_env.sh && source misc/scripts/ccache_env.sh
-scons platform=web target=template_release dlink_enabled=yes webgpu=yes opengl3=no threads=no -j$(nproc)
+scons platform=web target=template_release dlink_enabled=yes webgpu=yes opengl3=no threads=no -j$(($(nproc)-1))
 
 ./drivers/webgpu/wgsl_cli/build.sh      # bin/wgsl_convert_cli, after a change to a SPIR-V pass or SPIRV-Cross
 ./build-linux.sh --help                 # the full local build: editor and every template
@@ -81,6 +81,7 @@ everything is merged: one `werror` build, the full suites and the full benchmark
 in every worker brief from the start.
 
 - Find the tier for your change in `webgpu_tests/CATALOGUE.md`: `grep -n -i "<feature or folder>" webgpu_tests/CATALOGUE.md`.
+- Once before a pull request to `main`: `webgpu_tests/release_preflight.sh` (the CI builds this machine can make, with their tests; `webgpu_notes/guide/building.md`).
 - Engine unit tests: `bin/godot.linuxbsd.editor.x86_64 --headless --test --test-case="*[HtmlUI]*"`. Tag editor-tool
   tests `[EditorTools]`, never `[Editor]`.
 - Anything that opens a window runs on a hidden display: `xvfb-run -a -s "-screen 0 1920x1080x24" <command>`. A `--headless` editor

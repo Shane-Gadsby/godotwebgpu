@@ -1,0 +1,24 @@
+// res://dialogue/fog.talk
+// From the Wild Jam #81 game (fog.dtl), shortened.
+use cast "res://dialogue/jam.cast"
+speaker voice "Overworldly voice" color:#9ad0ff
+
+node intro {
+    narrator: A fog rolls in so thick that you can't see your own beard.  #id:fog-0001
+    narrator: Somewhere nearby, something that is probably a rock is being very quiet.  #id:fog-0002
+    cue show_item_selection
+}
+
+node use_seashell  when grade == "great" {
+    narrator: You hold the shell aloft. It hums a note, and the fog parts, looking a bit embarrassed.  #id:fog-0010
+    voice: [speed=25]left a bit  #id:fog-0011
+}
+
+node use_box_of_chips  when grade in ["bad", "great"] and steve == "yes" {
+    if grade == "great" {
+        narrator: You rattle the chips. Out of the murk comes a confident SKREE, and Steve leads you through, one chip at a time.  #id:fog-0020
+        cue anim steve lead
+    } else {
+        narrator: You rattle the chips. Something out in the fog rattles back. Nobody sleeps, and the chips go soggy.  #id:fog-0021
+    }
+}

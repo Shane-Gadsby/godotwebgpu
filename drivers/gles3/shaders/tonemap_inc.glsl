@@ -14,6 +14,9 @@ layout(std140) uniform TonemapData { //ubo:0
 	int pad5;
 	int pad6;
 	vec4 tonemap_custom[3]; // The Custom tonemapper's curve (tonemap_custom_inc.glsl), with TONEMAPPER_CUSTOM.
+	vec4 tonemap_custom_grade; // Its ACEScg grade: saturation before and after, blue correction, unused.
+	vec4 tonemap_custom_sweeteners; // ACEScg working space, reference glow, red modifier (0 or 1).
+	vec4 scene_grading[15]; // The Environment's scene grade (scene_grading_inc.glsl), read with USE_SCENE_GRADING.
 };
 
 // A von Kries adaptation in Bradford cone space. The CPU computes the three cone gains
@@ -35,19 +38,7 @@ vec3 apply_white_balance(vec3 color) {
 	return max(lms_to_linear_srgb * (white_balance.xyz * (linear_srgb_to_lms * color)), vec3(0.0));
 }
 
-// This approximation expects non-negative input; negative input is undefined behavior.
-vec3 linear_to_srgb(vec3 color) {
-	//const vec3 a = vec3(0.055f);
-	//return mix((vec3(1.0f) + a) * pow(color.rgb, vec3(1.0f / 2.4f)) - a, 12.92f * color.rgb, lessThan(color.rgb, vec3(0.0031308f)));
-	// Approximation from http://chilliant.blogspot.com/2012/08/srgb-approximations-for-hlsl.html
-	return max(vec3(1.055) * pow(color, vec3(0.416666667)) - vec3(0.055), vec3(0.0));
-}
-
-// This approximation expects non-negative input; negative input behaves poorly.
-vec3 srgb_to_linear(vec3 color) {
-	// Approximation from http://chilliant.blogspot.com/2012/08/srgb-approximations-for-hlsl.html
-	return color * (color * (color * 0.305306011 + 0.682171111) + 0.012522878);
-}
+#include "srgb_inc.glsl"
 
 #ifdef APPLY_TONEMAPPING
 
@@ -202,6 +193,9 @@ vec3 tonemap_agx(vec3 color) {
 #define TONEMAPPER_CUSTOM 5
 
 #include "tonemap_custom_inc.glsl"
+#ifdef USE_SCENE_GRADING
+#include "scene_grading_inc.glsl"
+#endif
 
 vec3 apply_tonemapping(vec3 color) { // inputs are LINEAR
 	if (tonemapper == TONEMAPPER_LINEAR) {
@@ -210,7 +204,14 @@ vec3 apply_tonemapping(vec3 color) { // inputs are LINEAR
 
 	// Ensure color values passed to tonemappers are positive.
 	// They can be negative in the case of negative lights, which leads to undesired behavior.
+#ifdef USE_SCENE_GRADING
+	// A scene graded in ACEScg is left as it is: what is outside Rec. 709 is not negative in ACEScg, where that curve runs.
+	if (!(tonemapper == TONEMAPPER_CUSTOM && tonemap_custom_sweeteners.x > 0.5)) {
+		color = max(vec3(0.0), color);
+	}
+#else
 	color = max(vec3(0.0), color);
+#endif
 
 	if (tonemapper == TONEMAPPER_REINHARD) {
 		return tonemap_reinhard(color);
@@ -219,6 +220,9 @@ vec3 apply_tonemapping(vec3 color) { // inputs are LINEAR
 	} else if (tonemapper == TONEMAPPER_ACES) {
 		return tonemap_aces(color);
 	} else if (tonemapper == TONEMAPPER_CUSTOM) {
+		if (tonemap_custom_sweeteners.x > 0.5) {
+			return tonemap_custom_acescg_curve(color, tonemap_custom[0], tonemap_custom[1], tonemap_custom[2], tonemap_custom_grade, tonemap_custom_sweeteners);
+		}
 		return tonemap_custom_curve(color, tonemap_custom[0], tonemap_custom[1], tonemap_custom[2]);
 	} else { // TONEMAPPER_AGX
 		return tonemap_agx(color);

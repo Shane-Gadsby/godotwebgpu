@@ -10,9 +10,17 @@ USE_RGBA_SHADOWS = false
 USE_NINEPATCH = false
 USE_PRIMITIVE = false
 USE_ATTRIBUTES = false
+USE_POLYGON_UNIFORMS = false
+USE_INSTANCE_TEXTURE = false
 USE_INSTANCING = false
 USE_AMBIENT_OCCLUSION = false
 USE_CONTACT_SHADOWS = false
+USE_TILED_LIGHTS = false
+USE_LINEAR_COLORS = false
+USE_GI = false
+USE_GI_CAPTURE = false
+USE_PARTICLE_TRAILS = false
+USE_MULTI_TEXTURE = false
 
 #[vertex]
 
@@ -27,11 +35,29 @@ layout(location = 1) in highp vec4 instance_xform0;
 layout(location = 2) in highp vec4 instance_xform1;
 layout(location = 5) in highp uvec4 instance_color_custom_data; // Color packed into xy, custom_data packed into zw for compatibility with 3D
 
+#ifdef USE_PARTICLE_TRAILS
+// GPU particle trails: the mesh's vertices are blended between the particle's segments, which its bone weights name. The
+// instances of all the particles are in this texture, every head first, then each further segment's. Trails are drawn with
+// the draw data in uniforms, which leaves the bones their locations.
+layout(location = 10) in uvec4 bone_attrib;
+layout(location = 11) in vec4 weight_attrib;
+uniform highp usampler2D particle_trail_data; // texunit:-14
+uniform highp uint particle_trail_amount;
+uniform highp uint particle_trail_per_row;
+
+uvec4 particle_trail_texel(uint p_segment, int p_column) {
+	uint record = p_segment * particle_trail_amount + uint(gl_InstanceID);
+	ivec2 at = ivec2(int(record % particle_trail_per_row) * 3 + p_column, int(record / particle_trail_per_row));
+	return texelFetch(particle_trail_data, at, 0);
+}
+#endif // USE_PARTICLE_TRAILS
+
 #endif // USE_INSTANCING
 
 #endif // USE_ATTRIBUTES
 
 #include "stdlib_inc.glsl"
+#include "matrix_store_inc.glsl"
 
 #if defined(CUSTOM0_USED)
 layout(location = 6) in highp vec4 custom0_attrib;
@@ -41,6 +67,44 @@ layout(location = 6) in highp vec4 custom0_attrib;
 layout(location = 7) in highp vec4 custom1_attrib;
 #endif
 
+#ifdef USE_POLYGON_UNIFORMS
+// A polygon's draw data is two uniform arrays rather than eight constant attributes (the first 48 and
+// the last 32 bytes of `InstanceData`). The polygon's own attributes stay attributes.
+// A run of up to 32 polygons is one draw, and `polygon_index` says which of them a vertex belongs to. A polygon on its
+// own leaves the attribute disabled, at 0.
+uniform highp vec4 polygon_data_f[96];
+uniform highp uvec4 polygon_data_u[64];
+#ifdef USE_INSTANCING
+#define polygon_index 0.0 // Trails: there is one, and location 1 is the instances'.
+#else
+layout(location = 1) in highp float polygon_index;
+#endif
+
+#define attrib_A polygon_data_f[int(polygon_index) * 3]
+#define attrib_B polygon_data_f[int(polygon_index) * 3 + 1]
+#define attrib_C polygon_data_f[int(polygon_index) * 3 + 2]
+#define attrib_D vec4(0.0) // The ninepatch margins.
+#define attrib_G polygon_data_u[int(polygon_index) * 2]
+#define attrib_H polygon_data_u[int(polygon_index) * 2 + 1]
+#elif defined(USE_INSTANCE_TEXTURE)
+// Prototype (task 945): the `InstanceData` of every instance in a texture, 8 texels each, so that a batch of rects says
+// where its instances start with one uniform instead of 8 attribute pointers. `main()` reads them.
+uniform highp usampler2D instance_data_texture; //texunit:-10
+uniform highp int instance_data_start;
+
+highp vec4 attrib_A;
+highp vec4 attrib_B;
+highp vec4 attrib_C;
+highp vec4 attrib_D;
+highp vec4 attrib_E;
+#ifdef USE_PRIMITIVE
+highp uvec4 attrib_F;
+#else
+highp vec4 attrib_F;
+#endif
+highp uvec4 attrib_G;
+highp uvec4 attrib_H;
+#else
 layout(location = 8) in highp vec4 attrib_A;
 layout(location = 9) in highp vec4 attrib_B;
 layout(location = 10) in highp vec4 attrib_C;
@@ -53,6 +117,7 @@ layout(location = 13) in highp vec4 attrib_F;
 #endif
 layout(location = 14) in highp uvec4 attrib_G;
 layout(location = 15) in highp uvec4 attrib_H;
+#endif // USE_POLYGON_UNIFORMS
 
 #define read_draw_data_world_x attrib_A.xy
 #define read_draw_data_world_y attrib_A.zw
@@ -131,6 +196,24 @@ out vec2 pixel_size_interp;
 #GLOBALS
 
 void main() {
+#ifdef USE_INSTANCE_TEXTURE
+	// 2048 texels to a row, which 8 divides, so an instance is on one row.
+	int texel = (gl_InstanceID + instance_data_start) * 8;
+	ivec2 at = ivec2(texel & 2047, texel >> 11);
+	attrib_A = uintBitsToFloat(texelFetch(instance_data_texture, at, 0));
+	attrib_B = uintBitsToFloat(texelFetch(instance_data_texture, at + ivec2(1, 0), 0));
+	attrib_C = uintBitsToFloat(texelFetch(instance_data_texture, at + ivec2(2, 0), 0));
+	attrib_D = uintBitsToFloat(texelFetch(instance_data_texture, at + ivec2(3, 0), 0));
+	attrib_E = uintBitsToFloat(texelFetch(instance_data_texture, at + ivec2(4, 0), 0));
+#ifdef USE_PRIMITIVE
+	attrib_F = texelFetch(instance_data_texture, at + ivec2(5, 0), 0);
+#else
+	attrib_F = uintBitsToFloat(texelFetch(instance_data_texture, at + ivec2(5, 0), 0));
+#endif
+	attrib_G = texelFetch(instance_data_texture, at + ivec2(6, 0), 0);
+	attrib_H = texelFetch(instance_data_texture, at + ivec2(7, 0), 0);
+#endif // USE_INSTANCE_TEXTURE
+
 	varying_A = vec4(read_draw_data_world_x, read_draw_data_world_y);
 	varying_B = read_draw_data_color_texture_pixel_size;
 #ifndef USE_PRIMITIVE
@@ -180,19 +263,50 @@ void main() {
 
 #elif defined(USE_ATTRIBUTES)
 	vec2 vertex = vertex_attrib;
+#ifdef USE_LINEAR_COLORS
+	// HDR 2D: the modulation comes linear from the CPU, the vertex colors are decoded here.
+	vec4 color = vec4(srgb_to_linear(color_attrib.rgb), color_attrib.a) * read_draw_data_modulation;
+#else
 	vec4 color = color_attrib * read_draw_data_modulation;
+#endif
 	vec2 uv = uv_attrib;
 
 #ifdef USE_INSTANCING
+	highp vec4 drawn_xform0 = instance_xform0;
+	highp vec4 drawn_xform1 = instance_xform1;
+	highp uvec4 drawn_color_custom_data = instance_color_custom_data;
+#ifdef USE_PARTICLE_TRAILS
+	if (particle_trail_amount > 0u) {
+		highp vec4 xform0 = vec4(0.0);
+		highp vec4 xform1 = vec4(0.0);
+		vec4 blended = vec4(0.0);
+		for (int i = 0; i < 4; i++) {
+			float weight = weight_attrib[i];
+			if (i > 0 && weight <= 0.001) {
+				continue;
+			}
+			uint segment = bone_attrib[i];
+			xform0 += uintBitsToFloat(particle_trail_texel(segment, 0)) * weight;
+			xform1 += uintBitsToFloat(particle_trail_texel(segment, 1)) * weight;
+			uvec4 color_texel = particle_trail_texel(segment, 2);
+			blended += vec4(unpackHalf2x16(color_texel.x), unpackHalf2x16(color_texel.y)) * weight;
+		}
+		drawn_xform0 = xform0;
+		drawn_xform1 = xform1;
+		// The custom data is the head's.
+		uvec4 head = particle_trail_texel(0u, 2);
+		drawn_color_custom_data = uvec4(packHalf2x16(blended.rg), packHalf2x16(blended.ba), head.z, head.w);
+	}
+#endif // USE_PARTICLE_TRAILS
 	if (bool(batch_flags & BATCH_FLAGS_INSTANCING_HAS_COLORS)) {
 		vec4 instance_color;
-		instance_color.xy = unpackHalf2x16(uint(instance_color_custom_data.x));
-		instance_color.zw = unpackHalf2x16(uint(instance_color_custom_data.y));
+		instance_color.xy = unpackHalf2x16(uint(drawn_color_custom_data.x));
+		instance_color.zw = unpackHalf2x16(uint(drawn_color_custom_data.y));
 		color *= instance_color;
 	}
 	if (bool(batch_flags & BATCH_FLAGS_INSTANCING_HAS_CUSTOM_DATA)) {
-		instance_custom.xy = unpackHalf2x16(instance_color_custom_data.z);
-		instance_custom.zw = unpackHalf2x16(instance_color_custom_data.w);
+		instance_custom.xy = unpackHalf2x16(drawn_color_custom_data.z);
+		instance_custom.zw = unpackHalf2x16(drawn_color_custom_data.w);
 	}
 #endif // !USE_INSTANCING
 
@@ -241,7 +355,7 @@ void main() {
 	mat4 model_matrix = mat4(vec4(read_draw_data_world_x, 0.0, 0.0), vec4(read_draw_data_world_y, 0.0, 0.0), vec4(0.0, 0.0, 1.0, 0.0), vec4(read_draw_data_world_ofs, 0.0, 1.0));
 
 #ifdef USE_INSTANCING
-	model_matrix = model_matrix * transpose(mat4(instance_xform0, instance_xform1, vec4(0.0, 0.0, 1.0, 0.0), vec4(0.0, 0.0, 0.0, 1.0)));
+	model_matrix = model_matrix * transpose(mat4(drawn_xform0, drawn_xform1, vec4(0.0, 0.0, 1.0, 0.0), vec4(0.0, 0.0, 0.0, 1.0)));
 #endif // USE_INSTANCING
 
 	vec2 color_texture_pixel_size = read_draw_data_color_texture_pixel_size;
@@ -289,7 +403,11 @@ void main() {
 #[fragment]
 
 #include "canvas_uniforms_inc.glsl"
+#include "matrix_store_inc.glsl"
 #include "stdlib_inc.glsl"
+
+// FRAGCOORD: gl_FragCoord as in the upside-down render target, whichever way up this one is drawn.
+#define canvas_frag_coord vec4(gl_FragCoord.xy *vec2(1.0, frag_coord_transform.z) + frag_coord_transform.xy, gl_FragCoord.zw)
 
 in vec2 uv_interp;
 in vec2 vertex_interp;
@@ -336,12 +454,55 @@ uniform sampler2D atlas_texture; //texunit:-2
 uniform sampler2D shadow_atlas_texture; //texunit:-3
 #endif // DISABLE_LIGHTING
 uniform sampler2D color_buffer; //texunit:-4
-uniform sampler2D sdf_texture; //texunit:-5
+uniform highp sampler2D sdf_texture; //texunit:-5
 uniform sampler2D normal_texture; //texunit:-6
 uniform sampler2D specular_texture; //texunit:-7
 uniform sampler2D emission_texture; //texunit:-9
 
 uniform sampler2D color_texture; //texunit:0
+#ifdef USE_MULTI_TEXTURE
+// Rects of the default material in one batch with up to 8 textures (board task 916), `color_texture` being slot 0; an
+// instance says its own in the place of the instance uniform offset, which only a material's program reads.
+uniform sampler2D color_texture_1; //texunit:1
+uniform sampler2D color_texture_2; //texunit:2
+uniform sampler2D color_texture_3; //texunit:3
+uniform sampler2D color_texture_4; //texunit:4
+uniform sampler2D color_texture_5; //texunit:5
+uniform sampler2D color_texture_6; //texunit:6
+uniform sampler2D color_texture_7; //texunit:7
+
+// Level 0 by name, so that no sample needs derivatives inside a branch: a batch shares textures only under a filter
+// without mipmaps, where every level of detail reads the same.
+vec4 sample_batch_texture(vec2 p_uv) {
+	uint slot = read_draw_data_instance_offset;
+	if (slot < 4u) {
+		if (slot < 2u) {
+			return slot == 0u ? textureLod(color_texture, p_uv, 0.0) : textureLod(color_texture_1, p_uv, 0.0);
+		}
+		return slot == 2u ? textureLod(color_texture_2, p_uv, 0.0) : textureLod(color_texture_3, p_uv, 0.0);
+	}
+	if (slot < 6u) {
+		return slot == 4u ? textureLod(color_texture_4, p_uv, 0.0) : textureLod(color_texture_5, p_uv, 0.0);
+	}
+	return slot == 6u ? textureLod(color_texture_6, p_uv, 0.0) : textureLod(color_texture_7, p_uv, 0.0);
+}
+#endif // USE_MULTI_TEXTURE
+#ifdef USE_TILED_LIGHTS
+// Tiled lights (board task 918): the screen tile light lists the RenderingDevice renderers read from a buffer
+// (CanvasLighting2D::build_tile_lists()), four of its words to a texel, 256 texels to a row.
+uniform highp usampler2D tiled_light_texture; //texunit:-11
+
+uvec4 tiled_texel(uint p_texel) {
+	return texelFetch(tiled_light_texture, ivec2(int(p_texel & 255u), int(p_texel >> 8u)), 0);
+}
+#endif
+
+// 2D global illumination (board task 919): cascade 0 of the radiance cascades. A material whose textures leave no unit for it
+// gets none.
+#if defined(USE_GI) && !defined(NO_GI_UNIT)
+#define GI_LIT
+uniform highp sampler2D gi_texture; //texunit:-12
+#endif
 
 uniform mediump uint batch_flags;
 uniform highp uint specular_shininess_in;
@@ -362,9 +523,7 @@ layout(std140) uniform MaterialUniforms{ //ubo:3
 
 #GLOBALS
 
-float vec4_to_float(vec4 p_vec) {
-	return dot(p_vec, vec4(1.0 / (255.0 * 255.0 * 255.0), 1.0 / (255.0 * 255.0), 1.0 / 255.0, 1.0)) * 2.0 - 1.0;
-}
+#include "sdf_inc.glsl"
 
 vec2 screen_uv_to_sdf(vec2 p_uv) {
 	return screen_to_sdf * p_uv;
@@ -372,7 +531,7 @@ vec2 screen_uv_to_sdf(vec2 p_uv) {
 
 float texture_sdf(vec2 p_sdf) {
 	vec2 uv = p_sdf * sdf_to_tex.xy + sdf_to_tex.zw;
-	float d = vec4_to_float(texture(sdf_texture, uv));
+	float d = sample_sdf(sdf_texture, uv);
 	d *= SDF_MAX_LENGTH;
 	return d * tex_to_sdf;
 }
@@ -382,8 +541,8 @@ vec2 texture_sdf_normal(vec2 p_sdf) {
 
 	const float EPSILON = 0.001;
 	return normalize(vec2(
-			vec4_to_float(texture(sdf_texture, uv + vec2(EPSILON, 0.0))) - vec4_to_float(texture(sdf_texture, uv - vec2(EPSILON, 0.0))),
-			vec4_to_float(texture(sdf_texture, uv + vec2(0.0, EPSILON))) - vec4_to_float(texture(sdf_texture, uv - vec2(0.0, EPSILON)))));
+			sample_sdf(sdf_texture, uv + vec2(EPSILON, 0.0)) - sample_sdf(sdf_texture, uv - vec2(EPSILON, 0.0)),
+			sample_sdf(sdf_texture, uv + vec2(0.0, EPSILON)) - sample_sdf(sdf_texture, uv - vec2(0.0, EPSILON))));
 }
 
 vec2 sdf_to_screen_uv(vec2 p_sdf) {
@@ -454,8 +613,21 @@ vec3 light_normal_compute(vec3 light_vec, vec3 normal, vec3 base_color, vec3 lig
 
 #endif
 
+// The shadow test at (u, row, normalized depth): 1 behind an occluder. The same as the Forward+ texture_shadow(): the test is
+// made on the two texels to the left of and at u's texel, and the two results are blended by how far u is into its texel. A linear
+// filter on the depths would blend them before the test and move every edge. OpenGL ES 3.0 has no textureGather: two reads, each
+// at a texel centre, so the atlas's linear filter returns that texel alone (and wraps around the atlas's ends).
+float shadow_test(vec3 p) {
+	float width = float(textureSize(shadow_atlas_texture, 0).x);
+	float t = p.x * width;
+	float i = floor(t);
+	float left = step(SHADOW_DEPTH(vec2((i - 0.5) / width, p.y)), p.z);
+	float right = step(SHADOW_DEPTH(vec2((i + 0.5) / width, p.y)), p.z);
+	return mix(left, right, t - i);
+}
+
 /* clang-format off */
-#define SHADOW_TEST(m_uv) { highp float sd = SHADOW_DEPTH(m_uv); shadow += step(sd, shadow_uv.z / shadow_uv.w); }
+#define SHADOW_TEST(m_uv) { shadow += shadow_test(vec3((m_uv), shadow_uv.z / shadow_uv.w)); }
 /* clang-format on */
 
 #ifdef USE_CONTACT_SHADOWS
@@ -473,7 +645,10 @@ vec4 light_shadow_compute(uint light_base, vec4 light_color, vec4 shadow_uv
 	uint shadow_mode = light_array[light_base].flags & LIGHT_FLAGS_FILTER_MASK;
 
 	if (shadow_mode == LIGHT_FLAGS_SHADOW_NEAREST) {
-		SHADOW_TEST(shadow_uv.xy);
+		// One texel and no blend, the one Forward+ reads.
+		float width = float(textureSize(shadow_atlas_texture, 0).x);
+		float u = (floor(shadow_uv.x * width) + 0.5) / width;
+		shadow = step(SHADOW_DEPTH(vec2(u, shadow_uv.y)), shadow_uv.z / shadow_uv.w);
 #ifdef USE_CONTACT_SHADOWS
 	} else if (shadow_mode == LIGHT_FLAGS_SHADOW_CONTACT) {
 		shadow = contact_shadow(light_base, shadow_uv.xyz / shadow_uv.w);
@@ -619,6 +794,30 @@ float ambient_occlusion_factor(vec2 p_screen_pos) {
 }
 #endif
 
+#ifdef GI_LIT
+// The indirect light from the 2D global illumination at a screen position, as in the Forward+ canvas shader: cascade 0 holds
+// four direction bins per probe, one per quarter turn, in four tiles of the texture, with hardware bilinear between the probes
+// of one tile. Without a normal the bins average; with one each bin is weighed by the normal against a light direction at 45
+// degrees of height, scaled so that a flat normal gives the average.
+vec3 gi_irradiance(vec2 p_screen_pos, vec3 p_normal, bool p_normal_used) {
+	vec2 gi_size = vec2(textureSize(gi_texture, 0));
+	vec2 probes = gi_size * 0.5;
+	vec2 pp = clamp(p_screen_pos * (gi_params.y * 0.5), vec2(0.5), probes - 0.5);
+	vec3 sum = vec3(0.0);
+	for (int j = 0; j < 4; j++) {
+		vec2 tile = vec2(float(j & 1), float(j >> 1));
+		vec3 bin = textureLod(gi_texture, (tile * probes + pp) / gi_size, 0.0).rgb;
+		float w = 0.25;
+		if (p_normal_used) {
+			vec2 sign_xy = vec2((j == 1 || j == 2) ? -0.5 : 0.5, j >= 2 ? -0.5 : 0.5);
+			w = max(dot(p_normal, vec3(sign_xy, 0.70710678)), 0.0) * 0.35355339;
+		}
+		sum += bin * w;
+	}
+	return sum;
+}
+#endif
+
 float msdf_median(float r, float g, float b) {
 	return max(min(r, g), min(max(r, g), b));
 }
@@ -678,7 +877,7 @@ void main() {
 			color.a = a * color.a;
 		}
 	} else if (bool(read_draw_data_flags & INSTANCE_FLAGS_USE_LCD)) {
-		vec4 lcd_sample = texture(color_texture, uv);
+		vec4 lcd_sample = source_color_decode(texture(color_texture, uv), COLOR_TEXTURE_IS_SRGB);
 		if (lcd_sample.a == 1.0) {
 			color.rgb = lcd_sample.rgb * color.a;
 		} else {
@@ -688,11 +887,29 @@ void main() {
 #else
 	{
 #endif
-		color *= texture(color_texture, uv);
+#ifdef USE_MULTI_TEXTURE
+		color *= source_color_decode(sample_batch_texture(uv), COLOR_TEXTURE_IS_SRGB);
+#else
+		color *= source_color_decode(texture(color_texture, uv), COLOR_TEXTURE_IS_SRGB);
+#endif
 	}
 
 	uint light_count = read_draw_data_flags & uint(0xF); // Max 16 lights.
+#ifdef USE_GI_CAPTURE
+	// In the 2D global illumination capture the light count's bits are the item's gi_mode. The one lit item is the one that
+	// stands for a light with gi_contribute, lit by that light alone.
+#ifdef DISABLE_LIGHTING
+	light_count = 0u;
+#else
+	light_count = 1u;
+#endif
+#endif
 	bool using_light = light_count > 0u || directional_light_count > 0u;
+#ifdef USE_TILED_LIGHTS
+	// More lights reach this item than it can hold: it takes those of its screen tile, and tests each against itself.
+	bool tiled_item = bool(read_draw_data_flags & INSTANCE_FLAGS_TILED);
+	using_light = using_light || tiled_item;
+#endif
 
 	vec3 normal;
 
@@ -702,8 +919,19 @@ void main() {
 	bool normal_used = false;
 #endif
 
-	if (normal_used || (using_light && bool(batch_flags & BATCH_FLAGS_DEFAULT_NORMAL_MAP_USED))) {
+	// An item that takes global illumination reads its normal map too (the GI bins are weighed by it), lit or not.
+#ifdef GI_LIT
+	bool gi_item = bool(read_draw_data_flags & INSTANCE_FLAGS_GI);
+#else
+	bool gi_item = false;
+#endif
+
+	if (normal_used || ((using_light || gi_item) && bool(batch_flags & BATCH_FLAGS_DEFAULT_NORMAL_MAP_USED))) {
+#ifdef NO_NORMAL_MAP_UNIT
+		normal.xy = vec2(0.0);
+#else
 		normal.xy = texture(normal_texture, uv).xy * vec2(2.0, -2.0) - vec2(1.0, -1.0);
+#endif
 
 #if !defined(USE_ATTRIBUTES) && !defined(USE_PRIMITIVE)
 		if (bool(read_draw_data_flags & INSTANCE_FLAGS_TRANSPOSE_RECT)) {
@@ -728,7 +956,11 @@ void main() {
 #endif
 
 	if (specular_shininess_used || (using_light && normal_used && bool(batch_flags & BATCH_FLAGS_DEFAULT_SPECULAR_MAP_USED))) {
+#ifdef NO_SPECULAR_MAP_UNIT
+		specular_shininess = vec4(1.0);
+#else
 		specular_shininess = texture(specular_texture, uv);
+#endif
 		specular_shininess *= godot_unpackUnorm4x8(specular_shininess_in);
 		specular_shininess_used = true;
 	} else {
@@ -737,12 +969,14 @@ void main() {
 
 	// Emission (board task 542): see servers/rendering/renderer_rd/shaders/canvas.glsl.
 	vec3 emission = vec3(0.0);
+#ifndef NO_EMISSION_MAP_UNIT
 	if (bool(batch_flags & BATCH_FLAGS_DEFAULT_EMISSION_MAP_USED)) {
-		emission = texture(emission_texture, uv).rgb * emission_energy_in;
+		emission = source_color_decode(texture(emission_texture, uv), bool(batch_flags & BATCH_FLAGS_EMISSION_SRGB)).rgb * emission_energy_in;
 	}
+#endif
 
 #if defined(SCREEN_UV_USED)
-	vec2 screen_uv = gl_FragCoord.xy * screen_pixel_size;
+	vec2 screen_uv = canvas_frag_coord.xy * screen_pixel_size;
 #else
 	vec2 screen_uv = vec2(0.0);
 #endif
@@ -775,6 +1009,10 @@ void main() {
 	}
 
 	vec4 base_color = color;
+#if defined(USE_GI_CAPTURE) && !defined(DISABLE_LIGHTING)
+	// What the light adds over black (and over a white surface) is what it sends into the capture.
+	color.rgb = vec3(0.0);
+#endif
 
 #ifdef MODE_LIGHT_ONLY
 	float light_only_alpha = 0.0;
@@ -838,26 +1076,63 @@ void main() {
 
 	// Positional Lights
 
+	uint loop_count = light_count;
+#ifdef USE_TILED_LIGHTS
+	uint tile_word = 0u;
+	uint tile_texel_index = 0xFFFFFFFFu;
+	uvec4 tile_texel = uvec4(0u);
+	if (tiled_item) {
+		uvec4 header = tiled_texel(0u); // Tiles across and down, and one over their size.
+		uvec2 tile = uvec2(clamp(ivec2(vertex * uintBitsToFloat(header.z)), ivec2(0), ivec2(header.xy) - 1));
+		tile_word = TILED_TILES_BASE + (tile.y * header.x + tile.x) * TILED_TILE_STRIDE;
+		loop_count = min(tiled_texel(tile_word >> 2u)[tile_word & 3u], TILED_MAX_LIGHTS_PER_TILE);
+	}
+	for (uint i = 0u; i < TILED_MAX_LIGHTS_PER_TILE; i++) {
+#else
 	for (uint i = 0u; i < MAX_LIGHTS_PER_ITEM; i++) {
-		if (i >= light_count) {
+#endif
+		if (i >= loop_count) {
 			break;
 		}
 		uint light_base;
-		if (i < 8u) {
-			if (i < 4u) {
-				light_base = read_draw_data_lights[0];
-			} else {
-				light_base = read_draw_data_lights[1];
+		bool shadow_masked;
+#ifdef USE_TILED_LIGHTS
+		if (tiled_item) {
+			uint word = tile_word + 1u + (i >> 2u);
+			if (word >> 2u != tile_texel_index) {
+				tile_texel_index = word >> 2u;
+				tile_texel = tiled_texel(tile_texel_index);
 			}
+			light_base = (tile_texel[word & 3u] >> ((i & 3u) * 8u)) & uint(0xFF);
+			// The light's item mask, item shadow mask and z range: words 4 to 7 of the lists for light 0, so one texel each.
+			uvec4 info = tiled_texel(1u + light_base);
+			uint item_mask = read_draw_data_lights[1];
+			int item_z = int(read_draw_data_lights[2]);
+			if ((item_mask & info.x) == 0u || item_z < int(info.z) || item_z > int(info.w)) {
+				continue;
+			}
+			shadow_masked = (item_mask & info.y) != 0u;
 		} else {
-			if (i < 12u) {
-				light_base = read_draw_data_lights[2];
+#endif
+			shadow_masked = bool(read_draw_data_flags & uint(INSTANCE_FLAGS_SHADOW_MASKED << i));
+			if (i < 8u) {
+				if (i < 4u) {
+					light_base = read_draw_data_lights[0];
+				} else {
+					light_base = read_draw_data_lights[1];
+				}
 			} else {
-				light_base = read_draw_data_lights[3];
+				if (i < 12u) {
+					light_base = read_draw_data_lights[2];
+				} else {
+					light_base = read_draw_data_lights[3];
+				}
 			}
+			light_base >>= (i & 3u) * 8u;
+			light_base &= uint(0xFF);
+#ifdef USE_TILED_LIGHTS
 		}
-		light_base >>= (i & 3u) * 8u;
-		light_base &= uint(0xFF);
+#endif
 
 		vec2 tex_uv = (vec4(vertex, 0.0, 1.0) * mat4(light_array[light_base].texture_matrix[0], light_array[light_base].texture_matrix[1], vec4(0.0, 0.0, 1.0, 0.0), vec4(0.0, 0.0, 0.0, 1.0))).xy; //multiply inverse given its transposed. Optimizer removes useless operations.
 		vec2 tex_uv_atlas = tex_uv * light_array[light_base].atlas_rect.zw + light_array[light_base].atlas_rect.xy;
@@ -892,7 +1167,7 @@ void main() {
 		}
 #endif
 
-		if (bool(light_array[light_base].flags & LIGHT_FLAGS_HAS_SHADOW) && bool(read_draw_data_flags & uint(INSTANCE_FLAGS_SHADOW_MASKED << i))) {
+		if (bool(light_array[light_base].flags & LIGHT_FLAGS_HAS_SHADOW) && shadow_masked) {
 			vec2 shadow_pos = (vec4(shadow_vertex, 0.0, 1.0) * mat4(light_array[light_base].shadow_matrix[0], light_array[light_base].shadow_matrix[1], vec4(0.0, 0.0, 1.0, 0.0), vec4(0.0, 0.0, 0.0, 1.0))).xy; //multiply inverse given its transposed. Optimizer removes useless operations.
 
 			vec2 pos_norm = normalize(shadow_pos);
@@ -939,6 +1214,43 @@ void main() {
 	}
 
 	light_blend_resolve(color.rgb, lighten_acc, mix_acc);
+#endif
+
+#if defined(GI_LIT) && !defined(MODE_UNSHADED) && !defined(MODE_LIGHT_ONLY)
+	if (gi_item) {
+		// Indirect light from the 2D global illumination, added like a light: the item's color times what arrives (gi_params.x
+		// is LightingEnvironment2D's gi_bounce_strength).
+		color.rgb += base_color.rgb * gi_irradiance(vertex, normal, normal_used) * gi_params.x;
+	}
+#endif
+
+#ifdef USE_GI_CAPTURE
+	// The 2D global illumination capture: rgb is the premultiplied radiance the item sends back, a how much of the light behind
+	// it the item blocks. See servers/rendering/renderer_rd/shaders/canvas.glsl, whose formula this is.
+	{
+		uint gi_mode = read_draw_data_flags & 3u;
+		// The capture target blends in linear light (HDR 2D, board task 920), so the colors are linear here already, as in the
+		// RenderingDevice renderers.
+		vec3 gi_color = max(color.rgb, vec3(0.0));
+		vec3 gi_radiance = vec3(0.0);
+		float gi_opacity = 0.0;
+		if ((gi_mode & 1u) != 0u) {
+			// An emitter that does not block is a thin glowing medium, its light per viewport pixel of path (ambient_occlusion.x:
+			// viewport pixels per GI pixel). One that blocks too is a surface.
+			float gi_medium = (gi_mode & 2u) != 0u ? 1.0 : ambient_occlusion.x;
+			vec3 gi_emit = emission;
+			if ((read_draw_data_flags & INSTANCE_FLAGS_GI_EMIT_COLOR) != 0u) {
+				gi_emit += gi_color;
+			}
+			gi_radiance += gi_emit * uintBitsToFloat(read_draw_data_lights.y) * (color.a * gi_medium);
+		}
+		if ((gi_mode & 2u) != 0u) {
+			gi_opacity = color.a;
+			gi_radiance += gi_color * (color.a * ambient_occlusion.w);
+		}
+		frag_color = vec4(gi_radiance, gi_opacity);
+		return;
+	}
 #endif
 
 #ifdef MODE_LIGHT_ONLY

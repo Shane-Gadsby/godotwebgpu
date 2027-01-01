@@ -229,6 +229,10 @@ LangDialect LangDialect::build(const Ref<ProjectIndexSnapshot> &p_snapshot) {
 			element.script_file = c.script_path;
 			element.slots = c.slots;
 			for (const String &prop : c.props) {
+				if (const LangComponentExport *ex = c.find_export(prop)) {
+					element.attributes.push_back(make_attribute(prop, vformat("Sets the script's exported variable `%s: %s` (`%s`).", ex->variable, ex->type.is_empty() ? String("Variant") : ex->type, c.script_path), element.doc_url));
+					continue;
+				}
 				element.attributes.push_back(make_attribute(prop, vformat("Read by the component's script (`%s`).", c.script_path), element.doc_url));
 			}
 			out.elements.push_back(element);

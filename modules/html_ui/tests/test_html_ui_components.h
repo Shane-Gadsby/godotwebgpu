@@ -30,10 +30,12 @@
 
 #pragma once
 
+#include "core/config/project_settings.h"
 #include "tests/test_macros.h"
 
 #include "modules/gdscript/gdscript.h"
 #include "modules/html_ui/view/html_component.h"
+#include "modules/html_ui/view/html_document.h"
 #include "modules/html_ui/view/html_element.h"
 #include "modules/html_ui/view/html_view.h"
 
@@ -211,7 +213,7 @@ TEST_CASE("[HtmlUI][Components] script lifecycle: _ready, _attribute_changed, _r
 
 		host->remove();
 		CHECK(comp->get("log") == Variant(Array({ "ready:3:true", "attr:count:3:4", "attr:label::x", "attr:count:4:", "removed" })));
-		CHECK_FALSE(host->is_valid());
+		CHECK(host->is_valid()); // taken out, not destroyed
 		memdelete(view);
 	}
 	GDScriptLanguage::get_singleton()->finish();
@@ -368,6 +370,364 @@ TEST_CASE("[HtmlUI][Components] reloading the document drops the old instances")
 		memdelete(view);
 	}
 	GDScriptLanguage::get_singleton()->finish();
+}
+
+// ---- Exported variables as attributes (task 636) ----
+
+static const char *EXPORTS_SCRIPT =
+		"extends HtmlComponent\n"
+		"enum Mode { SMALL, BIG }\n"
+		"@export var max_hp: int = 3\n"
+		"@export var ratio: float = 0.5\n"
+		"@export var enabled: bool = false\n"
+		"@export var label: String = \"none\"\n"
+		"@export var tint: Color = Color.WHITE\n"
+		"@export var mode: Mode = Mode.SMALL\n"
+		"@export var offset: Vector2 = Vector2.ZERO\n"
+		"@export var items: Array = []\n"
+		"@export var data: Resource\n"
+		"@export var table: Dictionary = {}\n"
+		"var private_state = 7\n"
+		"var log = []\n"
+		"func _ready(_h):\n"
+		"\tlog.append('ready:%d' % max_hp)\n"
+		"func _attribute_changed(n, o, v):\n"
+		"\tlog.append('%s:%s:%s:%d' % [n, o, v, max_hp])\n";
+
+TEST_CASE("[HtmlUI][Components] exported script variables receive the host's same-named attributes, typed, before _ready (task 636)") {
+	GDScriptLanguage::get_singleton()->init();
+	{
+		Registered reg;
+		reg.add("stat-bar", "<b></b>", make_script(EXPORTS_SCRIPT));
+		HtmlView *view = make_view("<body><stat-bar id='a' max-hp='5' ratio='0.25' enabled label='hi there' tint='#ff0000' mode='big' offset='3 4.5' private-state='9'></stat-bar><stat-bar id='d'></stat-bar><stat-bar id='u' MAX_HP='7'></stat-bar></body>");
+		Ref<RefCounted> c = view->get_element_by_id("a")->get_component();
+		REQUIRE(c.is_valid());
+		CHECK(int(c->get("max_hp")) == 5);
+		CHECK(double(c->get("ratio")) == doctest::Approx(0.25));
+		CHECK(bool(c->get("enabled")) == true);
+		CHECK(String(c->get("label")) == "hi there");
+		CHECK(Color(c->get("tint")) == Color(1, 0, 0));
+		CHECK(int(c->get("mode")) == 1); // the enum, by name
+		CHECK(Vector2(c->get("offset")) == Vector2(3, 4.5));
+		CHECK(int(c->get("private_state")) == 7); // not exported: a page cannot reach it
+		CHECK(Array(c->get("log"))[0] == Variant("ready:5")); // set before _ready
+		// An element with no attributes keeps the script's own values.
+		Ref<RefCounted> d = view->get_element_by_id("d")->get_component();
+		CHECK(int(d->get("max_hp")) == 3);
+		CHECK(String(d->get("label")) == "none");
+		CHECK(int(view->get_element_by_id("u")->get_component()->get("max_hp")) == 7); // any spelling of the name
+		CHECK(view->get_console().get_entries().size() == 0);
+		memdelete(view);
+	}
+	GDScriptLanguage::get_singleton()->finish();
+}
+
+TEST_CASE("[HtmlUI][Components] an attribute changed later updates the variable, then calls _attribute_changed; removing it restores the default (task 636)") {
+	GDScriptLanguage::get_singleton()->init();
+	{
+		Registered reg;
+		reg.add("stat-bar", "<b></b>", make_script(EXPORTS_SCRIPT));
+		HtmlView *view = make_view("<body><stat-bar id='a' max-hp='5'></stat-bar></body>");
+		Ref<HtmlElement> host = view->get_element_by_id("a");
+		Ref<RefCounted> c = host->get_component();
+		host->set_attribute("max-hp", "8");
+		CHECK(int(c->get("max_hp")) == 8);
+		host->set_attribute("enabled", ""); // a flag
+		CHECK(bool(c->get("enabled")) == true);
+		host->remove_attribute("enabled");
+		CHECK(bool(c->get("enabled")) == false);
+		host->remove_attribute("max-hp");
+		CHECK(int(c->get("max_hp")) == 3); // the script's default is back
+		// The hook saw the new value of the variable, and the old string arguments are as before.
+		const Array log = c->get("log");
+		CHECK(log[1] == Variant("max-hp:5:8:8"));
+		CHECK(log[2] == Variant("enabled:::8"));
+		CHECK(log[3] == Variant("enabled:::8"));
+		CHECK(log[4] == Variant("max-hp:8::3"));
+		CHECK(view->get_console().get_entries().size() == 0);
+		memdelete(view);
+	}
+	GDScriptLanguage::get_singleton()->finish();
+}
+
+TEST_CASE("[HtmlUI][Components] a value that does not fit the variable is one problem at the attribute, not a crash (task 636)") {
+	GDScriptLanguage::get_singleton()->init();
+	{
+		Registered reg;
+		reg.add("stat-bar", "<b></b>", make_script(EXPORTS_SCRIPT));
+		HtmlView *view = memnew(HtmlView);
+		view->set_size(Size2(400, 300));
+		ERR_PRINT_OFF; // the engine prints each problem too
+		view->load_html_string("<body>\n<stat-bar id='a' max-hp='lots' offset='1 2 3'></stat-bar></body>", "res://ui/bars.html");
+		view->update_now();
+		Ref<RefCounted> c = view->get_element_by_id("a")->get_component();
+		REQUIRE(c.is_valid());
+		CHECK(int(c->get("max_hp")) == 3); // kept
+		CHECK(Vector2(c->get("offset")) == Vector2());
+		REQUIRE(view->get_console().get_entries().size() == 2);
+		const HtmlConsole::Entry &entry = view->get_console().get_entries()[0];
+		CHECK(entry.level == HtmlConsole::LEVEL_WARNING);
+		CHECK(entry.text.contains("\"lots\" is not an int"));
+		CHECK(entry.text.contains("Write a whole number")); // what to write instead
+		CHECK(entry.element.contains("stat-bar"));
+		// Where: the attribute, line 2 of the page.
+		REQUIRE(!entry.stack.is_empty());
+		CHECK(entry.stack[0].file == "res://ui/bars.html");
+		CHECK(entry.stack[0].line == 2);
+
+		// A later bad value too, and an enum name that does not exist.
+		Ref<HtmlElement> host = view->get_element_by_id("a");
+		host->set_attribute("mode", "huge");
+		CHECK(int(c->get("mode")) == 0);
+		CHECK(view->get_console().get_entries().size() == 3);
+		CHECK(view->get_console().get_entries()[2].text.contains("Small, Big")); // the names as GDScript lists them
+		ERR_PRINT_ON;
+		memdelete(view);
+	}
+	GDScriptLanguage::get_singleton()->finish();
+}
+
+TEST_CASE("[HtmlUI][Components][Binding] bind:attr.<name> hands an exported variable the real Variant, not its text (task 636)") {
+	GDScriptLanguage::get_singleton()->init();
+	{
+		Registered reg;
+		reg.add("stat-bar", "<b></b>", make_script(EXPORTS_SCRIPT));
+		Ref<GDScript> model_script = make_script(
+				"extends RefCounted\n"
+				"var things = [1, 'two', {'k': 3}]\n"
+				"var res = Resource.new()\n"
+				"var table = {'a': [1, 2]}\n"
+				"var hp = 12\n");
+		Ref<RefCounted> model;
+		model.instantiate();
+		model->set_script(model_script);
+		HtmlView *view = memnew(HtmlView);
+		view->set_size(Size2(400, 300));
+		view->set_model(model);
+		view->load_html_string("<body><stat-bar id='a' bind:attr.items='things' bind:attr.data='res' bind:attr.table='table' bind:attr.max-hp='hp' bind:attr.enabled='hp > 10'></stat-bar></body>");
+		view->update_now();
+		Ref<RefCounted> c = view->get_element_by_id("a")->get_component();
+		REQUIRE(c.is_valid());
+		const Array items = c->get("items");
+		REQUIRE(items.size() == 3);
+		CHECK(items[1] == Variant("two"));
+		CHECK(Dictionary(items[2])["k"] == Variant(3)); // a real Dictionary inside the real Array, not text
+		CHECK(c->get("data") == model->get("res")); // the very same Resource
+		CHECK(Dictionary(c->get("table")).has("a"));
+		CHECK(int(c->get("max_hp")) == 12);
+		CHECK(bool(c->get("enabled")) == true);
+		// An Array is not written to the page as text.
+		CHECK_FALSE(view->get_element_by_id("a")->has_attribute("items"));
+
+		// The model changes: the component hears of it.
+		model->set("hp", 4);
+		view->notify_changed("hp");
+		view->update_now();
+		CHECK(int(c->get("max_hp")) == 4);
+		CHECK(bool(c->get("enabled")) == false);
+		model->set("things", Array({ 7 }));
+		view->notify_changed("things");
+		view->update_now();
+		CHECK(Array(c->get("items")).size() == 1);
+		CHECK(view->get_console().get_entries().size() == 0);
+		memdelete(view);
+	}
+	GDScriptLanguage::get_singleton()->finish();
+}
+
+TEST_CASE("[HtmlUI][Components] a component whose script exports nothing and reads attributes by hand works as before (task 636)") {
+	GDScriptLanguage::get_singleton()->init();
+	{
+		Registered reg;
+		Ref<GDScript> script = make_script(
+				"extends RefCounted\n"
+				"var count = 0\n"
+				"var seen = []\n"
+				"func _ready(host):\n"
+				"\tcount = int(host.get_attribute('count'))\n"
+				"func _attribute_changed(name, old_value, new_value):\n"
+				"\tif name == 'count':\n"
+				"\t\tcount = int(new_value)\n"
+				"\tseen.append(name)\n");
+		reg.add("old-style", "<b></b>", script);
+		HtmlView *view = make_view("<body><old-style id='a' count='2'></old-style></body>");
+		Ref<HtmlElement> host = view->get_element_by_id("a");
+		Ref<RefCounted> c = host->get_component();
+		CHECK(int(c->get("count")) == 2);
+		host->set_attribute("count", "6");
+		CHECK(int(c->get("count")) == 6);
+		CHECK(c->get("seen") == Variant(Array({ "count" })));
+		memdelete(view);
+	}
+	GDScriptLanguage::get_singleton()->finish();
+}
+
+TEST_CASE("[HtmlUI][Components] the exported variables of a script, listed by the shared reader (task 636)") {
+	GDScriptLanguage::get_singleton()->init();
+	{
+		Ref<GDScript> script = make_script(EXPORTS_SCRIPT);
+		Vector<ComponentExport> exports;
+		ComponentProps::collect(script, exports);
+		Vector<String> names;
+		for (const ComponentExport &e : exports) {
+			names.push_back(e.attribute);
+		}
+		CHECK(names == Vector<String>({ "max-hp", "ratio", "enabled", "label", "tint", "mode", "offset", "items", "data", "table" }));
+		CHECK(ComponentProps::attribute_for("MaxHp") == "max-hp");
+		const ComponentExport *mode = ComponentProps::find(exports, "Mode");
+		REQUIRE(mode != nullptr);
+		Variant value;
+		String what, fix;
+		CHECK(ComponentProps::from_text(*mode, "BIG", value, what, fix));
+		CHECK(int(value) == 1);
+		CHECK(ComponentProps::to_text(*mode, 1) == "Big");
+		const ComponentExport *tint = ComponentProps::find(exports, "tint");
+		REQUIRE(tint != nullptr);
+		CHECK(ComponentProps::to_text(*tint, Color(1, 0, 0)) == "#ff0000");
+		const ComponentExport *offset = ComponentProps::find(exports, "offset");
+		REQUIRE(offset != nullptr);
+		CHECK(ComponentProps::to_text(*offset, Vector2(3, 4.5)) == "3 4.5");
+		CHECK_FALSE(ComponentProps::from_text(*offset, "3", value, what, fix));
+		CHECK(what.contains("is not a Vector2"));
+	}
+	GDScriptLanguage::get_singleton()->finish();
+}
+
+TEST_CASE("[HtmlUI][Components][Binding] a component made by bind:for binds its own template after its script attached (task 773)") {
+	GDScriptLanguage::get_singleton()->init();
+	{
+		Registered reg;
+		reg.add("name-tag", "<button class='b' bind:attr.aria-label=\"label_for()\" bind:attr.data-n=\"count\"></button>",
+				make_script(
+						"extends HtmlComponent\n"
+						"@export var who := ''\n"
+						"var count := 7\n"
+						"func label_for():\n"
+						"\treturn 'Hello ' + who\n"));
+		Ref<GDScript> model_script = make_script(
+				"extends RefCounted\n"
+				"var names = ['a', 'b']\n");
+		Ref<RefCounted> model;
+		model.instantiate();
+		model->set_script(model_script);
+		HtmlView *view = memnew(HtmlView);
+		view->set_size(Size2(400, 300));
+		view->set_model(model);
+		view->load_html_string("<body><name-tag id='solo' who='solo'></name-tag><div bind:for='n in names'><name-tag bind:attr.who='n'></name-tag></div></body>");
+		view->update_now();
+		// Outside a list, as before.
+		CHECK(view->get_element_by_id("solo")->query_selector("button")->get_attribute("aria-label") == "Hello solo");
+		// In a list: the script is there when the template's bindings first run.
+		TypedArray<HtmlElement> buttons = view->query_selector_all("div button");
+		REQUIRE(buttons.size() == 2);
+		CHECK(Ref<HtmlElement>(buttons[0])->get_attribute("aria-label") == "Hello a");
+		CHECK(Ref<HtmlElement>(buttons[1])->get_attribute("aria-label") == "Hello b");
+		CHECK(Ref<HtmlElement>(buttons[0])->get_attribute("data-n") == "7");
+		CHECK(view->get_console().get_entries().size() == 0);
+
+		// Rows added later are the same.
+		model->set("names", Array({ "a", "b", "c" }));
+		view->notify_changed("names");
+		view->update_now();
+		buttons = view->query_selector_all("div button");
+		REQUIRE(buttons.size() == 3);
+		CHECK(Ref<HtmlElement>(buttons[2])->get_attribute("aria-label") == "Hello c");
+		CHECK(view->get_console().get_entries().size() == 0);
+		memdelete(view);
+	}
+	GDScriptLanguage::get_singleton()->finish();
+}
+
+static HtmlView *make_view_925(const String &p_html) {
+	HtmlView *view = memnew(HtmlView);
+	ProjectSettings::get_singleton()->set_meta("v925", view);
+	view->set_size(Size2(400, 300));
+	view->load_html_string(p_html);
+	view->update_now();
+	return view;
+}
+
+// Task 925: load_html_string() had the page's sheets collected before the components' _ready and marked them as taken afterwards,
+// so a <style> a _ready added, changed or removed was missed.
+TEST_CASE("[HtmlUI][Components][Style] a <style> a component's _ready adds, changes or removes is applied (task 925)") {
+	GDScriptLanguage::get_singleton()->init();
+	{
+		struct Way {
+			String name;
+			String ready; // the body of _ready(h)
+			String width; // of #t afterwards
+		};
+		const Way ways[] = {
+			{ "inner_html", "h.inner_html = '<style>#t { width: 33px }</style>'", "33px" },
+			{ "nested inner_html", "h.inner_html = '<div><p><style>#t { width: 34px }</style></p></div>'", "34px" },
+			{ "insert_adjacent_html", "h.insert_adjacent_html('beforeend', '<div><style>#t { width: 35px }</style></div>')", "35px" },
+			{ "append_child", "var s = ProjectSettings.get_meta('v925').create_element('style')\n\ts.text_content = '#t { width: 36px }'\n\th.append_child(s)", "36px" },
+			{ "append_child of a wrapper", "var v = ProjectSettings.get_meta('v925')\n\tvar d = v.create_element('div')\n\tvar p = v.create_element('p')\n\tvar s = v.create_element('style')\n\ts.text_content = '#t { width: 37px }'\n\tp.append_child(s)\n\td.append_child(p)\n\th.append_child(d)", "37px" },
+			{ "text of the page's <style>", "ProjectSettings.get_meta('v925').get_element_by_id('page').text_content = '#t { width: 38px }'", "38px" },
+			{ "removing the page's <style>", "ProjectSettings.get_meta('v925').get_element_by_id('page').remove()", "100px" },
+			{ "emptying what holds the page's <style>", "ProjectSettings.get_meta('v925').get_element_by_id('holder').inner_html = ''", "100px" },
+		};
+		for (const Way &way : ways) {
+			INFO(way.name);
+			Registered reg;
+			reg.add("sty-le", "<b></b>", make_script(String("extends HtmlComponent\nfunc _ready(h):\n\t") + way.ready + "\n"));
+			const String page = "<style>#t { display: block; width: 100px }</style><div id='holder'><style id='page'>#t { width: 50px }</style></div><body><div id='t'></div><sty-le id='w'></sty-le></body>";
+
+			// Added by _ready as the page loads.
+			HtmlView *view = make_view_925(page);
+			CHECK(view->get_computed_style(view->get_element_by_id("t"), "width") == way.width);
+			memdelete(view);
+
+			// The same page from an HtmlDocument.
+			Ref<HtmlDocument> document;
+			document.instantiate();
+			document->set_source(page);
+			view = memnew(HtmlView);
+			ProjectSettings::get_singleton()->set_meta("v925", view);
+			view->set_size(Size2(400, 300));
+			view->set_document(document);
+			view->update_now();
+			CHECK(view->get_computed_style(view->get_element_by_id("t"), "width") == way.width);
+			memdelete(view);
+
+			// The same component put into a page that is already up.
+			view = make_view_925("<style>#t { display: block; width: 100px }</style><div id='holder'><style id='page'>#t { width: 50px }</style></div><body><div id='t'></div></body>");
+			view->query_selector("body")->insert_adjacent_html("beforeend", "<sty-le></sty-le>");
+			view->update_now();
+			CHECK(view->get_computed_style(view->get_element_by_id("t"), "width") == way.width);
+			memdelete(view);
+		}
+	}
+	ProjectSettings::get_singleton()->remove_meta("v925");
+	GDScriptLanguage::get_singleton()->finish();
+}
+
+// The same gap on a page that is up: only the changed element's own children were looked at for a <style>.
+TEST_CASE("[HtmlUI][Components][Style] a <style> deeper inside what script inserts is applied (task 925)") {
+	HtmlView *view = make_view("<body><style>#t { display: block; width: 100px }</style><div id='t'></div><div id='h'></div></body>");
+	Ref<HtmlElement> h = view->get_element_by_id("h");
+	Ref<HtmlElement> t = view->get_element_by_id("t");
+
+	h->set_inner_html("<div><p><style>#t { width: 41px }</style></p></div>");
+	view->update_now();
+	CHECK(view->get_computed_style(t, "width") == "41px");
+
+	h->insert_adjacent_html("beforeend", "<div><style>#t { width: 42px }</style></div>");
+	view->update_now();
+	CHECK(view->get_computed_style(t, "width") == "42px");
+
+	Ref<HtmlElement> wrapper = view->create_element("div");
+	Ref<HtmlElement> style = view->create_element("style");
+	style->set_text_content("#t { width: 43px }");
+	wrapper->append_child(style);
+	h->append_child(wrapper);
+	view->update_now();
+	CHECK(view->get_computed_style(t, "width") == "43px");
+
+	h->set_inner_html("");
+	view->update_now();
+	CHECK(view->get_computed_style(t, "width") == "100px");
+	memdelete(view);
 }
 
 } // namespace TestHtmlUIComponents

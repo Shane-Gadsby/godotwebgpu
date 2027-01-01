@@ -48,10 +48,13 @@
 #define RB_TEX_COLOR SNAME("color")
 #define RB_TEX_COLOR_MSAA SNAME("color_msaa")
 #define RB_TEX_COLOR_UPSCALED SNAME("color_upscaled")
+#define RB_TEX_COLOR_OVERSIZED SNAME("color_oversized")
 #define RB_TEX_COLOR_SUBSAMPLED SNAME("color_subsampled")
 #define RB_TEX_COLOR_MSAA_SUBSAMPLED SNAME("color_msaa_subsampled")
 #define RB_TEX_DEPTH SNAME("depth")
 #define RB_TEX_DEPTH_MSAA SNAME("depth_msaa")
+// The R32Float target of the compute MSAA resolve, where RB_TEX_DEPTH has to be a depth format instead.
+#define RB_TEX_DEPTH_RESOLVE SNAME("depth_resolve")
 #define RB_TEX_DEPTH_SUBSAMPLED SNAME("depth_subsampled")
 #define RB_TEX_DEPTH_MSAA_SUBSAMPLED SNAME("depth_msaa_subsampled")
 #define RB_TEX_VELOCITY SNAME("velocity")
@@ -59,6 +62,8 @@
 
 #define RB_TEX_BLUR_0 SNAME("blur_0")
 #define RB_TEX_BLUR_1 SNAME("blur_1")
+#define RB_TEX_BOKEH_TILE_0 SNAME("bokeh_tile_0")
+#define RB_TEX_BOKEH_TILE_1 SNAME("bokeh_tile_1")
 
 #define RB_TEX_BACK_COLOR SNAME("back_color")
 #define RB_TEX_BACK_DEPTH SNAME("back_depth")
@@ -78,6 +83,7 @@ private:
 	// Our render target represents our final destination that we display on screen.
 	RID render_target;
 	Size2i target_size = Size2i(0, 0);
+	Size2i history_size = Size2i(0, 0);
 	uint32_t view_count = 1;
 
 	// The internal size of the textures we render 3D to in case we render at a lower resolution and upscale
@@ -261,6 +267,9 @@ public:
 	_FORCE_INLINE_ Size2i get_internal_size() const { return internal_size; }
 	_FORCE_INLINE_ Size2i get_max_internal_size() const { return max_internal_size; }
 	_FORCE_INLINE_ Size2i get_target_size() const { return target_size; }
+	// The size the temporal upscaler (FSR 2, FSR 3) resolves to: the target size, or larger with an oversized history.
+	_FORCE_INLINE_ Size2i get_history_size() const { return history_size; }
+	_FORCE_INLINE_ bool has_oversized_history() const { return history_size != target_size; }
 	_FORCE_INLINE_ RSE::ViewportScaling3DMode get_scaling_3d_mode() const { return scaling_3d_mode; }
 	_FORCE_INLINE_ float get_fsr_sharpness() const { return fsr_sharpness; }
 	_FORCE_INLINE_ RSE::ViewportDLSSQuality get_dlss_quality() const { return dlss_quality; }
@@ -317,6 +326,12 @@ public:
 	RID get_depth_msaa(uint32_t p_layer) {
 		return get_texture_slice(RB_SCOPE_BUFFERS, RB_TEX_DEPTH_MSAA, p_layer, 0);
 	}
+	// Whether RB_TEX_DEPTH is a depth-format copy of what the MSAA resolve writes to RB_TEX_DEPTH_RESOLVE.
+	bool has_separate_depth_resolve() const { return has_texture(RB_SCOPE_BUFFERS, RB_TEX_DEPTH_RESOLVE); }
+	// Where the compute MSAA depth resolve writes: get_depth_texture(), or the R32Float texture it is copied from.
+	RID get_depth_resolve_target(const uint32_t p_layer) {
+		return has_separate_depth_resolve() ? get_texture_slice(RB_SCOPE_BUFFERS, RB_TEX_DEPTH_RESOLVE, p_layer, 0) : get_depth_texture(p_layer);
+	}
 
 	RID get_color_subsampled();
 	RID get_color_msaa_subsampled();
@@ -346,6 +361,11 @@ public:
 	}
 	_FORCE_INLINE_ RID get_upscaled_texture(const uint32_t p_layer) {
 		return get_texture_slice(RB_SCOPE_BUFFERS, RB_TEX_COLOR_UPSCALED, p_layer, 0);
+	}
+	// What the temporal upscaler writes to: the upscaled texture, or with an oversized history the larger one that
+	// HistoryResolve then filters into it.
+	_FORCE_INLINE_ RID get_upscaler_output(const uint32_t p_layer) {
+		return get_texture_slice(RB_SCOPE_BUFFERS, has_oversized_history() ? RB_TEX_COLOR_OVERSIZED : RB_TEX_COLOR_UPSCALED, p_layer, 0);
 	}
 
 	// Velocity, currently only used by TAA (Clustered) but we'll be using this in other places soon too.

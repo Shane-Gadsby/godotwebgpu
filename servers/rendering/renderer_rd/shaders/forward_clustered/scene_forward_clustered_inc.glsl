@@ -169,6 +169,38 @@ bool sc_light_extras() {
 	return ((sc_packed_1() >> 8) & 1U) != 0;
 }
 
+// Some omni, spot or area light has a contact shadow layer this frame. A constant for the same reason.
+bool sc_positional_contact_shadows() {
+	return ((sc_packed_1() >> 9) & 1U) != 0;
+}
+
+// The draw fades with a dither (visibility range fade modes ending in DITHERED).
+bool sc_dithered_fade() {
+	return ((sc_packed_1() >> 10) & 1U) != 0;
+}
+
+// What the view has, as sc_cluster_has_area_light() says for area lights. Constants, so a scene without one of these
+// compiles its code out: on a Mali phone that code cost time in every pixel although it never ran.
+bool sc_cluster_has_omni_light() {
+	return ((sc_packed_1() >> 11) & 1U) != 0;
+}
+
+bool sc_cluster_has_spot_light() {
+	return ((sc_packed_1() >> 12) & 1U) != 0;
+}
+
+bool sc_cluster_has_decal() {
+	return ((sc_packed_1() >> 13) & 1U) != 0;
+}
+
+bool sc_cluster_has_reflection_probe() {
+	return ((sc_packed_1() >> 14) & 1U) != 0;
+}
+
+bool sc_use_fog() {
+	return ((sc_packed_1() >> 15) & 1U) != 0;
+}
+
 float sc_luminance_multiplier() {
 	// Not used in clustered renderer but we share some code with the mobile renderer that requires this.
 	return 1.0;
@@ -198,6 +230,7 @@ layout(constant_id = 2) const bool sc_emulate_point_size = false;
 
 layout(set = 0, binding = 2) uniform sampler shadow_sampler;
 
+#define INSTANCE_FLAGS_DITHER_INVERT (1 << 0)
 #define INSTANCE_FLAGS_DYNAMIC (1 << 3)
 #define INSTANCE_FLAGS_NON_UNIFORM_SCALE (1 << 4)
 #define INSTANCE_FLAGS_USE_GI_BUFFERS (1 << 5)
@@ -217,6 +250,11 @@ layout(set = 0, binding = 2) uniform sampler shadow_sampler;
 #define SCREEN_SPACE_EFFECTS_FLAGS_USE_SSR (1 << 2)
 #define SCREEN_SPACE_EFFECTS_FLAGS_RESOLVE_SSR (1 << 3)
 #define SCREEN_SPACE_EFFECTS_FLAGS_USE_SSCS (1 << 4)
+#define SCREEN_SPACE_EFFECTS_FLAGS_USE_SSS (1 << 5)
+// The ambient occlusion texture also holds the GTAO bent normal, octahedral in gb (effects/gtao.glsl).
+#define SCREEN_SPACE_EFFECTS_FLAGS_USE_BENT_NORMALS (1 << 6)
+// The alpha pass: only an alpha to coverage cut-out reads the flags above.
+#define SCREEN_SPACE_EFFECTS_FLAGS_CUTOUTS_ONLY (1 << 7)
 
 layout(set = 0, binding = 3, std430) restrict readonly buffer OmniLights {
 	LightData data[];
@@ -341,6 +379,11 @@ layout(set = 1, binding = 0, std140) uniform SceneDataBlock {
 }
 scene_data_block;
 
+// For code after the shader's `projection_matrix` macro, which cannot name the member itself.
+vec3 scene_view_vector(vec3 p_vertex) {
+	return scene_view_vector(scene_data_block.data.projection_matrix, p_vertex, vec3(0.0));
+}
+
 struct ImplementationData {
 	uint cluster_shift;
 	uint cluster_width;
@@ -355,7 +398,7 @@ struct ImplementationData {
 	mat4 sdf_to_bounds;
 
 	ivec3 sdf_offset;
-	uint pad2;
+	bool sdf_stable_voxels;
 
 	ivec3 sdf_size;
 	bool gi_upscale_for_msaa;
@@ -405,12 +448,17 @@ struct ImplementationData {
 	uint weather_dry_layers;
 	bool weather_mask_enabled;
 	uint weather_debug; // 1: no pixel-footprint fade (GODOT_WEATHER_NO_FOOTPRINT_FADE), to show what the fade is for.
-	uint weather_pad1;
+	uint weather_volume_count;
 
 	vec4 weather_mask_rect; // x, z of the mask's corner and its size in x and z, in the world's metres.
 
+	// Boxes that stay dry (WeatherExclusion3D): four vec4 each, three axes (xyz, w: minus the centre along it), then the
+	// half size (w: the edge's fade in metres). 32 boxes.
+	vec4 weather_volumes[128];
+
 #ifdef ATMOSPHERE_ENABLED
 	vec4 atmosphere_moon_illumination; // rgb: the moon's light times the intensity, a: 1 when there is a moon.
+	vec4 atmosphere_overcast; // rgb: the overcast's horizon radiance, a: how far the inscatter is mixed to it.
 #endif
 };
 
@@ -577,14 +625,16 @@ struct ShadowClipmapLevel {
 	vec4 camera; // Camera in the level's torus uv (x, y), near plane minus camera z, 1 / depth range.
 	vec4 params; // Texel size, physical page of the window's first page (x, y), nominal radius.
 	vec4 bias; // Depth bias, normal bias (metres), transmittance bias, texel size.
+	vec4 place; // Layer, dynamic layer (or -1), texels per axis, quadrant of a shared near layer.
+	vec4 focus; // Where the window wants its center, minus the camera (light x, y).
 };
 
 layout(set = 1, binding = 47, std140) uniform ShadowClipmapData {
 	vec4 view_to_light[3]; // The light's x, y and z axes in view space.
 	vec4 header; // Level count, 1 / resolution, nominal radius of level 0.
 	vec4 header2;
-	ShadowClipmapLevel levels[12];
-	uvec4 valid[96]; // 32 words (rows of pages) per level.
+	ShadowClipmapLevel levels[16];
+	uvec4 valid[128]; // 32 words (rows of pages) per level.
 }
 shadow_clipmap;
 #endif

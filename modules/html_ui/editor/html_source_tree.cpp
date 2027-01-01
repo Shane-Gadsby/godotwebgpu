@@ -411,15 +411,15 @@ HtmlSourceTree HtmlSourceTree::from_dom(const Dom &p_dom) {
 				continue;
 		}
 		dst.tag = String(src.tag);
-		dst.span = src.span;
-		dst.start_tag_span = src.start_tag_span;
+		dst.span = p_dom.get_span(i);
+		dst.start_tag_span = p_dom.get_start_tag_span(i);
 		dst.parent = src.parent == INVALID_NODE ? -1 : (int)src.parent;
 		for (uint32_t a = 0; a < src.attributes.size(); a++) {
 			HtmlSourceNode::Attr attr;
 			attr.name = String(src.attributes[a].name);
 			attr.value = src.attributes[a].value;
-			attr.span = src.attributes[a].span;
-			attr.value_span = src.attributes[a].value_span;
+			attr.span = p_dom.get_attribute_span(i, a);
+			attr.value_span = p_dom.get_attribute_value_span(i, a);
 			dst.attributes.push_back(attr);
 		}
 		for (NodeId c = src.first_child; c != INVALID_NODE; c = p_dom.get(c).next_sibling) {

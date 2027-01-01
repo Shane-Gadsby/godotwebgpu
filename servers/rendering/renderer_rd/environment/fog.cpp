@@ -558,13 +558,36 @@ Fog::VolumetricFog::~VolumetricFog() {
 	}
 }
 
-Vector3i Fog::_point_get_position_in_froxel_volume(const Vector3 &p_point, float fog_end, const Vector2 &fog_near_size, const Vector2 &fog_far_size, float volumetric_fog_detail_spread, const Vector3 &fog_size, const Transform3D &p_cam_transform) {
+// The half extents of the froxel grid at the camera and at its end, and where its middle is off the view's axis there. An
+// off-centre projection (a frustum camera, or an XR view) has its middle to the side, and the fog is read by screen UV.
+static void _get_fog_frustum(const Projection &p_projection, float p_fog_end, Vector2 &r_near_size, Vector2 &r_far_size, Vector2 &r_near_center, Vector2 &r_far_center) {
+	const Vector2 near_size = p_projection.get_viewport_half_extents();
+	const Vector2 far_size = p_projection.get_far_plane_half_extents();
+	const float z_near = p_projection.get_z_near();
+	const float z_far = p_projection.get_z_far();
+
+	r_far_size = near_size.lerp(far_size, (p_fog_end - z_near) / (z_far - z_near));
+	r_near_size = p_projection.is_orthogonal() ? r_far_size : near_size.maxf(0.001);
+
+	// The view space x and y that the projection puts in the middle of the screen, at a distance ahead.
+	auto center = [&p_projection](float p_distance) {
+		return Vector2(
+				(p_projection.columns[2][0] * p_distance - p_projection.columns[3][0]) / p_projection.columns[0][0],
+				(p_projection.columns[2][1] * p_distance - p_projection.columns[3][1]) / p_projection.columns[1][1]);
+	};
+	r_far_center = center(p_fog_end);
+	r_near_center = p_projection.is_orthogonal() ? r_far_center : center(z_near);
+}
+
+Vector3i Fog::_point_get_position_in_froxel_volume(const Vector3 &p_point, float fog_end, const Vector2 &fog_near_size, const Vector2 &fog_far_size, const Vector2 &fog_near_center, const Vector2 &fog_far_center, float volumetric_fog_detail_spread, const Vector3 &fog_size, const Transform3D &p_cam_transform) {
 	Vector3 view_position = p_cam_transform.affine_inverse().xform(p_point);
 	view_position.z = MIN(view_position.z, -0.01); // Clamp to the front of camera
 	Vector3 fog_position = Vector3(0, 0, 0);
 
-	view_position.y = -view_position.y;
 	fog_position.z = -view_position.z / fog_end;
+	const Vector2 center = fog_near_center.lerp(fog_far_center, fog_position.z);
+	view_position.x -= center.x;
+	view_position.y = center.y - view_position.y;
 	fog_position.x = (view_position.x / (2 * (fog_near_size.x * (1.0 - fog_position.z) + fog_far_size.x * fog_position.z))) + 0.5;
 	fog_position.y = (view_position.y / (2 * (fog_near_size.y * (1.0 - fog_position.z) + fog_far_size.y * fog_position.z))) + 0.5;
 	fog_position.z = Math::pow(float(fog_position.z), float(1.0 / volumetric_fog_detail_spread));
@@ -591,25 +614,27 @@ void Fog::volumetric_fog_update(const VolumetricFogSettings &p_settings, const P
 
 		VolumetricFogShader::VolumeUBO params;
 
-		Vector2 frustum_near_size = p_cam_projection.get_viewport_half_extents();
-		Vector2 frustum_far_size = p_cam_projection.get_far_plane_half_extents();
 		float z_near = p_cam_projection.get_z_near();
 		float z_far = p_cam_projection.get_z_far();
 		float fog_end = RendererSceneRenderRD::get_singleton()->environment_get_volumetric_fog_length(p_settings.env);
 
-		Vector2 fog_far_size = frustum_near_size.lerp(frustum_far_size, (fog_end - z_near) / (z_far - z_near));
 		Vector2 fog_near_size;
-		if (p_cam_projection.is_orthogonal()) {
-			fog_near_size = fog_far_size;
-		} else {
-			fog_near_size = frustum_near_size.maxf(0.001);
-		}
+		Vector2 fog_far_size;
+		Vector2 fog_near_center;
+		Vector2 fog_far_center;
+		_get_fog_frustum(p_cam_projection, fog_end, fog_near_size, fog_far_size, fog_near_center, fog_far_center);
 
 		params.fog_frustum_size_begin[0] = fog_near_size.x;
 		params.fog_frustum_size_begin[1] = fog_near_size.y;
 
 		params.fog_frustum_size_end[0] = fog_far_size.x;
 		params.fog_frustum_size_end[1] = fog_far_size.y;
+
+		params.fog_frustum_center_begin[0] = fog_near_center.x;
+		params.fog_frustum_center_begin[1] = fog_near_center.y;
+
+		params.fog_frustum_center_end[0] = fog_far_center.x;
+		params.fog_frustum_center_end[1] = fog_far_center.y;
 
 		params.fog_frustum_end = fog_end;
 		params.z_near = z_near;
@@ -728,7 +753,7 @@ void Fog::volumetric_fog_update(const VolumetricFogSettings &p_settings, const P
 				Vector3 corner_min = corners[0];
 				Vector3 corner_max = corners[0];
 				for (int j = 0; j < 8; j++) {
-					froxels[j] = _point_get_position_in_froxel_volume(corners[j], fog_end, fog_near_size, fog_far_size, volumetric_fog_detail_spread, fog_size, p_cam_transform);
+					froxels[j] = _point_get_position_in_froxel_volume(corners[j], fog_end, fog_near_size, fog_far_size, fog_near_center, fog_far_center, volumetric_fog_detail_spread, fog_size, p_cam_transform);
 					corner_min = corner_min.min(corners[j]);
 					corner_max = corner_max.max(corners[j]);
 				}
@@ -738,7 +763,7 @@ void Fog::volumetric_fog_update(const VolumetricFogSettings &p_settings, const P
 
 				// Tracking just the corners of the fog volume can result in missing some fog:
 				// when the camera's near plane is inside the fog, we must always consider the entire screen
-				Vector3 near_plane_corner(frustum_near_size.x, frustum_near_size.y, z_near);
+				Vector3 near_plane_corner(Math::abs(fog_near_center.x) + fog_near_size.x, Math::abs(fog_near_center.y) + fog_near_size.y, z_near);
 				float expand = near_plane_corner.length();
 				if (cam_position.x > (corner_min.x - expand) && cam_position.x < (corner_max.x + expand) &&
 						cam_position.y > (corner_min.y - expand) && cam_position.y < (corner_max.y + expand) &&
@@ -805,8 +830,32 @@ void Fog::volumetric_fog_update(const VolumetricFogSettings &p_settings, const P
 		RD::get_singleton()->compute_list_end();
 	}
 
-	bool gi_dependent_sets_valid = fog->sync_gi_dependent_sets_validity();
+	RID shadow_atlas_depth = p_settings.shadow_atlas_depth.is_valid() ? p_settings.shadow_atlas_depth : texture_storage->texture_rd_get_default(RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_BLACK);
+	RID directional_shadow_depth = p_settings.directional_shadow_depth.is_valid() ? p_settings.directional_shadow_depth : texture_storage->texture_rd_get_default(RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_BLACK);
+	RID area_light_atlas = p_settings.area_light_atlas.is_valid() ? p_settings.area_light_atlas : texture_storage->texture_rd_get_default(RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_BLACK);
+	RID sky_radiance;
+	if (RendererSceneRenderRD::get_singleton()->environment_get_sky(p_settings.env).is_valid()) {
+		sky_radiance = p_settings.sky->sky_get_radiance_texture_rd(RendererSceneRenderRD::get_singleton()->environment_get_sky(p_settings.env));
+	}
+	if (sky_radiance.is_null()) {
+		sky_radiance = texture_storage->texture_rd_get_default(p_settings.is_using_radiance_octmap_array ? RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_2D_ARRAY_BLACK : RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_BLACK);
+	}
+
+	// Rebuild the sets when one of these is a different texture than the one bound.
+	RID textures[VolumetricFog::BOUND_TEXTURE_COUNT] = { shadow_atlas_depth, directional_shadow_depth, area_light_atlas, sky_radiance };
+	for (int i = 0; i < RendererRD::GI::MAX_VOXEL_GI_INSTANCES; i++) {
+		textures[4 + i] = p_settings.rbgi->voxel_gi_textures[i];
+	}
+	bool textures_changed = false;
+	for (uint32_t i = 0; i < VolumetricFog::BOUND_TEXTURE_COUNT; i++) {
+		textures_changed = textures_changed || textures[i] != fog->bound_textures[i];
+	}
+
+	bool gi_dependent_sets_valid = fog->sync_gi_dependent_sets_validity(textures_changed);
 	if (!gi_dependent_sets_valid) {
+		for (uint32_t i = 0; i < VolumetricFog::BOUND_TEXTURE_COUNT; i++) {
+			fog->bound_textures[i] = textures[i];
+		}
 		//re create uniform set if needed
 		Vector<RD::Uniform> uniforms;
 		int source_uniform_idx = -1;
@@ -817,12 +866,7 @@ void Fog::volumetric_fog_update(const VolumetricFogSettings &p_settings, const P
 			RD::Uniform u;
 			u.uniform_type = RD::UNIFORM_TYPE_TEXTURE;
 			u.binding = 1;
-			if (p_settings.shadow_atlas_depth.is_null()) {
-				u.append_id(texture_storage->texture_rd_get_default(RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_BLACK));
-			} else {
-				u.append_id(p_settings.shadow_atlas_depth);
-			}
-
+			u.append_id(shadow_atlas_depth);
 			uniforms.push_back(u);
 		}
 
@@ -830,11 +874,7 @@ void Fog::volumetric_fog_update(const VolumetricFogSettings &p_settings, const P
 			RD::Uniform u;
 			u.uniform_type = RD::UNIFORM_TYPE_TEXTURE;
 			u.binding = 2;
-			if (p_settings.directional_shadow_depth.is_valid()) {
-				u.append_id(p_settings.directional_shadow_depth);
-			} else {
-				u.append_id(texture_storage->texture_rd_get_default(RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_BLACK));
-			}
+			u.append_id(directional_shadow_depth);
 			uniforms.push_back(u);
 		}
 
@@ -967,9 +1007,7 @@ void Fog::volumetric_fog_update(const VolumetricFogSettings &p_settings, const P
 			RD::Uniform u;
 			u.uniform_type = RD::UNIFORM_TYPE_TEXTURE;
 			u.binding = 20;
-			RID radiance_texture = texture_storage->texture_rd_get_default(p_settings.is_using_radiance_octmap_array ? RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_2D_ARRAY_BLACK : RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_BLACK);
-			RID sky_texture = RendererSceneRenderRD::get_singleton()->environment_get_sky(p_settings.env).is_valid() ? p_settings.sky->sky_get_radiance_texture_rd(RendererSceneRenderRD::get_singleton()->environment_get_sky(p_settings.env)) : RID();
-			u.append_id(sky_texture.is_valid() ? sky_texture : radiance_texture);
+			u.append_id(sky_radiance);
 			uniforms.push_back(u);
 		}
 
@@ -977,12 +1015,7 @@ void Fog::volumetric_fog_update(const VolumetricFogSettings &p_settings, const P
 			RD::Uniform u;
 			u.uniform_type = RD::UNIFORM_TYPE_TEXTURE;
 			u.binding = 21;
-			if (p_settings.area_light_atlas.is_null()) {
-				u.append_id(texture_storage->texture_rd_get_default(RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_BLACK));
-			} else {
-				u.append_id(p_settings.area_light_atlas);
-			}
-
+			u.append_id(area_light_atlas);
 			uniforms.push_back(u);
 		}
 
@@ -1072,25 +1105,26 @@ void Fog::volumetric_fog_update(const VolumetricFogSettings &p_settings, const P
 
 	VolumetricFogShader::ParamsUBO params;
 
-	Vector2 frustum_near_size = p_cam_projection.get_viewport_half_extents();
-	Vector2 frustum_far_size = p_cam_projection.get_far_plane_half_extents();
-	float z_near = p_cam_projection.get_z_near();
 	float z_far = p_cam_projection.get_z_far();
 	float fog_end = RendererSceneRenderRD::get_singleton()->environment_get_volumetric_fog_length(p_settings.env);
 
-	Vector2 fog_far_size = frustum_near_size.lerp(frustum_far_size, (fog_end - z_near) / (z_far - z_near));
 	Vector2 fog_near_size;
-	if (p_cam_projection.is_orthogonal()) {
-		fog_near_size = fog_far_size;
-	} else {
-		fog_near_size = frustum_near_size.maxf(0.001);
-	}
+	Vector2 fog_far_size;
+	Vector2 fog_near_center;
+	Vector2 fog_far_center;
+	_get_fog_frustum(p_cam_projection, fog_end, fog_near_size, fog_far_size, fog_near_center, fog_far_center);
 
 	params.fog_frustum_size_begin[0] = fog_near_size.x;
 	params.fog_frustum_size_begin[1] = fog_near_size.y;
 
 	params.fog_frustum_size_end[0] = fog_far_size.x;
 	params.fog_frustum_size_end[1] = fog_far_size.y;
+
+	params.fog_frustum_center_begin[0] = fog_near_center.x;
+	params.fog_frustum_center_begin[1] = fog_near_center.y;
+
+	params.fog_frustum_center_end[0] = fog_far_center.x;
+	params.fog_frustum_center_end[1] = fog_far_center.y;
 
 	params.ambient_inject = RendererSceneRenderRD::get_singleton()->environment_get_volumetric_fog_ambient_inject(p_settings.env) * RendererSceneRenderRD::get_singleton()->environment_get_ambient_light_energy(p_settings.env);
 	params.z_far = z_far;

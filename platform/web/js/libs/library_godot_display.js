@@ -282,8 +282,73 @@ const GodotDisplayScreen = {
 			return [canvas.width, canvas.height];
 		},
 		hidpi: true,
+		// Ceilings on a canvas that follows the window (html/canvas_max_pixel_ratio, html/canvas_max_pixels): 0 for none.
+		max_pixel_ratio: 0,
+		max_pixels: 0,
+		// Whether the canvas may have changed since updateSize() last looked: set by the events that watchSize() listens
+		// to, so a frame in which none of them fired reads nothing from the DOM.
+		dirty: true,
+		observer: null,
+		// The export option's -1 (automatic): WebGL 2 is the renderer of the machines that can least afford a large canvas.
+		setCeilings: function (p_webgpu) {
+			const ratio = GodotConfig.canvas_max_pixel_ratio;
+			const pixels = GodotConfig.canvas_max_pixels;
+			const auto_ratio = p_webgpu ? 0 : 2;
+			const auto_pixels = p_webgpu ? 0 : 1920 * 1080;
+			GodotDisplayScreen.max_pixel_ratio = ratio < 0 ? auto_ratio : ratio;
+			GodotDisplayScreen.max_pixels = pixels < 0 ? auto_pixels : pixels;
+		},
+		// Canvas pixels per CSS pixel. The ceilings only apply while the canvas follows the window: at a project's own
+		// window size, or a size the page chose, they would change how large the canvas is on the page.
 		getPixelRatio: function () {
-			return GodotDisplayScreen.hidpi ? window.devicePixelRatio || 1 : 1;
+			const ratio = GodotDisplayScreen.hidpi ? window.devicePixelRatio || 1 : 1;
+			const max_ratio = GodotDisplayScreen.max_pixel_ratio;
+			const max_pixels = GodotDisplayScreen.max_pixels;
+			const policy = GodotConfig.canvas_resize_policy;
+			if ((max_ratio <= 0 && max_pixels <= 0) || policy === 0 || (policy !== 2 && !GodotDisplayScreen.isFullscreen())) {
+				return ratio;
+			}
+			let capped = max_ratio > 0 ? Math.min(ratio, max_ratio) : ratio;
+			const css_pixels = window.innerWidth * window.innerHeight;
+			if (max_pixels > 0 && css_pixels * capped * capped > max_pixels) {
+				capped = Math.sqrt(max_pixels / css_pixels);
+			}
+			return capped;
+		},
+		markDirty: function () {
+			GodotDisplayScreen.dirty = true;
+		},
+		watchSize: function () {
+			const mark = GodotDisplayScreen.markDirty;
+			GodotDisplayScreen.dirty = true;
+			GodotEventListeners.add(window, 'resize', mark, false);
+			['fullscreenchange', 'mozfullscreenchange', 'webkitfullscreenchange', 'MSFullscreenChange'].forEach(function (name) {
+				GodotEventListeners.add(document, name, mark, false);
+			});
+			// Some mobile browsers report the new window size a while after turning, with no event of its own.
+			GodotEventListeners.add(window, 'orientationchange', function () {
+				mark();
+				setTimeout(mark, 500);
+			}, false);
+			// The device pixel ratio changes without a resize when a window moves to another monitor.
+			const watchRatio = function () {
+				const query = window.matchMedia(`(resolution: ${window.devicePixelRatio || 1}dppx)`);
+				if (query.addEventListener) {
+					GodotEventListeners.add(query, 'change', function () {
+						mark();
+						watchRatio();
+					}, false);
+				}
+			};
+			watchRatio();
+			// The page resizing or restyling the canvas itself.
+			GodotDisplayScreen.observer = new MutationObserver(mark);
+			GodotDisplayScreen.observer.observe(GodotConfig.canvas, { 'attributes': true, 'attributeFilter': ['width', 'height', 'style'] });
+			GodotOS.atexit(function (resolve, reject) {
+				GodotDisplayScreen.observer.disconnect();
+				GodotDisplayScreen.observer = null;
+				resolve();
+			});
 		},
 		isFullscreen: function () {
 			const elem = document.fullscreenElement || document.mozFullscreenElement
@@ -359,7 +424,10 @@ const GodotDisplayScreen = {
 			const gl_context_handle = _emscripten_webgl_get_current_context();
 			const gl = GL.getContext(gl_context_handle);
 			if (gl) {
-				GL.resizeOffscreenFramebuffer(gl);
+				// Only threaded builds link the offscreen framebuffer (without threads the canvas is drawn into directly).
+				if (GL.resizeOffscreenFramebuffer) {
+					GL.resizeOffscreenFramebuffer(gl);
+				}
 			}
 		},
 		updateSize: function () {
@@ -382,13 +450,18 @@ const GodotDisplayScreen = {
 				return 0;
 			}
 			const scale = GodotDisplayScreen.getPixelRatio();
+			let csw = '';
+			let csh = '';
 			if (isFullscreen || wantsFullWindow) {
-				// We need to match screen size.
-				width = Math.floor(window.innerWidth * scale);
-				height = Math.floor(window.innerHeight * scale);
+				// We need to match screen size. The canvas covers the window exactly: its CSS size is the window's, not the backing
+				// store divided by the scale, which rounds down and leaves a line of the page showing at 125% or 150%.
+				width = Math.round(window.innerWidth * scale);
+				height = Math.round(window.innerHeight * scale);
+				csw = `${window.innerWidth}px`;
+				csh = `${window.innerHeight}px`;
 			}
-			const csw = `${Math.floor(width / scale)}px`;
-			const csh = `${Math.floor(height / scale)}px`;
+			csw ||= `${Math.floor(width / scale)}px`;
+			csh ||= `${Math.floor(height / scale)}px`;
 			if (canvas.controlTransferredOffscreen) {
 				const current = GodotDisplayScreen.canvasSize();
 				if (canvas.style.width !== csw || canvas.style.height !== csh || current[0] !== width || current[1] !== height) {
@@ -406,6 +479,10 @@ const GodotDisplayScreen = {
 				canvas.height = height;
 				canvas.style.width = csw;
 				canvas.style.height = csh;
+				// Our own writes are not a reason to look again.
+				if (GodotDisplayScreen.observer) {
+					GodotDisplayScreen.observer.takeRecords();
+				}
 				GodotDisplayScreen._updateGL();
 				return 1;
 			}
@@ -498,6 +575,7 @@ const GodotDisplayScreen = {
 					embed.echo = false;
 				}
 				embed.parent_on = on;
+				GodotDisplayScreen.markDirty();
 				if (on) {
 					GodotDisplayScreen.first_tap_done = true;
 					if (embed.request_timer !== null) {
@@ -880,6 +958,10 @@ const GodotDisplay = {
 	godot_js_display_size_update__proxy: 'sync',
 	godot_js_display_size_update__sig: 'i',
 	godot_js_display_size_update: function () {
+		if (!GodotDisplayScreen.dirty) {
+			return 0;
+		}
+		GodotDisplayScreen.dirty = false;
 		const updated = GodotDisplayScreen.updateSize();
 		if (updated) {
 			GodotDisplayVK.updateSize();
@@ -903,16 +985,13 @@ const GodotDisplay = {
 		GodotRuntime.setHeapValue(p_height, size[1], 'i32');
 	},
 
-	godot_js_display_has_webgl__proxy: 'sync',
-	godot_js_display_has_webgl__sig: 'ii',
-	godot_js_display_has_webgl: function (p_version) {
-		if (p_version !== 1 && p_version !== 2) {
-			return false;
-		}
-		try {
-			return !!document.createElement('canvas').getContext(p_version === 2 ? 'webgl2' : 'webgl');
-		} catch (e) { /* Not available */ }
-		return false;
+	// EM_WEBGL_POWER_PREFERENCE_* for the engine's WebGL context (html/power_preference).
+	godot_js_display_power_preference__proxy: 'sync',
+	godot_js_display_power_preference__sig: 'i',
+	godot_js_display_power_preference: function () {
+		const values = { 'default': 0, 'low-power': 1, 'high-performance': 2 };
+		const value = values[Module['godotPowerPreference']];
+		return value === undefined ? values['high-performance'] : value;
 	},
 
 	godot_js_display_is_dark_mode__proxy: 'sync',
@@ -1110,6 +1189,64 @@ const GodotDisplay = {
 		GodotEventListeners.add(document, 'webkitfullscreenchange', change_cb, false);
 	},
 
+	/*
+	 * A lost WebGL context (a GPU reset, a phone taking the GPU from a background tab). Nothing is recreated in place: the engine stops
+	 * drawing, the game keeps running (so it can save), and the page reloads once the browser restores the context. It does not reload
+	 * twice within a minute, and not at all if the page cancels the `godot-webgl-context-lost` event or `onWebGLContextLost`
+	 * returns false.
+	 */
+	godot_js_display_context_lost_cb__proxy: 'sync',
+	godot_js_display_context_lost_cb__sig: 'vi',
+	godot_js_display_context_lost_cb: function (callback) {
+		const canvas = GodotConfig.canvas;
+		const func = GodotRuntime.get_func(callback);
+		const key = `godot-webgl-context-lost:${window.location.pathname}`;
+		let reload = false;
+		let alert_timer = 0;
+		GodotEventListeners.add(canvas, 'webglcontextlost', function (ev) {
+			ev.preventDefault(); // Without it the browser never restores the context.
+			func();
+			console.warn('[Godot] The WebGL context was lost, drawing has stopped.'); // eslint-disable-line no-console
+			reload = false;
+			if (!window.dispatchEvent(new CustomEvent('godot-webgl-context-lost', { 'cancelable': true }))) {
+				return;
+			}
+			// Without session storage a reload loop could not be noticed, so there is no automatic reload.
+			let will_reload = false;
+			try {
+				will_reload = Date.now() - Number(window.sessionStorage.getItem(key) || 0) > 60000;
+			} catch (e) {
+				// Storage is blocked.
+			}
+			const hook = GodotConfig.on_webgl_context_lost;
+			if (hook) {
+				reload = hook(will_reload) !== false && will_reload;
+				return;
+			}
+			// A shell that says nothing to the player: tell them, if the page cannot mend itself.
+			reload = will_reload;
+			alert_timer = window.setTimeout(function () {
+				alert('WebGL context lost, please reload the page'); // eslint-disable-line no-alert
+			}, will_reload ? 10000 : 0);
+		}, false);
+		GodotEventListeners.add(canvas, 'webglcontextrestored', function () {
+			if (!reload) {
+				return;
+			}
+			reload = false;
+			window.clearTimeout(alert_timer);
+			try {
+				window.sessionStorage.setItem(key, String(Date.now()));
+			} catch (e) {
+				return;
+			}
+			// A moment for saved files to reach IndexedDB.
+			window.setTimeout(function () {
+				window.location.reload();
+			}, 1000);
+		}, false);
+	},
+
 	godot_js_display_window_blur_cb__proxy: 'sync',
 	godot_js_display_window_blur_cb__sig: 'vi',
 	godot_js_display_window_blur_cb: function (callback) {
@@ -1133,17 +1270,14 @@ const GodotDisplay = {
 	},
 
 	godot_js_display_setup_canvas__proxy: 'sync',
-	godot_js_display_setup_canvas__sig: 'viiii',
-	godot_js_display_setup_canvas: function (p_width, p_height, p_fullscreen, p_hidpi) {
+	godot_js_display_setup_canvas__sig: 'viiiii',
+	godot_js_display_setup_canvas: function (p_width, p_height, p_fullscreen, p_hidpi, p_webgpu) {
 		const canvas = GodotConfig.canvas;
 		GodotEventListeners.add(canvas, 'contextmenu', function (ev) {
 			ev.preventDefault();
 		}, false);
-		GodotEventListeners.add(canvas, 'webglcontextlost', function (ev) {
-			alert('WebGL context lost, please reload the page'); // eslint-disable-line no-alert
-			ev.preventDefault();
-		}, false);
 		GodotDisplayScreen.hidpi = !!p_hidpi;
+		GodotDisplayScreen.setCeilings(!!p_webgpu);
 		switch (GodotConfig.canvas_resize_policy) {
 		case 0: // None
 			GodotDisplayScreen.desired_size = [canvas.width, canvas.height];
@@ -1158,6 +1292,7 @@ const GodotDisplay = {
 			canvas.style.left = 0;
 			break;
 		}
+		GodotDisplayScreen.watchSize();
 		GodotDisplayScreen.updateSize();
 		if (p_fullscreen) {
 			GodotDisplayScreen.requestFullscreen();

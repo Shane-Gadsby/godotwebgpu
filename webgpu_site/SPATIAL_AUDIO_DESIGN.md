@@ -209,10 +209,15 @@ What it is: a wall between a 3D sound and the listener makes the sound quieter a
   reference run for the web driver`, `occlusion_reference.sh`): the web driver matches it to 7e-5 over the run, where
   the targets change every few blocks, and to 3e-8 once settled. Controls (a cutoff 1.3 times too high, a gain 0.8
   times too low, no occlusion) differ by 0.16, 0.08 and 0.79.
-- **Not covered.** Sound does not bend round corners (no diffraction, so a source just behind a corner is as muffled as
-  one deep behind a wall, apart from the jitter rays); a collider's thickness does not matter (a wall costs the same
+- **Not covered.** Sound round corners is §3.10's; a collider's thickness does not matter (a wall costs the same
   whatever it is made of, so thick and thin walls differ only through their materials); an `Area3D` reverb send is
   occluded with the dry sound, though it carries the room more than the line to the source.
+
+**Three bands (task 1169).** A material's \`low_frequency_transmission\` adds a band below 500 Hz: a low shelf (RBJ, slope 1,
+the same filter as Web Audio's \`lowshelf\`) at its ratio to \`transmission\`, ahead of the low-pass, held within a factor of
+16. So the bands are: below 500 Hz, from there to the cut-off, and above it. It is -1 (the same as \`transmission\`) unless
+set, and then no shelf runs and no node is made. Diffraction's fit (§3.10) chooses the shelf along with the cut-off, since
+a way round bends the bass more than the treble.
 
 ### 3.8 Path-traced reverb (built)
 
@@ -262,10 +267,29 @@ a hall and open ground sound different without anyone setting reverb zones. Swit
   who stands still costs the trace and nothing else, and the browser never re-prepares a convolver for the same room. A
   new estimate starts every `1 / update_hz` seconds from where the listener is then.
 - **The send.** Each playing 3D sound makes a mono mix of its signal (0.5 (L + R)) after HRTF and occlusion and before the
-  3D distance filter and the volumes. It is scaled by `volume_db` times the node's `reverb_send` and nothing else, with no distance attenuation (a diffuse field does
+  3D distance filter and the volumes. It is scaled by `volume_db` times the node's `reverb_send` and by the sound's bus
+  chain (below), with no distance attenuation (a diffuse field does
   not depend on distance, so a far sound in a hall is mostly hall), faded out towards `max_distance`, and quantised to 1/128
   so a settled send stops changing. Behind a wall it sends less, through the occlusion gain and low-pass. The sum is convolved
   and added to the reverb bus before its effects. A sound that is not in range of a listener sends nothing.
+- **The sound's bus (board task 1072).** The send is taken per sound, before any bus, so the bus's volume, mute and solo
+  were at first left out (the sum of the sends goes to the reverb bus, whose own controls then act on the whole wet
+  signal); a muted or turned-down effects bus therefore kept ringing, and a game had to multiply `reverb_send` by its
+  bus chain itself. Now both halves scale each send by the sound's bus (the player's, or an `Area3D` override): the
+  volume times 0 for a mute (or, while any bus is soloed, for not being soloed) of that bus and of each bus it sends
+  to, **up to the first bus the reverb bus itself goes through**, whose volume and mute already act on the wet signal
+  there (with the reverb on `Master`, Master's volume counts once). The gain goes into the send's per-sample settling,
+  so a change ramps over about a block, and a tail already ringing is left to die away: nothing is cut. A sound that
+  starts on a muted bus rises from 0 when unmuted. Code: `AudioServer::_update_reverb_bus_gains()` (once a mix block,
+  one pass over the buses) and `getReverbBusGain()` in the web driver (when a bus changes).
+- **Bus effects do not colour the reverb.** A sound's bus effects run on the bus's sum, after the point where the sends
+  are taken, and the send cannot be tapped after them because the sum has lost each sound's `reverb_send`, zone and
+  distance-free level. Doing it takes, for every bus with effects that 3D sounds play on, a second sum (the sends, per
+  zone) run through a second set of effect instances, then down the chain into the zone mixes: a whole second run of
+  those effects for each such bus and zone (not per sound), plus their memory. Effects that listen or record
+  (`AudioEffectCapture`, `Record`, `SpectrumAnalyzer`, a side-chained `Compressor`) must not be duplicated, and time
+  effects (delay, chorus, reverb) would be heard twice over. The web's Sample playback runs no bus effects at all, so it
+  could not match. Not built.
 - **Native (`AudioReverbConvolver`).** Uniform partitioned FFT convolution: blocks of 512, FFT size 1024, the left and right
   ears packed into one transform in each direction, the input's spectrum kept for as many blocks as the response has
   partitions, silence skipped once the history is empty. It only gets impulse responses (and their spectra, taken off the
@@ -284,12 +308,25 @@ a hall and open ground sound different without anyone setting reverb zones. Swit
   reflections that depend on the source's position; no diffraction through an open door beyond what
   the paths that escape cost the decay; surround output gets the reverb in
   the front pair; two bands only.
+- **A half-open porch (board task 1072).** The library game's porch (floor, roof, one wall, three sides of colliders that
+  absorb everything) measured a T20-based RT60 of 0.62 s low and 0.70 s high, and an early decay of about 7 s. The
+  estimator is right: rebuilt as the unit test "A porch open on three sides hardly rings..." it gives 0.15 s with the
+  doors shut (Sabine 0.16 s, Eyring 0.11 s, openings absorbing fully; 0.55 s walled in), and 0.85 s with its double doors
+  open into the hall, as the game has them: the tail is the hall's, heard through the doors. The 7 s was the measuring
+  script, not the engine: it cut the recording into bands with a brick-wall FFT filter, whose ringing starts the decay
+  curve 0.23 s before the sound; from the sound's onset the same recording's early decay is 0.12 s.
 - **The reverb bus.** `AudioServer.reverb_bus` (project setting `audio/general/3d_reverb_bus`, `Master` by default) names the
   bus the wet signal is added to, so a game can put effects, a volume or a mute on the reverb alone. The mixer looks the
   name up at every block and uses Master for a name no bus has. The web driver is told the bus's index and gets it again
   after every change to the buses (an index moves when a bus is added, removed or moved, a name can start or stop matching
   one), and the convolvers' output follows it. Bus effects do not reach a Sample playback's reverb in a web export, as they
   do not reach anything else a Sample playback plays.
+
+**Three bands (task 1169).** The estimate keeps energy below 500 Hz, from 500 Hz to 2 kHz, and above, with a
+\`mid_frequency_absorption\` of its own (-1: the same as \`absorption\`, which is what an older resource gives). The impulse
+response cuts one noise with fourth-order Linkwitz-Riley crossovers (24 dB an octave, level across the join): the second-order
+subtraction used for two bands let a slow high band fill a quickly dying middle one. Synthesis costs about twice as much
+(2 s stereo: 2.0 ms to 4.1 ms, native -O2), spread over frames as before.
 
 ### 3.9 Per-room reverb (built)
 
@@ -383,6 +420,66 @@ sound was put.
 - **Not covered.** No crossfade of a sound's send between the two rooms' tails as it walks through the door (a block of fade,
   then the new room's tail swells in over the impulse response's own fade of half a second); a room seen through two doors
   gets the share of the view it has, not each door's; at most three rooms besides the listener's.
+
+### 3.10 Diffraction (built, task 1168)
+
+What it is: a sound that occlusion finds something in the way of also gets to the listener round it, over a shelf, past a
+wall's end or through a doorway, and is panned from where it comes round. Switchable at run time
+(`AudioServer.diffraction_enabled`, project setting `audio/general/3d_diffraction`); the search reaches
+`audio/acoustics/diffraction_max_distance` (8 m) from the straight line. It is on by default: it only runs where occlusion
+is on (which is opt-in), costs nothing for sounds in sight, and about 0.13 ms a frame natively (0.29 ms in a web export) for 25 muffled ones with a walking
+listener (bq jobs 4282 and 4283, GTX 1080 machine).
+
+- **The search** (`servers/audio/audio_diffraction.h`, a template over any scene that can say what a segment hits first, so
+  the tests run it on boxes without physics). The straight line is cast from both ends; the two hits give a near and a far
+  face. From a point 5 cm off each, out along the face to each side, up and down, offsets growing from 0.25 m, a point is
+  tried on the near face, on the far face, then both at the same offset; the first offset that works is bisected. If
+  none of the four ways off the face gives a way, the points that saw only one end are paired across directions (the
+  doorway to the side, then over a screen). A way is kept only when every segment of it is clear, so a sealed room gives
+  none. At most two bends.
+- **The loss** of each way, per octave band from 125 Hz to 8 kHz: Kurze and Anderson's fit (Applied Acoustics 4, 1971) to
+  Maekawa's barrier measurements (Applied Acoustics 1, 1968), `5 + 20 log10(sqrt(2 pi N) / tanh(sqrt(2 pi N)))` dB with
+  `N = 2 delta / wavelength`; ISO 9613-2:1996's C3 for two edges and its 20 and 25 dB limits; and the longer way's inverse
+  distance.
+- **Applying it.** Occlusion has one gain and one Butterworth low-pass for a sound. The energy of the ways is added, times
+  the share of the sound's rays that were blocked, to what the wall lets through, and the pair nearest that spectrum is
+  chosen (least squares in dB over the bands for the cutoff from a quarter octave grid, then the gain that keeps the summed
+  energy). Nothing added gives back the wall's own pair exactly. The direction heard is the unit vectors to the first edges
+  and to the source weighted by the energy each brings; its difference from the true direction is smoothed (0.12 s) and the
+  player pans with it (stereo, surround and HRTF). It is all worked out in C++, so Stream and Sample playback get the same
+  numbers and the web's driver is unchanged.
+- **Scheduling.** Inside the occlusion jobs, on the same threads. A sound is searched at most 10 times a second while it or
+  the listener moves, twice a second while both stand still, and four sounds a physics frame, the longest waiting first.
+  A search casts 100 to 250 rays.
+- **Not covered.** Three or more bends (the library game's radio behind a glass counter and its head rail, heard from the
+  porch); reflections (§3.8 has the reverb, §3.11 the early reflections); a way whose face points stick out further than
+  the straight line's two faces; a doorway narrower than the step between offsets (0.75 m at most).
+
+### 3.11 Early reflections (built, task 1169)
+
+First-order image sources: a sound mirrored in a surface is where its echo off that surface seems to come from
+(J. B. Allen and D. A. Berkeley, "Image method for efficiently simulating small-room acoustics", JASA 65, 1979, 943-950,
+for a box; J. Borish, "Extension of the image model to arbitrary polyhedra", JASA 75, 1984, 1827-1836, for any
+surfaces). Borish's two tests make an image count: the point the echo bounces at lies on the surface, and both legs are
+clear. Each is one physics ray.
+
+- **Surfaces** are planes found by 48 rays from the listener (at most 24, shared by all its sounds). A sound also tries
+  the planes it already has echoes on, so one the probe misses for a moment is kept.
+- **Taps**: the six loudest, at most 100 ms after the direct sound. A tap keeps its surface; one that loses it is silent
+  for an update before another takes it, so a delay never jumps while it can be heard.
+- **Level**, next to the sound itself: `sqrt(1 - absorption)` of the middle band, times direct distance over path
+  length. Each tap is one level: no filter per tap.
+- **Direction**: the image, panned by volume (also when the sound itself goes through HRTF, a choice made for cost).
+- **Delay line**: the sound's mono mix before occlusion (after HRTF), a read position per tap that follows the delay
+  with a 50 ms time constant (a little Doppler). `AudioReflectionDelayLine` natively; DelayNodes in the web Sample
+  driver, held together by `webgpu_tests/web_audio/reflections_reference.bin`.
+- **Cost**: at 15 Hz, 48 probe rays and up to about 2 rays per plane per sound, on the main thread between physics
+  steps. A six-wall room with one sound is 60 rays and about 10 us natively. Sounds beyond
+  `audio/acoustics/early_reflections_max_sounds` (16, web 8, nearest first) get none.
+- **Off by default** (`audio/general/3d_early_reflections`), like occlusion and reverb.
+- **Limits**: one bounce only; no diffraction of an echo; small surfaces can be missed by the probe; the traced
+  reverb's impulse response also holds early energy, so with both on the first 100 ms are counted twice; a Stream
+  sound's echoes stop when the stream does.
 
 ## 4. The two halves of each feature
 

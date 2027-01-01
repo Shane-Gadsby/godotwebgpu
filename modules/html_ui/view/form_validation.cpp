@@ -36,6 +36,7 @@
 #include "html_view.h"
 
 #include "core/os/os.h"
+#include "core/os/spin_lock.h"
 
 namespace HtmlUI {
 
@@ -420,14 +421,45 @@ public:
 };
 
 // Whether p_value matches the whole of p_pattern; true (no constraint) when the pattern cannot be read.
-bool pattern_matches(const String &p_pattern, const String &p_value) {
+uint64_t g_pattern_parses = 0;
+uint64_t g_radio_visits = 0;
+
+// The patterns compiled so far, by their text: a field's pattern is compiled once and not for every key and every blink. A few dozen at
+// most (a page has few patterns); the table starts again when it fills.
+struct CompiledPattern {
+	bool ok = false;
 	Vector<RxSeq> alts;
-	RxParser parser(p_pattern);
-	if (!parser.parse(alts)) {
+};
+
+bool pattern_matches(const String &p_pattern, const String &p_value) {
+	static HashMap<String, CompiledPattern> compiled;
+	static SpinLock lock;
+	CompiledPattern pattern;
+	bool found = false;
+	{
+		lock.lock();
+		if (const CompiledPattern *c = compiled.getptr(p_pattern)) {
+			pattern = *c;
+			found = true;
+		}
+		lock.unlock();
+	}
+	if (!found) {
+		g_pattern_parses++;
+		RxParser parser(p_pattern);
+		pattern.ok = parser.parse(pattern.alts);
+		lock.lock();
+		if (compiled.size() >= 64) {
+			compiled.clear();
+		}
+		compiled[p_pattern] = pattern;
+		lock.unlock();
+	}
+	if (!pattern.ok) {
 		return true;
 	}
 	RxMatcher m(p_value);
-	return m.full_match(alts);
+	return m.full_match(pattern.alts);
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -550,8 +582,8 @@ String input_type(const Dom &p_dom, NodeId p_node) {
 	return type.is_empty() ? String("text") : type;
 }
 
-String attribute_of(const Dom &p_dom, NodeId p_node, const char *p_name) {
-	const String *v = p_dom.get_attribute(p_node, StringName(p_name));
+String attribute_of(const Dom &p_dom, NodeId p_node, const StringName &p_name) {
+	const String *v = p_dom.get_attribute(p_node, p_name);
 	return v ? *v : String();
 }
 
@@ -582,6 +614,34 @@ bool is_disabled_node(const Dom &p_dom, NodeId p_node) {
 }
 
 } // namespace
+
+// The radio buttons that share p_name within the form p_form (INVALID_NODE: none), from one walk of the document made again only when its
+// content changed (a name, a type, a form attribute or a node in or out all count as content; what is checked is read when asked).
+const LocalVector<NodeId> *FormControls::_radio_group(const Dom &p_dom, NodeId p_form, const String &p_name, bool p_inert) {
+	if (radio_groups_dom != &p_dom || radio_groups_version != p_dom.get_content_version()) {
+		radio_groups.clear();
+		radio_groups_dom = &p_dom;
+		radio_groups_version = p_dom.get_content_version();
+		for (NodeId n = p_dom.next_in_tree_order(p_dom.get_document(), p_dom.get_document()); n != INVALID_NODE; n = p_dom.next_in_tree_order(n, p_dom.get_document())) {
+			g_radio_visits++;
+			if (p_dom.get(n).tag == SNAME("input") && !p_dom.get(n).internal && input_type(p_dom, n) == "radio") {
+				const String name = attribute_of(p_dom, n, SNAME("name"));
+				if (!name.is_empty()) {
+					radio_groups[String::num_int64(find_form(p_dom, n)) + (p_dom.get(n).inert ? "\ni\n" : "\n") + name].push_back(n);
+				}
+			}
+		}
+	}
+	return radio_groups.getptr(String::num_int64(p_form) + (p_inert ? "\ni\n" : "\n") + p_name);
+}
+
+uint64_t FormControls::get_pattern_parse_count() {
+	return g_pattern_parses;
+}
+
+uint64_t FormControls::get_radio_visit_count() {
+	return g_radio_visits;
+}
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Validity
@@ -653,8 +713,8 @@ Validity FormControls::get_validity(HtmlView &p_view, NodeId p_node) {
 	if (tag == SNAME("textarea")) {
 		const String value = get_value(p_view, p_node);
 		v.value_missing = required && value.is_empty();
-		const int min = attribute_of(dom, p_node, "minlength").strip_edges().is_valid_int() ? attribute_of(dom, p_node, "minlength").strip_edges().to_int() : -1;
-		const int max = attribute_of(dom, p_node, "maxlength").strip_edges().is_valid_int() ? attribute_of(dom, p_node, "maxlength").strip_edges().to_int() : -1;
+		const int min = attribute_of(dom, p_node, SNAME("minlength")).strip_edges().is_valid_int() ? attribute_of(dom, p_node, SNAME("minlength")).strip_edges().to_int() : -1;
+		const int max = attribute_of(dom, p_node, SNAME("maxlength")).strip_edges().is_valid_int() ? attribute_of(dom, p_node, SNAME("maxlength")).strip_edges().to_int() : -1;
 		v.too_short = min > 0 && !value.is_empty() && value.length() < min;
 		v.too_long = max >= 0 && value.length() > max;
 		return v;
@@ -670,13 +730,16 @@ Validity FormControls::get_validity(HtmlView &p_view, NodeId p_node) {
 			return v;
 		}
 		// Required on any member of the group, and none of the group checked.
-		const String group = attribute_of(dom, p_node, "name");
+		const String group = attribute_of(dom, p_node, SNAME("name"));
 		const NodeId form = find_form(dom, p_node);
 		bool group_required = required;
 		bool group_checked = false;
 		if (!group.is_empty()) {
-			for (NodeId n = dom.next_in_tree_order(dom.get_document(), dom.get_document()); n != INVALID_NODE; n = dom.next_in_tree_order(n, dom.get_document())) {
-				if (dom.get(n).tag == SNAME("input") && !dom.get(n).internal && input_type(dom, n) == "radio" && attribute_of(dom, n, "name") == group && find_form(dom, n) == form) {
+			if (const LocalVector<NodeId> *members = _radio_group(dom, form, group, dom.get(p_node).inert)) {
+				for (const NodeId n : *members) {
+					if (!dom.is_alive(n)) {
+						continue;
+					}
 					group_required = group_required || dom.has_attribute(n, SNAME("required"));
 					group_checked = group_checked || get_checked(p_view, n);
 				}
@@ -693,8 +756,8 @@ Validity FormControls::get_validity(HtmlView &p_view, NodeId p_node) {
 		return v;
 	}
 	v.value_missing = required && value.is_empty();
-	const int min_len = attribute_of(dom, p_node, "minlength").strip_edges().is_valid_int() ? attribute_of(dom, p_node, "minlength").strip_edges().to_int() : -1;
-	const int max_len = attribute_of(dom, p_node, "maxlength").strip_edges().is_valid_int() ? attribute_of(dom, p_node, "maxlength").strip_edges().to_int() : -1;
+	const int min_len = attribute_of(dom, p_node, SNAME("minlength")).strip_edges().is_valid_int() ? attribute_of(dom, p_node, SNAME("minlength")).strip_edges().to_int() : -1;
+	const int max_len = attribute_of(dom, p_node, SNAME("maxlength")).strip_edges().is_valid_int() ? attribute_of(dom, p_node, SNAME("maxlength")).strip_edges().to_int() : -1;
 	const bool texty = type == "text" || type == "search" || type == "url" || type == "tel" || type == "email" || type == "password";
 	if (texty) {
 		v.too_short = min_len > 0 && !value.is_empty() && value.length() < min_len;
@@ -704,7 +767,7 @@ Validity FormControls::get_validity(HtmlView &p_view, NodeId p_node) {
 		return v;
 	}
 	if (texty) {
-		const String pattern = attribute_of(dom, p_node, "pattern");
+		const String pattern = attribute_of(dom, p_node, SNAME("pattern"));
 		if (!pattern.is_empty() && type != "email" ? !pattern_matches(pattern, value) : (!pattern.is_empty() && !pattern_matches(pattern, value))) {
 			v.pattern_mismatch = true;
 		}
@@ -724,13 +787,13 @@ Validity FormControls::get_validity(HtmlView &p_view, NodeId p_node) {
 			v.bad_input = true;
 		} else {
 			const double n = value.strip_edges().to_float();
-			const String mn = attribute_of(dom, p_node, "min"), mx = attribute_of(dom, p_node, "max");
+			const String mn = attribute_of(dom, p_node, SNAME("min")), mx = attribute_of(dom, p_node, SNAME("max"));
 			v.range_underflow = is_number_text(mn) && n < mn.strip_edges().to_float();
 			v.range_overflow = is_number_text(mx) && n > mx.strip_edges().to_float();
-			const String step = attribute_of(dom, p_node, "step").strip_edges().to_lower();
+			const String step = attribute_of(dom, p_node, SNAME("step")).strip_edges().to_lower();
 			if (step != "any") {
 				const double s = is_number_text(step) && step.to_float() > 0.0 ? step.to_float() : 1.0;
-				const double base = is_number_text(mn) ? mn.strip_edges().to_float() : (is_number_text(attribute_of(dom, p_node, "value")) ? attribute_of(dom, p_node, "value").strip_edges().to_float() : 0.0);
+				const double base = is_number_text(mn) ? mn.strip_edges().to_float() : (is_number_text(attribute_of(dom, p_node, SNAME("value"))) ? attribute_of(dom, p_node, SNAME("value")).strip_edges().to_float() : 0.0);
 				const double q = (n - base) / s;
 				v.step_mismatch = Math::abs(q - Math::round(q)) > 1e-7;
 			}
@@ -741,7 +804,7 @@ Validity FormControls::get_validity(HtmlView &p_view, NodeId p_node) {
 			v.bad_input = true;
 		} else {
 			// The ISO forms of one type order as strings.
-			const String mn = attribute_of(dom, p_node, "min"), mx = attribute_of(dom, p_node, "max");
+			const String mn = attribute_of(dom, p_node, SNAME("min")), mx = attribute_of(dom, p_node, SNAME("max"));
 			const String norm = value.replace(" ", "T");
 			v.range_underflow = !mn.is_empty() && norm < mn.replace(" ", "T");
 			v.range_overflow = !mx.is_empty() && norm > mx.replace(" ", "T");
@@ -781,29 +844,29 @@ String FormControls::validation_message(HtmlView &p_view, NodeId p_node) {
 		return type == "email" ? "Please enter an email address." : "Please enter a URL.";
 	}
 	if (v.pattern_mismatch) {
-		const String title = attribute_of(dom, p_node, "title");
+		const String title = attribute_of(dom, p_node, SNAME("title"));
 		return title.is_empty() ? String("Please match the requested format.") : "Please match the requested format: " + title;
 	}
 	if (v.too_short) {
-		const int n = attribute_of(dom, p_node, "minlength").strip_edges().to_int();
+		const int n = attribute_of(dom, p_node, SNAME("minlength")).strip_edges().to_int();
 		return vformat("Please lengthen this text to %d characters or more (you are currently using %d character%s).", n, value.length(), value.length() == 1 ? "" : "s");
 	}
 	if (v.too_long) {
-		const int n = attribute_of(dom, p_node, "maxlength").strip_edges().to_int();
+		const int n = attribute_of(dom, p_node, SNAME("maxlength")).strip_edges().to_int();
 		return vformat("Please shorten this text to %d characters or less (you are currently using %d characters).", n, value.length());
 	}
 	if (v.bad_input) {
 		return type == "number" ? "Please enter a number." : "Please enter a valid value.";
 	}
 	if (v.range_underflow) {
-		return "Value must be greater than or equal to " + attribute_of(dom, p_node, "min").strip_edges() + ".";
+		return "Value must be greater than or equal to " + attribute_of(dom, p_node, SNAME("min")).strip_edges() + ".";
 	}
 	if (v.range_overflow) {
-		return "Value must be less than or equal to " + attribute_of(dom, p_node, "max").strip_edges() + ".";
+		return "Value must be less than or equal to " + attribute_of(dom, p_node, SNAME("max")).strip_edges() + ".";
 	}
 	if (v.step_mismatch) {
-		const String mn = attribute_of(dom, p_node, "min");
-		const double s = is_number_text(attribute_of(dom, p_node, "step")) ? attribute_of(dom, p_node, "step").strip_edges().to_float() : 1.0;
+		const String mn = attribute_of(dom, p_node, SNAME("min"));
+		const double s = is_number_text(attribute_of(dom, p_node, SNAME("step"))) ? attribute_of(dom, p_node, SNAME("step")).strip_edges().to_float() : 1.0;
 		const double base = is_number_text(mn) ? mn.strip_edges().to_float() : 0.0;
 		const double n = value.strip_edges().to_float();
 		const double low = base + Math::floor((n - base) / s) * s;
@@ -849,18 +912,20 @@ void FormControls::sync_validity(HtmlView &p_view, const LocalVector<NodeId> &p_
 			update_validity(p_view, n);
 		}
 	}
-	for (NodeId f : p_forms) {
-		if (!dom.is_alive(f)) {
-			continue;
-		}
-		bool invalid = false;
-		for (NodeId n : p_controls) {
-			if (dom.is_alive(n) && find_form(dom, n) == f && (dom.get(n).state & STATE_INVALID)) {
-				invalid = true;
-				break;
+	// The forms that own an invalid control: each control is asked for its form once, not once for every form.
+	HashSet<NodeId> invalid_forms;
+	for (NodeId n : p_controls) {
+		if (dom.is_alive(n) && (dom.get(n).state & STATE_INVALID)) {
+			const NodeId owner = find_form(dom, n);
+			if (owner != INVALID_NODE) {
+				invalid_forms.insert(owner);
 			}
 		}
-		dom.set_state(f, STATE_INVALID, invalid);
+	}
+	for (NodeId f : p_forms) {
+		if (dom.is_alive(f)) {
+			dom.set_state(f, STATE_INVALID, invalid_forms.has(f));
+		}
 	}
 }
 
@@ -884,13 +949,14 @@ void FormControls::note_event(HtmlView &p_view, const String &p_type, NodeId p_n
 
 void FormControls::refresh_validity(HtmlView &p_view, NodeId p_node) {
 	Dom &dom = p_view.dom;
+	cost_stats.validity_refreshes++;
 	update_validity(p_view, p_node);
 	// The form's state follows its controls.
 	const NodeId form = find_form(dom, p_node);
 	if (form != INVALID_NODE) {
 		bool invalid = false;
 		for (NodeId n = dom.next_in_tree_order(form, form); n != INVALID_NODE; n = dom.next_in_tree_order(n, form)) {
-			if (will_validate(dom, n) && (dom.get(n).state & STATE_INVALID)) {
+			if (will_validate(dom, n) && !dom.reaches_out(n, form) && (dom.get(n).state & STATE_INVALID)) {
 				invalid = true;
 				break;
 			}
@@ -969,7 +1035,7 @@ bool FormControls::report_validity(HtmlView &p_view, NodeId p_node) {
 
 bool FormControls::request_submit(HtmlView &p_view, NodeId p_form, NodeId p_submitter) {
 	Dom &dom = p_view.dom;
-	if (!dom.is_alive(p_form)) {
+	if (!dom.is_alive(p_form) || (p_submitter != INVALID_NODE && dom.is_alive(p_submitter) && dom.reaches_out(p_submitter, p_form))) {
 		return false;
 	}
 	const bool skip = dom.has_attribute(p_form, SNAME("novalidate")) || (p_submitter != INVALID_NODE && dom.is_alive(p_submitter) && dom.has_attribute(p_submitter, SNAME("formnovalidate")));
@@ -1097,7 +1163,7 @@ void FormControls::_remember_defaults(const Dom &p_dom, NodeId p_node) {
 	} else if (tag == SNAME("textarea")) {
 		d.value = p_dom.get_text_content(p_node);
 	} else {
-		d.value = attribute_of(p_dom, p_node, "value");
+		d.value = attribute_of(p_dom, p_node, SNAME("value"));
 		d.checked = p_dom.has_attribute(p_node, SNAME("checked"));
 	}
 	defaults[p_node] = d;
@@ -1185,13 +1251,15 @@ bool FormControls::place_bubble(HtmlView &p_view) {
 	if (part == INVALID_NODE) {
 		return false;
 	}
-	HashMap<NodeId, BoxId>::ConstIterator it = p_view.layout_tree.node_to_box.find(part);
+	NodeBoxMap::ConstIterator it = p_view.layout_tree.node_to_box.find(part);
 	if (!it || it->value >= p_view.layout_tree.boxes.size()) {
 		return false;
 	}
 	const Box &bb = p_view.layout_tree.boxes[it->value];
-	const Rect2 host = p_view._rect_of(bubble_node, true);
-	const Size2 view = p_view.get_size();
+	const Rect2 area = p_view._popup_area(part); // the view, or the viewport when the bubble is laid out there (task 632): left and top count from its corner
+	Rect2 host = p_view._rect_of(bubble_node, true);
+	host.position -= area.position;
+	const Size2 view = area.size;
 	const float arrow = 6.0f;
 	// Under the control; above it when it does not fit.
 	const bool below = host.position.y + host.size.y + arrow + bb.border_rect.size.y <= view.y || host.position.y < bb.border_rect.size.y + arrow;

@@ -31,8 +31,10 @@
 #include "html_binding.h"
 
 #include "../dom/html_parser.h"
+#include "../language/lang_problems.h"
 #include "form_controls.h"
 #include "html_locale_format.h"
+#include "html_model_history.h"
 #include "html_view.h"
 
 #include "core/config/engine.h"
@@ -135,6 +137,11 @@ static bool binding_call_filter(void *p_view, const Variant &p_receiver, const S
 	return view->sandbox_allows_call(p_receiver, p_method, p_args, p_argc, p_base, r_reason);
 }
 
+// The same for the global utility functions (instance_from_id(), str_to_var(), ...), which Expression runs without the call filter.
+static bool binding_utility_filter(void *p_view, const StringName &p_function, const Variant **p_args, int p_argc, String &r_reason) {
+	return static_cast<const HtmlView *>(p_view)->sandbox_allows_function(p_function, r_reason);
+}
+
 } // namespace HtmlUI
 
 struct ViewBindings::Scope {
@@ -149,6 +156,9 @@ struct ViewBindings::Scope {
 	Vector<BindDep> source_deps; // When the path is not known: what the list expression read.
 	HashSet<uint32_t> item_users;
 	HashSet<uint32_t> index_users;
+	// The bindings sitting in this row whose model dependencies run through the row (`items.*.name`): a change to one entry looks only at
+	// its row's bindings, not at the bindings of every row (_register_deps, _mark_path). Only for the rows of a list at the top level.
+	LocalVector<uint32_t> row_bindings;
 	// The bind:for binding that made this row: where a write to the bare row variable goes (bind:value="item").
 	uint32_t for_id = UINT32_MAX;
 	uint32_t for_serial = 0;
@@ -171,6 +181,20 @@ struct ViewBindings::Program {
 	Vector<String> input_names;
 	LocalVector<Input> inputs;
 	LocalVector<Chain> chains;
+	// The fast form (task 725): every path of the text is read once by _run and handed to `expr` as an input, so the Expression
+	// holds no property reads of its own. `expr` is then that rewritten text; `legacy` is the original text, parsed the first time
+	// a path does not resolve (an untaken side of a conditional may be one) so that every error is the one the original gives.
+	bool fast = false;
+	bool uses_format = false; // The text names a locale helper: a bare call goes through the proxy even when the model is an Object.
+	String legacy_text;
+	Ref<Expression> legacy;
+	LocalVector<uint32_t> fast_inputs; // The scope variables the rewritten text may still name: indexes into `inputs`.
+	LocalVector<uint32_t> slot_chain; // Each distinct path: the index of its first chain.
+};
+
+struct ViewBindings::HandlerProgram {
+	Program program;
+	bool in_use = false;
 };
 
 struct ViewBindings::Row {
@@ -195,6 +219,24 @@ struct ViewBindings::ForState {
 	uint32_t pass = 0;
 	bool dup_warned = false;
 	bool key_warned = false;
+	// bind:virtual (task 631): only the rows in view and an overscan are built, between two spacers that stand for the rest.
+	bool is_virtual = false;
+	float row_height = 0; // the fixed height of a row, in px (bind:virtual="48px")
+	int overscan = 4; // rows built beyond each edge of the scrollport (bind:overscan)
+	NodeId top = INVALID_NODE; // the spacers before and after the rows
+	NodeId bottom = INVALID_NODE;
+	uint32_t top_generation = 0;
+	uint32_t bottom_generation = 0;
+	int first = 0; // the list index of rows[0]
+	int count = 0; // the items the list has (all of them, built or not)
+	float last_scroll = -1; // the scroll offset the window was worked out for
+	int req_first = -1; // the window asked for (the rows built can be fewer when the page is full)
+	int req_last = -1;
+	float last_top = -1; // the heights the spacers have
+	float last_bottom = -1;
+	bool warned_container = false;
+	bool warned_height = false;
+	bool warned_window = false;
 };
 
 struct ViewBindings::IfState {
@@ -237,10 +279,16 @@ struct ViewBindings::Binding {
 	ForState *for_state = nullptr;
 	IfState *if_state = nullptr;
 	InterpState *interp = nullptr;
-	LocalVector<ObjectID> observed_objects;
+#ifdef DEBUG_ENABLED
+	uint32_t sample_hash = 0; // Of the value the last evaluation produced: the unnotified-change detector compares it (task 654).
+	bool sampled = false;
+#endif
+	LocalVector<ObsRef> observed_refs; // The objects it reads through, and the member it reads of each (empty: whatever it is told changed).
 	LocalVector<StringName> root_keys;
 	LocalVector<Scope *> item_scopes; // Scopes whose item this reads / whose index this reads.
 	LocalVector<Scope *> index_scopes;
+	StringName list_root; // A list at the top level that rows' paths run through: listed in lists_by_root under this name.
+	bool row_indexed = false; // Listed in `scope->row_bindings`: its dependencies through the row are not in by_root.
 };
 
 // ---- Small helpers ----
@@ -285,7 +333,22 @@ struct RawChain {
 	String root;
 	Vector<BindSeg> segs;
 	bool whole = false;
+	int begin = 0; // The chain's first and one past its last character in the scanned text (the segments the scanner took).
+	int end = 0;
 };
+
+// bind:virtual="48px": the fixed height of a row (a bare number is px too).
+static bool parse_row_height(const String &p_text, float &r_height) {
+	String t = p_text.strip_edges();
+	if (t.ends_with("px")) {
+		t = t.substr(0, t.length() - 2).strip_edges();
+	}
+	if (!t.is_valid_float()) {
+		return false;
+	}
+	r_height = t.to_float();
+	return r_height >= 1.0f && r_height <= 100000.0f;
+}
 
 static int skip_space(const String &p_s, int p_i) {
 	while (p_i < p_s.length() && is_space(p_s[p_i])) {
@@ -366,6 +429,7 @@ static void scan_expression(const String &p_s, LocalVector<RawChain> &r_chains, 
 		RawChain ch;
 		ch.root = id;
 		int end = i;
+		int taken = i; // Where the chain ends in the text, whatever follows it (a call, an index that is not a literal).
 		bool whole = true;
 		while (true) {
 			const int k = skip_space(p_s, end);
@@ -387,6 +451,7 @@ static void scan_expression(const String &p_s, LocalVector<RawChain> &r_chains, 
 					seg.name = StringName(p_s.substr(m, e - m));
 					ch.segs.push_back(seg);
 					end = e;
+					taken = e;
 					continue;
 				}
 				whole = false;
@@ -435,6 +500,7 @@ static void scan_expression(const String &p_s, LocalVector<RawChain> &r_chains, 
 				}
 				ch.segs.push_back(seg);
 				end = close + 1;
+				taken = end;
 				continue;
 			}
 			break;
@@ -443,6 +509,8 @@ static void scan_expression(const String &p_s, LocalVector<RawChain> &r_chains, 
 			i = end;
 		}
 		ch.whole = whole && end >= 0 && start == first_sig && end == last_sig;
+		ch.begin = start;
+		ch.end = taken;
 		r_chains.push_back(ch);
 	}
 }
@@ -643,9 +711,10 @@ static String substitute_event_name(const String &p_text) {
 	return out;
 }
 
-bool ViewBindings::_compile(Program &r_program, const String &p_original, Scope *p_scope, String &r_error, bool p_with_event) {
+bool ViewBindings::_compile(Program &r_program, const String &p_original, Scope *p_scope, String &r_error, bool p_with_event, bool p_fast) {
 	r_program = Program();
 	r_program.text = p_original;
+	r_program.uses_format = p_original.find("format_") >= 0;
 	const String p_text = substitute_row_names(p_with_event ? substitute_event_name(p_original) : p_original, p_scope);
 	if (p_text.strip_edges().is_empty()) {
 		r_error = "the expression is empty";
@@ -721,13 +790,78 @@ bool ViewBindings::_compile(Program &r_program, const String &p_original, Scope 
 		r_program.ok = true;
 		return true;
 	}
-	r_program.expr.instantiate();
-	const Error err = r_program.expr->parse(p_text, r_program.input_names);
-	if (err != OK) {
-		r_error = r_program.expr->get_error_text();
+	if (p_fast && !p_with_event && !raw.is_empty()) {
+		// Each distinct path becomes an input of the Expression, read once by _run: `hp + hp * 2` is `__html_p0__ + __html_p0__ * 2`.
+		Vector<String> names;
+		for (uint32_t i = 0; i < r_program.inputs.size(); i++) {
+			if (r_program.inputs[i].global == StringName()) {
+				names.push_back(r_program.input_names[i]);
+				r_program.fast_inputs.push_back(i);
+			}
+		}
+		HashMap<String, int> slot_of;
+		String rewritten;
+		int pos = 0;
+		for (uint32_t i = 0; i < raw.size(); i++) {
+			const RawChain &rc = raw[i];
+			String key = rc.root;
+			for (const BindSeg &seg : rc.segs) {
+				key += seg.is_index ? vformat("[%d]", (int64_t)seg.index) : vformat(".%s", String(seg.name));
+			}
+			HashMap<String, int>::Iterator it = slot_of.find(key);
+			if (!it) {
+				it = slot_of.insert(key, (int)r_program.slot_chain.size());
+				r_program.slot_chain.push_back(i);
+				names.push_back(vformat("__html_p%d__", it->value));
+			}
+			rewritten += p_text.substr(pos, rc.begin - pos);
+			rewritten += vformat("__html_p%d__", it->value);
+			pos = rc.end;
+		}
+		rewritten += p_text.substr(pos);
+		if (_parse_shared(r_program.expr, rewritten, names, p_with_event)) {
+			r_program.fast = true;
+			r_program.legacy_text = p_text;
+			r_program.ok = true;
+			return true;
+		}
+		// Whatever the original text says about it is what the author is told.
+		r_program.slot_chain.clear();
+		r_program.fast_inputs.clear();
+	}
+	if (!_parse_shared(r_program.expr, p_text, r_program.input_names, p_with_event)) {
+		r_error = r_program.expr.is_valid() ? r_program.expr->get_error_text() : String();
 		return false;
 	}
 	r_program.ok = true;
+	return true;
+}
+
+// The Expression of a text and its input names: parsed once for every binding that has them (the rows of a list have the same texts), the
+// Expression holding nothing that belongs to a run but its error text, which is read straight after the run. A failed parse is never shared.
+bool ViewBindings::_parse_shared(Ref<Expression> &r_expr, const String &p_text, const Vector<String> &p_names, bool p_with_event) {
+	String key;
+	const bool share = !p_with_event && !test_old_lists;
+	if (share) {
+		key = p_text;
+		for (const String &n : p_names) {
+			key += String::chr(1) + n;
+		}
+		if (list_tables.is_made()) {
+			if (HashMap<String, Ref<Expression>>::Iterator it = list_tables->expressions.find(key)) {
+				r_expr = it->value;
+				return true;
+			}
+		}
+	}
+	r_expr.instantiate();
+	_counts().parses++;
+	if (r_expr->parse(p_text, p_names) != OK) {
+		return false;
+	}
+	if (share && list_tables.make().expressions.size() < MAX_SHARED_EXPRESSIONS) {
+		list_tables->expressions[key] = r_expr;
+	}
 	return true;
 }
 
@@ -789,6 +923,9 @@ NodeId ViewBindings::_resolve_root(HtmlView &p_view, NodeId p_node) const {
 // Registration
 
 ViewBindings::~ViewBindings() {
+	if (history) {
+		memdelete(history);
+	}
 	for (uint32_t i = 0; i < slots.size(); i++) {
 		Binding *b = slots[i];
 		if (!b) {
@@ -797,6 +934,7 @@ ViewBindings::~ViewBindings() {
 		if (b->for_state) {
 			for (Row *r : b->for_state->rows) {
 				if (r->scope) {
+					_drop_handler_programs();
 					memdelete(r->scope);
 				}
 				memdelete(r);
@@ -814,6 +952,7 @@ ViewBindings::~ViewBindings() {
 	if (proxy) {
 		memdelete(proxy);
 	}
+	_free_handler_programs();
 }
 
 void ViewBindings::clear(HtmlView &p_view) {
@@ -843,6 +982,7 @@ void ViewBindings::clear(HtmlView &p_view) {
 		if (b->for_state) {
 			for (Row *r : b->for_state->rows) {
 				if (r->scope) {
+					_drop_handler_programs();
 					memdelete(r->scope);
 				}
 				memdelete(r);
@@ -861,10 +1001,15 @@ void ViewBindings::clear(HtmlView &p_view) {
 	free_slots.clear();
 	by_node.clear();
 	by_root.clear();
+	list_tables.reset();
+	if (p_view.rare.is_made()) {
+		p_view.rare->virtual_lists.clear();
+	}
 	wide_bindings.clear();
 	node_models.clear();
 	anchors.clear();
 	row_scopes.clear();
+	_drop_handler_programs();
 	for (int i = 0; i < 3; i++) {
 		queues[i].clear();
 	}
@@ -887,6 +1032,9 @@ void ViewBindings::_mark(Binding &p_binding) {
 		return;
 	}
 	p_binding.dirty = true;
+	if (history) {
+		history->note_mark(p_binding.id);
+	}
 	QueueEntry e;
 	e.id = p_binding.id;
 	e.serial = p_binding.serial;
@@ -907,7 +1055,7 @@ void ViewBindings::_mark_all(bool p_poll_only) {
 	}
 }
 
-void ViewBindings::_mark_path(const Vector<StringName> &p_path, NodeId p_root, bool p_any_root, uint32_t p_skip) {
+void ViewBindings::_mark_path(const Vector<StringName> &p_path, NodeId p_root, bool p_any_root, uint32_t p_skip, bool p_membership) {
 	if (p_path.is_empty()) {
 		for (uint32_t i = 0; i < slots.size(); i++) {
 			Binding *b = slots[i];
@@ -922,30 +1070,111 @@ void ViewBindings::_mark_path(const Vector<StringName> &p_path, NodeId p_root, b
 		const String t = String(seg);
 		changed_index.push_back(t.is_valid_int() ? t.to_int() : -1);
 	}
-	LocalVector<uint32_t> candidates;
-	if (HashMap<StringName, HashSet<uint32_t>>::Iterator it = by_root.find(p_path[0])) {
-		for (const uint32_t id : it->value) {
-			candidates.push_back(id);
-		}
-	}
-	for (const uint32_t id : wide_bindings) {
-		candidates.push_back(id);
-	}
-	for (const uint32_t id : candidates) {
-		Binding *b = id < slots.size() ? slots[id] : nullptr;
-		if (!b || id == p_skip || b->dirty || (!p_any_root && b->root_node != p_root)) {
-			continue;
+	// _mark only queues, so the sets are read in place.
+	ListCounts &counts = _counts();
+	const auto consider = [&](uint32_t p_id) {
+		Binding *b = p_id < slots.size() ? slots[p_id] : nullptr;
+		counts.candidates++;
+		if (!b || p_id == p_skip || b->dirty || (!p_any_root && b->root_node != p_root)) {
+			return;
 		}
 		if (b->prog.wide) {
 			_mark(*b);
-			continue;
+			return;
 		}
 		for (const BindDep &d : b->deps) {
+			if (p_membership && d.path.size() > p_path.size() && d.path[p_path.size()] == wildcard()) {
+				continue; // It reads inside the entries, which a change of the list's membership leaves as they are.
+			}
+			counts.dep_tests++;
 			if (dep_matches(d, p_path, changed_index)) {
 				_mark(*b);
-				break;
+				return;
 			}
 		}
+	};
+	if (HashMap<StringName, HashSet<uint32_t>>::Iterator it = by_root.find(p_path[0])) {
+		for (const uint32_t id : it->value) {
+			consider(id);
+		}
+	}
+	for (const uint32_t id : wide_bindings) {
+		consider(id);
+	}
+	// The bindings of the rows of a list the path runs through: the row it names, or every row when it names the list or something above it.
+	HashMap<StringName, LocalVector<uint32_t>>::Iterator list_it = list_tables.is_made() ? list_tables->lists_by_root.find(p_path[0]) : HashMap<StringName, LocalVector<uint32_t>>::Iterator();
+	if (list_tables.is_made() && list_it) {
+		for (const uint32_t list_id : list_it->value) {
+			const Binding *lb = list_id < slots.size() ? slots[list_id] : nullptr;
+			if (!lb || !lb->for_state || (!p_any_root && lb->root_node != p_root)) {
+				continue;
+			}
+			const ForState &fs = *lb->for_state;
+			const int m = (int)fs.proto.item_path.size() - 1; // the list's own path: item_path ends in the `*` of its rows
+			bool through = true;
+			for (int i = 0; i < m && i < p_path.size() && through; i++) {
+				through = p_path[i] == fs.proto.item_path[i] || p_path[i] == wildcard();
+			}
+			if (!through) {
+				continue;
+			}
+			const auto all_rows = [&]() {
+				for (const Row *r : fs.rows) {
+					if (r->scope) {
+						for (const uint32_t id : r->scope->row_bindings) {
+							consider(id);
+						}
+					}
+				}
+			};
+			if (p_path.size() <= m) {
+				if (!p_membership) {
+					all_rows();
+				}
+			} else if (p_path[m] == wildcard()) {
+				all_rows();
+			} else if (changed_index[m] >= 0) {
+				const int64_t i = changed_index[m];
+				const int64_t pos = i - fs.first; // (a bind:virtual list builds a window of its items, from fs.first)
+				if (pos >= 0 && pos < (int64_t)fs.rows.size() && fs.rows[pos]->scope && fs.rows[pos]->scope->index == i) {
+					for (const uint32_t id : fs.rows[pos]->scope->row_bindings) {
+						consider(id);
+					}
+				} else if (!fs.is_virtual || (pos >= 0 && pos < (int64_t)fs.rows.size())) {
+					all_rows(); // the rows are not where the model says yet (a change is waiting for the list to be reconciled)
+				} // else: no row is built for that item, and one made for it later reads the model as it is then
+			}
+		}
+	}
+}
+
+// Files what a binding reads: by the first word of each path, or, for what runs through the rows of a list at the top level, under the row.
+void ViewBindings::_register_deps(Binding *b) {
+	Scope *s = b->scope;
+	const bool in_row = !test_old_lists && s && s->path_known && s->wild_indexes.size() == 1 && s->wild_indexes[0] == &s->index;
+	bool indexed = false;
+	for (const BindDep &d : b->deps) {
+		if (d.path.is_empty()) {
+			continue;
+		}
+		if (in_row && d.wild.size() == 1 && d.wild[0] == &s->index && d.path.size() >= s->item_path.size()) {
+			bool same = true;
+			for (int i = 0; i < s->item_path.size() && same; i++) {
+				same = d.path[i] == s->item_path[i];
+			}
+			if (same) {
+				indexed = true;
+				continue;
+			}
+		}
+		if (!b->root_keys.has(d.path[0])) {
+			b->root_keys.push_back(d.path[0]);
+			by_root[d.path[0]].insert(b->id);
+		}
+	}
+	if (indexed) {
+		s->row_bindings.push_back(b->id);
+		b->row_indexed = true;
 	}
 }
 
@@ -1190,10 +1419,22 @@ void ViewBindings::_write_text(HtmlView &p_view, NodeId p_text, const String &p_
 	dom.set_text(p_text, p_value);
 }
 
+namespace {
+struct OwnWrites {
+	int &count;
+	explicit OwnWrites(int &p_count) :
+			count(p_count) {
+		count++;
+	}
+	~OwnWrites() { count--; }
+};
+} // namespace
+
 void ViewBindings::step_rolls(HtmlView &p_view, double p_delta) {
 	if (likely(rolls.is_empty())) {
 		return;
 	}
+	OwnWrites own(own_writes);
 	Dom &dom = p_view.get_dom();
 	LocalVector<NodeId> ended;
 	for (KeyValue<NodeId, Roll> &kv : rolls) {
@@ -1263,9 +1504,9 @@ void ViewBindings::_register_attribute(HtmlView &p_view, NodeId p_node, const St
 
 	const auto warn = [&](const String &p_message) {
 		int offset = -1;
-		for (const Attribute &a : dom.get(p_node).attributes) {
-			if (a.name == p_attr) {
-				offset = a.value_span.begin;
+		for (uint32_t i = 0; i < dom.get(p_node).attributes.size(); i++) {
+			if (dom.get(p_node).attributes[i].name == p_attr) {
+				offset = dom.get_attribute_value_span(p_node, i).begin;
 			}
 		}
 		const String text = vformat("HtmlView: %s: %s=\"%s\": %s", _where(p_view, p_node, offset, p_text), attr, p_text, p_message);
@@ -1297,6 +1538,19 @@ void ViewBindings::_register_attribute(HtmlView &p_view, NodeId p_node, const St
 			warn(vformat("bind:%s needs bind:for on the same element.", rest));
 		}
 		return; // Read when the list changes.
+	} else if (rest == "virtual" || rest == "overscan") {
+		float height = 0;
+		if (rest == "virtual" && !parse_row_height(p_text, height)) {
+			warn("bind:virtual takes the fixed height of a row, such as \"48px\" (variable heights are not supported).");
+		} else if (rest == "overscan" && !(p_text.strip_edges().is_valid_int() && p_text.strip_edges().to_int() >= 0)) {
+			warn("bind:overscan takes a number of rows, such as \"4\".");
+		}
+		if (!is_template || !dom.has_attribute(p_node, SNAME("bind:for"))) {
+			warn(vformat("bind:%s needs bind:for on the same element.", rest));
+		} else if (rest == "overscan" && !dom.has_attribute(p_node, SNAME("bind:virtual"))) {
+			warn("bind:overscan needs bind:virtual on the same element.");
+		}
+		return; // Read when the list is registered.
 	} else if (rest == "roll") {
 		double duration = 0;
 		CanvasItemMotion::Easing easing;
@@ -1334,7 +1588,7 @@ void ViewBindings::_register_attribute(HtmlView &p_view, NodeId p_node, const St
 			unit = "%";
 		}
 	} else {
-		warn("unknown binding; the kinds are bind:text, bind:html, bind:attr.<name>, bind:class[.<name>], bind:style.<property>[.<unit>], bind:if, bind:show, bind:for, bind:key, bind:move, bind:leave, bind:roll, bind:value and bind:checked.");
+		warn("unknown binding; the kinds are bind:text, bind:html, bind:attr.<name>, bind:class[.<name>], bind:style.<property>[.<unit>], bind:if, bind:show, bind:for, bind:key, bind:move, bind:leave, bind:virtual, bind:overscan, bind:roll, bind:value and bind:checked.");
 		return;
 	}
 	if (is_template && kind != K_FOR && kind != K_IF) {
@@ -1381,6 +1635,18 @@ void ViewBindings::_register_attribute(HtmlView &p_view, NodeId p_node, const St
 			fs->proto.index_names.push_back(SNAME("index"));
 			if (names.size() == 2 && names[1] != "index") {
 				fs->proto.index_names.push_back(StringName(names[1]));
+			}
+			if (const String *virtual_text = dom.get_attribute(p_node, SNAME("bind:virtual"))) {
+				float height = 0;
+				if (parse_row_height(*virtual_text, height)) {
+					fs->is_virtual = true;
+					fs->row_height = height;
+					if (const String *overscan_text = dom.get_attribute(p_node, SNAME("bind:overscan"))) {
+						if (overscan_text->strip_edges().is_valid_int() && overscan_text->strip_edges().to_int() >= 0) {
+							fs->overscan = MIN(overscan_text->strip_edges().to_int(), 1000);
+						}
+					}
+				}
 			}
 			b->for_state = fs;
 		}
@@ -1448,6 +1714,10 @@ void ViewBindings::_register_attribute(HtmlView &p_view, NodeId p_node, const St
 	if (b->for_state) {
 		_adopt_template_content(p_view, *b->for_state);
 	}
+	if (!test_old_lists && kind == K_FOR && b->for_state && b->prog.ok && b->for_state->proto.path_known && b->for_state->proto.wild_indexes.is_empty()) {
+		list_tables.make().lists_by_root[b->for_state->proto.item_path[0]].push_back(b->id);
+		b->list_root = b->for_state->proto.item_path[0];
+	}
 	// Row variables this reads: when the row's item or index changes, it is re-evaluated.
 	for (const Chain &c : b->prog.chains) {
 		if (c.scope) {
@@ -1461,12 +1731,7 @@ void ViewBindings::_register_attribute(HtmlView &p_view, NodeId p_node, const St
 	if (b->prog.wide) {
 		wide_bindings.insert(b->id);
 	}
-	for (const BindDep &d : b->deps) {
-		if (!d.path.is_empty() && !b->root_keys.has(d.path[0])) {
-			b->root_keys.push_back(d.path[0]);
-			by_root[d.path[0]].insert(b->id);
-		}
-	}
+	_register_deps(b);
 	by_node[p_node].push_back(b->id);
 	if (kind == K_SHOW) {
 		b->original_display = p_view.get_style_engine().get_inline_property(dom, p_node, SNAME("display"));
@@ -1599,12 +1864,7 @@ void ViewBindings::_register_interpolation(HtmlView &p_view, NodeId p_node, cons
 	if (b->prog.wide) {
 		wide_bindings.insert(b->id);
 	}
-	for (const BindDep &d : b->deps) {
-		if (!d.path.is_empty() && !b->root_keys.has(d.path[0])) {
-			b->root_keys.push_back(d.path[0]);
-			by_root[d.path[0]].insert(b->id);
-		}
-	}
+	_register_deps(b);
 	by_node[p_node].push_back(b->id);
 	if (r_created) {
 		r_created->push_back(b->id);
@@ -1621,30 +1881,32 @@ NodeId ViewBindings::_wrap_for_element(HtmlView &p_view, NodeId p_node) {
 	}
 	const String for_text = *dom.get_attribute(p_node, SNAME("bind:for"));
 	SourceSpan for_span, key_span;
-	for (const Attribute &a : dom.get(p_node).attributes) {
-		if (a.name == SNAME("bind:for")) {
-			for_span = a.value_span;
-		} else if (a.name == SNAME("bind:key")) {
-			key_span = a.value_span;
+	for (uint32_t i = 0; i < dom.get(p_node).attributes.size(); i++) {
+		const StringName &attribute_name = dom.get(p_node).attributes[i].name;
+		if (attribute_name == SNAME("bind:for")) {
+			for_span = dom.get_attribute_value_span(p_node, i);
+		} else if (attribute_name == SNAME("bind:key")) {
+			key_span = dom.get_attribute_value_span(p_node, i);
 		}
 	}
 	const String *key = dom.get_attribute(p_node, SNAME("bind:key"));
 	const String key_text = key ? *key : String();
 	const bool has_key = key != nullptr;
 	const NodeId tmpl = dom.create_element(tag_template());
+	dom.get_mut(tmpl).inert = dom.get(p_node).inert;
 	dom.set_attribute(tmpl, SNAME("bind:for"), for_text);
 	if (has_key) {
 		dom.set_attribute(tmpl, SNAME("bind:key"), key_text);
 	}
-	for (const StringName &name : { SNAME("bind:move"), SNAME("bind:leave") }) {
+	for (const StringName &name : { SNAME("bind:move"), SNAME("bind:leave"), SNAME("bind:virtual"), SNAME("bind:overscan") }) {
 		if (const String *value = dom.get_attribute(p_node, name)) {
 			const String text = *value;
 			dom.set_attribute(tmpl, name, text);
 			dom.remove_attribute(p_node, name);
 		}
 	}
-	for (Attribute &a : dom.get_mut(tmpl).attributes) {
-		a.value_span = a.name == SNAME("bind:for") ? for_span : key_span; // messages find their line through it
+	for (uint32_t i = 0; i < dom.get(tmpl).attributes.size(); i++) {
+		dom.set_attribute_spans(tmpl, i, SourceSpan(), dom.get(tmpl).attributes[i].name == SNAME("bind:for") ? for_span : key_span); // messages find their line through it
 	}
 	dom.remove_attribute(p_node, SNAME("bind:for"));
 	dom.remove_attribute(p_node, SNAME("bind:key"));
@@ -1715,7 +1977,10 @@ void ViewBindings::_scan_node(HtmlView &p_view, NodeId p_node, Scope *p_scope, N
 	LocalVector<NodeId> found_text;
 	for (NodeId n = p_node; n != INVALID_NODE;) {
 		bool skip_children = false;
-		if (dom.get(n).type == NODE_ELEMENT) {
+		if (dom.get(n).inert) {
+			// A mod's markup away from its page: nothing in it is bound. The page's own content in its slots is.
+			skip_children = dom.get(n).type == NODE_ELEMENT && dom.get(n).tag == tag_template();
+		} else if (dom.get(n).type == NODE_ELEMENT) {
 			bool has_bind = false;
 			bool has_for = false;
 			bool has_html = false;
@@ -1737,7 +2002,7 @@ void ViewBindings::_scan_node(HtmlView &p_view, NodeId p_node, Scope *p_scope, N
 		} else if (dom.get(n).type == NODE_TEXT && dom.get(n).text.find("{{") >= 0) {
 			// Only text that came from markup: a row's template text (p_has_context), a component template's, or a parsed one. Text a script made with
 			// set_text_content() is data and is never an expression.
-			if (p_has_context || dom.get(n).span.is_valid() || dom.get(n).from_template) {
+			if (p_has_context || dom.get(n).from_markup || dom.get(n).from_template) {
 				found_text.push_back(n);
 			}
 		}
@@ -1757,11 +2022,15 @@ void ViewBindings::_scan_node(HtmlView &p_view, NodeId p_node, Scope *p_scope, N
 		}
 		Vector<Attribute> attrs;
 		Vector<Attribute> interpolated;
-		for (const Attribute &a : dom.get(n).attributes) {
+		Vector<int32_t> interpolated_offsets; // where each one's value is in the text (its span's begin)
+		dom.materialize_style_text(n);
+		for (uint32_t i = 0; i < dom.get(n).attributes.size(); i++) {
+			const Attribute &a = dom.get(n).attributes[i];
 			if (a.name.string().begins_with("bind:")) {
 				attrs.push_back(a);
 			} else if (is_interpolated_attribute(a)) {
 				interpolated.push_back(a);
+				interpolated_offsets.push_back(dom.get_attribute_value_span(n, i).begin);
 			}
 		}
 		// Structure before the rest, so a for binding exists before anything that would read its row variables.
@@ -1776,8 +2045,9 @@ void ViewBindings::_scan_node(HtmlView &p_view, NodeId p_node, Scope *p_scope, N
 			}
 		}
 		if (dom.get(n).tag != tag_template()) {
-			for (const Attribute &a : interpolated) {
-				_register_interpolation(p_view, n, a.name, a.value, a.value_span.begin, p_scope, p_root, p_has_context, r_created);
+			for (int i = 0; i < interpolated.size(); i++) {
+				const Attribute &a = interpolated[i];
+				_register_interpolation(p_view, n, a.name, a.value, interpolated_offsets[i], p_scope, p_root, p_has_context, r_created);
 			}
 		}
 	}
@@ -1797,7 +2067,7 @@ void ViewBindings::_scan_node(HtmlView &p_view, NodeId p_node, Scope *p_scope, N
 			}
 		}
 		if (!in_html) {
-			_register_interpolation(p_view, n, StringName(), dom.get(n).text, dom.get(n).span.begin, p_scope, p_root, p_has_context, r_created);
+			_register_interpolation(p_view, n, StringName(), dom.get(n).text, dom.get_span(n).begin, p_scope, p_root, p_has_context, r_created);
 		}
 	}
 }
@@ -1821,7 +2091,7 @@ void ViewBindings::attribute_changed(HtmlView &p_view, NodeId p_node, const Stri
 			}
 		}
 	}
-	if (const String *value = dom.get_attribute(p_node, p_name)) {
+	if (const String *value = dom.get(p_node).inert ? nullptr : dom.get_attribute(p_node, p_name)) {
 		// A row's own bindings keep their scope: find it through the row the element sits in.
 		Scope *scope = nullptr;
 		for (NodeId n = p_node; n != INVALID_NODE && !scope; n = dom.get(n).parent) {
@@ -1873,8 +2143,23 @@ Variant ViewBindings::_get_model(HtmlView &p_view, NodeId p_root) {
 	return Variant();
 }
 
-void ViewBindings::_observe_object(HtmlView &p_view, Object *p_object, uint32_t p_binding_id) {
+// Whether p_member of p_object has a setter, which is what lets a change to it be announced by name (task 654): a plain variable has no
+// setter, so a script that writes it announces nothing; a getter's value (a derived property) has none either, and it may read any member.
+// Both are re-evaluated by every announcement the object makes, as before.
+static bool member_announces_by_name(Object *p_object, const StringName &p_member) {
+	return p_object->has_method(StringName(vformat("@%s_setter", String(p_member))));
+}
+
+void ViewBindings::_observe_object(HtmlView &p_view, Object *p_object, uint32_t p_binding_id, const StringName &p_member) {
 	const ObjectID oid = p_object->get_instance_id();
+	Binding *watcher = p_binding_id < slots.size() ? slots[p_binding_id] : nullptr;
+	if (watcher) {
+		for (const ObsRef &r : watcher->observed_refs) {
+			if (r.object == oid && (r.member == p_member || r.member == StringName())) {
+				return; // this binding already watches it: a path read again on every evaluation costs one look at a short list
+			}
+		}
+	}
 	HashMap<ObjectID, Observed>::Iterator it = observed.find(oid);
 	if (!it) {
 		Observed ob;
@@ -1893,9 +2178,19 @@ void ViewBindings::_observe_object(HtmlView &p_view, Object *p_object, uint32_t 
 					break;
 				}
 			}
-			Callable callable = callable_mp(&p_view, &HtmlView::bound_object_changed).bind((uint64_t)oid);
-			if (argc > 0) {
-				callable = callable.unbind(argc);
+			Callable callable;
+			if (i == 1 && argc > 0) {
+				// The first argument says which property changed: only the bindings that read it are looked at (task 654).
+				callable = callable_mp(&p_view, &HtmlView::bound_property_changed).bind((uint64_t)oid);
+				if (argc > 1) {
+					callable = callable.unbind(argc - 1);
+				}
+				ob.names_property = true;
+			} else {
+				callable = callable_mp(&p_view, &HtmlView::bound_object_changed).bind((uint64_t)oid);
+				if (argc > 0) {
+					callable = callable.unbind(argc);
+				}
 			}
 			if (!p_object->is_connected(names[i], callable)) {
 				p_object->connect(names[i], callable);
@@ -1908,33 +2203,49 @@ void ViewBindings::_observe_object(HtmlView &p_view, Object *p_object, uint32_t 
 		return;
 	}
 	it->value.bindings.insert(p_binding_id);
-	if (p_binding_id < slots.size() && slots[p_binding_id]) {
-		Binding &b = *slots[p_binding_id];
-		if (b.observed_objects.find(oid) < 0) {
-			b.observed_objects.push_back(oid);
-		}
+	StringName member;
+	if (p_member != StringName() && it->value.names_property && member_announces_by_name(p_object, p_member)) {
+		member = p_member;
+		it->value.by_member[member].insert(p_binding_id);
+	} else {
+		it->value.any.insert(p_binding_id);
+	}
+	if (watcher) {
+		ObsRef ref;
+		ref.object = oid;
+		ref.member = member;
+		watcher->observed_refs.push_back(ref);
 	}
 }
 
-void ViewBindings::_observe_value(HtmlView &p_view, const Variant &p_value, uint32_t p_binding_id) {
+void ViewBindings::_observe_value(HtmlView &p_view, const Variant &p_value, uint32_t p_binding_id, const StringName &p_member) {
 	if (p_value.get_type() != Variant::OBJECT) {
 		return;
 	}
 	if (Object *o = p_value.get_validated_object()) {
-		_observe_object(p_view, o, p_binding_id);
+		_observe_object(p_view, o, p_binding_id, p_member);
 	}
 }
 
 void ViewBindings::_unobserve_all(HtmlView &p_view, Binding &p_binding) {
-	for (const ObjectID oid : p_binding.observed_objects) {
-		if (HashMap<ObjectID, Observed>::Iterator it = observed.find(oid)) {
+	for (const ObsRef &ref : p_binding.observed_refs) {
+		if (HashMap<ObjectID, Observed>::Iterator it = observed.find(ref.object)) {
 			it->value.bindings.erase(p_binding.id);
+			it->value.any.erase(p_binding.id);
+			if (ref.member != StringName()) {
+				if (HashMap<StringName, HashSet<uint32_t>>::Iterator m = it->value.by_member.find(ref.member)) {
+					m->value.erase(p_binding.id);
+					if (m->value.is_empty()) {
+						it->value.by_member.remove(m);
+					}
+				}
+			}
 			if (it->value.bindings.is_empty()) {
 				observed.remove(it);
 			}
 		}
 	}
-	p_binding.observed_objects.clear();
+	p_binding.observed_refs.clear();
 }
 
 void ViewBindings::object_changed(HtmlView &p_view, ObjectID p_object) {
@@ -1942,12 +2253,39 @@ void ViewBindings::object_changed(HtmlView &p_view, ObjectID p_object) {
 	if (!it) {
 		return;
 	}
-	LocalVector<uint32_t> ids;
-	for (const uint32_t id : it->value.bindings) {
-		ids.push_back(id);
+	if (history && history->is_enabled()) {
+		history->begin(get_model(), "changed", String());
 	}
-	for (const uint32_t id : ids) {
+	// _mark only queues, so the set is read in place.
+	for (const uint32_t id : it->value.bindings) {
 		_mark_id(id);
+	}
+	p_view.queue_update();
+}
+
+// The object announced that p_name changed (its `property_changed(name)` signal): the bindings that read that member of it, and those
+// that read it whole or through something that may read anything (a getter, a method), are looked at. Any other name, or none, is a change
+// to everything, as `changed` is.
+void ViewBindings::object_property_changed(HtmlView &p_view, ObjectID p_object, const Variant &p_name) {
+	const Variant::Type t = p_name.get_type();
+	if (t != Variant::STRING_NAME && t != Variant::STRING) {
+		object_changed(p_view, p_object);
+		return;
+	}
+	HashMap<ObjectID, Observed>::Iterator it = observed.find(p_object);
+	if (!it) {
+		return;
+	}
+	if (history && history->is_enabled()) {
+		history->begin(get_model(), "property_changed", String(p_name));
+	}
+	for (const uint32_t id : it->value.any) {
+		_mark_id(id);
+	}
+	if (HashMap<StringName, HashSet<uint32_t>>::Iterator m = it->value.by_member.find(StringName(p_name))) {
+		for (const uint32_t id : m->value) {
+			_mark_id(id);
+		}
 	}
 	p_view.queue_update();
 }
@@ -1965,6 +2303,30 @@ static bool read_member(const Variant &p_model, const StringName &p_name, Varian
 		}
 	}
 	return valid;
+}
+
+// " Did you mean 'gold'?" for a name a model, or a value on the way along a path, does not have (task 637): the nearest property, or key
+// of a Dictionary, or empty when none is near.
+static String did_you_mean_member(const Variant &p_owner, const String &p_name) {
+	Vector<String> names;
+	if (Object *o = p_owner.get_validated_object()) {
+		List<PropertyInfo> properties;
+		o->get_property_list(&properties);
+		for (const PropertyInfo &pi : properties) {
+			if (!(pi.usage & (PROPERTY_USAGE_CATEGORY | PROPERTY_USAGE_GROUP | PROPERTY_USAGE_SUBGROUP)) && !pi.name.is_empty() && !pi.name.contains_char('/')) {
+				names.push_back(pi.name);
+			}
+		}
+	} else if (p_owner.get_type() == Variant::DICTIONARY) {
+		const Dictionary d = p_owner;
+		for (const Variant &k : d.keys()) {
+			if (k.get_type() == Variant::STRING || k.get_type() == Variant::STRING_NAME) {
+				names.push_back(String(k));
+			}
+		}
+	}
+	const Vector<String> nearest = lang_nearest_names(p_name, names, 1);
+	return nearest.is_empty() ? String() : vformat(" Did you mean '%s'?", nearest[0]);
 }
 
 bool ViewBindings::is_global_name(const StringName &p_name) {
@@ -2001,10 +2363,11 @@ bool ViewBindings::get_global(const StringName &p_name, Variant &r_value) {
 	return false;
 }
 
-// An autoload or engine singleton for a page: none for a sandboxed one, which reads only its own model (the console says so once).
+// An autoload or engine singleton for a page: none for a sandboxed one, which reads only its own model (the console says so once),
+// unless the game listed it in sandbox_allowed_calls.
 bool ViewBindings::_get_global_for(HtmlView &p_view, const StringName &p_name, Variant &r_value) {
-	if (p_view.get_sandbox()) {
-		p_view.sandbox_blocked("global:" + String(p_name), vformat("'%s' is an autoload or engine singleton, which a sandboxed page may not read or call: it may read only its own model.", String(p_name)));
+	if (p_view.get_sandbox() && !p_view.sandbox_lists_global(p_name)) {
+		p_view.sandbox_blocked("global:" + String(p_name), vformat("'%s' is an autoload or engine singleton, which a sandboxed page may not read or call unless the game lists it in sandbox_allowed_calls: it may read only its own model.", String(p_name)));
 		return false;
 	}
 	return get_global(p_name, r_value);
@@ -2042,7 +2405,7 @@ ViewBindings::Status ViewBindings::_resolve_chain(HtmlView &p_view, const Chain 
 		bool valid = false;
 		if (m.get_type() != Variant::NIL) {
 			if (p_observe) {
-				_observe_value(p_view, m, p_binding_id);
+				_observe_value(p_view, m, p_binding_id, p_chain.root);
 			}
 			valid = read_member(m, p_chain.root, cur);
 		}
@@ -2057,12 +2420,9 @@ ViewBindings::Status ViewBindings::_resolve_chain(HtmlView &p_view, const Chain 
 			if (m.get_type() == Variant::NIL) {
 				return ST_UNAVAILABLE;
 			}
-			r_error = vformat("'%s' is not a property of the model (%s), an autoload or an engine singleton.", String(p_chain.root), Variant::get_type_name(m.get_type()));
+			r_error = vformat("'%s' is not a property of the model (%s), an autoload or an engine singleton.%s", String(p_chain.root), Variant::get_type_name(m.get_type()), did_you_mean_member(m, String(p_chain.root)));
 			return ST_ERROR;
 		}
-	}
-	if (p_observe) {
-		_observe_value(p_view, cur, p_binding_id);
 	}
 	int count = p_chain.segs.size();
 	if (p_parent_only) {
@@ -2071,21 +2431,52 @@ ViewBindings::Status ViewBindings::_resolve_chain(HtmlView &p_view, const Chain 
 			*r_last = p_chain.segs[count];
 		}
 	}
+	if (p_observe) {
+		_observe_value(p_view, cur, p_binding_id, count > 0 && !p_chain.segs[0].is_index ? p_chain.segs[0].name : StringName());
+	}
 	for (int i = 0; i < count; i++) {
 		const BindSeg &seg = p_chain.segs[i];
 		bool valid = false;
 		Variant next = seg.is_index ? cur.get(Variant(seg.index), &valid) : cur.get_named(seg.name, valid);
 		if (!valid) {
-			r_error = vformat("cannot read '%s' of a %s value.", String(seg.name), Variant::get_type_name(cur.get_type()));
+			r_error = vformat("cannot read '%s' of a %s value.%s", String(seg.name), Variant::get_type_name(cur.get_type()), seg.is_index ? String() : did_you_mean_member(cur, String(seg.name)));
 			return ST_ERROR;
 		}
 		cur = next;
 		if (p_observe) {
-			_observe_value(p_view, cur, p_binding_id);
+			_observe_value(p_view, cur, p_binding_id, i + 1 < count && !p_chain.segs[i + 1].is_index ? p_chain.segs[i + 1].name : StringName());
 		}
 	}
 	r_value = cur;
 	return ST_OK;
+}
+
+// The Expression of a program that did not take the fast form, or the original text of one that did.
+Expression *ViewBindings::_legacy_expression(Program &p_program) {
+	if (!p_program.fast) {
+		return p_program.expr.ptr();
+	}
+	if (p_program.legacy.is_null()) {
+		p_program.legacy.instantiate();
+		p_program.legacy->parse(p_program.legacy_text, p_program.input_names);
+	}
+	return p_program.legacy.ptr();
+}
+
+// The base instance of an Expression: the model, or the proxy that forwards to it when the model is not an Object (or the text calls a locale helper).
+Object *ViewBindings::_expression_base(const Program &p_program, const Variant &p_model) {
+	Object *base = p_model.get_validated_object();
+	if (base && p_program.uses_format) {
+		base = nullptr; // an expression that calls a locale helper goes through the proxy, which forwards to the model
+	}
+	if (!base) {
+		if (!proxy) {
+			proxy = memnew(HtmlBindProxy);
+		}
+		proxy->set_target(p_model);
+		base = proxy;
+	}
+	return base;
 }
 
 ViewBindings::Status ViewBindings::_run(HtmlView &p_view, Program &p_program, NodeId p_root, Variant &r_value, String &r_error, bool p_observe, uint32_t p_binding_id, bool p_const_calls) {
@@ -2099,31 +2490,79 @@ ViewBindings::Status ViewBindings::_run(HtmlView &p_view, Program &p_program, No
 		if (m.get_type() == Variant::NIL) {
 			return ST_UNAVAILABLE;
 		}
-		base = m.get_validated_object();
-		if (base && p_program.text.find("format_") >= 0) {
-			base = nullptr; // an expression that calls a locale helper goes through the proxy, which forwards to the model
-		}
-		if (!base) {
-			if (!proxy) {
-				proxy = memnew(HtmlBindProxy);
-			}
-			proxy->set_target(m);
-			base = proxy;
-		}
+		base = _expression_base(p_program, m);
 	}
+	bool observe_walk = p_observe; // the legacy run's own walk of every path
+	if (p_program.fast && p_const_calls) {
+		// Every path is read once, here, and handed to the Expression as an input: a getter on the model runs once, and the
+		// walk that observes the objects on the way is the walk that reads them.
+		Array local;
+		const bool own = !scratch_busy;
+		Array &inputs = own ? scratch_inputs : local;
+		scratch_busy = true;
+		const uint32_t fixed = p_program.fast_inputs.size();
+		inputs.resize(fixed + p_program.slot_chain.size());
+		for (uint32_t i = 0; i < fixed; i++) {
+			const Program::Input &in = p_program.inputs[p_program.fast_inputs[i]];
+			inputs[i] = in.is_event ? p_program.event : (in.is_index ? Variant(in.scope->index) : in.scope->item);
+		}
+		if (p_observe && m.get_type() != Variant::NIL && (p_program.wide || p_program.uses_format)) {
+			_observe_value(p_view, m, p_binding_id); // a call on the model may read anything of it; a path reads one member, which its own walk below observes
+		}
+		bool resolved = true;
+		bool unavailable = false;
+		for (uint32_t i = 0; i < p_program.slot_chain.size(); i++) {
+			Variant v;
+			String ignored_error;
+			const Status st = _resolve_chain(p_view, p_program.chains[p_program.slot_chain[i]], p_root, v, ignored_error, p_observe, p_binding_id);
+			if (st == ST_UNAVAILABLE) {
+				unavailable = true;
+				break;
+			}
+			if (st == ST_ERROR) {
+				resolved = false; // not on the model, or the side of a conditional that is not taken: the text says which
+				continue;
+			}
+			inputs[fixed + i] = v;
+		}
+		if (resolved && !unavailable) {
+			p_program.expr->set_call_filter(p_view.get_sandbox() ? &binding_call_filter : nullptr, &p_view, p_view.get_sandbox() ? &binding_utility_filter : nullptr);
+			r_value = p_program.expr->execute(inputs, base, false, p_const_calls);
+		}
+		const bool failed = resolved && !unavailable && p_program.expr->has_execute_failed();
+		if (failed) {
+			r_error = p_program.expr->get_error_text();
+		}
+		for (int i = 0; i < inputs.size(); i++) {
+			inputs[i] = Variant(); // a scratch must not keep the page's objects alive
+		}
+		if (own) {
+			scratch_busy = false;
+		}
+		if (unavailable) {
+			return ST_UNAVAILABLE;
+		}
+		if (resolved) {
+			return failed ? ST_ERROR : ST_OK;
+		}
+		// A path did not resolve: run the original text, which reads only what it takes and says what is wrong. Every path was
+		// walked above, observing what it reached, so the walk after the run is not made again.
+		observe_walk = false;
+	}
+	Expression *expr = _legacy_expression(p_program);
 	Array inputs;
 	if (!_fill_inputs(p_view, p_program, p_root, inputs)) {
 		return ST_UNAVAILABLE; // an autoload the expression reads is not there (the editor's preview)
 	}
 	// A binding only reads: it may call const methods. A handler's argument is an action, which may call any.
-	p_program.expr->set_call_filter(p_view.get_sandbox() ? &binding_call_filter : nullptr, &p_view);
-	r_value = p_program.expr->execute(inputs, base, false, p_const_calls);
-	if (p_program.expr->has_execute_failed()) {
-		r_error = p_program.expr->get_error_text();
+	expr->set_call_filter(p_view.get_sandbox() ? &binding_call_filter : nullptr, &p_view, p_view.get_sandbox() ? &binding_utility_filter : nullptr);
+	r_value = expr->execute(inputs, base, false, p_const_calls);
+	if (expr->has_execute_failed()) {
+		r_error = expr->get_error_text();
 		return ST_ERROR;
 	}
-	if (p_observe) {
-		if (m.get_type() != Variant::NIL) {
+	if (observe_walk) {
+		if (m.get_type() != Variant::NIL && (p_program.wide || p_program.uses_format)) {
 			_observe_value(p_view, m, p_binding_id);
 		}
 		for (const Chain &c : p_program.chains) {
@@ -2149,9 +2588,10 @@ void ViewBindings::_report(HtmlView &p_view, Binding &p_binding, const String &p
 	} else {
 		int offset = -1;
 		String expect;
-		for (const Attribute &a : dom.get(p_binding.node).attributes) {
+		for (uint32_t i = 0; i < dom.get(p_binding.node).attributes.size(); i++) {
+			const Attribute &a = dom.get(p_binding.node).attributes[i];
 			if (a.name == p_binding.attr_name) {
-				offset = a.value_span.begin;
+				offset = dom.get_attribute_value_span(p_binding.node, i).begin;
 				expect = a.value;
 			}
 		}
@@ -2163,6 +2603,231 @@ void ViewBindings::_report(HtmlView &p_view, Binding &p_binding, const String &p
 	} else {
 		WARN_PRINT(text);
 	}
+}
+
+#ifdef DEBUG_ENABLED
+// A value as the detector of unnotified changes compares it: its hash, which for an Array or Dictionary reads the entries (so an item
+// appended in place shows), up to a size where a sample would cost more than a debug build should spend (a longer one is compared by size).
+static uint32_t sample_hash_of(const Variant &p_value, bool p_shallow = false) {
+	constexpr int MAX_ENTRIES = 2048;
+	if (p_value.get_type() == Variant::ARRAY) {
+		const Array a = p_value;
+		if (a.size() > MAX_ENTRIES) {
+			return uint32_t(a.size());
+		}
+		if (p_shallow) {
+			// A list's own binding is about which entries it has, not what is inside them (that is what the bindings of its rows read).
+			uint32_t h = hash_murmur3_one_32(uint32_t(a.size()));
+			for (int i = 0; i < a.size(); i++) {
+				const Variant &e = a[i];
+				const uint64_t id = e.get_type() == Variant::DICTIONARY ? uint64_t((uintptr_t)Dictionary(e).id()) : e.get_type() == Variant::ARRAY ? uint64_t((uintptr_t)Array(e).id())
+						: e.get_type() == Variant::OBJECT																						   ? uint64_t(e.operator ObjectID())
+																																				   : uint64_t(e.hash());
+				h = hash_murmur3_one_64(id, h);
+			}
+			return h;
+		}
+		return p_value.hash();
+	}
+	if (p_value.get_type() == Variant::DICTIONARY) {
+		const Dictionary d = p_value;
+		if (d.size() > MAX_ENTRIES) {
+			return uint32_t(d.size());
+		}
+		return p_shallow ? hash_murmur3_one_32(uint32_t(d.size())) : p_value.hash();
+	}
+	return p_value.hash();
+}
+
+// A model path as a notify_changed() takes it: `items[3].count` for the row 3 of a list.
+static String dep_path_text(const BindDep &p_dep) {
+	String out;
+	int wild_at = 0;
+	for (const StringName &seg : p_dep.path) {
+		if (seg == wildcard()) {
+			const int64_t *index = wild_at < p_dep.wild.size() ? p_dep.wild[wild_at] : nullptr;
+			wild_at++;
+			out += index ? vformat("[%d]", *index) : String("[*]");
+		} else if (String(seg).is_valid_int()) {
+			out += vformat("[%s]", String(seg));
+		} else {
+			out += (out.is_empty() ? "" : ".") + String(seg);
+		}
+	}
+	return out;
+}
+
+// Debug builds (task 654): every frame a few bindings that nothing announced are evaluated again, and one whose value is not the one it
+// last wrote is the model changed without notify_changed(). It says so once, with the page's line. Cost: a few evaluations per frame, not
+// counted in the stats; the project setting html_ui/debug/warn_unnotified_changes turns it off.
+void ViewBindings::_sample_unnotified(HtmlView &p_view) {
+	if (poll || preview || live_count == 0 || flushing || has_pending() || slots.is_empty() || !unnotified_check_on) {
+		return;
+	}
+	int budget = SAMPLES_PER_FRAME;
+	Dom &dom = p_view.get_dom();
+	for (uint32_t visited = 0; visited < slots.size() && budget > 0; visited++) {
+		sample_cursor = (sample_cursor + 1) % slots.size();
+		Binding *b = slots[sample_cursor];
+		if (!b || !b->sampled || b->dirty || b->warned || b->suspend > 0 || (!b->prog.ok && !b->interp) || b->kind == K_VALUE || b->kind == K_CHECKED || !dom.is_alive(b->node, b->node_generation)) {
+			continue;
+		}
+		budget--;
+		uint32_t hash = 0;
+		if (b->interp) {
+			String out = b->interp->literals[0];
+			bool ok = true;
+			for (uint32_t i = 0; i < b->interp->programs.size() && ok; i++) {
+				Variant value;
+				String error;
+				ok = _run(p_view, b->interp->programs[i], b->root_node, value, error, false, b->id) == ST_OK;
+				out += variant_to_text(value);
+				out += b->interp->literals[i + 1];
+			}
+			if (!ok) {
+				continue;
+			}
+			hash = out.hash();
+		} else {
+			Variant value;
+			String error;
+			if (_run(p_view, b->prog, b->root_node, value, error, false, b->id) != ST_OK) {
+				continue;
+			}
+			hash = sample_hash_of(value, b->kind == K_FOR);
+		}
+		if (hash == b->sample_hash) {
+			continue;
+		}
+		b->sample_hash = hash;
+		String paths;
+		int shown = 0;
+		for (const BindDep &d : b->deps) {
+			if (!d.path.is_empty() && shown < 3) {
+				paths += (shown++ ? ", " : "") + vformat("\"%s\"", dep_path_text(d));
+			}
+		}
+		_report(p_view, *b, shown ? vformat("its value changed without a notify_changed(%s): the page still shows the old one. Call it where the data changes, or make the model announce its own changes (HtmlModel and @observable). A value that changes on its own, such as the time, needs bind_poll.", paths) : String("its value changed without a notify_changed(): the page still shows the old one. Call it where the data changes, or make the model announce its own changes (HtmlModel and @observable). A value that changes on its own, such as the time, needs bind_poll."));
+	}
+}
+#endif // DEBUG_ENABLED
+
+// ---- The model history (task 664) ----
+
+ModelHistory *ViewBindings::get_history(bool p_make) {
+	if (!history && p_make) {
+		history = memnew(ModelHistory);
+	}
+	return history;
+}
+
+bool ViewBindings::is_history_on() const {
+	return history && history->is_enabled();
+}
+
+// What a binding's value is called in a history: the text it writes, the size of a list, true or false for a condition.
+static String history_text(const Variant &p_value, bool p_had, bool p_is_list, bool p_is_condition) {
+	if (!p_had) {
+		return "(nothing yet)";
+	}
+	String s;
+	if (p_is_list && p_value.get_type() == Variant::ARRAY) {
+		s = vformat("%d items", Array(p_value).size());
+	} else if (p_is_condition) {
+		s = truthy(p_value) ? "true" : "false";
+	} else {
+		s = variant_to_text(p_value);
+	}
+	return s.length() > 200 ? s.left(200) + "..." : s;
+}
+
+void ViewBindings::_record_run(HtmlView &p_view, Binding &p_binding, const Variant &p_before, bool p_had_before, const Variant &p_after, bool p_wrote) {
+	const Dom &dom = p_view.get_dom();
+	ModelHistory::Run run;
+	run.binding = p_binding.id;
+	switch (p_binding.kind) {
+		case K_FOR:
+			run.kind = "for";
+			break;
+		case K_IF:
+			run.kind = "if";
+			break;
+		case K_TEXT:
+			run.kind = "text";
+			break;
+		case K_ATTR:
+			run.kind = "attribute " + String(p_binding.target);
+			break;
+		case K_CLASS:
+			run.kind = "class";
+			break;
+		case K_CLASS_TOGGLE:
+			run.kind = "class " + String(p_binding.target);
+			break;
+		case K_STYLE:
+			run.kind = "style " + String(p_binding.target);
+			break;
+		case K_SHOW:
+			run.kind = "show";
+			break;
+		case K_VALUE:
+			run.kind = "value";
+			break;
+		case K_CHECKED:
+			run.kind = "checked";
+			break;
+		case K_HTML:
+			run.kind = "html";
+			break;
+		case K_INTERP_TEXT:
+			run.kind = "text {{ }}";
+			break;
+		case K_INTERP_ATTR:
+			run.kind = "attribute " + String(p_binding.target) + " {{ }}";
+			break;
+	}
+	// The element as a person names it: tag#id.class.
+	NodeId element = p_binding.node;
+	if (dom.is_alive(element) && dom.get(element).type != NODE_ELEMENT && dom.get(element).parent != INVALID_NODE) {
+		element = dom.get(element).parent;
+	}
+	if (dom.is_alive(element)) {
+		String e = String(dom.get(element).tag);
+		if (dom.get(element).id != StringName()) {
+			e += "#" + String(dom.get(element).id);
+		}
+		for (const StringName &c : dom.get(element).classes) {
+			e += "." + String(c);
+		}
+		run.element = e;
+	}
+	int offset = -1;
+	String expect;
+	if (p_binding.interp) {
+		run.expression = p_binding.interp->source;
+		offset = p_binding.interp->source_offset;
+		expect = p_binding.interp->source;
+	} else {
+		run.expression = String(p_binding.attr_name) + "=\"" + p_binding.prog.text + "\"";
+		for (uint32_t i = 0; i < dom.get(p_binding.node).attributes.size(); i++) {
+			const Attribute &a = dom.get(p_binding.node).attributes[i];
+			if (a.name == p_binding.attr_name) {
+				offset = dom.get_attribute_value_span(p_binding.node, i).begin;
+				expect = a.value;
+			}
+		}
+	}
+	String file;
+	int line = 0;
+	_locate(p_view, offset, expect, file, line);
+	run.where = file.is_empty() ? String("<string>") : file;
+	if (line > 0) {
+		run.where += ":" + itos(line);
+	}
+	run.before = history_text(p_before, p_had_before, p_binding.kind == K_FOR, p_binding.kind == K_IF || p_binding.kind == K_SHOW);
+	run.after = p_binding.interp ? String(p_after) : history_text(p_after, true, p_binding.kind == K_FOR, p_binding.kind == K_IF || p_binding.kind == K_SHOW);
+	run.wrote = p_wrote;
+	history->note_run(run);
 }
 
 void ViewBindings::_process(HtmlView &p_view, Binding &p_binding) {
@@ -2194,6 +2859,18 @@ void ViewBindings::_process(HtmlView &p_view, Binding &p_binding) {
 		_report(p_view, p_binding, error);
 		return;
 	}
+#ifdef DEBUG_ENABLED
+	p_binding.sample_hash = sample_hash_of(value, p_binding.kind == K_FOR);
+	p_binding.sampled = true;
+#endif
+	if (history && history->is_enabled()) {
+		const Variant before = p_binding.last;
+		const bool had_before = p_binding.has_last;
+		const uint64_t writes = stats.dom_writes;
+		_apply(p_view, p_binding, value);
+		_record_run(p_view, p_binding, before, had_before, value, stats.dom_writes != writes);
+		return;
+	}
 	_apply(p_view, p_binding, value);
 }
 
@@ -2204,6 +2881,7 @@ static void set_attribute_noting(HtmlView &p_view, Dom &p_dom, NodeId p_node, co
 	// p_value null removes. The same steps as HtmlElement::set_attribute, so components hear about it.
 	const String *old_ptr = p_dom.get_attribute(p_node, p_name);
 	const String old = old_ptr ? *old_ptr : String();
+	const bool had = old_ptr != nullptr;
 	if (p_value) {
 		p_dom.set_attribute(p_node, p_name, *p_value);
 	} else if (old_ptr) {
@@ -2212,7 +2890,7 @@ static void set_attribute_noting(HtmlView &p_view, Dom &p_dom, NodeId p_node, co
 		return;
 	}
 	p_view.note_node_changed(p_node);
-	p_view.get_components().attribute_changed(p_view, p_node, String(p_name), old, p_value ? *p_value : String());
+	p_view.get_components().attribute_changed(p_view, p_node, String(p_name), old, p_value ? *p_value : String(), had, p_value != nullptr);
 }
 
 static bool set_class_present(Dom &p_dom, NodeId p_node, const String &p_class, bool p_on) {
@@ -2260,10 +2938,20 @@ void ViewBindings::_process_interpolation(HtmlView &p_view, Binding &p_binding) 
 		out += variant_to_text(value);
 		out += state.literals[i + 1];
 	}
+#ifdef DEBUG_ENABLED
+	p_binding.sample_hash = out.hash();
+	p_binding.sampled = true;
+#endif
 	if (p_binding.has_last && String(p_binding.last) == out) {
+		if (history && history->is_enabled()) {
+			_record_run(p_view, p_binding, p_binding.last, true, out, false);
+		}
 		return;
 	}
 	const bool first_value = !p_binding.has_last;
+	if (history && history->is_enabled()) {
+		_record_run(p_view, p_binding, p_binding.last, p_binding.has_last, out, true);
+	}
 	p_binding.last = out;
 	p_binding.has_last = true;
 	stats.dom_writes++;
@@ -2310,6 +2998,17 @@ void ViewBindings::_apply(HtmlView &p_view, Binding &p_binding, const Variant &p
 			p_view.note_node_changed(node);
 		} break;
 		case K_ATTR: {
+			ViewComponents::BindResult to_component = ViewComponents::BIND_NONE; // a component host's exported variable takes the real value (task 636)
+			if (p_view.get_components().has_instances()) {
+				const Variant::Type vt = p_value.get_type();
+				const bool is_text = vt <= Variant::STRING || vt == Variant::STRING_NAME || vt == Variant::COLOR || vt == Variant::NODE_PATH || (vt >= Variant::VECTOR2 && vt <= Variant::RECT2I);
+				if (!is_text) {
+					if (p_view.get_components().bind_value(p_view, node, String(p_binding.target), p_value) == ViewComponents::BIND_DONE) {
+						stats.dom_writes++;
+						break;
+					}
+				}
+			}
 			const bool remove = p_value.get_type() == Variant::NIL || (p_value.get_type() == Variant::BOOL && !bool(p_value));
 			const String s = p_value.get_type() == Variant::BOOL ? String() : variant_to_text(p_value);
 			const Variant next = remove ? Variant() : Variant(s);
@@ -2319,6 +3018,10 @@ void ViewBindings::_apply(HtmlView &p_view, Binding &p_binding, const Variant &p
 			p_binding.last = next;
 			p_binding.has_last = true;
 			stats.dom_writes++;
+			if (p_view.get_components().has_instances()) {
+				to_component = p_view.get_components().bind_value(p_view, node, String(p_binding.target), p_value);
+			}
+			ViewComponents::BindWrite writing(p_view.get_components(), to_component != ViewComponents::BIND_NONE);
 			set_attribute_noting(p_view, dom, node, p_binding.target, remove ? nullptr : &s);
 		} break;
 		case K_CLASS_TOGGLE: {
@@ -2620,15 +3323,35 @@ void ViewBindings::_apply_value(HtmlView &p_view, Binding &p_binding, const Vari
 // Lists and conditionals
 
 NodeId ViewBindings::_clone(HtmlView &p_view, NodeId p_source, NodeId p_like) {
+	if (test_old_lists) {
+		return _clone_by_calls(p_view, p_source, p_like);
+	}
 	Dom &dom = p_view.get_dom();
 	if (dom.is_full()) {
-		WARN_PRINT_ONCE(vformat("HtmlView: the page has reached %d nodes (html_ui/limits/max_dom_nodes); no more are made from templates.", dom.get_max_nodes()));
+		p_view.report_problem(HtmlConsole::LEVEL_WARNING, String(), 0, 0, INVALID_NODE, String(), vformat("the page has reached %d nodes (html_ui/limits/max_dom_nodes); no more are made from templates.", dom.get_max_nodes()), "Raise the limit, or show fewer rows at once (a bind:for over a page of items rather than all of them).");
+		return INVALID_NODE;
+	}
+	LocalVector<NodeId> pairs;
+	const NodeId clone = dom.clone_subtree(p_source, pairs);
+	for (uint32_t i = 0; i + 1 < pairs.size(); i += 2) {
+		p_view.components.adopt_scope(pairs[i + 1], pairs[i]);
+	}
+	return clone;
+}
+
+// The row's nodes one public call at a time (what a row cost before; kept for the tests, test_old_lists).
+NodeId ViewBindings::_clone_by_calls(HtmlView &p_view, NodeId p_source, NodeId p_like) {
+	Dom &dom = p_view.get_dom();
+	if (dom.is_full()) {
+		p_view.report_problem(HtmlConsole::LEVEL_WARNING, String(), 0, 0, INVALID_NODE, String(), vformat("the page has reached %d nodes (html_ui/limits/max_dom_nodes); no more are made from templates.", dom.get_max_nodes()), "Raise the limit, or show fewer rows at once (a bind:for over a page of items rather than all of them).");
 		return INVALID_NODE;
 	}
 	const NodeType type = dom.get(p_source).type;
 	if (type == NODE_TEXT) {
 		const NodeId text = dom.create_text(dom.get(p_source).text);
-		dom.get_mut(text).span = dom.get(p_source).span; // `{{ }}` in it and the line of an error in it
+		dom.get_mut(text).inert = dom.get(p_source).inert;
+		dom.set_span(text, dom.get_span(p_source)); // the line of an error in it
+		dom.get_mut(text).from_markup = dom.get(p_source).from_markup; // `{{ }}` in it
 		return text;
 	}
 	if (type != NODE_ELEMENT) {
@@ -2636,16 +3359,16 @@ NodeId ViewBindings::_clone(HtmlView &p_view, NodeId p_source, NodeId p_like) {
 	}
 	const StringName tag = dom.get(p_source).tag;
 	const NodeId clone = dom.create_element(tag);
+	dom.get_mut(clone).inert = dom.get(p_source).inert;
+	dom.materialize_style_text(p_source);
 	for (uint32_t i = 0; i < dom.get(p_source).attributes.size(); i++) {
 		const Attribute a = dom.get(p_source).attributes[i];
 		dom.set_attribute(clone, a.name, a.value);
 	}
-	for (uint32_t i = 0; i < dom.get(p_source).attributes.size() && i < dom.get(clone).attributes.size(); i++) {
-		dom.get_mut(clone).attributes[i].value_span = dom.get(p_source).attributes[i].value_span; // the line of an error in it
-	}
+	dom.copy_attribute_value_spans(p_source, clone); // the line of an error in it
 	p_view.components.adopt_scope(clone, p_source);
 	for (NodeId c = dom.get(p_source).first_child; c != INVALID_NODE; c = dom.get(c).next_sibling) {
-		const NodeId child = _clone(p_view, c, p_like);
+		const NodeId child = _clone_by_calls(p_view, c, p_like);
 		if (child != INVALID_NODE) {
 			dom.append_child(clone, child);
 		}
@@ -2715,7 +3438,7 @@ Vector2 ViewBindings::Slide::get_offset() const {
 }
 
 static bool row_rect(HtmlView &p_view, NodeId p_node, Rect2 &r_rect) {
-	HashMap<NodeId, BoxId>::ConstIterator it = p_view.get_layout_tree().node_to_box.find(p_node);
+	NodeBoxMap::ConstIterator it = p_view.get_layout_tree().node_to_box.find(p_node);
 	if (!it) {
 		return false;
 	}
@@ -2800,6 +3523,7 @@ bool ViewBindings::_start_leaving(HtmlView &p_view, Row *p_row, double p_duratio
 		return false;
 	}
 	if (p_row->scope) {
+		_drop_handler_programs();
 		memdelete(p_row->scope);
 	}
 	memdelete(p_row);
@@ -2808,10 +3532,13 @@ bool ViewBindings::_start_leaving(HtmlView &p_view, Row *p_row, double p_duratio
 }
 
 bool ViewBindings::after_layout(HtmlView &p_view) {
+	// A bind:virtual list builds again when the layout gave its container another size than the window was made for.
+	const bool windows_moved = unlikely(p_view.rare.is_made() && !p_view.rare->virtual_lists.is_empty()) && _virtual_after_layout(p_view);
 	if (likely(!lists_wait_for_layout)) {
-		return false;
+		return windows_moved;
 	}
 	lists_wait_for_layout = false;
+	OwnWrites own(own_writes);
 	Dom &dom = p_view.get_dom();
 	bool changed = false;
 	LocalVector<NodeId> gone;
@@ -2870,13 +3597,14 @@ bool ViewBindings::after_layout(HtmlView &p_view) {
 		p_view.note_node_changed(leaving.node);
 		changed = true;
 	}
-	return changed;
+	return changed || windows_moved;
 }
 
 void ViewBindings::step_lists(HtmlView &p_view, double p_delta) {
 	if (likely(slides.is_empty() && leavings.is_empty())) {
 		return;
 	}
+	OwnWrites own(own_writes);
 	Dom &dom = p_view.get_dom();
 	LocalVector<NodeId> arrived;
 	for (KeyValue<NodeId, Slide> &kv : slides) {
@@ -2921,6 +3649,7 @@ void ViewBindings::_destroy_row(HtmlView &p_view, Row *p_row) {
 		}
 	}
 	if (p_row->scope) {
+		_drop_handler_programs();
 		memdelete(p_row->scope);
 	}
 	memdelete(p_row);
@@ -3006,6 +3735,32 @@ NodeId ViewBindings::_placed(Dom &p_dom, NodeId p_node) {
 	return p_node;
 }
 
+void ViewBindings::_expand_inserted(HtmlView &p_view, const LocalVector<NodeId> &p_inserted) {
+	Dom &dom = p_view.get_dom();
+	for (const NodeId n : p_inserted) {
+		// A row with no component in it has nothing to expand and nothing new to bind: it is walked once, for its form controls.
+		bool has_component = false;
+		if (!ComponentRegistry::is_empty()) {
+			for (NodeId e = n; e != INVALID_NODE && !has_component; e = dom.next_in_tree_order(e, n)) {
+				has_component = dom.get(e).type == NODE_ELEMENT && ComponentRegistry::find(dom.get(e).tag) != nullptr;
+			}
+		}
+		if (has_component || test_old_lists) {
+			p_view.components.expand_subtree(p_view, n);
+			_scan_node(p_view, n, nullptr, INVALID_NODE, false, nullptr);
+		}
+		for (NodeId e = n; e != INVALID_NODE; e = dom.next_in_tree_order(e, n)) {
+			if (dom.get(e).type == NODE_ELEMENT) {
+				static const StringName tag_input("input"), tag_button("button"), tag_select("select"), tag_textarea("textarea");
+				const StringName &t = dom.get(e).tag;
+				if (t == tag_input || t == tag_button || t == tag_select || t == tag_textarea) {
+					p_view.note_node_changed(e);
+				}
+			}
+		}
+	}
+}
+
 void ViewBindings::_apply_for(HtmlView &p_view, Binding &p_binding, const Variant &p_source) {
 	Dom &dom = p_view.get_dom();
 	ForState *fsp = p_binding.for_state;
@@ -3016,6 +3771,10 @@ void ViewBindings::_apply_for(HtmlView &p_view, Binding &p_binding, const Varian
 	const NodeId tmpl = fs.tmpl;
 	const NodeId parent = dom.get(tmpl).parent;
 	if (parent == INVALID_NODE) {
+		return;
+	}
+	if (fs.is_virtual && !fs.single) {
+		_apply_for_virtual(p_view, p_binding, p_source);
 		return;
 	}
 
@@ -3034,7 +3793,11 @@ void ViewBindings::_apply_for(HtmlView &p_view, Binding &p_binding, const Varian
 			const int32_t room = dom.get_max_nodes();
 			do {
 				if ((int32_t)items.size() >= room) {
-					WARN_PRINT_ONCE(vformat("HtmlView: a bind:for source has more than %d items (html_ui/limits/max_dom_nodes); only that many are read.", room));
+					{
+						int line = 0, column = 0;
+						p_view.source_place(p_binding.node, p_binding.attr_name, line, column);
+						p_view.report_problem(HtmlConsole::LEVEL_WARNING, String(), line, column, p_binding.node, "bind:for", vformat("the source has more than %d items (html_ui/limits/max_dom_nodes), so only that many are read.", room), "Raise the limit, or give bind:for a page of the items rather than all of them.");
+					}
 					break;
 				}
 				items.push_back(p_source.iter_get(iter, valid));
@@ -3070,49 +3833,115 @@ void ViewBindings::_apply_for(HtmlView &p_view, Binding &p_binding, const Varian
 		}
 		fs.proto.item = Variant();
 	}
-	HashMap<Variant, int, HashMapHasherDefault, StringLikeVariantComparator> seen;
-	for (int i = 0; i < count; i++) {
-		if (!keyed) {
-			keys[i] = Variant(int64_t(i));
-			continue;
+	const auto row_alive = [&](const Row *p_row) {
+		bool alive = !p_row->nodes.is_empty();
+		for (uint32_t j = 0; j < p_row->nodes.size() && alive; j++) {
+			alive = dom.is_alive(p_row->nodes[j], p_row->generations[j]) && dom.get(_placed(dom, p_row->nodes[j])).parent == parent; // (a root a bind:if hides is out of the tree: its placeholder stands for it there, task 507)
 		}
-		if (seen.has(keys[i])) {
-			if (!fs.dup_warned) {
-				fs.dup_warned = true;
-				_report(p_view, p_binding, vformat("two rows have the key %s; keys must be unique, so the repeats are treated as new rows each time.", String(keys[i])));
+		return alive;
+	};
+	const auto warn_duplicate = [&](const Variant &p_key) {
+		if (!fs.dup_warned) {
+			fs.dup_warned = true;
+			_report(p_view, p_binding, vformat("two rows have the key %s; keys must be unique, so the repeats are treated as new rows each time.", String(p_key)));
+		}
+	};
+	typedef HashMap<Variant, Row *, HashMapHasherDefault, StringLikeVariantComparator> RowsByKey;
+	LocalVector<Row *> old_rows;
+	LocalVector<Row *> next_rows;
+	fs.pass++;
+	if (test_old_lists) {
+		// The whole list through two hash maps, whatever changed.
+		HashMap<Variant, int, HashMapHasherDefault, StringLikeVariantComparator> seen;
+		for (int i = 0; i < count; i++) {
+			if (!keyed) {
+				keys[i] = Variant(int64_t(i));
+				continue;
 			}
-			Array unique;
-			unique.push_back(keys[i]);
-			unique.push_back(i);
-			keys[i] = unique;
+			_counts().reconcile_hashes += 2; // the lookup and the insert below
+			if (seen.has(keys[i])) {
+				warn_duplicate(keys[i]);
+				Array unique;
+				unique.push_back(keys[i]);
+				unique.push_back(i);
+				keys[i] = unique;
+			}
+			seen[keys[i]] = i;
 		}
-		seen[keys[i]] = i;
+		old_rows = fs.rows;
+		for (uint32_t i = 0; i < old_rows.size(); i++) {
+			old_rows[i]->old_pos = i;
+		}
+		next_rows.resize(count);
+		for (int i = 0; i < count; i++) {
+			next_rows[i] = nullptr;
+			_counts().reconcile_hashes++;
+			RowsByKey::Iterator it = fs.by_key.find(keys[i]);
+			if (it && it->value->pass != fs.pass && row_alive(it->value)) {
+				it->value->pass = fs.pass;
+				next_rows[i] = it->value;
+			}
+		}
+	} else {
+		// Which old rows stay. The rows at the front and the back that are where they were are taken without a lookup (a list that did not
+		// change, one that grew or lost an entry: nothing is hashed but the entries between), and what is left goes through by_key. A key a row
+		// of this list already took, or that no row had and an earlier entry has, is a repeat (the duplicate check, with no map for the common case).
+		old_rows = fs.rows;
+		for (uint32_t i = 0; i < old_rows.size(); i++) {
+			old_rows[i]->old_pos = i;
+		}
+		next_rows.resize(count);
+		for (int i = 0; i < count; i++) {
+			next_rows[i] = nullptr;
+			if (!keyed) {
+				keys[i] = Variant(int64_t(i));
+			}
+		}
+		const int old_count = old_rows.size();
+		int front = 0;
+		int back_new = count;
+		int back_old = old_count;
+		while (front < count && front < old_count && StringLikeVariantComparator::compare(old_rows[front]->key, keys[front]) && row_alive(old_rows[front])) {
+			old_rows[front]->pass = fs.pass;
+			next_rows[front] = old_rows[front];
+			front++;
+		}
+		while (back_new > front && back_old > front && StringLikeVariantComparator::compare(old_rows[back_old - 1]->key, keys[back_new - 1]) && row_alive(old_rows[back_old - 1])) {
+			old_rows[back_old - 1]->pass = fs.pass;
+			next_rows[back_new - 1] = old_rows[back_old - 1];
+			back_new--;
+			back_old--;
+		}
+		HashMap<Variant, int, HashMapHasherDefault, StringLikeVariantComparator> seen; // the keys no old row took
+		for (int i = front; i < back_new; i++) {
+			_counts().reconcile_hashes++;
+			RowsByKey::Iterator it = fs.by_key.find(keys[i]);
+			if (keyed) {
+				bool repeat = it && it->value->pass == fs.pass;
+				if (!repeat && !seen.is_empty()) {
+					_counts().reconcile_hashes++;
+					repeat = seen.has(keys[i]);
+				}
+				if (repeat) {
+					warn_duplicate(keys[i]);
+					Array unique;
+					unique.push_back(keys[i]);
+					unique.push_back(i);
+					keys[i] = unique;
+					_counts().reconcile_hashes++;
+					it = fs.by_key.find(keys[i]);
+				}
+			}
+			if (it && it->value->pass != fs.pass && row_alive(it->value)) {
+				it->value->pass = fs.pass;
+				next_rows[i] = it->value;
+			} else if (keyed) {
+				_counts().reconcile_hashes++;
+				seen[keys[i]] = i;
+			}
+		}
 	}
 
-	// Which old rows stay.
-	fs.pass++;
-	LocalVector<Row *> old_rows;
-	old_rows = fs.rows;
-	for (uint32_t i = 0; i < old_rows.size(); i++) {
-		old_rows[i]->old_pos = i;
-	}
-	LocalVector<Row *> next_rows;
-	next_rows.resize(count);
-	for (int i = 0; i < count; i++) {
-		next_rows[i] = nullptr;
-		HashMap<Variant, Row *, HashMapHasherDefault, StringLikeVariantComparator>::Iterator it = fs.by_key.find(keys[i]);
-		if (it && it->value->pass != fs.pass) {
-			Row *row = it->value;
-			bool alive = !row->nodes.is_empty();
-			for (uint32_t j = 0; j < row->nodes.size() && alive; j++) {
-				alive = dom.is_alive(row->nodes[j], row->generations[j]) && dom.get(_placed(dom, row->nodes[j])).parent == parent; // (a root a bind:if hides is out of the tree: its placeholder stands for it there, task 507)
-			}
-			if (alive) {
-				row->pass = fs.pass;
-				next_rows[i] = row;
-			}
-		}
-	}
 	// Where the rows are now, before anything changes (bind:move), and whether one that goes is seen leaving (bind:leave).
 	const bool still = p_view.is_reduced_motion_active();
 	if (const String *how = fs.has_key && !still && !old_rows.is_empty() ? dom.get_attribute(tmpl, SNAME("bind:move")) : nullptr) {
@@ -3153,7 +3982,11 @@ void ViewBindings::_apply_for(HtmlView &p_view, Binding &p_binding, const Varian
 		if (!next_rows[i]) {
 			if (dom.is_full()) {
 				// max_dom_nodes (dom/html_limits.h): no room for another row, so this one and the rest are not made.
-				WARN_PRINT_ONCE(vformat("HtmlView: the page has reached %d nodes (html_ui/limits/max_dom_nodes); the list shows only the rows that fit.", dom.get_max_nodes()));
+				{
+					int line = 0, column = 0;
+					p_view.source_place(p_binding.node, p_binding.attr_name, line, column);
+					p_view.report_problem(HtmlConsole::LEVEL_WARNING, String(), line, column, p_binding.node, "bind:for", vformat("the page has reached %d nodes (html_ui/limits/max_dom_nodes), so the list shows only the rows that fit.", dom.get_max_nodes()), "Raise the limit, or show fewer rows at once (a bind:for over a page of items rather than all of them).");
+				}
 				capped = true;
 				continue;
 			}
@@ -3167,21 +4000,13 @@ void ViewBindings::_apply_for(HtmlView &p_view, Binding &p_binding, const Varian
 			Scope *s = next_rows[i]->scope;
 			if (!s->item.identity_compare(items[i])) {
 				s->item = items[i];
-				LocalVector<uint32_t> users;
-				for (const uint32_t u : s->item_users) {
-					users.push_back(u);
-				}
-				for (const uint32_t u : users) {
+				for (const uint32_t u : s->item_users) { // (_mark_id only queues)
 					_mark_id(u);
 				}
 			}
 			if (s->index != i) {
 				s->index = i;
-				LocalVector<uint32_t> users;
 				for (const uint32_t u : s->index_users) {
-					users.push_back(u);
-				}
-				for (const uint32_t u : users) {
 					_mark_id(u);
 				}
 			}
@@ -3232,24 +4057,542 @@ void ViewBindings::_apply_for(HtmlView &p_view, Binding &p_binding, const Varian
 	}
 	fs.rows = next_rows;
 	// New rows are in the document now: expand components in them, then bind what the expansion created.
-	for (const NodeId n : inserted) {
-		p_view.components.expand_subtree(p_view, n);
-		_scan_node(p_view, n, nullptr, INVALID_NODE, false, nullptr);
-		for (NodeId e = n; e != INVALID_NODE; e = dom.next_in_tree_order(e, n)) {
-			if (dom.get(e).type == NODE_ELEMENT) {
-				static const StringName tag_input("input"), tag_button("button"), tag_select("select"), tag_textarea("textarea");
-				const StringName &t = dom.get(e).tag;
-				if (t == tag_input || t == tag_button || t == tag_select || t == tag_textarea) {
-					p_view.note_node_changed(e);
-				}
-			}
-		}
-	}
+	_expand_inserted(p_view, inserted);
 	if (structure_changed || !inserted.is_empty()) {
 		stats.dom_writes++;
 		_refresh_selects(p_view, tmpl);
 		p_view.queue_update();
 	}
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Virtual lists (bind:virtual, task 631)
+//
+// The list's container (the parent of the template) scrolls; the rows the scrollport shows, and an overscan of rows beyond each edge, are
+// the only ones built. They sit between two spacers whose heights stand for the rows before and after them, so the container's scroll size
+// is the whole list's. A row that leaves the window is not destroyed: it is rebound to the item that came into the window (its scope's item
+// and index change, the bindings that read them are marked) and moved to its new place. Keys decide which rows stay, as in a plain list,
+// but only the keys of the window are worked out.
+
+static const int MAX_VIRTUAL_WINDOW = 2000; // rows built at most, whatever the scrollport and the overscan say
+static const double MAX_VIRTUAL_HEIGHT = 16000000.0; // a float holds whole pixels exactly up to 16,777,216
+
+ViewBindings::Binding *ViewBindings::_virtual_binding(const HtmlView &p_view, NodeId p_container) const {
+	if (!p_view.rare.is_made()) {
+		return nullptr;
+	}
+	HashMap<NodeId, uint32_t>::ConstIterator it = p_view.rare->virtual_lists.find(p_container);
+	if (!it || it->value >= slots.size()) {
+		return nullptr;
+	}
+	Binding *b = slots[it->value];
+	return b && b->for_state && b->for_state->is_virtual ? b : nullptr;
+}
+
+void ViewBindings::_virtual_viewport(HtmlView &p_view, const ForState &p_state, NodeId p_container, float &r_scroll, float &r_height, bool *r_laid_out, float *r_raw_height) const {
+	r_scroll = 0;
+	if (HashMap<NodeId, Vector2>::Iterator it = p_view.scroll_positions.find(p_container)) {
+		r_scroll = MAX(0.0f, it->value.y);
+	}
+	const float view_height = p_view.get_size().y;
+	r_height = view_height;
+	bool laid_out = false;
+	const LayoutTree &tree = p_view.get_layout_tree();
+	NodeBoxMap::ConstIterator box_it = tree.node_to_box.find(p_container);
+	if (box_it && box_it->value < tree.boxes.size()) {
+		const Box &box = tree.boxes[box_it->value];
+		if (box.style && box.style->is_scroll_container()) {
+			r_height = box.scrollport_rect().size.y;
+			laid_out = true;
+		}
+	}
+	if (r_laid_out) {
+		*r_laid_out = laid_out;
+	}
+	// A container that does not scroll, or whose height follows its rows (a scroll container with height: auto), would ask for every row:
+	// no more is built than four views could show.
+	if (r_raw_height) {
+		*r_raw_height = r_height;
+	}
+	if (view_height > 0) {
+		r_height = MIN(r_height, view_height * (laid_out ? 4.0f : 1.0f));
+	}
+	r_height = MAX(r_height, p_state.row_height);
+}
+
+void ViewBindings::_virtual_window(const ForState &p_state, int p_count, float p_scroll, float p_height, int &r_first, int &r_last) {
+	const double h = p_state.row_height;
+	const double top = CLAMP((double)p_scroll, 0.0, MAX(0.0, p_count * h));
+	// The same number of rows whatever the offset inside a row (a row of the port may be partly in view at each end), so that a scroll of one row
+	// takes the row that left at one end to the other and no row is made or destroyed on the way.
+	const int64_t base = (int64_t)Math::floor(top / h);
+	int64_t first = base - p_state.overscan;
+	int64_t last = base + (int64_t)Math::ceil(p_height / h) + 1 + p_state.overscan;
+	first = CLAMP(first, (int64_t)0, (int64_t)MAX(p_count - 1, 0));
+	last = CLAMP(last, first, (int64_t)p_count);
+	if (last - first > MAX_VIRTUAL_WINDOW) {
+		last = first + MAX_VIRTUAL_WINDOW;
+	}
+	r_first = (int)first;
+	r_last = (int)last;
+}
+
+void ViewBindings::_virtual_set_spacer(HtmlView &p_view, NodeId p_spacer, float &r_last, float p_height) {
+	if (r_last == p_height) {
+		return;
+	}
+	r_last = p_height;
+	p_view.get_style_engine().set_inline_property(p_view.get_dom(), p_spacer, SNAME("height"), String::num(p_height, 3) + "px");
+	p_view.queue_update();
+}
+
+void ViewBindings::_apply_for_virtual(HtmlView &p_view, Binding &p_binding, const Variant &p_source) {
+	Dom &dom = p_view.get_dom();
+	ForState &fs = *p_binding.for_state;
+	const NodeId tmpl = fs.tmpl;
+	const NodeId parent = dom.get(tmpl).parent;
+
+	// One list to a container: the container's scroll is what the window follows.
+	HtmlView::Rare &rare = p_view.rare.make();
+	HashMap<NodeId, uint32_t>::Iterator claim = rare.virtual_lists.find(parent);
+	if (claim && claim->value != p_binding.id && claim->value < slots.size() && slots[claim->value] && slots[claim->value]->for_state && slots[claim->value]->for_state->is_virtual) {
+		_report(p_view, p_binding, "the container already holds another bind:virtual list; each scrolling container holds one.");
+		return;
+	}
+	rare.virtual_lists[parent] = p_binding.id;
+
+	// The items: read by index when the source allows it (an Array or a packed array), so that a list of 100,000 costs nothing beyond its window.
+	const Variant::Type type = p_source.get_type();
+	const bool indexed = type == Variant::ARRAY || (type >= Variant::PACKED_BYTE_ARRAY && type <= Variant::PACKED_VECTOR4_ARRAY);
+	LocalVector<Variant> all;
+	bool use_all = false;
+	int count = 0;
+	if (indexed) {
+		Variant sized = p_source; // (a packed array shares its data)
+		count = (int)CLAMP((int64_t)(type == Variant::ARRAY ? Variant(int64_t(Array(sized).size())) : sized.call(SNAME("size"))), (int64_t)0, (int64_t)INT32_MAX);
+	} else if (type == Variant::INT) {
+		count = (int)CLAMP((int64_t)p_source, (int64_t)0, (int64_t)INT32_MAX);
+	} else if (type != Variant::NIL) {
+		// A Dictionary or another iterable is read through whole (no DOM is made for it, but the cost grows with the list).
+		use_all = true;
+		Variant iter;
+		bool valid = true;
+		if (p_source.iter_init(iter, valid)) {
+			do {
+				all.push_back(p_source.iter_get(iter, valid));
+			} while (valid && p_source.iter_next(iter, valid));
+		}
+		if (!valid) {
+			_report(p_view, p_binding, vformat("a %s value cannot be iterated; bind:for takes an Array, a Dictionary, a number or another iterable.", Variant::get_type_name(type)));
+			return;
+		}
+		count = (int)all.size();
+	}
+	const auto item_at = [&](int p_i) -> Variant {
+		if (use_all) {
+			return all[p_i];
+		}
+		if (indexed) {
+			bool valid = false, oob = false;
+			return p_source.get_indexed(p_i, valid, oob);
+		}
+		return Variant(int64_t(p_i));
+	};
+	if (count * (double)fs.row_height > MAX_VIRTUAL_HEIGHT && !fs.warned_height) {
+		fs.warned_height = true;
+		_report(p_view, p_binding, vformat("%d rows of %s px are %s px high: past 16,000,000 px a float no longer holds whole pixels, so the rows far down are drawn slightly off. Page the list or make the rows shorter.", count, String::num(fs.row_height), String::num(count * (double)fs.row_height, 0)));
+	}
+
+	// The window.
+	float scroll = 0, height = 0;
+	_virtual_viewport(p_view, fs, parent, scroll, height);
+	int first = 0, last = 0;
+	_virtual_window(fs, count, scroll, height, first, last);
+	fs.last_scroll = scroll;
+	fs.req_first = first;
+	fs.req_last = last;
+	if (last - first >= MAX_VIRTUAL_WINDOW && !fs.warned_window) {
+		fs.warned_window = true;
+		_report(p_view, p_binding, vformat("the list's scrollport asks for %d rows or more at once; only %d are built. Give the container a height (overflow: auto) so that it scrolls.", MAX_VIRTUAL_WINDOW, MAX_VIRTUAL_WINDOW));
+	}
+	int n = last - first;
+
+	// Items and keys of the window.
+	LocalVector<Variant> items;
+	LocalVector<Variant> keys;
+	items.resize(n);
+	keys.resize(n);
+	for (int k = 0; k < n; k++) {
+		items[k] = item_at(first + k);
+	}
+	bool keyed = fs.has_key;
+	if (keyed) {
+		for (int k = 0; k < n; k++) {
+			fs.proto.item = items[k];
+			fs.proto.index = first + k;
+			Variant key;
+			String error;
+			stats.key_evaluations++;
+			const Status st = _run(p_view, fs.key, p_binding.root_node, key, error, false, p_binding.id);
+			if (st != ST_OK) {
+				if (st == ST_ERROR) {
+					_report(p_view, p_binding, vformat("bind:key failed: %s", error));
+				}
+				keyed = false;
+				break;
+			}
+			keys[k] = key;
+		}
+		fs.proto.item = Variant();
+	}
+	if (!keyed) {
+		for (int k = 0; k < n; k++) {
+			keys[k] = Variant(int64_t(first + k));
+		}
+	}
+
+	// Which rows stay: the ones whose key is still in the window.
+	typedef HashMap<Variant, Row *, HashMapHasherDefault, StringLikeVariantComparator> RowsByKey;
+	const auto row_alive = [&](const Row *p_row) {
+		bool alive = !p_row->nodes.is_empty();
+		for (uint32_t j = 0; j < p_row->nodes.size() && alive; j++) {
+			alive = dom.is_alive(p_row->nodes[j], p_row->generations[j]) && dom.get(_placed(dom, p_row->nodes[j])).parent == parent;
+		}
+		return alive;
+	};
+	LocalVector<Row *> old_rows;
+	old_rows = fs.rows;
+	for (uint32_t i = 0; i < old_rows.size(); i++) {
+		old_rows[i]->old_pos = i;
+	}
+	fs.pass++;
+	LocalVector<Row *> next_rows;
+	next_rows.resize(n);
+	HashMap<Variant, int, HashMapHasherDefault, StringLikeVariantComparator> seen;
+	for (int k = 0; k < n; k++) {
+		next_rows[k] = nullptr;
+		_counts().reconcile_hashes++;
+		RowsByKey::Iterator it = fs.by_key.find(keys[k]);
+		if (keyed) {
+			bool repeat = it && it->value->pass == fs.pass;
+			if (!repeat && !seen.is_empty()) {
+				_counts().reconcile_hashes++;
+				repeat = seen.has(keys[k]);
+			}
+			if (repeat) {
+				if (!fs.dup_warned) {
+					fs.dup_warned = true;
+					_report(p_view, p_binding, vformat("two rows have the key %s; keys must be unique, so the repeats are treated as new rows each time.", String(keys[k])));
+				}
+				Array unique;
+				unique.push_back(keys[k]);
+				unique.push_back(first + k);
+				keys[k] = unique;
+				_counts().reconcile_hashes++;
+				it = fs.by_key.find(keys[k]);
+			}
+		}
+		if (it && it->value->pass != fs.pass && row_alive(it->value)) {
+			it->value->pass = fs.pass;
+			next_rows[k] = it->value;
+		} else if (keyed) {
+			_counts().reconcile_hashes++;
+			seen[keys[k]] = k;
+		}
+	}
+
+	// Rows with no item now: kept to be rebound, except one that holds the focus (it would show another item under the focus ring) or is gone.
+	const NodeId focus = p_view.get_focused_node();
+	LocalVector<Row *> spare;
+	LocalVector<Row *> doomed;
+	for (Row *r : old_rows) {
+		if (r->pass == fs.pass) {
+			continue;
+		}
+		bool holds_focus = false;
+		for (NodeId a = focus; a != INVALID_NODE && !holds_focus; a = dom.get(a).parent) {
+			for (const NodeId rn : r->nodes) {
+				holds_focus = holds_focus || rn == a;
+			}
+		}
+		if (holds_focus || !row_alive(r)) {
+			doomed.push_back(r);
+		} else {
+			spare.push_back(r);
+		}
+	}
+
+	// Rows for the items that have none: a spare one, rebound, or a new one.
+	LocalVector<NodeId> inserted;
+	bool capped = false;
+	for (int k = 0; k < n; k++) {
+		Row *row = next_rows[k];
+		if (!row) {
+			if (!spare.is_empty()) {
+				row = spare[spare.size() - 1];
+				spare.resize(spare.size() - 1);
+				RowsByKey::Iterator held = fs.by_key.find(row->key);
+				if (held && held->value == row) {
+					fs.by_key.remove(held);
+				}
+				row->key = keys[k];
+				row->pass = fs.pass;
+				row->old_pos = -1; // it moves to its new place
+				fs.by_key[keys[k]] = row;
+				stats.rows_recycled++;
+			} else {
+				if (dom.is_full()) {
+					int line = 0, column = 0;
+					p_view.source_place(p_binding.node, p_binding.attr_name, line, column);
+					p_view.report_problem(HtmlConsole::LEVEL_WARNING, String(), line, column, p_binding.node, "bind:for", vformat("the page has reached %d nodes (html_ui/limits/max_dom_nodes), so the list shows only the rows that fit.", dom.get_max_nodes()), "Raise the limit, or show fewer rows at once.");
+					capped = true;
+					break;
+				}
+				row = _create_row(p_view, p_binding, items[k], first + k, keys[k]);
+				row->pass = fs.pass;
+				row->old_pos = -1;
+				fs.by_key[keys[k]] = row;
+				for (const NodeId node : row->nodes) {
+					inserted.push_back(node);
+				}
+				next_rows[k] = row;
+				continue; // (made from this item and index)
+			}
+			next_rows[k] = row;
+		}
+		if (row->scope) {
+			Scope *s = row->scope;
+			if (!s->item.identity_compare(items[k])) {
+				s->item = items[k];
+				for (const uint32_t u : s->item_users) {
+					_mark_id(u);
+				}
+			}
+			if (s->index != first + k) {
+				s->index = first + k;
+				for (const uint32_t u : s->index_users) {
+					_mark_id(u);
+				}
+			}
+		}
+	}
+	if (capped) {
+		// Rows past the one that could not be made are not placed: the ones that matched go with the rest.
+		int built = 0;
+		while (built < n && next_rows[built]) {
+			built++;
+		}
+		for (int k = built; k < n; k++) {
+			if (next_rows[k]) {
+				next_rows[k]->pass = 0;
+				doomed.push_back(next_rows[k]);
+			}
+		}
+		next_rows.resize(built);
+		n = built;
+		last = first + n;
+	}
+	for (Row *r : spare) {
+		doomed.push_back(r); // the window got smaller
+	}
+
+	// The spacers (made with the first rows), then the places.
+	const auto make_spacer = [&](NodeId &r_node, uint32_t &r_generation, NodeId p_before) {
+		if (dom.is_alive(r_node, r_generation) && dom.get(r_node).parent == parent) {
+			return;
+		}
+		if (dom.is_alive(r_node, r_generation)) {
+			dom.destroy_subtree(r_node);
+		}
+		r_node = dom.create_element(SNAME("div"));
+		r_generation = dom.get(r_node).generation;
+		dom.set_attribute(r_node, SNAME("style"), "display:block;flex:none;box-sizing:border-box;width:100%;height:0px;margin:0;padding:0;border:0;visibility:hidden;pointer-events:none");
+		dom.set_attribute(r_node, SNAME("aria-hidden"), "true");
+		dom.set_attribute(r_node, SNAME("data-virtual-spacer"), "");
+		dom.insert_before(parent, r_node, p_before);
+	};
+	if (!(dom.is_alive(fs.top, fs.top_generation) && dom.get(fs.top).parent == parent)) {
+		fs.last_top = -1;
+	}
+	if (!(dom.is_alive(fs.bottom, fs.bottom_generation) && dom.get(fs.bottom).parent == parent)) {
+		fs.last_bottom = -1;
+	}
+	make_spacer(fs.top, fs.top_generation, dom.get(tmpl).next_sibling);
+	make_spacer(fs.bottom, fs.bottom_generation, dom.get(fs.top).next_sibling);
+	LocalVector<int> positions;
+	positions.resize(n);
+	for (int k = 0; k < n; k++) {
+		positions[k] = next_rows[k]->old_pos;
+	}
+	LocalVector<bool> stay;
+	longest_increasing(positions, stay);
+	NodeId ref = fs.bottom;
+	bool structure_changed = !doomed.is_empty();
+	for (int k = n - 1; k >= 0; k--) {
+		Row *row = next_rows[k];
+		if (!stay[k]) {
+			for (uint32_t j = 0; j < row->nodes.size(); j++) {
+				const NodeId node = _placed(dom, row->nodes[j]);
+				if (dom.get(node).parent != INVALID_NODE) {
+					dom.remove_child(node);
+				}
+				dom.insert_before(parent, node, ref);
+			}
+			structure_changed = true;
+		}
+		ref = _placed(dom, row->nodes[0]);
+	}
+	for (Row *r : doomed) {
+		RowsByKey::Iterator held = fs.by_key.find(r->key);
+		if (held && held->value == r) {
+			fs.by_key.remove(held);
+		}
+		_destroy_row(p_view, r);
+	}
+	fs.rows = next_rows;
+	fs.first = first;
+	fs.count = count;
+	_virtual_set_spacer(p_view, fs.top, fs.last_top, (float)(first * (double)fs.row_height));
+	_virtual_set_spacer(p_view, fs.bottom, fs.last_bottom, (float)((count - last) * (double)fs.row_height));
+	_expand_inserted(p_view, inserted);
+	if (structure_changed || !inserted.is_empty()) {
+		stats.dom_writes++;
+		_refresh_selects(p_view, tmpl);
+		p_view.a11y_mark_dirty(); // the positions the rows report moved
+		p_view.queue_update();
+	}
+}
+
+// A scroll container's offset changed: its list builds the rows the new offset shows (when the window moved at all).
+void ViewBindings::virtual_scrolled(HtmlView &p_view, NodeId p_container) {
+	if (p_container == INVALID_NODE) {
+		return;
+	}
+	Binding *b = _virtual_binding(p_view, p_container);
+	if (!b || b->dirty || b->suspend > 0) {
+		return;
+	}
+	const ForState &fs = *b->for_state;
+	float scroll = 0, height = 0;
+	_virtual_viewport(p_view, fs, p_container, scroll, height);
+	int first = 0, last = 0;
+	_virtual_window(fs, fs.count, scroll, height, first, last);
+	if (first != fs.req_first || last != fs.req_last) {
+		_mark(*b);
+		p_view.queue_update();
+	}
+}
+
+// After a layout: the scrollport may not be the size the window was made for (the first build, a resize, a scroll position the layout kept in range).
+bool ViewBindings::_virtual_after_layout(HtmlView &p_view) {
+	bool changed = false;
+	for (const KeyValue<NodeId, uint32_t> &kv : p_view.rare->virtual_lists) {
+		Binding *b = kv.value < slots.size() ? slots[kv.value] : nullptr;
+		if (!b || !b->for_state || !b->for_state->is_virtual || b->dirty || b->suspend > 0) {
+			continue;
+		}
+		ForState &fs = *b->for_state;
+		float scroll = 0, height = 0;
+		bool laid_out = false;
+		float raw_height = 0;
+		_virtual_viewport(p_view, fs, kv.key, scroll, height, &laid_out, &raw_height);
+		if (!fs.warned_container && p_view.get_layout_tree().node_to_box.find(kv.key)) {
+			if (!laid_out) {
+				fs.warned_container = true;
+				_report(p_view, *b, "the container of a bind:virtual list must scroll (overflow: auto or scroll, and a height); this one does not, so the list builds only what the view can show.");
+			} else if (p_view.get_size().y > 0 && raw_height > p_view.get_size().y * 4.0f) {
+				fs.warned_container = true;
+				_report(p_view, *b, vformat("the container of a bind:virtual list is %s px high, over four times the view: give it a height of its own (a height: auto container grows with the list), or the list builds only what four views show.", String::num(raw_height, 0)));
+			}
+		}
+		int first = 0, last = 0;
+		_virtual_window(fs, fs.count, scroll, height, first, last);
+		if (first != fs.req_first || last != fs.req_last) {
+			_mark(*b);
+			changed = true;
+		}
+	}
+	if (changed) {
+		p_view.queue_update();
+	}
+	return changed;
+}
+
+bool ViewBindings::get_virtual_position(NodeId p_row_node, int &r_position, int &r_count) const {
+	HashMap<NodeId, Scope *>::ConstIterator it = row_scopes.find(p_row_node);
+	if (!it || it->value->for_id >= slots.size()) {
+		return false;
+	}
+	const Binding *b = slots[it->value->for_id];
+	if (!b || b->serial != it->value->for_serial || !b->for_state || !b->for_state->is_virtual) {
+		return false;
+	}
+	r_position = (int)it->value->index + 1;
+	r_count = b->for_state->count;
+	return true;
+}
+
+bool ViewBindings::get_virtual_count(const HtmlView &p_view, NodeId p_container, int &r_count) const {
+	const Binding *b = _virtual_binding(p_view, p_container);
+	if (!b) {
+		return false;
+	}
+	r_count = b->for_state->count;
+	return true;
+}
+
+bool ViewBindings::get_virtual_range(const HtmlView &p_view, NodeId p_container, int &r_first, int &r_last) const {
+	const Binding *b = _virtual_binding(p_view, p_container);
+	if (!b) {
+		return false;
+	}
+	r_first = b->for_state->first;
+	r_last = b->for_state->first + (int)b->for_state->rows.size();
+	return true;
+}
+
+NodeId ViewBindings::get_virtual_row(const HtmlView &p_view, NodeId p_container, int p_index) const {
+	const Binding *b = _virtual_binding(p_view, p_container);
+	if (!b) {
+		return INVALID_NODE;
+	}
+	const ForState &fs = *b->for_state;
+	const int pos = p_index - fs.first;
+	if (pos < 0 || pos >= (int)fs.rows.size() || fs.rows[pos]->nodes.is_empty()) {
+		return INVALID_NODE;
+	}
+	return fs.rows[pos]->nodes[0];
+}
+
+bool ViewBindings::virtual_scroll_to(HtmlView &p_view, NodeId p_container, int p_index, const String &p_align) {
+	p_view.update_now(); // the list is built and the spacers carry the whole of it
+	Binding *b = _virtual_binding(p_view, p_container);
+	if (!b || p_index < 0 || p_index >= b->for_state->count) {
+		return false;
+	}
+	const ForState &fs = *b->for_state;
+	float scroll = 0, height = 0;
+	_virtual_viewport(p_view, fs, p_container, scroll, height);
+	const double top = p_index * (double)fs.row_height;
+	const double bottom = top + fs.row_height;
+	double target = top;
+	if (p_align == "center") {
+		target = top - (height - fs.row_height) / 2;
+	} else if (p_align == "end") {
+		target = bottom - height;
+	} else if (p_align == "nearest") {
+		if (top >= scroll && bottom <= scroll + height) {
+			target = scroll;
+		} else if (top < scroll) {
+			target = top;
+		} else {
+			target = bottom - height;
+		}
+	}
+	const Vector2 current = p_view.get_node_scroll(p_container);
+	p_view.scroll_node_to(p_container, Vector2(current.x, (float)MAX(0.0, target)), HtmlView::SCROLL_BEHAVIOR_INSTANT);
+	p_view.update_now(); // the window follows
+	return true;
 }
 
 void ViewBindings::_suspend_subtree(HtmlView &p_view, NodeId p_root, int p_delta, uint32_t p_except) {
@@ -3340,6 +4683,23 @@ void ViewBindings::_free_binding(HtmlView &p_view, Binding *p_binding, bool p_de
 		}
 	}
 	wide_bindings.erase(id);
+	if (b.row_indexed && b.scope) {
+		const int at = b.scope->row_bindings.find(id);
+		if (at >= 0) {
+			b.scope->row_bindings.remove_at_unordered(at);
+		}
+	}
+	if (b.list_root != StringName() && list_tables.is_made()) {
+		if (HashMap<StringName, LocalVector<uint32_t>>::Iterator it = list_tables->lists_by_root.find(b.list_root)) {
+			const int at = it->value.find(id);
+			if (at >= 0) {
+				it->value.remove_at_unordered(at);
+			}
+			if (it->value.is_empty()) {
+				list_tables->lists_by_root.remove(it);
+			}
+		}
+	}
 	_unobserve_all(p_view, b);
 	for (Scope *s : b.item_scopes) {
 		s->item_users.erase(id);
@@ -3360,6 +4720,7 @@ void ViewBindings::_free_binding(HtmlView &p_view, Binding *p_binding, bool p_de
 				_destroy_row(p_view, r);
 			} else {
 				if (r->scope) {
+					_drop_handler_programs();
 					memdelete(r->scope);
 				}
 				memdelete(r);
@@ -3371,6 +4732,25 @@ void ViewBindings::_free_binding(HtmlView &p_view, Binding *p_binding, bool p_de
 				if (dom.is_alive(fs->content[i], fs->content_generations[i])) {
 					p_view.notify_subtree_removed(fs->content[i]);
 					dom.destroy_subtree(fs->content[i]);
+				}
+			}
+		}
+		if (fs->is_virtual) {
+			if (p_view.rare.is_made()) {
+				for (HashMap<NodeId, uint32_t>::Iterator it = p_view.rare->virtual_lists.begin(); it != p_view.rare->virtual_lists.end(); ++it) {
+					if (it->value == id) {
+						p_view.rare->virtual_lists.remove(it);
+						break;
+					}
+				}
+			}
+			if (p_destroy_rows) {
+				Dom &dom = p_view.get_dom();
+				if (fs->top != INVALID_NODE && dom.is_alive(fs->top, fs->top_generation)) {
+					dom.destroy_subtree(fs->top);
+				}
+				if (fs->bottom != INVALID_NODE && dom.is_alive(fs->bottom, fs->bottom_generation)) {
+					dom.destroy_subtree(fs->bottom);
 				}
 			}
 		}
@@ -3456,6 +4836,7 @@ void ViewBindings::set_model(HtmlView &p_view, const Variant &p_model) {
 		}
 	}
 	model = p_model;
+	p_view.schedule_handler_check(); // a receiver for on:* handlers (task 637)
 	if (live_count > 0) {
 		for (uint32_t i = 0; i < slots.size(); i++) {
 			if (slots[i] && slots[i]->root_node == INVALID_NODE) {
@@ -3487,6 +4868,7 @@ void ViewBindings::set_node_model(HtmlView &p_view, NodeId p_node, const Variant
 	} else {
 		node_models[p_node] = p_model;
 	}
+	p_view.schedule_handler_check(); // a receiver for on:* handlers (task 637)
 	// Everything below it now has this root.
 	for (NodeId n = dom.next_in_tree_order(p_node, p_node); n != INVALID_NODE; n = dom.next_in_tree_order(n, p_node)) {
 		if (HashMap<NodeId, LocalVector<uint32_t>>::Iterator it = by_node.find(n)) {
@@ -3510,7 +4892,58 @@ Variant ViewBindings::get_node_model(NodeId p_node) const {
 }
 
 void ViewBindings::notify_changed(HtmlView &p_view, const String &p_path, NodeId p_root, bool p_any_root) {
+	if (history && history->is_enabled()) {
+		history->begin(get_model(), "notify_changed", p_path);
+	}
 	_mark_path(parse_path_text(p_path), p_root, p_any_root, UINT32_MAX);
+	p_view.queue_update();
+}
+
+void ViewBindings::notify_list_changed(HtmlView &p_view, const String &p_path, NodeId p_root) {
+	if (history && history->is_enabled()) {
+		history->begin(get_model(), "notify_list_changed", p_path);
+	}
+	const Vector<StringName> path = parse_path_text(p_path);
+	_mark_path(path, p_root, path.is_empty() && p_root == INVALID_NODE, UINT32_MAX, !test_old_lists);
+	p_view.queue_update();
+}
+
+void ViewBindings::notify_bound_changed(HtmlView &p_view, NodeId p_node, const String &p_attribute) {
+	HashMap<NodeId, LocalVector<uint32_t>>::Iterator it = by_node.find(p_node);
+	if (!it) {
+		return;
+	}
+	const StringName target = p_attribute.strip_edges().is_empty() ? StringName() : StringName(p_attribute.strip_edges());
+	// _mark and _mark_path only queue, so the node's list is read in place.
+	for (const uint32_t id : it->value) {
+		Binding *b = id < slots.size() ? slots[id] : nullptr;
+		if (!b || (b->kind != K_ATTR && b->kind != K_INTERP_ATTR) || (target != StringName() && b->target != target)) {
+			continue;
+		}
+		_mark(*b); // it reads the value again, so the debug build's check compares with what is there now
+		bool any_path = false;
+		for (const BindDep &d : b->deps) {
+			if (d.path.is_empty()) {
+				continue;
+			}
+			any_path = true;
+			Vector<StringName> path = d.path;
+			int wild_at = 0;
+			for (int i = 0; i < path.size(); i++) {
+				if (path[i] == wildcard()) {
+					const int64_t *index = wild_at < d.wild.size() ? d.wild[wild_at] : nullptr;
+					wild_at++;
+					if (index) {
+						path.write[i] = StringName(itos(*index));
+					}
+				}
+			}
+			_mark_path(path, b->root_node, false, UINT32_MAX);
+		}
+		if (!any_path) {
+			_mark_path(Vector<StringName>(), b->root_node, false, UINT32_MAX); // it reads the model as a whole (a call, `self`)
+		}
+	}
 	p_view.queue_update();
 }
 
@@ -3518,10 +4951,23 @@ void ViewBindings::tick(HtmlView &p_view) {
 	if (poll && live_count > 0) {
 		_mark_all(true);
 	}
+#ifdef DEBUG_ENABLED
+	if (live_count > 0) {
+		const ProjectSettings *settings = ProjectSettings::get_singleton();
+		unnotified_check_on = settings && settings->has_setting("html_ui/debug/warn_unnotified_changes") ? bool(settings->get_setting("html_ui/debug/warn_unnotified_changes")) : true;
+		_sample_unnotified(p_view);
+	}
+#endif
 }
 
 void ViewBindings::flush(HtmlView &p_view) {
-	if (flushing || !has_pending()) {
+	if (flushing) {
+		return;
+	}
+	if (!has_pending()) {
+		if (history) {
+			history->flush_done();
+		}
 		return;
 	}
 	flushing = true;
@@ -3586,6 +5032,9 @@ void ViewBindings::flush(HtmlView &p_view) {
 		}
 	}
 	flushing = false;
+	if (history) {
+		history->flush_done();
+	}
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -3853,16 +5302,134 @@ Variant ViewBindings::get_variable(HtmlView &p_view, NodeId p_node, const String
 	return Variant();
 }
 
+// Whether what a program found out about global names (an autoload or an engine singleton that is not on the model) still holds.
+bool ViewBindings::_globals_current(const Program &p_program) const {
+	for (const Chain &c : p_program.chains) {
+		if (!c.scope && is_global_name(c.root) != c.global) {
+			return false;
+		}
+	}
+	return true;
+}
+
+void ViewBindings::_free_handler_programs() {
+	for (KeyValue<Scope *, HashMap<String, HandlerProgram *>> &scope_entry : handler_programs) {
+		for (KeyValue<String, HandlerProgram *> &e : scope_entry.value) {
+			memdelete(e.value);
+		}
+	}
+	handler_programs.clear();
+	handler_program_count = 0;
+	handler_programs_stale = false;
+}
+
+// Called before a row scope is deleted, and when the bindings are cleared.
+void ViewBindings::_drop_handler_programs() {
+	if (handler_program_count == 0 && !handler_programs_stale) {
+		return;
+	}
+	if (handler_programs_running > 0) {
+		handler_programs_stale = true; // one is running: it goes when the last one is let go
+		return;
+	}
+	_free_handler_programs();
+}
+
+// The program of this handler text in this row scope, compiled when it is not there yet. Null: use a program of the caller's own (this
+// one is running already, the table is full or being dropped), or, with r_failed, the text does not compile and r_error says why.
+ViewBindings::HandlerProgram *ViewBindings::_lease_handler_program(Scope *p_scope, const String &p_text, String &r_error, bool &r_failed) {
+	r_failed = false;
+	HandlerProgram *entry = nullptr;
+	if (HashMap<Scope *, HashMap<String, HandlerProgram *>>::Iterator sit = handler_programs.find(p_scope)) {
+		if (HashMap<String, HandlerProgram *>::Iterator pit = sit->value.find(p_text)) {
+			entry = pit->value;
+		}
+	}
+	const bool existing = entry != nullptr;
+	if (entry) {
+		if (entry->in_use) {
+			return nullptr;
+		}
+		if (_globals_current(entry->program)) {
+			entry->in_use = true;
+			handler_programs_running++;
+			return entry;
+		}
+	} else {
+		if (handler_program_count >= MAX_HANDLER_PROGRAMS) {
+			_drop_handler_programs(); // a bound, so evaluations typed into a console never grow the table
+			if (handler_programs_stale) {
+				return nullptr;
+			}
+		}
+		entry = memnew(HandlerProgram);
+	}
+	stats.handler_compiles++;
+	if (!_compile(entry->program, p_text, p_scope, r_error, true, false)) {
+		r_failed = true;
+		if (existing) {
+			handler_programs[p_scope].erase(p_text);
+			handler_program_count--;
+		}
+		memdelete(entry);
+		return nullptr;
+	}
+	if (!existing) {
+		handler_programs[p_scope][p_text] = entry;
+		handler_program_count++;
+	}
+	entry->in_use = true;
+	handler_programs_running++;
+	return entry;
+}
+
+void ViewBindings::_release_handler_program(HandlerProgram *p_entry) {
+	p_entry->in_use = false;
+	p_entry->program.event = Variant(); // the event is not kept alive by the table
+	handler_programs_running--;
+	if (handler_programs_running == 0 && handler_programs_stale) {
+		_free_handler_programs();
+	}
+}
+
 bool ViewBindings::evaluate_at(HtmlView &p_view, NodeId p_node, const String &p_text, Variant &r_value, String &r_error, bool &r_unavailable, const Variant *p_event, const Vector<Object *> &p_fallback_bases) {
 	r_unavailable = false;
 	if (!p_view.get_dom().is_alive(p_node)) {
 		r_error = "the element is gone.";
 		return false;
 	}
-	Program program;
-	if (!_compile(program, p_text, _scope_at(p_view, p_node), r_error, p_event != nullptr)) {
-		return false;
+	Scope *const scope = _scope_at(p_view, p_node);
+	// A handler's receiver and arguments come here for every event: their programs are kept (task 721).
+	struct Lease {
+		ViewBindings *self;
+		HandlerProgram *entry = nullptr;
+		~Lease() {
+			if (entry) {
+				self->_release_handler_program(entry);
+			}
+		}
+	} lease{ this };
+	Program local;
+	Program *program_ptr = &local;
+	if (p_event && !handler_programs_stale) {
+		bool failed = false;
+		lease.entry = _lease_handler_program(scope, p_text, r_error, failed);
+		if (failed) {
+			return false;
+		}
+		if (lease.entry) {
+			program_ptr = &lease.entry->program;
+		}
 	}
+	if (program_ptr == &local) {
+		if (p_event) {
+			stats.handler_compiles++;
+		}
+		if (!_compile(local, p_text, scope, r_error, p_event != nullptr, false)) {
+			return false;
+		}
+	}
+	Program &program = *program_ptr;
 	if (p_event) {
 		program.event = *p_event;
 	}
@@ -3910,7 +5477,7 @@ bool ViewBindings::evaluate_at(HtmlView &p_view, NodeId p_node, const String &p_
 			if (!base) {
 				continue;
 			}
-			program.expr->set_call_filter(p_view.get_sandbox() ? &binding_call_filter : nullptr, &p_view);
+			program.expr->set_call_filter(p_view.get_sandbox() ? &binding_call_filter : nullptr, &p_view, p_view.get_sandbox() ? &binding_utility_filter : nullptr);
 			const Variant v = program.expr->execute(inputs, base, false, false);
 			if (!program.expr->has_execute_failed()) {
 				r_value = v;
@@ -3956,9 +5523,10 @@ void ViewBindings::report_attribute_error(HtmlView &p_view, NodeId p_node, const
 	}
 	int offset = -1;
 	String value;
-	for (const Attribute &a : dom.get(p_node).attributes) {
+	for (uint32_t i = 0; i < dom.get(p_node).attributes.size(); i++) {
+		const Attribute &a = dom.get(p_node).attributes[i];
 		if (a.name == p_attr) {
-			offset = a.value_span.begin;
+			offset = dom.get_attribute_value_span(p_node, i).begin;
 			value = a.value;
 		}
 	}
@@ -3968,6 +5536,242 @@ void ViewBindings::report_attribute_error(HtmlView &p_view, NodeId p_node, const
 	} else {
 		WARN_PRINT(text);
 	}
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Pooling (HtmlView.from_pool(), task 625)
+
+String ViewBindings::pool_begin(HtmlView &p_view) {
+	Dom &dom = p_view.get_dom();
+	pool_originals.reset();
+	HashMap<uint32_t, PoolOriginal> &originals = pool_originals.make();
+	for (uint32_t i = 0; i < slots.size(); i++) {
+		const Binding *b = slots[i];
+		if (!b) {
+			continue;
+		}
+		PoolOriginal o;
+		switch (b->kind) {
+			case K_HTML:
+				return "the page has a bind:html, which writes markup the pool does not take back";
+			case K_VALUE:
+			case K_CHECKED:
+				return "the page binds a form control (bind:value or bind:checked), whose value the pool does not take back";
+			case K_TEXT: {
+				const NodeId first = dom.get(b->node).first_child;
+				if (first != INVALID_NODE) {
+					if (dom.get(first).next_sibling != INVALID_NODE || dom.get(first).type != NODE_TEXT) {
+						return "an element with bind:text holds more than its text";
+					}
+					o.present = true;
+					o.text = dom.get(first).text;
+				}
+			} break;
+			case K_ATTR:
+			case K_INTERP_ATTR: {
+				if (const String *v = dom.get_attribute(b->node, b->target)) {
+					o.present = true;
+					o.text = *v;
+				}
+			} break;
+			case K_CLASS:
+			case K_CLASS_TOGGLE: {
+				if (const String *v = dom.get_attribute(b->node, SNAME("class"))) {
+					o.present = true;
+					o.text = *v;
+				}
+			} break;
+			case K_STYLE:
+			case K_SHOW: {
+				if (const String *v = dom.get_attribute(b->node, SNAME("style"))) {
+					o.present = true;
+					o.text = *v;
+				}
+			} break;
+			case K_INTERP_TEXT: {
+				o.present = true;
+				o.text = dom.get(b->node).text;
+			} break;
+			case K_FOR:
+			case K_IF:
+				break;
+		}
+		originals[b->id] = o;
+	}
+	return String();
+}
+
+String ViewBindings::pool_refusal() const {
+	if (!node_models.is_empty()) {
+		return "a model was set on an element";
+	}
+	if (preview) {
+		return "the bindings are in preview";
+	}
+	return String();
+}
+
+void ViewBindings::_pool_restore(HtmlView &p_view, Binding &p_binding, const PoolOriginal &p_original) {
+	Dom &dom = p_view.get_dom();
+	const NodeId node = p_binding.node;
+	if (!dom.is_alive(node, p_binding.node_generation)) {
+		return;
+	}
+	const String *text = p_original.present ? &p_original.text : nullptr;
+	switch (p_binding.kind) {
+		case K_TEXT: {
+			const NodeId first = dom.get(node).first_child;
+			const bool same = p_original.present ? (first != INVALID_NODE && dom.get(first).next_sibling == INVALID_NODE && dom.get(first).type == NODE_TEXT && dom.get(first).text == p_original.text) : first == INVALID_NODE;
+			if (same) {
+				break;
+			}
+			for (NodeId c = first; c != INVALID_NODE;) {
+				const NodeId next = dom.get(c).next_sibling;
+				p_view.notify_subtree_removed(c);
+				c = next;
+			}
+			dom.set_text_content(node, p_original.present ? p_original.text : String());
+			p_view.note_node_changed(node);
+		} break;
+		case K_ATTR:
+		case K_INTERP_ATTR:
+			set_attribute_noting(p_view, dom, node, p_binding.target, text);
+			break;
+		case K_CLASS:
+		case K_CLASS_TOGGLE:
+			set_attribute_noting(p_view, dom, node, SNAME("class"), text);
+			break;
+		case K_STYLE:
+		case K_SHOW:
+			set_attribute_noting(p_view, dom, node, SNAME("style"), text);
+			p_view.queue_update();
+			break;
+		case K_INTERP_TEXT:
+			if (dom.get(node).text != p_original.text) {
+				dom.set_text(node, p_original.text);
+				p_view.note_node_changed(dom.get(node).parent);
+			}
+			break;
+		default:
+			break;
+	}
+}
+
+bool ViewBindings::pool_reset(HtmlView &p_view) {
+	ERR_FAIL_COND_V(!pool_originals.is_made(), false);
+	Dom &dom = p_view.get_dom();
+	bool ok = true;
+	// What it watched: the signals of the objects the model held, then every binding's list of them.
+	for (KeyValue<ObjectID, Observed> &kv : observed) {
+		Object *o = ObjectDB::get_instance(kv.key);
+		if (o && kv.value.connected) {
+			static const StringName changed("changed"), property_changed("property_changed");
+			for (const StringName &sig : { changed, property_changed }) {
+				if (o->has_signal(sig)) {
+					List<Object::Connection> conns;
+					o->get_signal_connection_list(sig, &conns);
+					for (const Object::Connection &c : conns) {
+						if (c.callable.get_object() == &p_view) {
+							o->disconnect(sig, c.callable);
+						}
+					}
+				}
+			}
+		}
+	}
+	observed.clear();
+	for (uint32_t i = 0; i < slots.size(); i++) {
+		if (slots[i]) {
+			slots[i]->observed_refs.clear();
+		}
+	}
+	// The rows of every list, at once (a row that was leaving goes too), and what a list made of its own template.
+	for (uint32_t i = 0; i < slots.size(); i++) {
+		Binding *b = slots[i];
+		if (!b || !b->for_state || b->scope) {
+			continue; // (the lists inside a row go with the row)
+		}
+		ForState &fs = *b->for_state;
+		LocalVector<Row *> rows = std::move(fs.rows);
+		fs.rows.clear();
+		fs.by_key.clear();
+		for (Row *r : rows) {
+			_destroy_row(p_view, r);
+		}
+		fs.pass = 0;
+		fs.dup_warned = false;
+		fs.key_warned = false;
+	}
+	for (const Leaving &l : leavings) {
+		if (dom.is_alive(l.node, l.generation)) {
+			p_view.notify_subtree_removed(l.node);
+			dom.destroy_subtree(l.node);
+		}
+	}
+	leavings.clear();
+	slides.clear();
+	rolls.clear();
+	lists_wait_for_layout = false;
+	row_scopes.clear();
+	// The elements a bind:if took out come back (their placeholder goes), before the values below are put where they were.
+	for (uint32_t i = 0; i < slots.size(); i++) {
+		Binding *b = slots[i];
+		if (b && b->if_state && !b->if_state->present) {
+			_apply_if(p_view, *b, true);
+			ok = ok && b->if_state->present;
+		}
+	}
+	// The rows' bindings are gone: the slots are as the page made them (no trailing holes, no free ones).
+	while (!slots.is_empty() && !slots[slots.size() - 1]) {
+		slots.resize(slots.size() - 1);
+	}
+	free_slots.clear();
+	for (uint32_t i = 0; i < slots.size(); i++) {
+		if (!slots[i]) {
+			free_slots.push_back(i);
+		}
+	}
+	HashMap<uint32_t, PoolOriginal> &originals = *pool_originals;
+	for (uint32_t i = 0; i < slots.size(); i++) {
+		Binding *b = slots[i];
+		if (!b) {
+			continue;
+		}
+		if (HashMap<uint32_t, PoolOriginal>::Iterator it = originals.find(b->id)) {
+			_pool_restore(p_view, *b, it->value);
+		} else if (b->kind != K_FOR && b->kind != K_IF) {
+			ok = false; // a binding the page did not have when it was recorded
+		}
+		b->has_last = false;
+		b->last = Variant();
+		b->warned = false;
+		b->pending = false;
+		b->suspend = 0;
+		b->applied_classes.clear();
+		b->dirty = false;
+		if (b->if_state) {
+			b->if_state->present = true;
+			b->if_state->anchor = INVALID_NODE;
+		}
+	}
+	anchors.clear();
+	// The model goes, and every binding waits for the next one as it did after the page was scanned.
+	model = Variant();
+	for (int i = 0; i < 3; i++) {
+		queues[i].clear();
+	}
+	for (uint32_t i = 0; i < slots.size(); i++) {
+		if (slots[i]) {
+			_mark(*slots[i]);
+		}
+	}
+	_drop_handler_programs();
+	settled_warned = false;
+	flushing = false;
+	stats = Stats();
+	p_view.schedule_handler_check();
+	p_view.queue_update();
+	return ok;
 }
 
 bool ViewBindings::is_interpolated(NodeId p_node, const StringName &p_attr) const {

@@ -34,6 +34,23 @@
 			<param index="2" name="image_size" type="Vector2i" />
 			<description>
 				Bakes the material data of the Mesh passed in the [param base] parameter with optional [param material_overrides] to a set of [Image]s of size [param image_size]. Returns an array of [Image]s containing material properties as specified in [enum BakeChannels].
+				[b]Note:[/b] The Compatibility renderer takes a material's [code]ALBEDO[/code] and [code]EMISSION[/code] as sRGB values, as it does when it draws them, and converts them to linear for the images. A plain number written by a custom shader therefore bakes darker or brighter than in the Forward+ and Mobile renderers, and so does a [BaseMaterial3D] with an [member BaseMaterial3D.emission_energy_multiplier] other than [code]1.0[/code].
+				[b]Note:[/b] In web exports using the Forward+ or Mobile renderer, the pixels cannot be read back from the GPU during the call, so the images are [code]null[/code]. Use [method bake_render_uv2_async] instead.
+			</description>
+		</method>
+		<method name="bake_render_uv2_async">
+			<return type="void" />
+			<param index="0" name="base" type="RID" />
+			<param index="1" name="material_overrides" type="RID[]" />
+			<param index="2" name="image_size" type="Vector2i" />
+			<param index="3" name="callback" type="Callable" />
+			<description>
+				Asynchronous version of [method bake_render_uv2]. Bakes the material data of [param base] the same way, and when the pixels have arrived from the GPU, calls [param callback] on the main thread with the array of [Image]s described in [enum BakeChannels]. The array is empty if the bake could not be made (for example with an invalid [param image_size]), and an image is [code]null[/code] if it could not be read. [param callback] is called exactly once, never from inside this method. It behaves the same on every platform, including the web, where [method bake_render_uv2] cannot wait for the GPU.
+				[codeblock]
+				RenderingServer.bake_render_uv2_async(mesh.get_rid(), [], Vector2i(256, 256), func(images):
+					var albedo: Image = images[RenderingServer.BAKE_CHANNEL_ALBEDO_ALPHA]
+				)
+				[/codeblock]
 			</description>
 		</method>
 		<method name="call_on_render_thread">
@@ -91,6 +108,24 @@
 			<param index="1" name="enable" type="bool" />
 			<description>
 				If [param enable] is [code]true[/code], auto exposure meters the log-average of the frame instead of its arithmetic mean. See [member CameraAttributes.auto_exposure_metering_log_average].
+			</description>
+		</method>
+		<method name="camera_attributes_set_auto_exposure_metering_percentiles">
+			<return type="void" />
+			<param index="0" name="camera_attributes" type="RID" />
+			<param index="1" name="low_percentile" type="float" />
+			<param index="2" name="high_percentile" type="float" />
+			<description>
+				Sets the percentiles between which [constant CAMERA_ATTRIBUTES_METERING_HISTOGRAM] takes the mean. See [member CameraAttributes.auto_exposure_metering_low_percentile] and [member CameraAttributes.auto_exposure_metering_high_percentile].
+			</description>
+		</method>
+		<method name="camera_attributes_set_auto_exposure_speed_stops">
+			<return type="void" />
+			<param index="0" name="camera_attributes" type="RID" />
+			<param index="1" name="speed_up" type="float" />
+			<param index="2" name="speed_down" type="float" />
+			<description>
+				Sets the auto exposure adaptation speeds in stops per second toward a brighter and a darker scene; [code]0.0[/code] follows the speed set with [method camera_attributes_set_auto_exposure]. See [member CameraAttributes.auto_exposure_speed_up] and [member CameraAttributes.auto_exposure_speed_down].
 			</description>
 		</method>
 		<method name="camera_attributes_set_auto_white_balance">
@@ -965,7 +1000,7 @@
 			<description>
 				Sets what the canvas item does in 2D global illumination (see [member ProjectSettings.rendering/2d/gi/enabled]): [constant CANVAS_ITEM_GI_MODE_NONE] (the default) leaves it out, [constant CANVAS_ITEM_GI_MODE_EMITTER] makes it send out light (its [code]EMISSION[/code], see [CanvasTexture] and canvas item shaders) without blocking any, [constant CANVAS_ITEM_GI_MODE_OCCLUDER] makes it block light by its alpha and send back a little of its color (see [member ProjectSettings.rendering/2d/gi/occluder_bounce]), and [constant CANVAS_ITEM_GI_MODE_BOTH] does both. Every canvas item takes the resulting indirect light (see [member LightingEnvironment2D.gi_enabled]), whatever its mode. Equivalent to [member CanvasItem.gi_mode].
 				Items that are clipped (by [member CanvasItem.clip_children] or a clipping parent), in a [CanvasGroup], or that read the screen texture are left out of the capture.
-				[b]Note:[/b] 2D global illumination is specific to Godot WebGPU and does nothing on the [b]Compatibility[/b] renderer.
+				[b]Note:[/b] 2D global illumination is specific to Godot WebGPU. On the [b]Compatibility[/b] renderer it needs floating point color buffers and does nothing without them.
 			</description>
 		</method>
 		<method name="canvas_item_set_instance_shader_parameter">
@@ -1166,6 +1201,14 @@
 				Enables or disables light occluder.
 			</description>
 		</method>
+		<method name="canvas_light_occluder_set_gi_color">
+			<return type="void" />
+			<param index="0" name="occluder" type="RID" />
+			<param index="1" name="color" type="Color" />
+			<description>
+				Sets the color of the occluder's surface in 2D global illumination. Its alpha is how much the occluder blocks the indirect light ([code]0.0[/code] leaves it out). Equivalent to [member LightOccluder2D.gi_color].
+			</description>
+		</method>
 		<method name="canvas_light_occluder_set_interpolated">
 			<return type="void" />
 			<param index="0" name="occluder" type="RID" />
@@ -1245,6 +1288,14 @@
 			<param index="1" name="energy" type="float" />
 			<description>
 				Sets a canvas light's energy.
+			</description>
+		</method>
+		<method name="canvas_light_set_gi_contribute">
+			<return type="void" />
+			<param index="0" name="light" type="RID" />
+			<param index="1" name="contribute" type="bool" />
+			<description>
+				If [param contribute] is [code]true[/code], the canvas light also bounces in 2D global illumination. Equivalent to [member Light2D.gi_contribute].
 			</description>
 		</method>
 		<method name="canvas_light_set_height">
@@ -1783,6 +1834,15 @@
 				Sets the moon, the stars and the Milky Way of the atmosphere. See [member Environment.atmosphere_moon_enabled], [member Environment.atmosphere_moon_disc_intensity], [member Environment.atmosphere_stars_intensity], [member Environment.atmosphere_milky_way_intensity] and [member Environment.atmosphere_stars_rotation].
 			</description>
 		</method>
+		<method name="environment_set_atmosphere_overcast">
+			<return type="void" />
+			<param index="0" name="env" type="RID" />
+			<param index="1" name="overcast" type="float" />
+			<param index="2" name="brightness" type="float" />
+			<description>
+				Sets the atmosphere's overcast. See [member Environment.atmosphere_overcast] and [member Environment.atmosphere_overcast_brightness].
+			</description>
+		</method>
 		<method name="environment_set_atmosphere_quality">
 			<return type="void" />
 			<param index="0" name="quality" type="int" enum="RenderingServer.EnvironmentAtmosphereQuality" />
@@ -2017,6 +2077,29 @@
 				Sets the micro shadows of the environment: whether they are enabled and their [param opacity]. See [member Environment.micro_shadows_enabled].
 			</description>
 		</method>
+		<method name="environment_set_scene_grading">
+			<return type="void" />
+			<param index="0" name="env" type="RID" />
+			<param index="1" name="enable" type="bool" />
+			<param index="2" name="shadows_max" type="float" />
+			<param index="3" name="highlights_min" type="float" />
+			<description>
+				Sets whether the environment's scene grade is on and the luminances that split it into shadows, midtones and highlights. See [member Environment.scene_grading_enabled].
+			</description>
+		</method>
+		<method name="environment_set_scene_grading_range">
+			<return type="void" />
+			<param index="0" name="env" type="RID" />
+			<param index="1" name="range" type="int" enum="RenderingServer.EnvironmentSceneGradingRange" />
+			<param index="2" name="saturation" type="Color" />
+			<param index="3" name="contrast" type="Color" />
+			<param index="4" name="gamma" type="Color" />
+			<param index="5" name="gain" type="Color" />
+			<param index="6" name="offset" type="Vector3" />
+			<description>
+				Sets the scene grade of one [param range] of the environment: [param saturation], [param contrast], [param gamma], [param gain] and [param offset]. See [member Environment.scene_grading_enabled].
+			</description>
+		</method>
 		<method name="environment_set_sdfgi">
 			<return type="void" />
 			<param index="0" name="env" type="RID" />
@@ -2179,6 +2262,19 @@
 			<param index="5" name="white_clip" type="float" />
 			<description>
 				Sets the curve of the [constant ENV_TONE_MAPPER_CUSTOM] tonemapper. See [member Environment.tonemap_custom_slope], [member Environment.tonemap_custom_toe], [member Environment.tonemap_custom_shoulder], [member Environment.tonemap_custom_black_clip] and [member Environment.tonemap_custom_white_clip] for more details.
+			</description>
+		</method>
+		<method name="environment_set_tonemap_custom_grade">
+			<return type="void" />
+			<param index="0" name="env" type="RID" />
+			<param index="1" name="working_space" type="int" enum="RenderingServer.EnvironmentTonemapWorkingSpace" />
+			<param index="2" name="pre_saturation" type="float" />
+			<param index="3" name="post_saturation" type="float" />
+			<param index="4" name="blue_correction" type="float" />
+			<param index="5" name="reference_glow" type="bool" />
+			<param index="6" name="red_modifier" type="bool" />
+			<description>
+				Sets the working space of the [constant ENV_TONE_MAPPER_CUSTOM] curve and, in ACEScg, its saturation, blue correction and ACES sweeteners. See [member Environment.tonemap_custom_working_space] and the [code]tonemap_custom_*[/code] properties after it.
 			</description>
 		</method>
 		<method name="environment_set_veiling_glare">
@@ -2873,7 +2969,13 @@
 		<method name="is_dlss_supported" qualifiers="const">
 			<return type="bool" />
 			<description>
-				Returns [code]true[/code] if NVIDIA DLSS Super Resolution can run: this engine build includes it (compiled with [code]dlss=yes[/code]), the Forward+ renderer is on the Vulkan driver, NVIDIA's DLSS library was found next to the executable (or in the folder named by the [code]GODOT_DLSS_PATH[/code] environment variable), and the GPU and driver offer it. Use it to hide the DLSS option in a graphics menu. When it returns [code]false[/code], [constant VIEWPORT_SCALING_3D_MODE_DLSS] renders with FSR 2 in Forward+, and with bilinear scaling in Mobile and Compatibility.
+				Returns [code]true[/code] if NVIDIA DLSS Super Resolution can run (Linux and Windows x86_64): this engine build includes it (compiled with [code]dlss=yes[/code]), the Forward+ renderer is on the Vulkan driver, NVIDIA's DLSS library was found next to the executable (or in the folder named by the [code]GODOT_DLSS_PATH[/code] environment variable), and the GPU and driver offer it. Use it to hide the DLSS option in a graphics menu. When it returns [code]false[/code], [constant VIEWPORT_SCALING_3D_MODE_DLSS] renders with FSR 2 in Forward+, and with bilinear scaling in Mobile and Compatibility.
+			</description>
+		</method>
+		<method name="is_dof_blur_supported" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Returns [code]true[/code] if the renderer in use draws depth of field ([CameraAttributes]): Forward+, Mobile or Compatibility. When it returns [code]false[/code] (a headless or dummy renderer), the depth of field settings do nothing.
 			</description>
 		</method>
 		<method name="is_fsr3_frame_generation_supported" qualifiers="const">
@@ -2934,6 +3036,12 @@
 			<return type="bool" />
 			<description>
 				Returns [code]true[/code] when cached shadow clipmaps can run: the Forward+ renderer, and on the web only when the exported project uses the clipmaps ([member ProjectSettings.rendering/webgpu/scene_feature_textures]; the web export sets it). See [member Viewport.shadow_clipmap_quality].
+			</description>
+		</method>
+		<method name="is_ssr_supported" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Returns [code]true[/code] if the renderer in use draws screen-space reflections ([member Environment.ssr_enabled]): Forward+ only. When it returns [code]false[/code] (Mobile, Compatibility), the setting does nothing; use a [ReflectionProbe] instead.
 			</description>
 		</method>
 		<method name="is_terrain_supported" qualifiers="const">
@@ -4912,7 +5020,7 @@
 				var texture = ImageTexture.create_from_image(RenderingServer.texture_2d_get(texture_rid))
 				$Sprite2D.texture = texture
 				[/codeblock]
-				[b]Note:[/b] On the web, a read from the GPU cannot wait for the data: the first call for a texture returns [code]null[/code], and a later call returns what the previous call copied. Use [method texture_2d_get_async] or [method texture_2d_get_awaitable], which behave the same on every platform. In a debug build, the first [code]null[/code] for each texture prints a warning saying so.
+				[b]Note:[/b] On the web with the WebGPU renderer, a read from the GPU cannot wait for the data: the first call for a texture returns [code]null[/code], and a later call returns what the previous call copied. In a debug build, the first [code]null[/code] for each texture prints a warning saying so. With the Compatibility renderer (WebGL 2) the call returns the pixels, but stops the main thread until the GPU has caught up. Use [method texture_2d_get_async] or [method texture_2d_get_awaitable], which behave the same on every platform and do not stop it.
 			</description>
 		</method>
 		<method name="texture_2d_get_async">
@@ -4920,7 +5028,7 @@
 			<param index="0" name="texture" type="RID" />
 			<param index="1" name="callback" type="Callable" />
 			<description>
-				Asynchronous version of [method texture_2d_get]. Once the current frame's viewports have been drawn, copies [param texture] from the GPU, and when the data has arrived, calls [param callback] on the main thread with an [Image], or with [code]null[/code] if [param texture] is invalid or freed before then, or the read fails. [param callback] is called exactly once, never from inside this method, and requests complete in the order they were made. This is what [method Texture2D.get_image_async] uses, and it behaves the same on every platform, including the web, where [method texture_2d_get] cannot wait for the GPU.
+				Asynchronous version of [method texture_2d_get]. Once the current frame's viewports have been drawn (at once if the frame draws nothing, as in low processor mode with a still screen), copies [param texture] from the GPU, and when the data has arrived, calls [param callback] on the main thread with an [Image], or with [code]null[/code] if [param texture] is invalid or freed before then, or the read fails. [param callback] is called exactly once, never from inside this method, and requests complete in the order they were made. This is what [method Texture2D.get_image_async] uses, and it behaves the same on every platform, including the web, where [method texture_2d_get] cannot wait for the GPU.
 			</description>
 		</method>
 		<method name="texture_2d_get_awaitable">
@@ -5188,7 +5296,7 @@
 			<param index="1" name="rect" type="Rect2" default="Rect2(0, 0, 0, 0)" />
 			<param index="2" name="screen" type="int" default="0" />
 			<description>
-				Copies the viewport to a region of the screen specified by [param rect]. If [method viewport_set_render_direct_to_screen] is [code]true[/code], then the viewport does not use a framebuffer and the contents of the viewport are rendered directly to screen. However, note that the root viewport is drawn last, therefore it will draw over the screen. Accordingly, you must set the root viewport to an area that does not cover the area that you have attached this viewport to.
+				Copies the viewport to a region of the screen specified by [param rect], in the window's pixels from its top left corner. If [method viewport_set_render_direct_to_screen] is [code]true[/code], then the viewport does not use a framebuffer and the contents of the viewport are rendered directly to screen. However, note that the root viewport is drawn last, therefore it will draw over the screen. Accordingly, you must set the root viewport to an area that does not cover the area that you have attached this viewport to.
 				For example, you can set the root viewport to not render at all with the following code:
 				[codeblocks]
 				[gdscript]
@@ -5212,12 +5320,13 @@
 			<return type="Dictionary" />
 			<param index="0" name="viewport" type="RID" />
 			<description>
-				Returns what the 2D global illumination passes made for the viewport in the last frame they ran, for tests and debugging (see [method canvas_item_set_gi_mode]). Empty when there is none: GI is off for the viewport, the renderer is not Forward+ or Mobile, or nothing was ever marked. The keys are:
+				Returns what the 2D global illumination passes made for the viewport in the last frame they ran, for tests and debugging (see [method canvas_item_set_gi_mode]). Empty when there is none: GI is off for the viewport, the Compatibility renderer lacks floating point color buffers, or nothing was ever marked. The keys are:
 				[code]ran[/code] ([bool]): the passes ran in the last frame that asked for them (false when no canvas item had a GI mode).
-				[code]texture[/code] ([RID]): the [RenderingDevice] texture of cascade 0, an RGBA16F image in the direction-first layout: two by two tiles, tile [code](i, j)[/code] holds the radiance arriving from the quarter turn of directions [code]i + 2 * j[/code] for the probes at the texels of that tile, spaced two GI pixels apart. Invalid when [code]ran[/code] is false. Read it with [method RenderingDevice.texture_get_data_async].
+				[code]texture[/code] ([RID]): the texture of cascade 0 (a [RenderingDevice] texture on Forward+ and Mobile, a [RenderingServer] 2D texture on Compatibility), an RGBA16F image in the direction-first layout: two by two tiles, tile [code](i, j)[/code] holds the radiance arriving from the quarter turn of directions [code]i + 2 * j[/code] for the probes at the texels of that tile, spaced two GI pixels apart. Invalid when [code]ran[/code] is false. Read it with [method RenderingDevice.texture_get_data_async], or with [method texture_2d_get] on Compatibility (which returns full floating point values for these textures).
 				[code]capture_texture[/code] ([RID]): the RGBA16F texture the items were drawn into, premultiplied radiance in rgb and opacity in alpha. [code]jump_flood_texture[/code] ([RID]): the nearest-surface field the sphere tracing steps by.
 				[code]size[/code] and [code]content[/code] ([Vector2i]): the size of all these textures, and the part of them the viewport covers (the rest is padding so that every cascade tiles the texture).
-				[code]cascades[/code], [code]resolution_divisor[/code], [code]trace_iterations[/code] ([int]), [code]bilinear_fix[/code] ([bool]), [code]interval_length[/code] ([int], cascade 0's ray interval in GI pixels), [code]passes[/code] ([int]): the settings in use and how many compute passes the last trace took.
+				[code]cascades[/code], [code]resolution_divisor[/code], [code]trace_iterations[/code] ([int]), [code]bilinear_fix[/code] ([bool]), [code]interval_length[/code] ([int], cascade 0's ray interval in GI pixels), [code]passes[/code] ([int]): the settings in use and how many passes the last trace took (compute passes, or full-screen fragment passes on Compatibility).
+				[code]occluder_draws[/code] ([int]): the draw calls the [LightOccluder2D]s took in the last capture, one for all of them together. [code]occluder_uploads[/code] ([int]): how many times their merged vertex buffer was built and uploaded since the textures were made, which happens when an occluder, its transform, its shape, its [member LightOccluder2D.gi_color] or the bounce changes, not when the camera moves.
 			</description>
 		</method>
 		<method name="viewport_get_measured_render_time_cpu" qualifiers="const">
@@ -5236,6 +5345,7 @@
 				[b]Note:[/b] Requires measurements to be enabled on the specified [param viewport] using [method viewport_set_measure_render_time]. Otherwise, this method returns [code]0.0[/code].
 				[b]Note:[/b] When GPU utilization is low enough during a certain period of time, GPUs will decrease their power state (which in turn decreases core and memory clock speeds). This can cause the reported GPU time to increase if GPU utilization is kept low enough by a framerate cap (compared to what it would be at the GPU's highest power state). Keep this in mind when benchmarking using [method viewport_get_measured_render_time_gpu]. This behavior can be overridden in the graphics driver settings at the cost of higher power usage.
 				[b]Note:[/b] On the web with WebGPU, GPU times need the browser's [code]timestamp-query[/code] feature (this method returns [code]0.0[/code] without it) and describe a frame drawn a few frames earlier, since the browser returns the measurement asynchronously.
+				[b]Note:[/b] On the web with the Compatibility rendering method (WebGL 2), GPU times need the browser's [code]EXT_disjoint_timer_query_webgl2[/code] extension, which Chrome offers on desktop and many browsers do not (this method returns [code]0.0[/code] without it). They describe a frame drawn a few frames earlier.
 			</description>
 		</method>
 		<method name="viewport_get_render_info">
@@ -5292,7 +5402,7 @@
 			<return type="Dictionary" />
 			<param index="0" name="viewport" type="RID" />
 			<description>
-				Returns what the shadow clipmaps of [param viewport] did in the last frame they were used, or an empty dictionary when they are off. Keys: [code]levels[/code], [code]layers[/code] (levels and the dynamic layers of the nearest ones), [code]dynamic_levels[/code], [code]resolution[/code], [code]page_texels[/code], [code]max_range[/code] (meters), [code]texel_sizes[/code] and [code]radii[/code] (meters, one per level), [code]memory_bytes[/code], and the frame's work: [code]passes[/code], [code]pages_rendered[/code] (static pages drawn), [code]pages_dynamic_drawn[/code] (dynamic pages drawn), [code]pages_strip[/code] (pages that scrolled in), [code]pages_budget[/code] (pages drawn from the background budget), [code]pages_invalid[/code] (pages not drawn yet), [code]casters_drawn[/code], [code]dynamic_casters[/code], [code]light_resets[/code].
+				Returns what the shadow clipmaps of [param viewport] did in the last frame they were used, or an empty dictionary when they are off. Keys: [code]levels[/code], [code]layers[/code] (levels and the dynamic layers of the nearest ones), [code]dynamic_levels[/code], [code]near_levels[/code] (levels finer than 16 meters, high and ultra), [code]near_levels_active[/code] (how many of them are being drawn, because something on screen is near enough to use them), [code]resolution[/code] and [code]page_texels[/code] (of the far levels), [code]max_range[/code] (meters), [code]texel_sizes[/code] and [code]radii[/code] (meters, one per level), [code]memory_bytes[/code], and the frame's work: [code]passes[/code], [code]pages_rendered[/code] (static pages drawn), [code]pages_dynamic_drawn[/code] (dynamic pages drawn), [code]pages_strip[/code] (pages that scrolled in), [code]pages_budget[/code] (pages drawn from the background budget), [code]pages_invalid[/code] (pages not drawn yet), [code]casters_drawn[/code], [code]dynamic_casters[/code], [code]light_resets[/code].
 			</description>
 		</method>
 		<method name="viewport_get_texture" qualifiers="const">
@@ -5592,6 +5702,7 @@
 			<param index="1" name="enabled" type="bool" />
 			<description>
 				If [code]true[/code], render the contents of the viewport directly to screen. This allows a low-level optimization where you can skip drawing a viewport to the root viewport. While this optimization can result in a significant increase in speed (especially on older devices), it comes at a cost of usability. When this is enabled, you cannot read from the viewport or from the screen_texture. You also lose the benefit of certain window settings, such as the various stretch modes. Another consequence to be aware of is that in 2D the rendering happens in window coordinates, so if you have a viewport that is double the size of the window, and you set this, then only the portion that fits within the window will be drawn, no automatic scaling is possible, even if your game scene is significantly larger than the window size.
+				In the Compatibility renderer, 3D is still drawn in buffers of its own and copied to the screen once, so the saving is in 2D.
 			</description>
 		</method>
 		<method name="viewport_set_scaling_3d_dynamic">
@@ -5632,6 +5743,14 @@
 			<param index="1" name="fps" type="float" />
 			<description>
 				Sets the frame rate dynamic 3D resolution tries to hold for [param viewport]. See [member Viewport.scaling_3d_dynamic_target_fps].
+			</description>
+		</method>
+		<method name="viewport_set_scaling_3d_history_scale">
+			<return type="void" />
+			<param index="0" name="viewport" type="RID" />
+			<param index="1" name="scale" type="float" />
+			<description>
+				Sets the size of the viewport's temporal upscaler history over its own size, from [code]1.0[/code] to [code]2.0[/code]. Used by FSR 2 and FSR 3. Equivalent to [member Viewport.scaling_3d_history_scale].
 			</description>
 		</method>
 		<method name="viewport_set_scaling_3d_mode">
@@ -6092,6 +6211,14 @@
 				Instances on any of the render layers in [param layers] (the bits of [member VisualInstance3D.layers]) are not made wet. A material can opt out by itself with [code]render_mode no_wetness;[/code].
 			</description>
 		</method>
+		<method name="weather_set_dry_volumes">
+			<return type="void" />
+			<param index="0" name="volumes" type="Transform3D[]" />
+			<param index="1" name="fades" type="PackedFloat32Array" default="PackedFloat32Array()" />
+			<description>
+				Surfaces inside any of the boxes in [param volumes] are not made wet (32 at most). Each transform takes the cube from [code]-1[/code] to [code]1[/code] to a box in the world; it must not shear. [param fades] gives each box's edge fade in meters, [code]0[/code] where the array is shorter. [Weather3D] sets this every frame from the [WeatherExclusion3D] nodes of its world, so call it only when you drive the weather yourself.
+			</description>
+		</method>
 		<method name="weather_set_enabled">
 			<return type="void" />
 			<param index="0" name="enabled" type="bool" />
@@ -6403,6 +6530,9 @@
 		<constant name="ARRAY_FLAG_USE_STORAGE_BUFFER" value="1073741824" enum="ArrayFormat" is_bitfield="true">
 			Flag used to mark that the surface's vertex, attribute, skin, and index buffers must be created with the storage-buffer usage bit so they can be bound as storage buffers in compute shaders. This is required to write into them from a compute pipeline through the [RID]s returned by [method RenderingServer.mesh_surface_get_vertex_buffer_rd_rid] and the matching methods for the attribute, skin, and index buffers. Has no effect on the OpenGL backend, which does not expose [RenderingDevice] [RID]s.
 		</constant>
+		<constant name="ARRAY_FLAG_RECOMPUTE_SKINNED_NORMALS" value="2147483648" enum="ArrayFormat" is_bitfield="true">
+			Set on a skinned or blend shaped triangle surface to turn its normals and tangents, after skinning, by as much as the posed triangles around each vertex turned. Use it where bones or blend shapes move vertices without turning them, as on a face: a skinned normal only turns with its bones. Normals are unchanged in the rest pose, and vertices at the same position (split along UV seams) turn alike. A normal authored far from the rest triangles around it (in the crease of a closed fold) is replaced by the posed triangles' own as they turn. The normals stored in blend shapes are not used. Costs a second skinning pass each time the surface is re-skinned, and about 36 bytes of video memory per vertex (60 above 65536 vertices) once per mesh, however many instances it has. In the Compatibility renderer that pass is transform feedback, not compute: the skinned vertices are first copied to a texture, shared by all meshes and as large as the largest such surface.
+		</constant>
 		<constant name="ARRAY_FLAG_FORMAT_VERSION_BASE" value="35" enum="ArrayFormat" is_bitfield="true">
 			Flag used to mark the start of the bits used to store the mesh version.
 		</constant>
@@ -6551,7 +6681,7 @@
 			Constant representing the intensity of the light, measured in Lumens when dealing with a [SpotLight3D] or [OmniLight3D], or measured in Lux with a [DirectionalLight3D]. Only used when [member ProjectSettings.rendering/lights_and_shadows/use_physical_light_units] is [code]true[/code].
 		</constant>
 		<constant name="LIGHT_PARAM_CONTACT_SHADOW_BLUR" value="21" enum="LightParam">
-			Blurs the edges of the contact shadow. [code]0.0[/code] produces sharp shadows; higher values increase the noise magnitude.
+			Softens the contact shadow. [code]0.0[/code] produces sharp shadows; above it, the edge widens with the distance from what casts the shadow, faster for higher values. Equivalent to [member Light3D.shadow_contact_shadows_blur]. The default is [code]2.0[/code].
 		</constant>
 		<constant name="LIGHT_PARAM_SPECULAR_SIZE" value="22" enum="LightParam">
 			The light's size in meters as its specular highlight sees it: widens the highlight only (omni and spot lights, Forward+ and Mobile).
@@ -6570,6 +6700,7 @@
 		</constant>
 		<constant name="LIGHT_OMNI_SHADOW_DUAL_PARABOLOID" value="0" enum="LightOmniShadowMode">
 			Use a dual paraboloid shadow map for omni lights.
+			[b]Note:[/b] The Compatibility renderer uses a cube map instead, as with [constant LIGHT_OMNI_SHADOW_CUBE].
 		</constant>
 		<constant name="LIGHT_OMNI_SHADOW_CUBE" value="1" enum="LightOmniShadowMode">
 			Use a cubemap shadow map for omni lights. Slower but better quality than dual paraboloid.
@@ -7282,11 +7413,10 @@
 		<constant name="VIEWPORT_DEBUG_DRAW_PSSM_SPLITS" value="14" enum="ViewportDebugDraw">
 			Colors each PSSM split for the [DirectionalLight3D]s in the scene a different color so you can see where the splits are. In order (from closest to furthest from the camera), they are colored red, green, blue, and yellow.
 			[b]Note:[/b] When using this debug draw mode, custom shaders are ignored since all materials in the scene temporarily use a debug material. This means the result from custom shader functions (such as vertex displacement) won't be visible anymore when using this debug draw mode.
-			[b]Note:[/b] Only supported when using the Forward+ or Mobile rendering methods.
+			[b]Note:[/b] With the Compatibility rendering method, only the lights which cast shadows are colored.
 		</constant>
 		<constant name="VIEWPORT_DEBUG_DRAW_DECAL_ATLAS" value="15" enum="ViewportDebugDraw">
 			Draws the decal atlas that stores decal textures from [Decal]s.
-			[b]Note:[/b] Only supported when using the Forward+ or Mobile rendering methods.
 		</constant>
 		<constant name="VIEWPORT_DEBUG_DRAW_SDFGI" value="16" enum="ViewportDebugDraw">
 			Draws SDFGI cascade data. This is the data structure that is used to bounce lighting against and create reflections.
@@ -7496,6 +7626,27 @@
 		</constant>
 		<constant name="ENV_TONE_MAPPER_CUSTOM" value="5" enum="EnvironmentToneMapper">
 			A film-like tonemapping curve with adjustable slope, toe, shoulder, black clip and white clip (the parameters of Unreal Engine's Film tonemapper), set with [method environment_set_tonemap_custom]. See [constant Environment.TONE_MAPPER_CUSTOM].
+		</constant>
+		<constant name="ENV_TONEMAP_WORKING_SPACE_REC709" value="0" enum="EnvironmentTonemapWorkingSpace">
+			The custom tonemapping curve runs in linear Rec. 709. See [constant Environment.TONEMAP_WORKING_SPACE_REC709].
+		</constant>
+		<constant name="ENV_TONEMAP_WORKING_SPACE_ACESCG" value="1" enum="EnvironmentTonemapWorkingSpace">
+			The custom tonemapping curve runs in ACEScg. See [constant Environment.TONEMAP_WORKING_SPACE_ACESCG].
+		</constant>
+		<constant name="ENV_SCENE_GRADING_RANGE_ALL" value="0" enum="EnvironmentSceneGradingRange">
+			The whole image. See [constant Environment.SCENE_GRADING_RANGE_ALL].
+		</constant>
+		<constant name="ENV_SCENE_GRADING_RANGE_SHADOWS" value="1" enum="EnvironmentSceneGradingRange">
+			The shadows. See [constant Environment.SCENE_GRADING_RANGE_SHADOWS].
+		</constant>
+		<constant name="ENV_SCENE_GRADING_RANGE_MIDTONES" value="2" enum="EnvironmentSceneGradingRange">
+			The midtones. See [constant Environment.SCENE_GRADING_RANGE_MIDTONES].
+		</constant>
+		<constant name="ENV_SCENE_GRADING_RANGE_HIGHLIGHTS" value="3" enum="EnvironmentSceneGradingRange">
+			The highlights. See [constant Environment.SCENE_GRADING_RANGE_HIGHLIGHTS].
+		</constant>
+		<constant name="ENV_SCENE_GRADING_RANGE_MAX" value="4" enum="EnvironmentSceneGradingRange">
+			Represents the size of the [enum EnvironmentSceneGradingRange] enum.
 		</constant>
 		<constant name="ENV_SSR_ROUGHNESS_QUALITY_DISABLED" value="0" enum="EnvironmentSSRRoughnessQuality">
 			Lowest quality of roughness filter for screen-space reflections. Rough materials will not have blurrier screen-space reflections compared to smooth (non-rough) materials. This is the fastest option.
@@ -7773,6 +7924,9 @@
 		<constant name="CAMERA_ATTRIBUTES_METERING_HIGHLIGHT_WEIGHTED" value="3" enum="CameraAttributesMeteringMode">
 			Auto exposure exposes a high percentile of the frame to the clipping point.
 		</constant>
+		<constant name="CAMERA_ATTRIBUTES_METERING_HISTOGRAM" value="4" enum="CameraAttributesMeteringMode">
+			The mean between two percentiles of a luminance histogram. See [constant CameraAttributes.METERING_MODE_HISTOGRAM].
+		</constant>
 		<constant name="INSTANCE_NONE" value="0" enum="InstanceType">
 			The instance does not have a type.
 		</constant>
@@ -7853,6 +8007,12 @@
 		</constant>
 		<constant name="VISIBILITY_RANGE_FADE_DEPENDENCIES" value="2" enum="VisibilityRangeFadeMode" keywords="LOD_FADE_DEPENDENCIES">
 			Fade-in the given instance's dependencies when reaching its visibility range limits.
+		</constant>
+		<constant name="VISIBILITY_RANGE_FADE_SELF_DITHERED" value="3" enum="VisibilityRangeFadeMode">
+			Like [constant VISIBILITY_RANGE_FADE_SELF], with a screen space dither on opaque surfaces instead of alpha blending. See [constant GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF_DITHERED].
+		</constant>
+		<constant name="VISIBILITY_RANGE_FADE_DEPENDENCIES_DITHERED" value="4" enum="VisibilityRangeFadeMode">
+			Like [constant VISIBILITY_RANGE_FADE_DEPENDENCIES], with a screen space dither on the dependencies instead of alpha blending.
 		</constant>
 		<constant name="BAKE_CHANNEL_ALBEDO_ALPHA" value="0" enum="BakeChannels">
 			Index of [Image] in array of [Image]s returned by [method bake_render_uv2]. Image uses [constant Image.FORMAT_RGBA8] and contains albedo color in the [code].rgb[/code] channels and alpha in the [code].a[/code] channel.
@@ -8106,6 +8266,7 @@
 		</constant>
 		<constant name="RENDERING_INFO_PIPELINE_COMPILATIONS_CANVAS" value="6" enum="RenderingInfo">
 			Number of pipeline compilations that were triggered by the 2D canvas renderer.
+			[b]Note:[/b] With the Compatibility rendering method, the five compilation counters count shader programs built from source, each once: canvas programs as canvas, those a draw stopped to build as draw, and those started ahead of the draw which needs them (in a browser which compiles in parallel) as specialization. Surface counts programs built as a material is loaded (not on the web), and mesh stays [code]0[/code].
 		</constant>
 		<constant name="RENDERING_INFO_PIPELINE_COMPILATIONS_MESH" value="7" enum="RenderingInfo">
 			Number of pipeline compilations that were triggered by loading meshes. These compilations will show up as longer loading times the first time a user runs the game and the pipeline is required.

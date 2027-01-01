@@ -245,6 +245,7 @@
 #include "scene/3d/atmosphere_time_of_day.h"
 #include "scene/3d/audio_listener_3d.h"
 #include "scene/3d/audio_occlusion_tracer.h"
+#include "scene/3d/audio_reflection_tracer.h"
 #include "scene/3d/audio_reverb_tracer.h"
 #include "scene/3d/audio_stream_player_3d.h"
 #include "scene/3d/bone_attachment_3d.h"
@@ -298,6 +299,7 @@
 #include "scene/3d/voxel_gi.h"
 #include "scene/3d/world_environment.h"
 #include "scene/animation/root_motion_view.h"
+#include "scene/main/cinematic_preset.h"
 #include "scene/resources/3d/fog_material.h"
 #include "scene/resources/3d/importer_mesh.h"
 #include "scene/resources/3d/joint_limitation_3d.h"
@@ -680,6 +682,8 @@ void register_scene_types() {
 	GDREGISTER_VIRTUAL_CLASS(VisualInstance3D);
 	GDREGISTER_VIRTUAL_CLASS(GeometryInstance3D);
 	GDREGISTER_CLASS(Camera3D);
+	GDREGISTER_ABSTRACT_CLASS(CinematicPreset);
+	ClassDB::set_class_project_overridable(SNAME("CinematicPreset")); // Yields to a project's own name.
 	GDREGISTER_INTERNAL_CLASS(CameraMonitoringCleanTexture);
 	GDREGISTER_CLASS(AudioListener3D);
 	GDREGISTER_CLASS(MeshInstance3D);
@@ -950,6 +954,7 @@ void register_scene_types() {
 #ifndef PHYSICS_3D_DISABLED
 	AudioOcclusionTracer::create();
 	AudioReverbTracer::create();
+	AudioReflectionTracer::create();
 #endif
 	GDREGISTER_VIRTUAL_CLASS(PrimitiveMesh);
 	GDREGISTER_CLASS(BoxMesh);
@@ -1418,6 +1423,7 @@ void unregister_scene_types() {
 
 #if !defined(_3D_DISABLED) && !defined(PHYSICS_3D_DISABLED)
 	AudioReverbTracer::destroy();
+	AudioReflectionTracer::destroy();
 	AudioOcclusionTracer::destroy();
 #endif
 

@@ -67,7 +67,7 @@ private:
 		int frames = 0;
 		float time = 0.0f;
 		bool blocks_input = true;
-		bool hides_below = false; // push option `hide_below`: once active, the screens under it are not drawn
+		int8_t hide_mode = -1; // push option `hide_below`: 1 once active the screens under it are not drawn, 0 they are, -1 not said (they are not when this one is opaque and covers the stack)
 		bool hidden = false; // the stack hid it (a screen above hides_below)
 		Variant result;
 
@@ -78,7 +78,7 @@ private:
 	Vector<Screen> leaving;
 	HashMap<StringName, bool> actions_down;
 	Vector<Ref<CssStyleSheet>> stylesheets;
-	float transition_timeout = 1.0f;
+	double transition_timeout = 1.0; // seconds
 	bool allow_pop_root = false;
 	bool handle_back = true;
 
@@ -95,7 +95,7 @@ private:
 	void _begin_leave(Screen p_screen, const Variant &p_result);
 	void _tick(double p_delta);
 	void _tick_entering();
-	bool _route(const StringName &p_action, bool p_pressed, bool p_echo, float p_strength, const Ref<InputEvent> &p_event);
+	bool _route(const StringName &p_action, bool p_pressed, bool p_echo, float p_strength, const Ref<InputEvent> &p_event, int p_player = 0);
 
 protected:
 	static void _bind_methods();
@@ -113,15 +113,17 @@ public:
 	bool back();
 	// Routes an action as if the player pressed or released it: the top screen first, then down through the active ones; what
 	// nothing handled and is `ui_cancel` goes back. True when something handled it.
-	bool route_action(const StringName &p_action, bool p_pressed = true, float p_strength = 1.0f);
+	bool route_action(const StringName &p_action, bool p_pressed = true, float p_strength = 1.0f, bool p_echo = false, int p_player = 0);
 	void clear();
 	HtmlView *get_top() const;
 	int get_depth() const;
 	TypedArray<HtmlView> get_screens() const;
 	State get_screen_state(HtmlView *p_view) const;
 
-	void set_transition_timeout(float p_seconds) { transition_timeout = MAX(0.0f, p_seconds); }
-	float get_transition_timeout() const { return transition_timeout; }
+	void set_transition_timeout(double p_seconds) { transition_timeout = MAX(0.0, p_seconds); }
+	double get_transition_timeout() const { return transition_timeout; }
+	void set_transition_timeout_msec(double p_msec) { set_transition_timeout(p_msec / 1000.0); }
+	double get_transition_timeout_msec() const { return transition_timeout * 1000.0; }
 	void set_allow_pop_root(bool p_allow) { allow_pop_root = p_allow; }
 	bool get_allow_pop_root() const { return allow_pop_root; }
 	void set_handle_back(bool p_handle) { handle_back = p_handle; }

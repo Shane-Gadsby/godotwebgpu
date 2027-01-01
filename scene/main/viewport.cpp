@@ -160,10 +160,7 @@ int ViewportTexture::get_width() const {
 		_err_print_viewport_not_set();
 		return 0;
 	}
-	if (vp->is_sub_viewport()) {
-		return vp->size.width;
-	}
-	return vp->size.width * vp->get_stretch_transform().get_scale().width;
+	return vp->_get_texture_size().width;
 }
 
 int ViewportTexture::get_height() const {
@@ -171,10 +168,7 @@ int ViewportTexture::get_height() const {
 		_err_print_viewport_not_set();
 		return 0;
 	}
-	if (vp->is_sub_viewport()) {
-		return vp->size.height;
-	}
-	return vp->size.height * vp->get_stretch_transform().get_scale().height;
+	return vp->_get_texture_size().height;
 }
 
 Size2 ViewportTexture::get_size() const {
@@ -182,11 +176,7 @@ Size2 ViewportTexture::get_size() const {
 		_err_print_viewport_not_set();
 		return Size2();
 	}
-	if (vp->is_sub_viewport()) {
-		return vp->size;
-	}
-	Size2 scale = vp->get_stretch_transform().get_scale();
-	return Size2(vp->size.width * scale.width, vp->size.height * scale.height).ceil();
+	return vp->_get_texture_size();
 }
 
 RID ViewportTexture::get_rid() const {
@@ -6323,6 +6313,21 @@ Viewport::Scaling3DMode Viewport::get_scaling_3d_mode() const {
 	return scaling_3d_mode;
 }
 
+void Viewport::set_scaling_3d_history_scale(float p_history_scale) {
+	ERR_MAIN_THREAD_GUARD;
+	const float history_scale = CLAMP(p_history_scale, 1.0f, 2.0f);
+	if (scaling_3d_history_scale == history_scale) {
+		return;
+	}
+	scaling_3d_history_scale = history_scale;
+	RS::get_singleton()->viewport_set_scaling_3d_history_scale(viewport, history_scale);
+}
+
+float Viewport::get_scaling_3d_history_scale() const {
+	ERR_READ_THREAD_GUARD_V(0);
+	return scaling_3d_history_scale;
+}
+
 void Viewport::set_scaling_3d_scale(float p_scaling_3d_scale) {
 	ERR_MAIN_THREAD_GUARD;
 	// Clamp to reasonable values that are actually useful.
@@ -6954,6 +6959,9 @@ void Viewport::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("is_dlss_ray_reconstruction_enabled"), &Viewport::is_dlss_ray_reconstruction_enabled);
 	ClassDB::bind_method(D_METHOD("set_dlss_quality", "quality"), &Viewport::set_dlss_quality);
 	ClassDB::bind_method(D_METHOD("get_dlss_quality"), &Viewport::get_dlss_quality);
+	ClassDB::bind_method(D_METHOD("set_scaling_3d_history_scale", "scale"), &Viewport::set_scaling_3d_history_scale);
+	ClassDB::bind_method(D_METHOD("get_scaling_3d_history_scale"), &Viewport::get_scaling_3d_history_scale);
+
 	ClassDB::bind_method(D_METHOD("set_fsr3_quality", "quality"), &Viewport::set_fsr3_quality);
 	ClassDB::bind_method(D_METHOD("get_fsr3_quality"), &Viewport::get_fsr3_quality);
 	ClassDB::bind_method(D_METHOD("set_dlss_frame_generation", "mode"), &Viewport::set_dlss_frame_generation);
@@ -7016,6 +7024,7 @@ void Viewport::_bind_methods() {
 	ADD_GROUP("Scaling 3D", "");
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "scaling_3d_mode", PROPERTY_HINT_ENUM, "Nearest (Fastest):5,Bilinear (Fastest):0,FSR 1.0 (Fast):1,FSR 2.2 (Slow):2,FSR 3.1 (Slow):7,MetalFX (Spatial - Fast):3,MetalFX (Temporal - Slow):4,DLSS (NVIDIA - Slow):6"), "set_scaling_3d_mode", "get_scaling_3d_mode");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "scaling_3d_scale", PROPERTY_HINT_RANGE, "0.1,2.0,0.0001"), "set_scaling_3d_scale", "get_scaling_3d_scale");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "scaling_3d_history_scale", PROPERTY_HINT_RANGE, "1.0,2.0,0.01"), "set_scaling_3d_history_scale", "get_scaling_3d_history_scale");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "texture_mipmap_bias", PROPERTY_HINT_RANGE, "-2,2,0.001"), "set_texture_mipmap_bias", "get_texture_mipmap_bias");
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "anisotropic_filtering_level", PROPERTY_HINT_ENUM, String::utf8("Disabled (Fastest),2× (Faster),4× (Fast),8× (Average),16x (Slow)")), "set_anisotropic_filtering_level", "get_anisotropic_filtering_level");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "fsr_sharpness", PROPERTY_HINT_RANGE, "0,2,0.01"), "set_fsr_sharpness", "get_fsr_sharpness");
@@ -7307,6 +7316,7 @@ Viewport::Viewport() {
 #ifndef _3D_DISABLED
 	set_scaling_3d_mode((Viewport::Scaling3DMode)(int)GLOBAL_GET("rendering/scaling_3d/mode"));
 	set_scaling_3d_scale(GLOBAL_GET("rendering/scaling_3d/scale"));
+	set_scaling_3d_history_scale(GLOBAL_GET("rendering/scaling_3d/history_scale"));
 	set_fsr_sharpness((float)GLOBAL_GET("rendering/scaling_3d/fsr_sharpness"));
 	set_dlss_quality((DLSSQuality)(int)GLOBAL_GET("rendering/scaling_3d/dlss_quality"));
 	set_fsr3_quality((FSR3Quality)(int)GLOBAL_GET("rendering/scaling_3d/fsr3_quality"));

@@ -92,6 +92,13 @@ public:
 	// Reads the texture back and calls p_callback deferred, on the main thread, with the Image, or with null when the
 	// texture is invalid, freed before the data arrives, or the readback fails. Never calls back synchronously.
 	virtual void texture_2d_get_async(RID p_texture, const Callable &p_callback) = 0;
+	// Told when an asynchronous read is asked for, before the frame which will serve it is drawn. True if that frame has to
+	// be drawn even though nothing changed (Compatibility's direct_to_screen: the picture was never kept in a texture).
+	virtual bool texture_2d_get_async_requested(RID p_texture) { return false; }
+	// For a renderer that collects the results of texture_2d_get_async() itself (Compatibility on the web): called once an
+	// iteration, whether or not a frame is drawn, and pending() says whether a result is still to come.
+	virtual void texture_readbacks_poll() {}
+	virtual bool texture_readbacks_pending() const { return false; }
 	virtual Ref<Image> texture_2d_layer_get(RID p_texture, int p_layer) const = 0;
 	virtual Vector<Ref<Image>> texture_3d_get(RID p_texture) const = 0;
 
@@ -160,6 +167,8 @@ public:
 
 	virtual void render_target_set_position(RID p_render_target, int p_x, int p_y) = 0; // Q change input to const Point2i &p_position ?
 	virtual Point2i render_target_get_position(RID p_render_target) const = 0;
+	// The height of the window the target is shown in, for a renderer that places it from the window's bottom.
+	virtual void render_target_set_window_height(RID p_render_target, int p_height) {}
 	virtual void render_target_set_size(RID p_render_target, int p_width, int p_height, uint32_t p_view_count) = 0; // Q change input to const Size2i &p_size ?
 	virtual Size2i render_target_get_size(RID p_render_target) const = 0;
 	virtual void render_target_set_transparent(RID p_render_target, bool p_is_transparent) = 0;
@@ -167,6 +176,9 @@ public:
 	virtual bool render_target_get_transparent(RID p_render_target) const = 0;
 	virtual void render_target_set_direct_to_screen(RID p_render_target, bool p_direct_to_screen) = 0;
 	virtual bool render_target_get_direct_to_screen(RID p_render_target) const = 0;
+	// Asked once a frame for a viewport on a window: draws it straight into the window while p_possible and nothing has needed
+	// its texture (rendering/gl_compatibility/direct_to_screen). Returns whether it draws there. Only the backends that can.
+	virtual bool render_target_set_screen_if_possible(RID p_render_target, bool p_possible) { return false; }
 	virtual bool render_target_was_used(RID p_render_target) const = 0;
 	virtual void render_target_set_as_unused(RID p_render_target) = 0;
 	virtual void render_target_set_msaa(RID p_render_target, RSE::ViewportMSAA p_msaa) = 0;

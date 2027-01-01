@@ -487,4 +487,59 @@ TEST_CASE("[HtmlUI][TextRendering] layout is the same in every mode") {
 	memdelete(bitmap);
 }
 
+// Vertical text did not register the MSDF fonts its glyphs look up, so it drew with a twin only when another text had made it (task 677).
+TEST_CASE("[HtmlUI][TextRendering] vertical text that effects turn or scale is drawn with its font's MSDF twin, whatever was drawn before") {
+	if (!text_server_has_msdf()) {
+		return;
+	}
+	TextServer *ts = TextServerManager::get_singleton()->get_primary_interface().ptr();
+	// No twin made yet: nothing else has drawn text in this font.
+	FontResolver::clear_font_faces(true);
+	HtmlView *view = memnew(HtmlView);
+	view->set_size(Size2(200, 200));
+	view->set_manual_clock(true);
+	view->load_html_string("<style>body{margin:0;font:22px sans-serif} #a{writing-mode:vertical-rl;-godot-text-effect:transform(scale(1.7))}</style><div id='a'>Scaled</div>");
+	view->update_now();
+	view->process_frame_for_test(0.05);
+	RID font;
+	const DisplayList &list = view->get_display_list();
+	const LayoutTree &tree = view->get_layout_tree();
+	for (const PaintOp &op : list.ops) {
+		if (op.type == PAINT_TEXT) {
+			REQUIRE(op.text_msdf);
+			const TextFragment &frag = tree.boxes[op.box].text_fragments[op.text_fragment];
+			REQUIRE(ts->shaped_text_get_glyph_count(frag.shaped) > 0);
+			font = ts->shaped_text_get_glyphs(frag.shaped)[0].font_rid;
+			break;
+		}
+	}
+	REQUIRE(font.is_valid());
+	CHECK(FontResolver::msdf_twin_rid(font).is_valid());
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][TextRendering] the first replay has the glyphs of all its MSDF text made together") {
+	TextServer *ts = TextServerManager::get_singleton()->get_primary_interface().ptr();
+	if (!text_server_has_msdf() || !ts->has_method("msdf_make_glyphs")) {
+		return;
+	}
+	FontResolver::clear_font_faces(true); // no glyph made yet
+	FontResolver::register_font_face("Batch", 400, FONT_STYLE_NORMAL, load_font("Inter_Regular.woff2"));
+	HtmlView *view = make_view("<style>body{font:20px Batch}</style><p>abc</p><p>cde</p><p id='v' style='writing-mode:vertical-rl'>fg</p><p id='t'>a</p>", HtmlView::TEXT_RENDERING_MSDF);
+	CHECK(view->get_painter().get_stats().msdf_batched == 7); // a to g, once each
+	CHECK(view->get_painter().get_stats().msdf_batches == 1); // of every text, not one for each
+	// A text with a glyph that is new: that one alone. With none: nothing is asked for.
+	view->get_element_by_id("t")->set_text_content("ah");
+	view->update_now();
+	CHECK(view->get_painter().get_stats().texts > 0);
+	CHECK(view->get_painter().get_stats().msdf_batched == 1);
+	view->get_element_by_id("t")->set_text_content("ha");
+	view->update_now();
+	CHECK(view->get_painter().get_stats().texts > 0);
+	CHECK(view->get_painter().get_stats().msdf_batched == 0);
+	CHECK(view->get_painter().get_stats().msdf_batches == 0);
+	memdelete(view);
+	FontResolver::clear_font_faces(true);
+}
+
 } // namespace TestHtmlUITextRendering

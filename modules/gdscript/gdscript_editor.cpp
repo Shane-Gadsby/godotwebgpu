@@ -61,7 +61,7 @@
 #ifdef TOOLS_ENABLED
 GDScriptEditorLanguage *GDScriptEditorLanguage::singleton = nullptr;
 
-EditorLanguage *GDScriptLanguage::get_editor_language() {
+EditorLanguage *GDScriptLanguage::get_editor_language() const {
 	return GDScriptEditorLanguage::get_singleton();
 }
 #endif // TOOLS_ENABLED
@@ -80,17 +80,93 @@ static String _get_indentation() {
 	return "\t";
 }
 
-Vector<String> GDScriptLanguage::get_comment_delimiters() const {
+#ifdef TOOLS_ENABLED
+
+const Vector<String> GDScriptEditorLanguage::get_reserved_words() const {
+	// Please keep alphabetical order within categories.
+	static const Vector<String> ret = {
+		// Control flow.
+		"break",
+		"continue",
+		"elif",
+		"else",
+		"for",
+		"if",
+		"match",
+		"pass",
+		"return",
+		"when",
+		"while",
+		// Declarations.
+		"class",
+		"class_name",
+		"const",
+		"enum",
+		"extends",
+		"func",
+		"namespace", // Reserved for potential future use.
+		"signal",
+		"static",
+		"trait", // Reserved for potential future use.
+		"var",
+		// Other keywords.
+		"await",
+		"breakpoint",
+		"self",
+		"super",
+		"yield", // Reserved for potential future use.
+		// Operators.
+		"and",
+		"as",
+		"in",
+		"is",
+		"not",
+		"or",
+		// Special values (tokenizer treats them as literals, not as tokens).
+		"false",
+		"null",
+		"true",
+		// Constants.
+		"INF",
+		"NAN",
+		"PI",
+		"TAU",
+		// Functions (highlighter uses global function color instead).
+		"assert",
+		"preload",
+		// Types (highlighter uses type color instead).
+		"void",
+	};
+
+	return ret;
+}
+
+bool GDScriptEditorLanguage::is_control_flow_keyword(const String &p_keyword) const {
+	// Please keep alphabetical order.
+	return p_keyword == "break" ||
+			p_keyword == "continue" ||
+			p_keyword == "elif" ||
+			p_keyword == "else" ||
+			p_keyword == "for" ||
+			p_keyword == "if" ||
+			p_keyword == "match" ||
+			p_keyword == "pass" ||
+			p_keyword == "return" ||
+			p_keyword == "when" ||
+			p_keyword == "while";
+}
+
+const Vector<String> GDScriptEditorLanguage::get_comment_delimiters() const {
 	static const Vector<String> delimiters = { "#" };
 	return delimiters;
 }
 
-Vector<String> GDScriptLanguage::get_doc_comment_delimiters() const {
+const Vector<String> GDScriptEditorLanguage::get_doc_comment_delimiters() const {
 	static const Vector<String> delimiters = { "##" };
 	return delimiters;
 }
 
-Vector<String> GDScriptLanguage::get_string_delimiters() const {
+const Vector<String> GDScriptEditorLanguage::get_string_delimiters() const {
 	static const Vector<String> delimiters = {
 		"\" \"",
 		"' '",
@@ -100,6 +176,8 @@ Vector<String> GDScriptLanguage::get_string_delimiters() const {
 	// NOTE: StringName, NodePath and r-strings are not listed here.
 	return delimiters;
 }
+
+#endif // TOOLS_ENABLED
 
 bool GDScriptLanguage::is_using_templates() {
 	return true;
@@ -158,6 +236,13 @@ Vector<ScriptLanguage::ScriptTemplate> GDScriptLanguage::get_built_in_templates(
 
 #ifdef TOOLS_ENABLED
 
+static EditorLanguage::Range range_of(const GDScriptWarning &p_warning) {
+	return EditorLanguage::Range(p_warning.start_line - 1, p_warning.start_column - 1, p_warning.end_line - 1, p_warning.end_column - 1);
+}
+static EditorLanguage::Range range_of(const GDScriptParser::ParserError &p_error) {
+	return EditorLanguage::Range(p_error.start_line - 1, p_error.start_column - 1, p_error.end_line - 1, p_error.end_column - 1);
+}
+
 static void get_function_names_recursively(const GDScriptParser::ClassNode *p_class, const String &p_prefix, HashMap<int, String> &r_funcs) {
 	for (const GDScriptParser::ClassNode::Member &member : p_class->members) {
 		if (member.type == GDScriptParser::ClassNode::Member::FUNCTION) {
@@ -170,7 +255,7 @@ static void get_function_names_recursively(const GDScriptParser::ClassNode *p_cl
 	}
 }
 
-bool GDScriptEditorLanguage::validate(const String &p_script, const String &p_path, List<ScriptError> *r_errors, List<Warning> *r_warnings, List<String> *r_functions, HashSet<int> *r_safe_lines) const {
+bool GDScriptEditorLanguage::validate(const String &p_script, const String &p_path, LocalVector<Diagnostic> *r_diagnostics, List<String> *r_functions, HashSet<int> *r_safe_lines) const {
 	GDScriptParser parser;
 	GDScriptAnalyzer analyzer(&parser);
 
@@ -184,30 +269,18 @@ bool GDScriptEditorLanguage::validate(const String &p_script, const String &p_pa
 		err = linter.lint();
 	}
 
-	if (r_warnings) {
-		for (const GDScriptWarning &E : parser.get_warnings()) {
-			const GDScriptWarning &warn = E;
-			Warning w;
-			w.start_line = warn.start_line;
-			w.start_column = warn.start_column;
-			w.end_line = warn.end_line;
-			w.end_column = warn.end_column;
-			w.string_code = warn.get_name();
-			w.message = warn.get_message();
-			r_warnings->push_back(w);
+	if (r_diagnostics) {
+		for (const GDScriptWarning &warning : parser.get_warnings()) {
+			Diagnostic diagnostic(DiagnosticSeverity::WARNING, warning.get_message(), range_of(warning));
+			diagnostic.code = warning.get_name();
+			r_diagnostics->push_back(diagnostic);
 		}
 	}
 	if (err) {
-		if (r_errors) {
-			for (const GDScriptParser::ParserError &pe : parser.get_errors()) {
-				ScriptError e;
-				e.path = p_path;
-				e.start_line = pe.start_line;
-				e.start_column = pe.start_column;
-				e.end_line = pe.end_line;
-				e.end_column = pe.end_column;
-				e.message = pe.message;
-				r_errors->push_back(e);
+		if (r_diagnostics) {
+			for (const GDScriptParser::ParserError &error : parser.get_errors()) {
+				Diagnostic diagnostic(DiagnosticSeverity::ERROR, error.message, range_of(error));
+				r_diagnostics->push_back(diagnostic);
 			}
 
 			for (KeyValue<String, Ref<GDScriptParserRef>> E : parser.get_depended_parsers()) {
@@ -216,18 +289,21 @@ bool GDScriptEditorLanguage::validate(const String &p_script, const String &p_pa
 					// The errors from this parser are irrelevant and the wrong positions could lead to crashes down the line.
 					continue;
 				}
-
 				GDScriptParser *depended_parser = E.value->get_parser();
-				for (const GDScriptParser::ParserError &pe : depended_parser->get_errors()) {
-					ScriptError e;
-					e.path = E.key;
-					e.start_line = pe.start_line;
-					e.start_column = pe.start_column;
-					e.end_line = pe.end_line;
-					e.end_column = pe.end_column;
-					e.message = pe.message;
-					r_errors->push_back(e);
+				if (depended_parser->get_errors().is_empty()) {
+					continue;
 				}
+
+				// TODO: Attach errors to the actual errors in this file instead of using a group diagnostic.
+				Diagnostic root(DiagnosticSeverity::ERROR, String(), Range(parser.get_last_line_number() - 1, 0, parser.get_last_line_number() - 1, 0));
+				root.tags.group = true;
+
+				for (const GDScriptParser::ParserError &error : depended_parser->get_errors()) {
+					DiagnosticRelatedInformation related(error.message, range_of(error), E.key);
+					root.related_information.push_back(related);
+				}
+
+				r_diagnostics->push_back(root);
 			}
 		}
 		return false;
@@ -246,7 +322,7 @@ bool GDScriptEditorLanguage::validate(const String &p_script, const String &p_pa
 		const HashSet<int> &unsafe_lines = parser.get_unsafe_lines();
 		for (int i = 1; i <= parser.get_last_line_number(); i++) {
 			if (!unsafe_lines.has(i)) {
-				r_safe_lines->insert(i);
+				r_safe_lines->insert(i - 1);
 			}
 		}
 	}

@@ -19,7 +19,7 @@ func _run() -> void:
 	root.content_scale_mode = Window.CONTENT_SCALE_MODE_DISABLED
 	var timeline: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://look/%s.timeline.json" % _look()))
 	var view: Control = ClassDB.instantiate("HtmlView")
-	view.set("content_minimum_size", false)
+	view.set("fit_content", false)
 	view.set("scrollbar_style", 2)
 	root.add_child(view)
 	view.position = Vector2.ZERO

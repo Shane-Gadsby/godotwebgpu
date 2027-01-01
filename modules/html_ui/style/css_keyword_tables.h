@@ -120,12 +120,15 @@ static const CssKeyword kw_cursor[] = {
 	{ "s-resize", 23 }, { "se-resize", 24 }, { "sw-resize", 25 }, { "w-resize", 26 }, { "ew-resize", 27 }, { "ns-resize", 28 }, { "nesw-resize", 29 },
 	{ "nwse-resize", 30 }, { "col-resize", 31 }, { "row-resize", 32 }, { "all-scroll", 33 }, { "zoom-in", 34 }, { "zoom-out", 35 }
 };
+static const CssKeyword kw_interpolate_size[] = { { "numeric-only", 0 }, { "allow-keywords", 1 } };
+static const CssKeyword kw_field_sizing[] = { { "fixed", 0 }, { "content", 1 } };
 static const CssKeyword kw_user_select[] = { { "auto", 0 }, { "none", 1 }, { "text", 2 }, { "all", 3 }, { "contain", 2 } };
 // -godot-text-rendering: which glyph source draws text (0 auto, 1 bitmap, 2 msdf); the values are HtmlView.TextRendering.
 static const CssKeyword kw_appearance[] = { { "auto", 0 }, { "none", 1 }, { "base-select", 2 }, { "base", 2 }, { "button", 0 }, { "textfield", 0 }, { "menulist", 0 }, { "menulist-button", 0 }, { "checkbox", 0 }, { "radio", 0 }, { "searchfield", 0 }, { "textarea", 0 }, { "listbox", 0 }, { "push-button", 0 }, { "slider-horizontal", 0 }, { "square-button", 0 }, { "meter", 0 }, { "progress-bar", 0 }, { "inner-spin-button", 0 }, { "slider-vertical", 0 }, { "sliderthumb-horizontal", 0 }, { "sliderthumb-vertical", 0 }, { "media-slider", 0 }, { "caret", 0 }, { "menulist-text", 0 }, { "menulist-textfield", 0 }, { "scrollbarbutton-down", 0 } };
 static const CssKeyword kw_resize[] = { { "none", 0 }, { "both", 1 }, { "horizontal", 2 }, { "vertical", 3 }, { "block", 3 }, { "inline", 2 } };
 static const CssKeyword kw_text_rendering[] = { { "auto", 0 }, { "bitmap", 1 }, { "msdf", 2 } };
 static const CssKeyword kw_focus_wrap[] = { { "none", 0 }, { "wrap", 1 } };
+static const CssKeyword kw_godot_layer[] = { { "auto", 0 }, { "view", 1 }, { "viewport", 2 } };
 static const CssKeyword kw_haptic[] = { { "none", 0 }, { "tick", 1 }, { "light", 2 }, { "medium", 3 }, { "heavy", 4 }, { "rumble", 5 } };
 static const CssKeyword kw_scroll_behavior[] = { { "auto", 0 }, { "smooth", 1 } };
 // Scroll snapping, overscroll, scrollbars and scroll timelines.
@@ -133,6 +136,8 @@ static const CssKeyword kw_snap_axis[] = { { "x", 1 }, { "y", 2 }, { "block", 3 
 static const CssKeyword kw_snap_strict[] = { { "proximity", 0 }, { "mandatory", 1 } };
 static const CssKeyword kw_snap_align[] = { { "none", 0 }, { "start", 1 }, { "end", 2 }, { "center", 3 } };
 static const CssKeyword kw_snap_stop[] = { { "normal", 0 }, { "always", 1 } };
+static const CssKeyword kw_overflow_anchor[] = { { "auto", 0 }, { "none", 1 } };
+static const CssKeyword kw_scroll_follow[] = { { "none", 0 }, { "end", 1 } };
 static const CssKeyword kw_overscroll[] = { { "auto", 0 }, { "contain", 1 }, { "none", 2 } };
 static const CssKeyword kw_scrollbar_width[] = { { "auto", 0 }, { "thin", 1 }, { "none", 2 } };
 static const CssKeyword kw_timeline_axis[] = { { "block", 0 }, { "inline", 1 }, { "x", 2 }, { "y", 3 } };

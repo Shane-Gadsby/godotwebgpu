@@ -62,6 +62,8 @@ const double HDR_POLL_SECONDS = 0.25;
 // The page is premultiplied (a canvas draws into a transparent viewport as src * alpha), so a transparent surface blends
 // premultiplied; an opaque one ignores alpha. The sampler hint asks for the viewport's anisotropic level, and the mipmapped
 // copy gives it levels to filter between, which is what keeps small text readable at a slant.
+// A transparent surface also scales SPECULAR by the page's alpha: the premultiplied blend adds the surface's lighting as it is, so the
+// default specular term (the sky reflected in the quad) would show as a faint lighter rectangle wherever the page is empty (task 770).
 const char *const SHADER_TEMPLATE = R"(shader_type spatial;
 render_mode %CULL%, %BLEND%;
 uniform sampler2D page : source_color, filter_linear_mipmap_anisotropic, repeat_disable;
@@ -75,6 +77,18 @@ void fragment() {
 	EMISSION = c.rgb * (emission_amount * brightness);
 	ROUGHNESS = 0.6;
 	%ALPHA%
+}
+)";
+
+// The copy of the viewport into the mipmapped texture. The engine's default blit blends (blend_mix: src.rgb * src.a + dst * (1 - src.a)), which is
+// wrong twice for this copy: the page is already premultiplied, so its soft edges (text, shadows, translucent boxes) were multiplied by their
+// alpha a second time, and the old contents of the texture showed through wherever the page is empty, so whatever a new texture's memory held
+// (or a blit that ran before the viewport drew) stayed on the panel for good, as scrambled glyphs (task 770). This one replaces.
+const char *const BLIT_SHADER_CODE = R"(shader_type texture_blit;
+render_mode blend_disabled;
+uniform sampler2D source_texture0 : hint_blit_source0;
+void blit() {
+	COLOR0 = texture(source_texture0, UV) * MODULATE;
 }
 )";
 
@@ -162,6 +176,7 @@ HtmlView3D::~HtmlView3D() {
 
 void HtmlView3D::free_shared_shaders() {
 	shared_shaders.clear();
+	blit_material.unref();
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -256,6 +271,7 @@ bool HtmlView3D::_uv_to_local(const Vector2 &p_uv, Vector3 &r_point, Vector3 *r_
 }
 
 HtmlView3D::Hit HtmlView3D::_raycast_local(const Vector3 &p_origin, const Vector3 &p_direction, bool p_extended, int p_tri_hint) const {
+	ray_tests++;
 	Hit best;
 	const bool any_side = double_sided || p_extended;
 	switch (shape) {
@@ -420,6 +436,7 @@ HtmlView3D::Hit HtmlView3D::_raycast_local(const Vector3 &p_origin, const Vector
 
 void HtmlView3D::_rebuild_picking() {
 	tris.clear();
+	mesh_serial++;
 	if (shape != SHAPE_CUSTOM || custom_mesh.is_null()) {
 		return;
 	}
@@ -473,6 +490,7 @@ void HtmlView3D::_rebuild_mesh() {
 		return;
 	}
 	tris.clear();
+	mesh_serial++;
 	const int columns = (shape == SHAPE_CURVED && Math::abs(curve_angle) >= MIN_CURVE_DEGREES) ? CLAMP(curve_segments, 1, 256) : 1;
 	Vector<Vector3> vertices;
 	Vector<Vector3> normals;
@@ -517,7 +535,7 @@ String HtmlView3D::_shader_code(bool p_double_sided, bool p_transparent) {
 	String code = SHADER_TEMPLATE;
 	code = code.replace("%CULL%", p_double_sided ? "cull_disabled" : "cull_back");
 	code = code.replace("%BLEND%", p_transparent ? "blend_premul_alpha" : "blend_mix");
-	code = code.replace("%ALPHA%", p_transparent ? "ALPHA = c.a;" : "");
+	code = code.replace("%ALPHA%", p_transparent ? "ALPHA = c.a;\n\tSPECULAR = 0.5 * c.a;" : "");
 	return code;
 }
 
@@ -525,6 +543,8 @@ void HtmlView3D::get_shader_codes(Vector<Pair<String, String>> &r_codes) {
 	for (int key = 0; key < 4; key++) {
 		r_codes.push_back(Pair<String, String>(vformat("html_view_3d_%d", key), _shader_code((key & 1) != 0, (key & 2) != 0)));
 	}
+	r_codes.push_back(Pair<String, String>("html_view_3d_blit", BLIT_SHADER_CODE));
+	get_drag_shader_codes(r_codes);
 }
 
 void HtmlView3D::_rebuild_material() {
@@ -903,7 +923,14 @@ void HtmlView3D::_do_blit() {
 		return;
 	}
 	blit_pending = false;
-	drawable->blit_rect(Rect2i(Vector2i(), resolution), viewport->get_texture(), Color(1, 1, 1, 1));
+	if (blit_material.is_null()) {
+		Ref<Shader> blit_shader;
+		blit_shader.instantiate();
+		blit_shader->set_code(BLIT_SHADER_CODE);
+		blit_material.instantiate();
+		blit_material->set_shader(blit_shader);
+	}
+	drawable->blit_rect(Rect2i(Vector2i(), resolution), viewport->get_texture(), Color(1, 1, 1, 1), 0, blit_material);
 	drawable->generate_mipmaps();
 	blit_count++;
 	if (!drawable_ready) {
@@ -941,9 +968,27 @@ void HtmlView3D::request_redraw() {
 // ---------------------------------------------------------------------------------------------------------------------
 // Rays
 
+HtmlView3D::Hit HtmlView3D::_cached_local_hit(const Vector3 &p_origin, const Vector3 &p_direction) const {
+	const Transform3D xform = get_global_transform();
+	RayCache &c = ray_cache;
+	if (!c.valid || c.origin != p_origin || c.direction != p_direction || c.xform != xform || c.size != size || c.shape != (int)shape || c.curve_angle != curve_angle || c.double_sided != double_sided || c.mesh_serial != mesh_serial) {
+		const Transform3D inverse = xform.affine_inverse();
+		c.hit = _raycast_local(inverse.xform(p_origin), inverse.basis.xform(p_direction), false);
+		c.valid = true;
+		c.origin = p_origin;
+		c.direction = p_direction;
+		c.xform = xform;
+		c.size = size;
+		c.shape = (int)shape;
+		c.curve_angle = curve_angle;
+		c.double_sided = double_sided;
+		c.mesh_serial = mesh_serial;
+	}
+	return c.hit;
+}
+
 HtmlView3D::Hit HtmlView3D::raycast_hit(const Vector3 &p_origin, const Vector3 &p_direction, float p_max_distance) const {
-	const Transform3D inverse = get_global_transform().affine_inverse();
-	Hit hit = _raycast_local(inverse.xform(p_origin), inverse.basis.xform(p_direction), false);
+	Hit hit = _cached_local_hit(p_origin, p_direction);
 	if (hit.hit && p_max_distance > 0.0f && hit.t * p_direction.length() > p_max_distance) {
 		hit.hit = false;
 	}
@@ -1142,13 +1187,7 @@ bool HtmlView3D::_pointer_blocked(int p_id) const {
 }
 
 HtmlView3D::Hit HtmlView3D::_pointer_hit(int p_id, const Vector3 &p_origin, const Vector3 &p_direction, bool p_drag) const {
-	const Transform3D inverse = get_global_transform().affine_inverse();
-	const Vector3 lo = inverse.xform(p_origin);
-	const Vector3 ld = inverse.basis.xform(p_direction);
-	Hit hit = _raycast_local(lo, ld, false);
-	if (hit.hit && max_pointer_distance > 0.0f && hit.t * p_direction.length() > max_pointer_distance) {
-		hit.hit = false;
-	}
+	Hit hit = raycast_hit(p_origin, p_direction, max_pointer_distance);
 	if (hit.hit && !p_drag) {
 		if (!_is_nearest(p_origin, p_direction, hit.t) || _occluded(p_origin, p_direction, hit.t)) {
 			hit.hit = false;
@@ -1538,7 +1577,7 @@ void HtmlView3D::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_texture_parameter", "name"), &HtmlView3D::set_texture_parameter);
 	ClassDB::bind_method(D_METHOD("get_texture_parameter"), &HtmlView3D::get_texture_parameter);
 	ClassDB::bind_method(D_METHOD("set_mipmaps", "enabled"), &HtmlView3D::set_mipmaps);
-	ClassDB::bind_method(D_METHOD("has_mipmaps"), &HtmlView3D::has_mipmaps);
+	ClassDB::bind_method(D_METHOD("is_mipmaps"), &HtmlView3D::has_mipmaps);
 	ClassDB::bind_method(D_METHOD("set_anisotropy", "level"), &HtmlView3D::set_anisotropy);
 	ClassDB::bind_method(D_METHOD("get_anisotropy"), &HtmlView3D::get_anisotropy);
 	ClassDB::bind_method(D_METHOD("set_lod_bias", "bias"), &HtmlView3D::set_lod_bias);
@@ -1556,7 +1595,7 @@ void HtmlView3D::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_blit_count"), &HtmlView3D::get_blit_count);
 
 	ClassDB::bind_method(D_METHOD("set_mouse_input", "enabled"), &HtmlView3D::set_mouse_input);
-	ClassDB::bind_method(D_METHOD("has_mouse_input"), &HtmlView3D::has_mouse_input);
+	ClassDB::bind_method(D_METHOD("is_mouse_input"), &HtmlView3D::has_mouse_input);
 	ClassDB::bind_method(D_METHOD("set_camera_path", "path"), &HtmlView3D::set_camera_path);
 	ClassDB::bind_method(D_METHOD("get_camera_path"), &HtmlView3D::get_camera_path);
 	ClassDB::bind_method(D_METHOD("set_occlusion_mask", "mask"), &HtmlView3D::set_occlusion_mask);
@@ -1568,7 +1607,7 @@ void HtmlView3D::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_focus_on_click", "enabled"), &HtmlView3D::set_focus_on_click);
 	ClassDB::bind_method(D_METHOD("get_focus_on_click"), &HtmlView3D::get_focus_on_click);
 	ClassDB::bind_method(D_METHOD("set_gamepad_input", "enabled"), &HtmlView3D::set_gamepad_input);
-	ClassDB::bind_method(D_METHOD("has_gamepad_input"), &HtmlView3D::has_gamepad_input);
+	ClassDB::bind_method(D_METHOD("is_gamepad_input"), &HtmlView3D::has_gamepad_input);
 
 	ClassDB::bind_method(D_METHOD("raycast", "origin", "direction", "max_distance"), &HtmlView3D::raycast, DEFVAL(0.0f));
 	ClassDB::bind_method(D_METHOD("page_to_world", "page_position"), &HtmlView3D::page_to_world);
@@ -1604,7 +1643,7 @@ void HtmlView3D::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::OBJECT, "custom_material", PROPERTY_HINT_RESOURCE_TYPE, "ShaderMaterial"), "set_custom_material", "get_custom_material");
 	ADD_PROPERTY(PropertyInfo(Variant::STRING_NAME, "texture_parameter"), "set_texture_parameter", "get_texture_parameter");
 	ADD_GROUP("Filtering", "");
-	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "mipmaps"), "set_mipmaps", "has_mipmaps");
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "mipmaps"), "set_mipmaps", "is_mipmaps");
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "anisotropy", PROPERTY_HINT_ENUM, "Default,2x,4x,8x,16x"), "set_anisotropy", "get_anisotropy");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "lod_bias", PROPERTY_HINT_RANGE, "-4,4,0.05"), "set_lod_bias", "get_lod_bias");
 	ADD_GROUP("Redraw", "");
@@ -1612,13 +1651,13 @@ void HtmlView3D::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "redraw_when_offscreen"), "set_redraw_when_offscreen", "get_redraw_when_offscreen");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "max_redraw_rate", PROPERTY_HINT_RANGE, "0,240,1,or_greater,suffix:Hz"), "set_max_redraw_rate", "get_max_redraw_rate");
 	ADD_GROUP("Input", "");
-	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "mouse_input"), "set_mouse_input", "has_mouse_input");
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "mouse_input"), "set_mouse_input", "is_mouse_input");
 	ADD_PROPERTY(PropertyInfo(Variant::NODE_PATH, "camera_path", PROPERTY_HINT_NODE_PATH_VALID_TYPES, "Camera3D"), "set_camera_path", "get_camera_path");
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "occlusion_mask", PROPERTY_HINT_LAYERS_3D_PHYSICS), "set_occlusion_mask", "get_occlusion_mask");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "max_pointer_distance", PROPERTY_HINT_RANGE, "0,1000,0.1,or_greater,suffix:m"), "set_max_pointer_distance", "get_max_pointer_distance");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "consume_input"), "set_consume_input", "get_consume_input");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "focus_on_click"), "set_focus_on_click", "get_focus_on_click");
-	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "gamepad_input"), "set_gamepad_input", "has_gamepad_input");
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "gamepad_input"), "set_gamepad_input", "is_gamepad_input");
 
 	ADD_SIGNAL(MethodInfo("pointer_entered", PropertyInfo(Variant::INT, "pointer_id")));
 	ADD_SIGNAL(MethodInfo("pointer_exited", PropertyInfo(Variant::INT, "pointer_id")));
@@ -1636,6 +1675,11 @@ void HtmlView3D::_bind_methods() {
 	BIND_ENUM_CONSTANT(ANISOTROPY_4X);
 	BIND_ENUM_CONSTANT(ANISOTROPY_8X);
 	BIND_ENUM_CONSTANT(ANISOTROPY_16X);
+
+	// Deprecated names (html_deprecation.h).
+	ClassDB::bind_method(D_METHOD("has_mipmaps"), &HtmlView3D::_deprecated_has_mipmaps);
+	ClassDB::bind_method(D_METHOD("has_mouse_input"), &HtmlView3D::_deprecated_has_mouse_input);
+	ClassDB::bind_method(D_METHOD("has_gamepad_input"), &HtmlView3D::_deprecated_has_gamepad_input);
 }
 
 #endif // _3D_DISABLED

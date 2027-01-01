@@ -31,7 +31,7 @@
 #pragma once
 
 // A shadow of the GL bindings the Compatibility renderer sets over and over: the active texture unit, the texture on each unit,
-// the vertex array and its attributes, the array, element and uniform buffers and the framebuffers. A bind that names what is already bound is
+// the vertex array with its attributes and element buffer, the array and uniform buffers and the framebuffers. A bind that names what is already bound is
 // not sent. On the web every GL call crosses from WebAssembly into the browser, and again into the GPU process, so a
 // redundant bind is not free: a scene of unique materials rebinds the same default textures for every draw.
 //
@@ -113,6 +113,11 @@ struct VaoAttribs;
 inline VaoAttribs *vao_attribs[MAX_TRACKED_VAOS];
 inline uint32_t vao_generation = 1;
 
+// The element buffer each vertex array holds, by the vertex array's id: it is part of the vertex array, so binding the array
+// brings it back, and the bind that names it again need not be sent. 0 is what a new array holds. `invalidate()` keeps these:
+// code outside the renderer does not know the renderer's arrays.
+inline GLuint vao_element_buffer[MAX_TRACKED_VAOS];
+
 // The scissor test as the renderer left it, for the frame present: 0 off, 1 on, -1 not known (it has not been set yet).
 inline int scissor_test() {
 	return state.scissor;
@@ -121,6 +126,7 @@ inline int scissor_test() {
 inline void invalidate() {
 	state.invalidate();
 	vao_generation++;
+	vao_element_buffer[0] = UNKNOWN; // Array 0 is shared with whatever else draws on the context.
 }
 
 static inline int texture_slot(GLenum p_target) {
@@ -272,7 +278,7 @@ static inline void attrib_ipointer(GLuint p_index, GLint p_size, GLenum p_type, 
 static inline void bind_vertex_array(GLuint p_array) {
 	if (state.vertex_array != p_array) {
 		state.vertex_array = p_array;
-		state.element_buffer = UNKNOWN;
+		state.element_buffer = p_array < MAX_TRACKED_VAOS ? vao_element_buffer[p_array] : UNKNOWN;
 		::glBindVertexArray(p_array);
 	}
 }
@@ -297,6 +303,13 @@ static inline void bind_buffer(GLenum p_target, GLuint p_buffer) {
 			return;
 		}
 		*shadow = p_buffer;
+	}
+	if (p_target == GL_ELEMENT_ARRAY_BUFFER) {
+		if (state.vertex_array < MAX_TRACKED_VAOS) {
+			vao_element_buffer[state.vertex_array] = p_buffer;
+		} else if (state.vertex_array == UNKNOWN) {
+			memset(vao_element_buffer, 0xFF, sizeof(vao_element_buffer)); // Which array this changed is not known.
+		}
 	}
 	::glBindBuffer(p_target, p_buffer);
 }
@@ -513,6 +526,12 @@ static inline void delete_textures(GLsizei p_count, const GLuint *p_textures) {
 static inline void delete_buffers(GLsizei p_count, const GLuint *p_buffers) {
 	for (GLsizei i = 0; i < p_count; i++) {
 		forget_buffer(p_buffers[i]);
+		// Arrays that are not bound keep the deleted buffer, and its name can come back.
+		for (GLuint vao = 0; p_buffers[i] != 0 && vao < MAX_TRACKED_VAOS; vao++) {
+			if (vao_element_buffer[vao] == p_buffers[i]) {
+				vao_element_buffer[vao] = UNKNOWN;
+			}
+		}
 	}
 	vao_generation++; // A deleted buffer is gone from the attributes that used it.
 	::glDeleteBuffers(p_count, p_buffers);
@@ -524,8 +543,11 @@ static inline void delete_vertex_arrays(GLsizei p_count, const GLuint *p_arrays)
 			state.vertex_array = UNKNOWN;
 			state.element_buffer = UNKNOWN;
 		}
-		if (p_arrays[i] < MAX_TRACKED_VAOS && vao_attribs[p_arrays[i]]) {
-			vao_attribs[p_arrays[i]]->generation = 0;
+		if (p_arrays[i] < MAX_TRACKED_VAOS) {
+			vao_element_buffer[p_arrays[i]] = 0;
+			if (vao_attribs[p_arrays[i]]) {
+				vao_attribs[p_arrays[i]]->generation = 0;
+			}
 		}
 	}
 	::glDeleteVertexArrays(p_count, p_arrays);

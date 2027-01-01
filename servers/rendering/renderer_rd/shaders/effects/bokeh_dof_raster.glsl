@@ -45,6 +45,10 @@ layout(location = 0) in vec2 uv_interp;
 layout(location = 0) out float weight;
 
 layout(set = 0, binding = 0) uniform sampler2D source_depth;
+#elif defined(MODE_TILE_MAX) || defined(MODE_TILE_DILATE)
+layout(location = 0) out vec4 frag_color;
+
+layout(set = 0, binding = 0) uniform sampler2D source_tiles;
 #else
 layout(location = 0) out vec4 frag_color;
 #ifdef OUTPUT_WEIGHT
@@ -55,6 +59,9 @@ layout(set = 0, binding = 0) uniform sampler2D source_color;
 layout(set = 1, binding = 0) uniform sampler2D source_weight;
 #ifdef MODE_COMPOSITE_BOKEH
 layout(set = 2, binding = 0) uniform sampler2D original_weight;
+#endif
+#ifdef MODE_BOKEH_CIRCULAR
+layout(set = 2, binding = 0) uniform sampler2D tile_reach_texture;
 #endif
 #endif
 
@@ -109,6 +116,27 @@ float get_blur_size(float depth, vec2 uv) {
 	}
 
 	return 0.0;
+}
+
+// A far-blurred pixel partly covered by something in focus keeps the in-focus blur size (bokeh_edge_coverage()).
+float keep_in_focus_edge(float p_size, float p_depth, vec2 p_uv, vec2 p_pixel_size) {
+	if (p_size < 1.0) {
+		return p_size;
+	}
+	float near_depth = p_depth;
+	float far_depth = p_depth;
+	for (int y = -1; y <= 1; y++) {
+		for (int x = -1; x <= 1; x++) {
+			float depth = get_depth_at_pos(p_uv + vec2(x, y) * p_pixel_size);
+			near_depth = min(near_depth, depth);
+			far_depth = max(far_depth, depth);
+		}
+	}
+	float near_size = get_blur_size(near_depth, p_uv);
+	if (abs(near_size) >= 1.0 || get_blur_size(far_depth, p_uv) - near_size < 2.0) {
+		return p_size;
+	}
+	return bokeh_edge_coverage(p_depth, near_depth, far_depth) > 0.1 ? near_size : p_size;
 }
 
 #endif
@@ -191,16 +219,15 @@ void main() {
 	vec2 uv = uv_interp;
 
 #ifdef MODE_GEN_BLUR_SIZE
-	uv += pixel_size * 0.5;
+	// uv_interp is already the pixel's center (the compute path adds the half pixel to its corner): adding it again read
+	// the depth between four pixels, and the gathers below the color, which softened everything in focus.
 	float center_depth = get_depth_at_pos(uv);
-	weight = get_blur_size(center_depth, uv);
+	weight = keep_in_focus_edge(get_blur_size(center_depth, uv), center_depth, uv, pixel_size);
 #endif
 
 #ifdef MODE_BOKEH_BOX
 	//pixel_size*=0.5; //resolution is doubled
-	if (params.second_pass || !params.half_size) {
-		uv += pixel_size * 0.5; //half pixel to read centers
-	} else {
+	if (!params.second_pass && params.half_size) {
 		uv += pixel_size * 0.25; //half pixel to read centers from full res
 	}
 
@@ -220,9 +247,7 @@ void main() {
 #ifdef MODE_BOKEH_HEXAGONAL
 
 	//pixel_size*=0.5; //resolution is doubled
-	if (params.second_pass || !params.half_size) {
-		uv += pixel_size * 0.5; //half pixel to read centers
-	} else {
+	if (!params.second_pass && params.half_size) {
 		uv += pixel_size * 0.25; //half pixel to read centers from full res
 	}
 
@@ -264,9 +289,11 @@ void main() {
 	vec4 color_accum = color;
 	float color_rb = bokeh_blur_red_blue(color.a);
 	float accum = 1.0;
+	// The colors are a mean weighted by bokeh_spread_weight(); the blur size in alpha is a plain mean.
+	vec3 weight_sum = vec3(1.0);
 
 	float radius = params.blur_scale;
-	float reach = bokeh_gather_reach(params.blur_size);
+	float reach = bokeh_tile_gather_reach(tile_reach_texture, uv, textureSize(source_color, 0), color.a);
 	for (float ang = 0.0; radius < reach; ang += GOLDEN_ANGLE) {
 		vec2 uv_adj = uv + vec2(cos(ang), sin(ang)) * pixel_size * radius;
 
@@ -286,6 +313,10 @@ void main() {
 			limit *= shape_extent;
 		}
 		float m = smoothstep(radius - 0.5, radius + 0.5, limit);
+		float spread = bokeh_spread_weight(color.a, sample_color.a);
+		if (spread > 1.02 && m > 0.0 && bokeh_spread_mixed(textureGather(source_weight, uv_adj, 0))) {
+			spread = 1.0;
+		}
 		if ((params.shape_flags & BOKEH_LONGITUDINAL_CA) != 0u) {
 			// Red and blue have their own circles of confusion (longitudinal chromatic aberration).
 			float sample_rb = bokeh_blur_red_blue(sample_color.a);
@@ -294,16 +325,24 @@ void main() {
 				limit_rb = clamp(limit_rb, 0.0, abs(color_rb) * 2.0);
 			}
 			float m_rb = smoothstep(radius - 0.5, radius + 0.5, (limit_rb - DEPTH_GAP) * shape_extent);
-			color_accum += mix(color_accum / accum, sample_color, vec4(m_rb, m, m_rb, m));
+			vec3 mask = vec3(m_rb, m, m_rb);
+			vec3 weight = mix(vec3(1.0), vec3(spread), mask);
+			color_accum.rgb += weight * mix(color_accum.rgb / weight_sum, sample_color.rgb, mask);
+			color_accum.a += mix(color_accum.a / accum, sample_color.a, m);
+			weight_sum += weight;
 		} else {
-			color_accum += mix(color_accum / accum, sample_color, m);
+			float weight = mix(1.0, spread, m);
+			color_accum.rgb += weight * mix(color_accum.rgb / weight_sum, sample_color.rgb, m);
+			color_accum.a += mix(color_accum.a / accum, sample_color.a, m);
+			weight_sum += weight;
 		}
 		accum += 1.0;
 
 		radius += params.blur_scale / radius;
 	}
 
-	color_accum = color_accum / accum;
+	color_accum.rgb /= weight_sum;
+	color_accum.a /= accum;
 
 	frag_color.rgb = color_accum.rgb;
 	frag_color.a = alpha; // attempt to retain this in case we have a transparent background, ignored if half_size
@@ -313,17 +352,57 @@ void main() {
 
 #endif
 
+#ifdef MODE_TILE_MAX
+	// The blur sizes are in the weight texture; a fragment is a tile.
+	frag_color = vec4(bokeh_tile_max(source_tiles, 0, ivec2(gl_FragCoord.xy)), 0.0, 0.0);
+#endif
+
+#ifdef MODE_TILE_DILATE
+	frag_color = vec4(bokeh_tile_dilate(source_tiles, ivec2(gl_FragCoord.xy), params.size), 0.0, 0.0);
+#endif
+
 #ifdef MODE_COMPOSITE_BOKEH
 	frag_color.rgb = texture(source_color, uv).rgb;
 
 	float center_weight = texture(source_weight, uv).r;
 	float sample_weight = texture(original_weight, uv).r;
 
+	// center_weight is the half-size gather's blur size at this pixel, sample_weight the pixel's own.
+	if (sample_weight >= 1.0) {
+		// The bilinear footprint again, without the texels of sharp surfaces (bokeh_upsample_weight()). A pixel
+		// whose whole footprint is such texels stays as it is.
+		ivec2 last = textureSize(source_weight, 0) - 1;
+		vec2 at = uv * vec2(last + 1) - 0.5;
+		ivec2 base = ivec2(floor(at));
+		vec2 f = at - vec2(base);
+		vec3 sum = vec3(0.0);
+		float weight_sum = 0.0;
+		float total = 0.0;
+		for (int i = 0; i < 4; i++) {
+			ivec2 offset = ivec2(i & 1, i >> 1);
+			ivec2 at_texel = clamp(base + offset, ivec2(0), last);
+			float texel_weight = texelFetch(source_weight, at_texel, 0).r;
+			float w = mix(1.0 - f.x, f.x, float(offset.x)) * mix(1.0 - f.y, f.y, float(offset.y)) * bokeh_upsample_weight(texel_weight, sample_weight);
+			sum += texelFetch(source_color, at_texel, 0).rgb * w;
+			weight_sum += texel_weight * w;
+			total += w;
+		}
+		if (total > 1e-4) {
+			frag_color.rgb = sum / total;
+			center_weight = weight_sum / total;
+		} else {
+			center_weight = 0.0;
+			sample_weight = 0.0;
+		}
+	}
+
 	float mix_amount;
-	if (sample_weight < center_weight) {
+	// The larger of the two only where the blur gathered here is in front of the pixel (as the compute path): the other
+	// way round, a pixel in focus beside a blurred background was replaced by it (board task 1179).
+	if (center_weight < sample_weight) {
 		mix_amount = min(1.0, max(0.0, max(abs(center_weight), abs(sample_weight)) - DEPTH_GAP));
 	} else {
-		mix_amount = min(1.0, max(0.0, abs(center_weight) - DEPTH_GAP));
+		mix_amount = min(1.0, max(0.0, abs(sample_weight) - DEPTH_GAP));
 	}
 
 	if ((params.shape_flags & BOKEH_LONGITUDINAL_CA) != 0u) {
@@ -332,10 +411,10 @@ void main() {
 		float center_rb = bokeh_blur_red_blue(center_weight);
 		float sample_rb = bokeh_blur_red_blue(sample_weight);
 		float mix_rb;
-		if (sample_rb < center_rb) {
+		if (center_rb < sample_rb) {
 			mix_rb = min(1.0, max(0.0, max(abs(center_rb), abs(sample_rb)) - DEPTH_GAP));
 		} else {
-			mix_rb = min(1.0, max(0.0, abs(center_rb) - DEPTH_GAP));
+			mix_rb = min(1.0, max(0.0, abs(sample_rb) - DEPTH_GAP));
 		}
 		mix_amount = max(mix_amount, mix_rb);
 	}

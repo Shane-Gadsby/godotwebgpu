@@ -680,11 +680,6 @@ Error RenderingDevice::tlas_build_from_buffer(RID p_tlas, RID p_instance_buffer,
 	thread_local LocalVector<RDG::ResourceTracker *> draw_trackers;
 	draw_trackers.clear();
 
-	// The instance records, written by the GPU, are read by the build, which the buffer's own tracker orders after the shader.
-	if (instance_buffer->draw_tracker != nullptr) {
-		draw_trackers.push_back(instance_buffer->draw_tracker);
-	}
-
 	for (const RID &blas_id : p_blases) {
 		AccelerationStructure *blas = acceleration_structure_owner.get_or_null(blas_id);
 		ERR_FAIL_NULL_V(blas, ERR_INVALID_PARAMETER);
@@ -701,7 +696,8 @@ Error RenderingDevice::tlas_build_from_buffer(RID p_tlas, RID p_instance_buffer,
 		}
 	}
 
-	draw_graph.add_tlas_build(tlas->driver_id, tlas->scratch_buffer, instance_buffer->driver_id, 0, p_instance_count, tlas->draw_tracker, draw_trackers);
+	// The instance records, written by the GPU, are read by the build, which the buffer's own tracker orders after the shader.
+	draw_graph.add_tlas_build(tlas->driver_id, tlas->scratch_buffer, instance_buffer->driver_id, 0, p_instance_count, tlas->draw_tracker, draw_trackers, instance_buffer->draw_tracker);
 
 	tlas->invalidated = false;
 
@@ -1680,6 +1676,7 @@ Error RenderingDevice::buffer_get_data_async(RID p_buffer, const Callable &p_cal
 		}
 
 		frames[frame].download_buffer_get_data_requests.push_back(get_data_request);
+		pending_readbacks.increment();
 	}
 
 	return OK;
@@ -3545,6 +3542,7 @@ Error RenderingDevice::texture_get_data_async(RID p_texture, uint32_t p_layer, c
 		}
 
 		frames[frame].download_texture_get_data_requests.push_back(get_data_request);
+		pending_readbacks.increment();
 	}
 
 	return OK;
@@ -5631,6 +5629,14 @@ RID RenderingDevice::render_pipeline_create(RID p_shader, FramebufferFormatID p_
 				output_mask |= 1 << i;
 			}
 		}
+		// An attachment the pipeline does not write (every channel masked off) needs no shader output, so that only
+		// some of the shaders drawn into a framebuffer have to fill it.
+		for (int i = 0; i < pass.color_attachments.size() && i < p_blend_state.attachments.size(); i++) {
+			const PipelineColorBlendState::Attachment &blend = p_blend_state.attachments[i];
+			if (!(shader->fragment_output_mask & (1 << i)) && !blend.write_r && !blend.write_g && !blend.write_b && !blend.write_a) {
+				output_mask &= ~(1 << i);
+			}
+		}
 		ERR_FAIL_COND_V_MSG(shader->fragment_output_mask != output_mask, RID(),
 				"Mismatch fragment shader output mask (" + itos(shader->fragment_output_mask) + ") and framebuffer color output mask (" + itos(output_mask) + ") when binding both in render pipeline.");
 	}
@@ -5806,6 +5812,10 @@ void RenderingDevice::set_pipeline_creation_async(bool p_enabled) {
 	_THREAD_SAFE_METHOD_
 
 	driver->pipeline_set_async_creation(p_enabled);
+}
+
+uint32_t RenderingDevice::get_async_render_pipeline_count() const {
+	return driver->pipeline_get_async_count();
 }
 
 bool RenderingDevice::render_pipeline_is_ready(RID p_pipeline) {
@@ -9599,6 +9609,9 @@ void RenderingDevice::_process_download_batches() {
 
 void RenderingDevice::_download_batch_complete(DownloadBatch &p_batch, bool p_failed) {
 	thread_local PackedByteArray packed_byte_array;
+
+	// Before the callbacks, so that one which asks again is counted.
+	pending_readbacks.sub(p_batch.buffer_get_data_requests.size() + p_batch.texture_get_data_requests.size());
 
 	if (p_failed) {
 		// A staging buffer's map failed, so what it holds is not the GPU's data. An empty array tells the caller.

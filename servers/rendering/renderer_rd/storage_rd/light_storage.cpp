@@ -165,7 +165,7 @@ void LightStorage::_light_initialize(RID p_light, RSE::LightType p_type) {
 	light.param[RSE::LIGHT_PARAM_SHADOW_PANCAKE_SIZE] = 20.0;
 	light.param[RSE::LIGHT_PARAM_TRANSMITTANCE_BIAS] = 0.05;
 	light.param[RSE::LIGHT_PARAM_INTENSITY] = p_type == RSE::LIGHT_DIRECTIONAL ? 100000.0 : 1000.0;
-	light.param[RSE::LIGHT_PARAM_CONTACT_SHADOW_BLUR] = 1.0;
+	light.param[RSE::LIGHT_PARAM_CONTACT_SHADOW_BLUR] = 2.0;
 	light.param[RSE::LIGHT_PARAM_SPECULAR_SIZE] = 0.0;
 
 	light_owner.initialize_rid(p_light, light);
@@ -383,6 +383,20 @@ bool LightStorage::light_get_allow_contact_shadows(RID p_light) const {
 	ERR_FAIL_NULL_V(light, true);
 
 	return light->allow_contact_shadows;
+}
+
+bool LightStorage::light_has_positional_contact_shadows(RID p_light, real_t p_distance) const {
+	const Light *light = light_owner.get_or_null(p_light);
+	ERR_FAIL_NULL_V(light, false);
+
+	if (!light->shadow || !light->allow_contact_shadows || light->param[RSE::LIGHT_PARAM_SHADOW_OPACITY] <= 0.001 || light->param[RSE::LIGHT_PARAM_ENERGY] == 0.0) {
+		return false;
+	}
+	// Past these distances update_light_buffers() drops the light or its shadow.
+	if (light->distance_fade && (p_distance > light->distance_fade_begin + light->distance_fade_length || p_distance > light->distance_fade_shadow + light->distance_fade_length)) {
+		return false;
+	}
+	return true;
 }
 
 void LightStorage::light_omni_set_shadow_mode(RID p_light, RSE::LightOmniShadowMode p_mode) {
@@ -1073,6 +1087,8 @@ void LightStorage::update_light_buffers(RenderDataRD *p_render_data, const Paged
 
 		light_data.attenuation = light->param[RSE::LIGHT_PARAM_ATTENUATION];
 		light_data.rt_shadow_index = 0xFFFFFFFF;
+		const int64_t contact_shadow = p_render_data->positional_contact_shadows.find(light_instance->self);
+		light_data.sscs_index = contact_shadow >= 0 ? uint32_t(p_render_data->contact_shadows.size() + contact_shadow) : 0xFFFFFFFF;
 
 		// Reuse fade begin, fade length and distance for shadow LOD determination later.
 		float fade_begin = 0.0;
@@ -1231,9 +1247,40 @@ void LightStorage::update_light_buffers(RenderDataRD *p_render_data, const Paged
 			}
 		}
 
-		if (needs_shadow && in_shadow_range) {
-			// fill in the shadow information
+		const bool has_shadow = needs_shadow && in_shadow_range;
+		const bool has_projector = projector.is_valid();
 
+		Projection cm;
+
+		// We only calculate the projector/shadow transform matrix if either feature requires it
+		if (has_shadow || has_projector) {
+			if (type == RSE::LIGHT_OMNI || type == RSE::LIGHT_AREA) {
+				Transform3D proj = (inverse_transform * light_transform).inverse();
+				RendererRD::MaterialStorage::store_transform(proj, light_data.shadow_matrix);
+			} else if (type == RSE::LIGHT_SPOT) {
+				Transform3D modelview = (inverse_transform * light_transform).inverse();
+				Projection bias;
+				bias.set_light_bias();
+
+				Projection correction;
+				correction.set_depth_correction(false, true, false);
+
+				if (has_shadow) {
+					cm = light_instance->shadow_transform[0].camera;
+				} else {
+					// Fallback projection when shadow map is inactive
+					cm.set_perspective(spot_angle * 2.0, 1.0, 0.05, radius);
+				}
+
+				cm = correction * cm;
+
+				Projection shadow_mtx = bias * cm * modelview;
+				RendererRD::MaterialStorage::store_camera(shadow_mtx, light_data.shadow_matrix);
+			}
+		}
+
+		// We should populate shadow atlas properties only when active shadows are rendered
+		if (has_shadow) {
 			light_data.shadow_opacity = light->param[RSE::LIGHT_PARAM_SHADOW_OPACITY] * shadow_opacity_fade;
 
 			if (type != RSE::LIGHT_AREA && !raytraced_positional_shadow_layers.is_empty()) {
@@ -1265,10 +1312,6 @@ void LightStorage::update_light_buffers(RenderDataRD *p_render_data, const Paged
 			light_data.soft_shadow_scale = light->param[RSE::LIGHT_PARAM_SHADOW_BLUR];
 
 			if (type == RSE::LIGHT_OMNI) {
-				Transform3D proj = (inverse_transform * light_transform).inverse();
-
-				RendererRD::MaterialStorage::store_transform(proj, light_data.shadow_matrix);
-
 				if (size > 0.0 && light_data.soft_shadow_scale > 0.0) {
 					// Only enable PCSS-like soft shadows if blurring is enabled.
 					// Otherwise, performance would decrease with no visual difference.
@@ -1281,10 +1324,6 @@ void LightStorage::update_light_buffers(RenderDataRD *p_render_data, const Paged
 				light_data.direction[0] = omni_offset.x * float(rect.size.width);
 				light_data.direction[1] = omni_offset.y * float(rect.size.height);
 			} else if (type == RSE::LIGHT_AREA) {
-				Transform3D proj = (inverse_transform * light_transform).inverse();
-
-				RendererRD::MaterialStorage::store_transform(proj, light_data.shadow_matrix);
-
 				if (light_data.size > 0.0 && light_data.soft_shadow_scale > 0.0) {
 					// Only enable PCSS-like soft shadows if blurring is enabled.
 					// Otherwise, performance would decrease with no visual difference.
@@ -1294,16 +1333,6 @@ void LightStorage::update_light_buffers(RenderDataRD *p_render_data, const Paged
 					light_data.soft_shadow_scale *= RendererSceneRenderRD::get_singleton()->shadows_quality_radius_get(); // Only use quality radius for PCF
 				}
 			} else if (type == RSE::LIGHT_SPOT) {
-				Transform3D modelview = (inverse_transform * light_transform).inverse();
-				Projection bias;
-				bias.set_light_bias();
-
-				Projection correction;
-				correction.set_depth_correction(false, true, false);
-				Projection cm = correction * light_instance->shadow_transform[0].camera;
-				Projection shadow_mtx = bias * cm * modelview;
-				RendererRD::MaterialStorage::store_camera(shadow_mtx, light_data.shadow_matrix);
-
 				if (size > 0.0 && light_data.soft_shadow_scale > 0.0) {
 					// Only enable PCSS-like soft shadows if blurring is enabled.
 					// Otherwise, performance would decrease with no visual difference.
@@ -1662,6 +1691,54 @@ void LightStorage::_reflection_atlas_clear(ReflectionAtlas *p_reflection_atlas) 
 	p_reflection_atlas->reflections.clear();
 }
 
+RID LightStorage::_reflection_atlas_create_array(const ReflectionAtlas *p_reflection_atlas, int p_layers) {
+	bool use_storage = !RendererRD::CopyEffects::get_singleton()->get_raster_effects().has_flag(RendererRD::CopyEffects::RASTER_EFFECT_OCTMAP);
+
+	RD::TextureFormat tf;
+	tf.array_layers = p_layers;
+	tf.format = get_reflection_probe_color_format();
+	tf.texture_type = RD::TEXTURE_TYPE_2D_ARRAY;
+	tf.mipmaps = p_reflection_atlas->mipmaps;
+	tf.width = p_reflection_atlas->reflection_texture_size;
+	tf.height = p_reflection_atlas->reflection_texture_size;
+	// The copy bits are for growing the array: the drawn probes are copied into the larger one.
+	tf.usage_bits = get_reflection_probe_color_usage_bits(use_storage) | RD::TEXTURE_USAGE_CAN_COPY_FROM_BIT | RD::TEXTURE_USAGE_CAN_COPY_TO_BIT;
+	return RD::get_singleton()->texture_create(tf, RD::TextureView());
+}
+
+// Replaces the array with one of twice the layers (no more than `count`), keeping every slot's picture. Uniform sets
+// that hold the old array are dropped with it, and the next pass builds them with the new one.
+void LightStorage::_reflection_atlas_grow(ReflectionAtlas *p_reflection_atlas) {
+	const int old_layers = p_reflection_atlas->reflections.size();
+	const int new_layers = MIN(old_layers * 2, p_reflection_atlas->count);
+	ERR_FAIL_COND(new_layers <= old_layers);
+
+	RID array = _reflection_atlas_create_array(p_reflection_atlas, new_layers);
+	ERR_FAIL_COND(array.is_null());
+
+	for (int i = 0; i < old_layers; i++) {
+		if (p_reflection_atlas->reflections[i].owner.is_null()) {
+			continue;
+		}
+		int mip_size = p_reflection_atlas->reflection_texture_size;
+		for (int j = 0; j < p_reflection_atlas->mipmaps; j++) {
+			RD::get_singleton()->texture_copy(p_reflection_atlas->reflection, array, Vector3(), Vector3(), Vector3(mip_size, mip_size, 1), j, j, i, i);
+			mip_size = MAX(1, mip_size >> 1);
+		}
+	}
+
+	for (int i = 0; i < old_layers; i++) {
+		RendererRD::SkyRD::ReflectionData &data = p_reflection_atlas->reflections.write[i].data;
+		if (!data.layers.is_empty()) {
+			data.change_base_texture(array, i);
+		}
+	}
+
+	RD::get_singleton()->free_rid(p_reflection_atlas->reflection);
+	p_reflection_atlas->reflection = array;
+	p_reflection_atlas->reflections.resize(new_layers);
+}
+
 void LightStorage::reflection_atlas_set_size(RID p_ref_atlas, int p_reflection_size, int p_reflection_count) {
 	ReflectionAtlas *ra = reflection_atlas_owner.get_or_null(p_ref_atlas);
 	ERR_FAIL_NULL(ra);
@@ -1794,6 +1871,9 @@ bool LightStorage::reflection_probe_instance_begin_render(RID p_instance, RID p_
 
 	if (atlas->render_buffers.is_null()) {
 		atlas->render_buffers.instantiate();
+		// As for a viewport's buffers. Forward Mobile draws the faces at half brightness into its UNORM atlas, and this
+		// is how it knows to (the default, true, is a luminance multiplier of 1).
+		atlas->render_buffers->set_can_be_storage(RendererSceneRenderRD::get_singleton()->_render_buffers_can_be_storage());
 	}
 
 	RD::get_singleton()->draw_command_begin_label("Reflection Probe Render");
@@ -1810,7 +1890,7 @@ bool LightStorage::reflection_probe_instance_begin_render(RID p_instance, RID p_
 	// quality levels being used simultaneously.
 	const int required_real_time_mipmaps = 7;
 	const bool switched_to_real_time = !atlas->update_always && update_always && atlas->reflection.is_valid();
-	const bool real_time_mipmaps_different = update_always && atlas->reflection.is_valid() && atlas->reflections[0].data.layers[0].mipmaps.size() != required_real_time_mipmaps;
+	const bool real_time_mipmaps_different = update_always && atlas->reflection.is_valid() && atlas->mipmaps != required_real_time_mipmaps;
 	if (switched_to_real_time || real_time_mipmaps_different) {
 		_reflection_atlas_clear(atlas);
 	}
@@ -1828,17 +1908,9 @@ bool LightStorage::reflection_probe_instance_begin_render(RID p_instance, RID p_
 		atlas->uv_border_size = float(padding_pixels) / float(atlas->reflection_texture_size);
 
 		bool use_storage = !copy_effects->get_raster_effects().has_flag(CopyEffects::RASTER_EFFECT_OCTMAP);
-		{
-			RD::TextureFormat tf;
-			tf.array_layers = atlas->count;
-			tf.format = get_reflection_probe_color_format();
-			tf.texture_type = RD::TEXTURE_TYPE_2D_ARRAY;
-			tf.mipmaps = mipmaps;
-			tf.width = atlas->reflection_texture_size;
-			tf.height = atlas->reflection_texture_size;
-			tf.usage_bits = get_reflection_probe_color_usage_bits(use_storage);
-			atlas->reflection = RD::get_singleton()->texture_create(tf, RD::TextureView());
-		}
+		atlas->mipmaps = mipmaps;
+		// One layer to start with: it grows as probes take slots.
+		atlas->reflection = _reflection_atlas_create_array(atlas, 1);
 		{
 			RD::TextureFormat tf;
 			tf.array_layers = 6;
@@ -1857,10 +1929,8 @@ bool LightStorage::reflection_probe_instance_begin_render(RID p_instance, RID p_
 			tf.usage_bits = get_reflection_probe_depth_usage_bits();
 			atlas->depth_buffer = RD::get_singleton()->texture_create(tf, RD::TextureView());
 		}
-		atlas->reflections.resize(atlas->count);
-		for (int i = 0; i < atlas->count; i++) {
-			atlas->reflections.write[i].data.update_reflection_data(atlas->reflection_texture_size, mipmaps, false, atlas->reflection, i, update_always, RendererSceneRenderRD::get_singleton()->get_sky()->roughness_layers, RendererSceneRenderRD::get_singleton()->_render_buffers_get_preferred_color_format(), atlas->uv_border_size);
-		}
+		// Each slot's own data (views, and a filtering texture a quarter of the slot's size) waits for a probe to take it.
+		atlas->reflections.resize(1);
 
 		for (int i = 0; i < 6; i++) {
 			atlas->color_views[i] = RD::get_singleton()->texture_create_shared_from_slice(RD::TextureView(), atlas->color_buffer, i, 0);
@@ -1882,6 +1952,13 @@ bool LightStorage::reflection_probe_instance_begin_render(RID p_instance, RID p_
 				break;
 			}
 		}
+		if (rpi->atlas_index == -1 && atlas->reflections.size() < atlas->count) {
+			const int first_new = atlas->reflections.size();
+			_reflection_atlas_grow(atlas);
+			if (atlas->reflections.size() > first_new) {
+				rpi->atlas_index = first_new;
+			}
+		}
 		//find the one used last
 		if (rpi->atlas_index == -1) {
 			//everything is in use, find the one least used via LRU
@@ -1899,6 +1976,11 @@ bool LightStorage::reflection_probe_instance_begin_render(RID p_instance, RID p_
 
 	if (rpi->atlas_index != -1) { // should we fail if this is still -1 ?
 		atlas->reflections.write[rpi->atlas_index].owner = p_instance;
+
+		RendererRD::SkyRD::ReflectionData &data = atlas->reflections.write[rpi->atlas_index].data;
+		if (data.layers.is_empty()) {
+			data.update_reflection_data(atlas->reflection_texture_size, atlas->mipmaps, false, atlas->reflection, rpi->atlas_index, atlas->update_always, RendererSceneRenderRD::get_singleton()->get_sky()->roughness_layers, RendererSceneRenderRD::get_singleton()->_render_buffers_get_preferred_color_format(), atlas->uv_border_size);
+		}
 	}
 
 	rpi->atlas = p_reflection_atlas;
@@ -2331,6 +2413,13 @@ void LightStorage::lightmap_tap_sh_light(RID p_lightmap, const Vector3 &p_point,
 		float c = CLAMP(barycentric[i], 0.0, 1.0);
 		for (int j = 0; j < 9; j++) {
 			r_sh[j] += sh_colors[i][j] * c;
+		}
+	}
+
+	// The probes hold the exposure of the bake. Taken out here, the renderers apply the camera's.
+	if (lm->baked_exposure > 0.0) {
+		for (int j = 0; j < 9; j++) {
+			r_sh[j] /= lm->baked_exposure;
 		}
 	}
 }

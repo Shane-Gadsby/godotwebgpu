@@ -70,8 +70,13 @@ class ResourceSaver {
 	static ResourceSaverGetResourceIDForPath save_get_id_for_path;
 
 	static Ref<ResourceFormatSaver> _find_custom_resource_format_saver(const String &p_path);
+	static void _run_save_callback(const Ref<Resource> &p_resource, const String &p_path);
 
 public:
+	// How deeply arrays, dictionaries and subresources may nest in a resource being
+	// saved, counted together. The savers walk them recursively.
+	static constexpr int MAX_NESTING_DEPTH = 4096;
+
 	enum SaverFlags {
 		FLAG_NONE = 0,
 		FLAG_RELATIVE_PATHS = 1,

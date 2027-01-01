@@ -282,6 +282,23 @@ void SkyRD::ReflectionData::clear_reflection_data() {
 	coefficient_buffer = RID();
 }
 
+void SkyRD::ReflectionData::change_base_texture(RID p_base_cube, int p_base_layer) {
+	ERR_FAIL_COND(layers.size() != 1);
+
+	LocalVector<ReflectionData::Layer::Mipmap> &mipmaps = layers[0].mipmaps;
+	for (uint32_t j = 0; j < mipmaps.size(); j++) {
+		ReflectionData::Layer::Mipmap &mm = mipmaps[j];
+		mm.view = RD::get_singleton()->texture_create_shared_from_slice(RD::TextureView(), p_base_cube, p_base_layer, j);
+
+		Vector<RID> fbtex;
+		fbtex.push_back(mm.view);
+		mm.framebuffer = RD::get_singleton()->framebuffer_create(fbtex);
+	}
+
+	radiance_base_octmap = RD::get_singleton()->texture_create_shared_from_slice(RD::TextureView(), p_base_cube, p_base_layer, 0);
+	RD::get_singleton()->set_resource_name(radiance_base_octmap, "Radiance Base Octmap");
+}
+
 void SkyRD::ReflectionData::update_reflection_data(int p_size, int p_mipmaps, bool p_use_array, RID p_base_cube, int p_base_layer, bool p_low_quality, int p_roughness_layers, RD::DataFormat p_texture_format, float p_border_size) {
 	//recreate radiance and all data
 
@@ -1351,6 +1368,10 @@ void SkyRD::setup_sky(const RenderDataRD *p_render_data, const Size2i p_screen_s
 		sky_scene_state.ubo.atmosphere_night[1] = atmosphere_data->milky_way_intensity;
 		sky_scene_state.ubo.atmosphere_night[2] = atmosphere_data->moon_disc_intensity;
 		sky_scene_state.ubo.atmosphere_night[3] = 0.0f;
+		for (int i = 0; i < 4; i++) {
+			sky_scene_state.ubo.atmosphere_overcast[i] = atmosphere_data->overcast[i];
+			sky_scene_state.ubo.atmosphere_overcast_ground[i] = i < 3 ? atmosphere_data->overcast_ground[i] : 0.0f;
+		}
 		for (int row = 0; row < 3; row++) {
 			for (int col = 0; col < 3; col++) {
 				sky_scene_state.ubo.atmosphere_star_rotation[row * 4 + col] = atmosphere_data->stars_basis[row][col];
@@ -1411,7 +1432,7 @@ void SkyRD::setup_sky(const RenderDataRD *p_render_data, const Size2i p_screen_s
 	RD::get_singleton()->buffer_update(sky_scene_state.uniform_buffer, 0, sizeof(SkySceneState::UBO), &sky_scene_state.ubo);
 }
 
-void SkyRD::update_radiance_buffers(Ref<RenderSceneBuffersRD> p_render_buffers, RID p_env, const Vector3 &p_global_pos, double p_time, float p_luminance_multiplier, float p_brightness_multiplier) {
+void SkyRD::update_radiance_buffers(Ref<RenderSceneBuffersRD> p_render_buffers, RID p_env, const Vector3 &p_global_pos, double p_time, float p_luminance_multiplier, float p_brightness_multiplier, float p_baked_exposure) {
 	ERR_FAIL_COND(p_render_buffers.is_null());
 	ERR_FAIL_COND(p_env.is_null());
 
@@ -1515,7 +1536,7 @@ void SkyRD::update_radiance_buffers(Ref<RenderSceneBuffersRD> p_render_buffers, 
 			}
 			sky->processing_layer = 1;
 		}
-		sky->baked_exposure = p_luminance_multiplier;
+		sky->baked_exposure = p_baked_exposure;
 		sky->reflection.dirty = false;
 
 	} else {

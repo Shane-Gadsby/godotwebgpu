@@ -144,7 +144,7 @@ class FlexLayout {
 	float container_cross_clamp(float p_inner) {
 		// Clamps a content-box cross size of the container by its own min/max cross size.
 		if (row) {
-			return e.clamp_height(id, p_inner + cs.pbv, -1.0f) - cs.pbv;
+			return e.clamp_height(id, p_inner + cs.pbv, cs.cb_h) - cs.pbv;
 		}
 		return e.clamp_width(id, p_inner + cs.pbh, -1.0f) - cs.pbh;
 	}
@@ -183,7 +183,9 @@ void FlexLayout::resolve_item_cross_alignment(FlexItem &p_it) {
 	p_it.align = pos;
 	p_it.cross_auto = true;
 	const Length &cross_prop = row ? s.height : s.width;
-	if (cross_prop.kind != Length::AUTO) {
+	if (cross_prop.kind != Length::FIXED && cross_prop.calc.is_valid()) {
+		p_it.cross_auto = false; // calc-size() on a keyword: the item's own layout gives its size, it is not stretched
+	} else if (cross_prop.kind != Length::AUTO) {
 		const float v = length_to_border_box(e, p_it.id, cross_prop, !row, row ? cs.content_h : cs.content_w);
 		if (v >= 0.0f) {
 			p_it.cross_auto = false;
@@ -306,6 +308,9 @@ void FlexLayout::compute_base_size(FlexItem &p_it) {
 			v = e.height_for_width(p_it.id, p_it.cross);
 		}
 	}
+	if (used.kind != Length::FIXED && used.calc.is_valid()) {
+		v = LayoutEngine::apply_calc_size(used, v, p_it.pb_main, s.box_sizing == BOX_SIZING_BORDER_BOX, basis); // calc-size() on a keyword
+	}
 	p_it.base = snap(MAX(v, p_it.pb_main));
 }
 
@@ -352,7 +357,7 @@ void FlexLayout::compute_min_auto(FlexItem &p_it) {
 void FlexLayout::collect_lines() {
 	float avail = inner_main;
 	if (avail < 0.0f) {
-		const float mx = e.clamp_height(id, 1e9f, -1.0f);
+		const float mx = e.clamp_height(id, 1e9f, cs.cb_h);
 		avail = mx < 1e8f ? MAX(0.0f, mx - cs.pbv) : INFINITY;
 	}
 	FlexLine line;
@@ -899,9 +904,9 @@ void FlexLayout::place_out_of_flow(const Vector2 &p_content_origin) {
 		const uint8_t main_phys = physical(mp, main_rev);
 		const uint8_t cross_phys = physical(cp, cross_rev);
 		b.has_static_area = true;
-		b.static_area = Rect2(p_content_origin, Vector2(w, h));
-		b.static_align_x = row ? main_phys : cross_phys;
-		b.static_align_y = row ? cross_phys : main_phys;
+		b.rare_mut().static_area = Rect2(p_content_origin, Vector2(w, h));
+		b.rare_mut().static_align_x = row ? main_phys : cross_phys;
+		b.rare_mut().static_align_y = row ? cross_phys : main_phys;
 		b.border_rect.position = p_content_origin;
 	}
 }
@@ -975,6 +980,7 @@ void FlexLayout::run(const AvailableSpace &p_space, float p_cb_w, float p_cb_h) 
 		height = snap(e.clamp_height(id, cs.pbv + e.contain_intrinsic(id, false), p_cb_h)); // Size containment: the content does not make the box taller, contain-intrinsic-size does.
 	} else {
 		height = snap((row ? inner_cross : inner_main) + cs.pbv);
+		height = snap(container_auto_height(e, id, height, cs.pbv, p_cb_h)); // (calc-size() on a keyword)
 	}
 	finish_items();
 	const Vector2 origin = self.border_rect.position;

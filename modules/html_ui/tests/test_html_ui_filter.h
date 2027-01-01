@@ -67,7 +67,7 @@ static int count_ops(const DisplayList &p_list, PaintOpType p_type) {
 static int count_layers(const DisplayList &p_list, bool p_filter, bool p_viewport) {
 	int n = 0;
 	for (const PaintOp &op : p_list.ops) {
-		n += (op.type == PAINT_PUSH_LAYER && ((p_filter && op.filter_index >= 0) || (p_viewport && op.viewport_index >= 0))) ? 1 : 0;
+		n += (op.type == PAINT_PUSH_LAYER && ((p_filter && op.x().filter_index >= 0) || (p_viewport && op.x().viewport_index >= 0))) ? 1 : 0;
 	}
 	return n;
 }
@@ -208,7 +208,7 @@ TEST_CASE("[HtmlUI][Filter] a filter or backdrop-filter makes a containing block
 	ComputedStyle both;
 	both.transform = transform.transform;
 	ComputedStyle both_filter = both;
-	both_filter.filter = filter.filter;
+	both_filter.set_rare(&effects_record::filter, filter.effects().filter);
 	CHECK((css_diff_styles(both, both_filter) & STYLE_DIFF_LAYOUT) == 0);
 }
 
@@ -248,7 +248,7 @@ TEST_CASE("[HtmlUI][Filter] the filters compile into colour stages, one blur and
 	TestHtmlUIStyle::Page p("<div id=a></div>", "#a { filter: brightness(1.5) blur(2px) blur(2px) saturate(2) drop-shadow(#000 3px 4px 2px) }");
 	FilterSpec spec;
 	float margin[4] = {};
-	REQUIRE(html_ui_compile_filters(p.style("a").filter, spec, margin));
+	REQUIRE(html_ui_compile_filters(p.style("a").effects().filter, spec, margin));
 	CHECK(spec.pre_count == 1); // brightness runs on every sample, saturate on the result
 	CHECK(spec.post_count == 1);
 	CHECK(spec.sigma == doctest::Approx(Math::sqrt(8.0f))); // blurs add in quadrature
@@ -270,11 +270,11 @@ TEST_CASE("[HtmlUI][Filter] the filters compile into colour stages, one blur and
 
 	// What changes nothing compiles to nothing.
 	TestHtmlUIStyle::Page q("<div id=a></div>", "#a { filter: blur(0px) brightness(1) contrast(1) grayscale(0) hue-rotate(360deg) invert(0) opacity(1) saturate(1) sepia(0) }");
-	CHECK_FALSE(html_ui_compile_filters(q.style("a").filter, spec, margin));
+	CHECK_FALSE(html_ui_compile_filters(q.style("a").effects().filter, spec, margin));
 
 	// Four shadows, with a colour function between two of them keeping its place in the list.
 	TestHtmlUIStyle::Page r("<div id=a></div>", "#a { filter: drop-shadow(#000 1px 1px 0) drop-shadow(#000 2px 2px 0) grayscale(1) drop-shadow(#000 3px 3px 0) drop-shadow(#000 4px 4px 0) }");
-	REQUIRE(html_ui_compile_filters(r.style("a").filter, spec, margin));
+	REQUIRE(html_ui_compile_filters(r.style("a").effects().filter, spec, margin));
 	CHECK(spec.shadow_count == 4);
 	REQUIRE(spec.op_count == 5);
 	CHECK(spec.ops[0] == 0);
@@ -285,7 +285,7 @@ TEST_CASE("[HtmlUI][Filter] the filters compile into colour stages, one blur and
 
 	// More than four: the rest are left out, not a crash.
 	TestHtmlUIStyle::Page t("<div id=a></div>", "#a { filter: drop-shadow(#000 1px 1px 1px) drop-shadow(#000 2px 2px 1px) drop-shadow(#000 3px 3px 1px) drop-shadow(#000 4px 4px 1px) drop-shadow(#000 5px 5px 1px) }");
-	REQUIRE(html_ui_compile_filters(t.style("a").filter, spec, margin));
+	REQUIRE(html_ui_compile_filters(t.style("a").effects().filter, spec, margin));
 	CHECK(spec.shadow_count == 4);
 }
 
@@ -293,8 +293,8 @@ TEST_CASE("[HtmlUI][Filter] the colour functions are the matrices of Filter Effe
 	auto stage = [](const char *p_value, float *r_m) {
 		ComputedStyle s;
 		TestHtmlUIStyle::apply_one("filter", p_value, s);
-		REQUIRE(s.filter.size() == 1);
-		return html_ui_filter_color_matrix(s.filter[0], r_m);
+		REQUIRE(s.effects().filter.size() == 1);
+		return html_ui_filter_color_matrix(s.effects().filter[0], r_m);
 	};
 	float m[20] = {};
 	REQUIRE(stage("grayscale(1)", m));
@@ -334,7 +334,7 @@ TEST_CASE("[HtmlUI][Filter] a filter is a layer around the element and what is i
 	CHECK(spec.rect.size.x < 100 + 24 + 8);
 	int push = -1, pop = -1, depth = 0;
 	for (int i = 0; i < list.ops.size(); i++) {
-		if (list.ops[i].type == PAINT_PUSH_LAYER && list.ops[i].filter_index >= 0) {
+		if (list.ops[i].type == PAINT_PUSH_LAYER && list.ops[i].x().filter_index >= 0) {
 			push = i;
 		}
 	}
@@ -426,8 +426,8 @@ TEST_CASE("[HtmlUI][Filter] backdrop-filter is a pass before the element, in its
 	const PaintOp &op = list.ops[first];
 	CHECK(op.shape.rect == Rect2(20, 20, 120, 60));
 	CHECK(op.shape.is_rounded());
-	REQUIRE(op.filter_index >= 0);
-	const FilterSpec &spec = list.filters[op.filter_index];
+	REQUIRE(op.x().filter_index >= 0);
+	const FilterSpec &spec = list.filters[op.x().filter_index];
 	CHECK(spec.backdrop);
 	CHECK(spec.sigma == doctest::Approx(8.0f));
 	CHECK(spec.post_count == 1);
@@ -449,7 +449,7 @@ TEST_CASE("[HtmlUI][Filter] a backdrop-filter with an opacity of its own takes i
 	REQUIRE(count_ops(list, PAINT_BACKDROP_FILTER) == 1);
 	for (const PaintOp &op : list.ops) {
 		if (op.type == PAINT_BACKDROP_FILTER) {
-			CHECK(list.filters[op.filter_index].strength == doctest::Approx(0.4f));
+			CHECK(list.filters[op.x().filter_index].strength == doctest::Approx(0.4f));
 		}
 	}
 	// The pass comes before the element's opacity layer opens.
@@ -458,7 +458,7 @@ TEST_CASE("[HtmlUI][Filter] a backdrop-filter with an opacity of its own takes i
 		if (list.ops[i].type == PAINT_BACKDROP_FILTER && pass < 0) {
 			pass = i;
 		}
-		if (list.ops[i].type == PAINT_PUSH_LAYER && list.ops[i].opacity < 1.0f && layer < 0) {
+		if (list.ops[i].type == PAINT_PUSH_LAYER && list.ops[i].x().opacity < 1.0f && layer < 0) {
 			layer = i;
 		}
 	}

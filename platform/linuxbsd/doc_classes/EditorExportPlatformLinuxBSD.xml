@@ -32,6 +32,10 @@
 			[b]Note:[/b] This requires a separate debug symbols file. This file must have the same name as the export template binary and an additional [code].debugsymbols[/code] extension, and must be present in the same directory as the export template binary, or in a ZIP archive with a [code].debugsymbols.zip[/code] extension.
 			[b]Note:[/b] If debug symbols are embedded in the export template binary, they will remain embedded in the exported project binary regardless of this option, so it should be disabled in that case.
 		</member>
+		<member name="dlss/enabled" type="bool" setter="" getter="">
+			If [code]true[/code], the game is exported with NVIDIA DLSS (x86_64 only): the export uses the DLSS export template ([code]linux_release.x86_64.dlss[/code] or [code]linux_debug.x86_64.dlss[/code], built and installed by [code]build-linux.sh --dlss-templates[/code]) and copies NVIDIA's runtime libraries and licence text beside the game, from [code]GODOT_DLSS_PATH[/code] or the [code]dlss/rel[/code] folder beside the editor. The export fails if any of these is missing. If [code]false[/code], no NVIDIA file is exported, whatever the project's scaling mode, and the game falls back to FSR 2.
+			[b]Note:[/b] NVIDIA's licence applies to a game shipped with DLSS. Among other things, NVIDIA has to be told before a commercial release.
+		</member>
 		<member name="shader_baker/enabled" type="bool" setter="" getter="">
 			If [code]true[/code], shaders will be compiled and embedded in the application. This option is only supported when using the Forward+ or Mobile renderers.
 			[b]Note:[/b] When exporting as a dedicated server, the shader baker is always disabled since no rendering is performed.

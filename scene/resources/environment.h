@@ -73,6 +73,19 @@ public:
 		TONE_MAPPER_CUSTOM,
 	};
 
+	enum TonemapWorkingSpace {
+		TONEMAP_WORKING_SPACE_REC709,
+		TONEMAP_WORKING_SPACE_ACESCG,
+	};
+
+	enum SceneGradingRange {
+		SCENE_GRADING_RANGE_ALL,
+		SCENE_GRADING_RANGE_SHADOWS,
+		SCENE_GRADING_RANGE_MIDTONES,
+		SCENE_GRADING_RANGE_HIGHLIGHTS,
+		SCENE_GRADING_RANGE_MAX,
+	};
+
 	enum SDFGIYScale {
 		SDFGI_Y_SCALE_50_PERCENT,
 		SDFGI_Y_SCALE_75_PERCENT,
@@ -135,6 +148,27 @@ private:
 	float tonemap_custom_black_clip = 0.0;
 	float tonemap_custom_white_clip = 0.04;
 	void _update_tonemap_custom();
+	TonemapWorkingSpace tonemap_custom_working_space = TONEMAP_WORKING_SPACE_REC709;
+	float tonemap_custom_pre_saturation = 0.96;
+	float tonemap_custom_post_saturation = 0.93;
+	float tonemap_custom_blue_correction = 1.0;
+	bool tonemap_custom_reference_glow = true;
+	bool tonemap_custom_red_modifier = true;
+	void _update_tonemap_custom_grade();
+
+	// Scene grading
+	bool scene_grading_enabled = false;
+	float scene_grading_shadows_max = 0.09;
+	float scene_grading_highlights_min = 0.5;
+	struct SceneGrade {
+		Color saturation = Color(1, 1, 1);
+		Color contrast = Color(1, 1, 1);
+		Color gamma = Color(1, 1, 1);
+		Color gain = Color(1, 1, 1);
+		Vector3 offset;
+	};
+	SceneGrade scene_grading[SCENE_GRADING_RANGE_MAX];
+	void _update_scene_grading();
 
 	// SSR
 	bool ssr_enabled = false;
@@ -247,6 +281,8 @@ private:
 	float atmosphere_sun_corona = 0.0;
 	float atmosphere_sun_corona_size = 4.0;
 	float atmosphere_shafts = 0.0;
+	float atmosphere_overcast = 0.0;
+	float atmosphere_overcast_brightness = 1.0;
 	bool atmosphere_moon_enabled = false;
 	float atmosphere_moon_disc_intensity = 1.0;
 	float atmosphere_stars_intensity = 0.0;
@@ -427,6 +463,36 @@ public:
 	float get_tonemap_custom_black_clip() const;
 	void set_tonemap_custom_white_clip(float p_white_clip);
 	float get_tonemap_custom_white_clip() const;
+	void set_tonemap_custom_working_space(TonemapWorkingSpace p_working_space);
+	TonemapWorkingSpace get_tonemap_custom_working_space() const;
+	void set_tonemap_custom_pre_saturation(float p_pre_saturation);
+	float get_tonemap_custom_pre_saturation() const;
+	void set_tonemap_custom_post_saturation(float p_post_saturation);
+	float get_tonemap_custom_post_saturation() const;
+	void set_tonemap_custom_blue_correction(float p_blue_correction);
+	float get_tonemap_custom_blue_correction() const;
+	void set_tonemap_custom_reference_glow(bool p_enabled);
+	bool is_tonemap_custom_reference_glow_enabled() const;
+	void set_tonemap_custom_red_modifier(bool p_enabled);
+	bool is_tonemap_custom_red_modifier_enabled() const;
+
+	// Scene grading
+	void set_scene_grading_enabled(bool p_enabled);
+	bool is_scene_grading_enabled() const;
+	void set_scene_grading_shadows_max(float p_shadows_max);
+	float get_scene_grading_shadows_max() const;
+	void set_scene_grading_highlights_min(float p_highlights_min);
+	float get_scene_grading_highlights_min() const;
+	void set_scene_grading_saturation(SceneGradingRange p_range, const Color &p_saturation);
+	Color get_scene_grading_saturation(SceneGradingRange p_range) const;
+	void set_scene_grading_contrast(SceneGradingRange p_range, const Color &p_contrast);
+	Color get_scene_grading_contrast(SceneGradingRange p_range) const;
+	void set_scene_grading_gamma(SceneGradingRange p_range, const Color &p_gamma);
+	Color get_scene_grading_gamma(SceneGradingRange p_range) const;
+	void set_scene_grading_gain(SceneGradingRange p_range, const Color &p_gain);
+	Color get_scene_grading_gain(SceneGradingRange p_range) const;
+	void set_scene_grading_offset(SceneGradingRange p_range, const Vector3 &p_offset);
+	Vector3 get_scene_grading_offset(SceneGradingRange p_range) const;
 
 	// SSR
 	void set_ssr_enabled(bool p_enabled);
@@ -653,6 +719,10 @@ public:
 	float get_atmosphere_sun_corona_size() const;
 	void set_atmosphere_shafts(float p_value);
 	float get_atmosphere_shafts() const;
+	void set_atmosphere_overcast(float p_value);
+	float get_atmosphere_overcast() const;
+	void set_atmosphere_overcast_brightness(float p_value);
+	float get_atmosphere_overcast_brightness() const;
 	void set_atmosphere_moon_enabled(bool p_value);
 	bool is_atmosphere_moon_enabled() const;
 	void set_atmosphere_moon_disc_intensity(float p_value);
@@ -810,6 +880,8 @@ VARIANT_ENUM_CAST(Environment::BGMode)
 VARIANT_ENUM_CAST(Environment::AmbientSource)
 VARIANT_ENUM_CAST(Environment::ReflectionSource)
 VARIANT_ENUM_CAST(Environment::ToneMapper)
+VARIANT_ENUM_CAST(Environment::TonemapWorkingSpace)
+VARIANT_ENUM_CAST(Environment::SceneGradingRange)
 VARIANT_ENUM_CAST(Environment::SDFGIYScale)
 VARIANT_ENUM_CAST(Environment::GlowBlendMode)
 VARIANT_ENUM_CAST(Environment::FogMode)

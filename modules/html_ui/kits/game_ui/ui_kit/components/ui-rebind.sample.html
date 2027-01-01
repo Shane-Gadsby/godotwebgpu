@@ -1,0 +1,20 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+	<meta charset="utf-8">
+	<title>ui-rebind</title>
+	<link rel="stylesheet" href="../tokens.css">
+	<link rel="stylesheet" href="../kit.css">
+	<style>
+		body { display: flex; align-items: center; justify-content: center; min-height: 100vh; background: var(--ui-bg); }
+		.sample { width: 40rem; padding: 1.5rem; }
+	</style>
+</head>
+<body>
+	<main class="ui-panel sample">
+		<div class="ui-rebind -head" aria-hidden="true"><span>Action</span><span>Keyboard and mouse</span><span>Gamepad</span><span></span></div>
+		<ui-rebind class="ui-rebind" action="ui_accept"></ui-rebind>
+		<ui-rebind class="ui-rebind" action="ui_cancel"></ui-rebind>
+	</main>
+</body>
+</html>

@@ -55,6 +55,8 @@ class RenderingDeviceDriverWebGPU : public RenderingDeviceDriver {
 	bool _check_device_lost();
 
 	uint32_t frame_count = 1;
+	LocalVector<WebGPUSliceDiff::Range> flush_ranges; // Scratch of _flush_slice().
+	void _flush_slice(WGBuffer *p_buffer, uint64_t p_slice_offset, uint64_t p_begin, uint64_t p_end);
 	uint32_t frame_index = 0;
 	uint32_t frames_drawn = 0;
 
@@ -303,6 +305,22 @@ class RenderingDeviceDriverWebGPU : public RenderingDeviceDriver {
 	WGPUBuffer clear_zero_buffer = nullptr;
 	uint64_t clear_zero_buffer_size = 0;
 
+	// The same for non-zero colors: buffers holding one texel value repeated, kept
+	// between clears. Screen-space contact shadows clear a screen-sized texture
+	// every frame, and filling a new buffer each time cost 8 ms a frame at 1080p.
+	// A few slots, reused in turn, so a game clearing to many colors stays bounded.
+	struct ClearPattern {
+		WGPUBuffer buffer = nullptr;
+		uint64_t size = 0;
+		uint32_t bpp = 0;
+		uint8_t texel[16] = {};
+	};
+	static constexpr int CLEAR_PATTERN_COUNT = 4;
+	ClearPattern clear_patterns[CLEAR_PATTERN_COUNT];
+	int clear_pattern_next = 0;
+
+	WGPUBuffer _get_clear_pattern_buffer(const uint8_t *p_texel, uint32_t p_bpp, uint64_t p_size);
+
 	// --- Dummy Samplers for BGL Rebinding ---
 	// When a bind group must be re-created with a different BGL (e.g., because
 	// the original BGL has a Comparison sampler but the target has Filtering),
@@ -334,11 +352,43 @@ class RenderingDeviceDriverWebGPU : public RenderingDeviceDriver {
 	HashMap<uint64_t, SamplerInfo> sampler_infos;
 	WGPUSampler _nonfiltering_sampler_for(WGPUSampler p_sampler);
 
-	// Every live WGUniformSet, so shader_free() can purge the rebind caches
-	// that are keyed on the dying shader's bind group layouts. See
-	// _purge_rebind_caches_for_shader().
+	// Bind group layouts and pipeline layouts, made once per distinct content (task 795). A shader stage's layouts are the same for most
+	// variants of a ShaderRD group (the engine's start-up made 766 bind group layouts and 285 pipeline layouts, nearly all repeats), and
+	// every createBindGroupLayout / createPipelineLayout is a JS API call. The key is every field WebGPU compares (see
+	// _bind_group_layout_key()); two layouts with equal keys are compatible by the specification, so sharing one never breaks the
+	// check of a bind group against a pipeline's layout, and the pointer compares in _get_compatible_bind_group() and
+	// _reconcile_bind_groups() simply see more equal layouts (fewer rebuilt bind groups).
+	//
+	// Each cache holds one reference to every layout it made, and _bind_group_layout_create_cached() / _pipeline_layout_create_cached()
+	// give the caller one more: callers release theirs as they always did (shader_free(), the failed-create cleanup), and a layout
+	// another shader still uses is therefore never freed. The caches release theirs in the destructor, pipeline layouts first. Because
+	// a cached layout lives as long as the driver, its address is never recycled, which is what the purge of the rebind caches
+	// (removed with this cache) guarded against.
+	struct WGLayoutKey {
+		LocalVector<uint32_t> words;
+		uint32_t hash = 0;
+	};
+	struct WGLayoutKeyHasher {
+		static _FORCE_INLINE_ uint32_t hash(const WGLayoutKey &p_key) { return p_key.hash; }
+	};
+	struct WGLayoutKeyComparator {
+		static bool compare(const WGLayoutKey &p_a, const WGLayoutKey &p_b) {
+			return p_a.hash == p_b.hash && p_a.words.size() == p_b.words.size() &&
+					memcmp(p_a.words.ptr(), p_b.words.ptr(), p_a.words.size() * sizeof(uint32_t)) == 0;
+		}
+	};
+	HashMap<WGLayoutKey, WGPUBindGroupLayout, WGLayoutKeyHasher, WGLayoutKeyComparator> bind_group_layout_cache;
+	HashMap<WGLayoutKey, WGPUPipelineLayout, WGLayoutKeyHasher, WGLayoutKeyComparator> pipeline_layout_cache;
+	uint32_t bind_group_layout_requests = 0;
+	uint32_t pipeline_layout_requests = 0;
+	WGPUBindGroupLayout _bind_group_layout_create_cached(const WGPUBindGroupLayoutDescriptor &p_desc);
+	WGPUPipelineLayout _pipeline_layout_create_cached(const WGPUPipelineLayoutDescriptor &p_desc);
+	// Every shader gets its own layout hash for RenderingDevice (it decides when to resend uniform sets after a pipeline change), even
+	// when two shaders share their pipeline layout.
+	uint32_t shader_layout_serial = 0;
+
+	// Every live WGUniformSet.
 	HashSet<WGUniformSet *> live_uniform_sets;
-	void _purge_rebind_caches_for_shader(WGShader *p_shader);
 
 	// --- BGL Rebinding Helper ---
 	// r_layout, when given, receives the layout the returned bind group was
@@ -400,8 +450,8 @@ class RenderingDeviceDriverWebGPU : public RenderingDeviceDriver {
 	WGPUTextureViewDimension _texture_type_to_view_dimension(TextureType p_type) const;
 
 	void _flush_push_constants(WGCommandBuffer *p_cmd_buf, WGShader *p_shader);
-	WGPUShaderModule _create_module_with_spec_constants(const PackedByteArray &p_spirv, VectorView<PipelineSpecializationConstant> p_constants, ShaderStage p_stage, const HashMap<uint32_t, uint32_t> &p_rw_storage_splits);
-	void _remap_unsupported_wgsl_storage_formats(char *&r_wgsl_str, ShaderStage p_stage) const;
+	WGPUShaderModule _create_module_with_spec_constants(const PackedByteArray &p_spirv, VectorView<PipelineSpecializationConstant> p_constants, ShaderStage p_stage, const HashMap<uint32_t, uint32_t> &p_rw_storage_splits, const wgsl_text_scan::InterstagePlan &p_interstage_plan);
+	void _remap_unsupported_wgsl_storage_formats(char *&r_wgsl_str, ShaderStage p_stage, bool p_text_has_storage_textures = false) const;
 
 public:
 	RenderingDeviceDriverWebGPU(RenderingContextDriverWebGPU *p_context_driver);
@@ -716,6 +766,7 @@ public:
 	/// Release a render or compute pipeline.
 	virtual void pipeline_free(PipelineID p_pipeline) override final;
 	virtual void pipeline_set_async_creation(bool p_enabled) override final;
+	virtual uint32_t pipeline_get_async_count() const override final { return render_pipelines_in_flight.size(); }
 	virtual bool pipeline_is_ready(PipelineID p_pipeline) override final;
 	/// Write push constant data. Emulated via a ring buffer (WebGPU has no push constants).
 	virtual void command_bind_push_constants(CommandBufferID p_cmd_buffer, ShaderID p_shader, uint32_t p_first_index, VectorView<uint32_t> p_data) override final;

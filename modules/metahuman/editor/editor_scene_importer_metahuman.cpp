@@ -31,24 +31,35 @@
 #include "editor_scene_importer_metahuman.h"
 
 #include "../metahuman_dna.h"
+#include "../metahuman_hair_shadow.h"
 #include "../metahuman_hair_simulator.h"
 #include "../metahuman_rig.h"
 #include "../metahuman_riglogic.h"
+#include "../shaders/metahuman_hair_model.gen.h"
 #include "metahuman_clothing_binds.h"
 #include "metahuman_groom.h"
 #include "metahuman_hair.h"
+#include "metahuman_hair_shadow_import.h"
 #include "metahuman_shaders.h"
+#include "metahuman_shared_shader.h"
+#include "metahuman_strand_import.h"
+#include "metahuman_weight_fit.h"
 
 #include "core/config/project_settings.h"
 #include "core/io/config_file.h"
+#include "core/io/dir_access.h"
 #include "core/io/file_access.h"
+#include "core/io/image.h"
 #include "core/io/json.h"
 #include "core/io/resource_loader.h"
+#include "core/math/triangle_mesh.h"
+#include "core/object/worker_thread_pool.h"
 #include "editor/file_system/editor_file_system.h"
 #include "scene/3d/importer_mesh_instance_3d.h"
 #include "scene/3d/skeleton_3d.h"
 #include "scene/resources/3d/importer_mesh.h"
 #include "scene/resources/3d/skin.h"
+#include "scene/resources/image_texture.h"
 #include "scene/resources/material.h"
 #include "scene/resources/surface_tool.h"
 
@@ -66,9 +77,35 @@ namespace {
 // Marks the texture import settings this importer chose, so it applies them once and never
 // overwrites what a user changed afterwards.
 const String TEXTURE_GENERATOR_KEY = "metahuman_importer";
+// Version of those settings. 2 added high quality compression for color maps.
+const int TEXTURE_GENERATOR_VERSION = 2;
+
+// Where the shaders every imported character shares are written (metahuman_shared_shader.h).
+const String SHARED_SHADER_FOLDER = "res://metahuman_shaders";
+
+// Where a scalp strand set thins to the next one, as shares of the handover distance: it starts, it has
+// finished (short of the handover, since the shader's distance is not quite the renderer's), and the set is
+// taken away, a little past where the next one appears.
+const float THIN_FROM = 0.8f;
+const float THIN_TO = 0.97f;
+const float THIN_OVERLAP = 1.02f;
+// The same for the handover into the shell, at the switch distance: the shell appears across it, and the last
+// strand set thins to nothing from the switch distance on.
+const float SHELL_APPEAR_FROM = 0.9f;
+const float SHELL_APPEAR_TO = 1.05f;
+const float SHELL_STRANDS_GONE = 1.15f;
+// How far the shell is drawn in from the voxels round the strands, meters; its shadow copy goes less far.
+const float SHELL_INSET = 0.008f;
+const float SHADOW_SHELL_INSET = 0.006f;
 
 // Default LOD switch distances in meters, scaled by the `lods/distance_scale` option. The face
 // changes LOD sooner than the body: its LOD 0 alone is 840 joints and 24 k vertices.
+const int FUZZ_POINTS = 3;
+// Fuzz costs by its triangles whatever its size on screen, so it goes where it stops showing: it fades out from 0.6 to
+// 0.9 m for the 75 degree lens and 1080 lines the distances are for (1.3 to 1.9 m at 40 degrees). There a pixel is over
+// 1 mm and the hairs, 0.07 mm wide and 1.3 mm long, change some hundred pixels of the frame (task 1120).
+const float FUZZ_DISTANCE = 0.75;
+const float FUZZ_FADE = 0.15;
 const float FACE_LOD_DISTANCES[] = { 1.5, 3.0, 5.0, 8.0, 12.0, 18.0, 26.0 };
 const float BODY_LOD_DISTANCES[] = { 3.0, 8.0, 16.0 };
 
@@ -130,12 +167,28 @@ struct Context {
 	Ref<Skin> skin;
 	Vector<Transform3D> global_rests;
 
+	Ref<Texture2D> wrinkle_masks;
+	bool wrinkle_masks_loaded = false;
+	// Unreal's pore mask and four pore normal maps (`PORE_MAPS`), empty without them.
+	Vector<Ref<Texture2D>> pore_maps;
+	bool pore_maps_loaded = false;
+
 	// Head LOD 0, which groom roots bind to.
 	MetaHumanSkinSurface head_surface;
+	// The LOD 0 head, in millimetres, for the rays that find what of an eyeball the lids leave open.
+	Ref<TriangleMesh> head_occluder;
 	// The groom eyelashes replace the DNA's eyelash cards.
 	bool groom_eyelashes = false;
 	// Head LOD 0 positions, for fitting the hair colliders.
 	LocalVector<Vector3> head_vertices;
+	// Head LOD 0's surface, for the scalp mask's UVs.
+	Array head_arrays;
+	// The drawn grooms' strands, for the hair shadows: the scalp's, and all of them; and the roots the scalp mask shows.
+	MetaHumanHairShadowImport::Strands scalp_strands;
+	MetaHumanHairShadowImport::Strands all_strands;
+	// By groom path, for the strand pass, where scalp_ribbons leaves out the mesh whose material it would copy.
+	HashMap<String, Ref<ShaderMaterial>> strand_materials;
+	LocalVector<Vector3> brow_roots;
 	// Modifiers to add under the skeleton after MetaHumanRig.
 	LocalVector<Node *> pending_modifiers;
 
@@ -193,6 +246,8 @@ enum TextureKind {
 	TEXTURE_COLOR,
 	TEXTURE_DATA,
 	TEXTURE_NORMAL,
+	// Data the shader multiplies up (the wrinkle maps), where block noise shows as much as in color.
+	TEXTURE_DELTA,
 };
 
 Ref<Texture2D> _texture(Context &p_ctx, const String &p_relative_path, TextureKind p_kind) {
@@ -207,15 +262,17 @@ Ref<Texture2D> _texture(Context &p_ctx, const String &p_relative_path, TextureKi
 	}
 
 	if (p_ctx.option("metahuman/textures/configure_import", true) && EditorFileSystem::get_singleton()) {
-		bool configured = false;
+		int configured = 0; // Version of the settings the importer applied, 0 for none.
 		Ref<ConfigFile> config;
 		config.instantiate();
 		if (config->load(path + ".import") == OK && config->has_section_key("remap", "generator_parameters")) {
 			const Dictionary generator = config->get_value("remap", "generator_parameters");
-			configured = generator.has(TEXTURE_GENERATOR_KEY);
+			configured = generator.get(TEXTURE_GENERATOR_KEY, 0);
 		}
-		if (!configured) {
-			HashMap<StringName, Variant> settings;
+		// BC1 (and its like) leaves 4x4 pixel blocks of color noise in smooth skin.
+		const bool high_quality = (p_kind == TEXTURE_COLOR || p_kind == TEXTURE_DELTA) && bool(p_ctx.option("metahuman/textures/high_quality_color", true));
+		HashMap<StringName, Variant> settings;
+		if (configured == 0) {
 			settings[SNAME("compress/mode")] = 2; // VRAM Compressed.
 			settings[SNAME("mipmaps/generate")] = true;
 			settings[SNAME("process/size_limit")] = p_ctx.option("metahuman/textures/max_size", 2048);
@@ -224,8 +281,16 @@ Ref<Texture2D> _texture(Context &p_ctx, const String &p_relative_path, TextureKi
 				// Unreal's normal maps are in DirectX convention.
 				settings[SNAME("process/normal_map_invert_y")] = true;
 			}
+			if (high_quality) {
+				settings[SNAME("compress/high_quality")] = true;
+			}
+		} else if (configured < TEXTURE_GENERATOR_VERSION && high_quality) {
+			// Imported by an older version: add only what is new, the rest is kept.
+			settings[SNAME("compress/high_quality")] = true;
+		}
+		if (!settings.is_empty()) {
 			Dictionary generator;
-			generator[TEXTURE_GENERATOR_KEY] = 1;
+			generator[TEXTURE_GENERATOR_KEY] = TEXTURE_GENERATOR_VERSION;
 			EditorFileSystem::get_singleton()->update_file(path);
 			EditorFileSystem::get_singleton()->reimport_append(path, settings, String(), generator);
 		}
@@ -239,55 +304,134 @@ Ref<Texture2D> _texture(Context &p_ctx, const String &p_relative_path, TextureKi
 	return texture;
 }
 
+// HAIR_BSDF with the hair model in its place.
+String _hair_bsdf() {
+	const String code = MetaHumanShaders::HAIR_BSDF;
+	ERR_FAIL_COND_V_MSG(!code.contains("//HAIR_MODEL\n"), code, "MetaHuman: HAIR_BSDF no longer has the place the hair model goes.");
+	return code.replace("//HAIR_MODEL\n", MetaHumanShaders::HAIR_MODEL);
+}
+
 Ref<Shader> _shader(Context &p_ctx, const String &p_kind) {
 	if (const Ref<Shader> *existing = p_ctx.shaders.getptr(p_kind)) {
 		return *existing;
 	}
 	String code;
-	if (p_kind == "skin") {
+	// The file the shader is shared through: options that change the source get a file of their own.
+	String file = p_kind;
+	if (p_kind.begins_with("skin")) {
 		code = MetaHumanShaders::SKIN;
+		if (p_kind.contains("_pores")) {
+			const int fragment = code.find("void fragment()");
+			const int detail = code.find(MetaHumanShaders::SKIN_DETAIL_LINE);
+			const int metallic = code.find(MetaHumanShaders::SKIN_METALLIC_LINE);
+			ERR_FAIL_COND_V_MSG(fragment < 0 || detail < 0 || metallic < 0, Ref<Shader>(), "MetaHuman: SKIN no longer has the places the pore code goes.");
+			code = code.insert(metallic, MetaHumanShaders::SKIN_LIP_FRAGMENT);
+			code = code.replace(MetaHumanShaders::SKIN_DETAIL_LINE, MetaHumanShaders::SKIN_PORE_FRAGMENT);
+			code = code.insert(fragment, MetaHumanShaders::SKIN_PORE_UNIFORMS);
+		}
+		if (p_kind.begins_with("skin_wrinkles")) {
+			const int fragment = code.find("void fragment()");
+			const int detail = code.find(MetaHumanShaders::SKIN_DETAIL_Z_LINE);
+			ERR_FAIL_COND_V_MSG(fragment < 0 || detail < 0, Ref<Shader>(), "MetaHuman: SKIN no longer has the places the wrinkle code goes.");
+			code = code.substr(0, fragment) + MetaHumanShaders::SKIN_WRINKLE_UNIFORMS + code.substr(fragment, detail - fragment) +
+					MetaHumanShaders::SKIN_WRINKLE_FRAGMENT + code.substr(detail);
+		}
 		if (!p_ctx.option("metahuman/materials/subsurface_scattering", true)) {
-			code = code.replace(MetaHumanShaders::SKIN_SSS_LINE, "");
+			code = code.replace(MetaHumanShaders::SKIN_SSS_LINES, "");
+			file = p_kind + "_no_subsurface";
+		}
+		if (p_ctx.option("metahuman/hair/scalp_mask", true)) {
+			ERR_FAIL_COND_V_MSG(!code.contains(MetaHumanShaders::SKIN_METALLIC_LINE), Ref<Shader>(), "MetaHuman: SKIN no longer has the place the scalp code goes.");
+			code = code.insert(code.find(MetaHumanShaders::SKIN_METALLIC_LINE), MetaHumanShaders::SKIN_SCALP_FRAGMENT);
+			code = code.insert(code.find("void fragment() {"), MetaHumanShaders::SKIN_SCALP_UNIFORMS);
+			file += "_scalp";
+		}
+		if (p_ctx.option("metahuman/hair/skin_occlusion", true)) {
+			ERR_FAIL_COND_V_MSG(!code.contains(MetaHumanShaders::SKIN_METALLIC_LINE), Ref<Shader>(), "MetaHuman: SKIN no longer has the place the hair occlusion goes.");
+			code = code.insert(code.find(MetaHumanShaders::SKIN_METALLIC_LINE), String(MetaHumanShaders::SKIN_HAIR_OCCLUSION_FRAGMENT).replace("//HAIR_GRID_FRAGMENT", MetaHumanShaders::HAIR_GRID_FRAGMENT));
+			code = code.insert(code.find("void fragment() {"), String(MetaHumanShaders::HAIR_GRID) + MetaHumanShaders::SKIN_HAIR_OCCLUSION_UNIFORMS);
+			file += "_hair";
 		}
 	} else if (p_kind == "eye") {
 		code = MetaHumanShaders::EYE;
+		if (!p_ctx.option("metahuman/materials/subsurface_scattering", true) || !p_ctx.option("metahuman/materials/eye_scatter", true)) {
+			code = code.replace(MetaHumanShaders::EYE_SSS_LINE, "");
+			file = p_kind + "_no_subsurface";
+		}
+	} else if (p_kind == "eye_occlusion") {
+		code = MetaHumanShaders::EYE_OCCLUSION;
+		if (p_ctx.option("metahuman/hair/skin_occlusion", true)) {
+			code = code.insert(code.rfind("}"), String(MetaHumanShaders::EYE_HAIR_OCCLUSION_FRAGMENT).replace("//HAIR_GRID_FRAGMENT", MetaHumanShaders::HAIR_GRID_FRAGMENT));
+			code = code.insert(code.find("void fragment() {"), String(MetaHumanShaders::HAIR_GRID) + MetaHumanShaders::SKIN_HAIR_OCCLUSION_UNIFORMS);
+			file += "_hair";
+		}
 	} else if (p_kind == "wet") {
 		code = MetaHumanShaders::WET;
 	} else if (p_kind == "teeth") {
 		code = MetaHumanShaders::TEETH;
+		if (!p_ctx.option("metahuman/materials/subsurface_scattering", true)) {
+			code = code.replace(MetaHumanShaders::TEETH_SSS_LINE, "");
+			file = p_kind + "_no_subsurface";
+		}
 	} else if (p_kind == "eyelashes") {
 		code = MetaHumanShaders::EYELASHES;
 	} else if (p_kind == "cloth") {
 		code = MetaHumanShaders::CLOTH;
-	} else if (p_kind == "hair_strands") {
-		code = MetaHumanShaders::HAIR_STRANDS;
-	} else if (p_kind == "hair_shell") {
-		code = MetaHumanShaders::HAIR_SHELL;
-	} else if (p_kind == "hair_strands_opaque") {
-		// Dense scalp hair: depth-written and shadowed, so strands sort against each other.
-		code = String(MetaHumanShaders::HAIR_STRANDS)
-					   .replace("render_mode blend_mix, depth_draw_never, cull_disabled, diffuse_lambert_wrap, specular_schlick_ggx, shadows_disabled;",
-							   "render_mode blend_mix, depth_draw_opaque, cull_disabled, diffuse_lambert_wrap, specular_schlick_ggx;")
-					   .replace(MetaHumanShaders::HAIR_STRANDS_ALPHA_LINE, "");
-	} else if (p_kind == "hair_strands_hashed") {
-		// As above, but hashed alpha drops sub-pixel strands by their coverage, so fine flyaways thin out
-		// instead of drawing as solid 2 px wires. Grainy unless the project uses TAA.
-		code = String(MetaHumanShaders::HAIR_STRANDS)
-					   .replace("render_mode blend_mix, depth_draw_never, cull_disabled, diffuse_lambert_wrap, specular_schlick_ggx, shadows_disabled;",
-							   "render_mode blend_mix, depth_draw_opaque, cull_disabled, diffuse_lambert_wrap, specular_schlick_ggx;")
-					   .replace(MetaHumanShaders::HAIR_STRANDS_ALPHA_LINE,
-							   "\tALPHA = pow(clamp(v_coverage, 0.0, 1.0), coverage_exponent);\n\tALPHA_HASH_SCALE = 1.0;\n");
+	} else if (p_kind.begins_with("hair_strands")) {
+		// Blended brows, lashes and fuzz, or one of the scalp hair's variants (metahuman_shaders.h).
+		if (p_kind == "hair_strands_opaque" || p_kind == "hair_strands_hashed") {
+			code = "#define HAIR_SCALP\n";
+			if (p_kind == "hair_strands_hashed") {
+				code += "#define HAIR_HASHED\n";
+			}
+		}
+		code += String(MetaHumanShaders::HAIR_STRANDS).replace("//HAIR_BSDF", _hair_bsdf());
+		code = "shader_type spatial;\n" + code;
+		if (p_kind == "hair_strands_fuzz") {
+			// The skin's diffuse model. The strands' own wraps light round to the side turned from it, where the skin
+			// is dark: pale specks on a face lit from the side (task 1120).
+			const String wrapped = "diffuse_lambert_wrap";
+			ERR_FAIL_COND_V_MSG(!code.contains(wrapped), Ref<Shader>(), "MetaHuman: HAIR_STRANDS no longer has the diffuse mode fuzz replaces.");
+			code = code.replace(wrapped, "diffuse_burley");
+		}
+		// Fuzz is lit as the skin under it, so hair darkens it as it does that skin: else it sparkles there.
+		if (p_kind == "hair_strands_fuzz" && bool(p_ctx.option("metahuman/hair/skin_occlusion", true))) {
+			const String at_end = "\tSPECULAR = specular;\n";
+			ERR_FAIL_COND_V_MSG(!code.contains(at_end), Ref<Shader>(), "MetaHuman: HAIR_STRANDS no longer has the place the hair occlusion goes.");
+			// Counted from 2 mm in, about where the skin under the strand is: fuzz stands off it.
+			const String occlusion = String(MetaHumanShaders::SKIN_HAIR_OCCLUSION_FRAGMENT)
+											 .replace("(NORMAL + TANGENT * bend.x + BINORMAL * bend.y)", "NORMAL")
+											 .replace("//HAIR_GRID_FRAGMENT", String(MetaHumanShaders::HAIR_GRID_FRAGMENT) + "\t\tgrid_point -= normalize(view_to_grid * NORMAL) * 0.002;\n");
+			// And it fades out where the hair hides the skin: a strand left lit over skin gone dark is a speck. Only
+			// where that skin faces the camera: at the face's outline there is no skin behind the strand to speck, the
+			// hair counted along the normal hangs beside the face, and the light that reaches there is what the fuzz
+			// is for (the scene's shadow maps still take it where hair is in the way, task 1120).
+			const String after_alpha = "* (1.0 - 0.6 * smoothstep(0.7, 1.0, v_t));\n";
+			ERR_FAIL_COND_V_MSG(!code.contains(after_alpha), Ref<Shader>(), "MetaHuman: HAIR_STRANDS no longer has the place the fuzz's fade goes.");
+			code = code.replace(after_alpha, after_alpha + "\tALPHA *= mix(1.0, smoothstep(0.98, 1.0, AO / max(root_light, 1e-4)), smoothstep(0.05, 0.2, dot(NORMAL, VIEW)));\n");
+			code = code.replace(at_end, at_end + occlusion);
+			code = code.insert(code.find("void fragment() {"), String(MetaHumanShaders::HAIR_GRID) + MetaHumanShaders::SKIN_HAIR_OCCLUSION_UNIFORMS);
+		}
+	} else if (p_kind == "hair_shell" || p_kind == "hair_shell_cast") {
+		code = "shader_type spatial;\n" + String(MetaHumanShaders::HAIR_SHELL).replace("//HAIR_BSDF", _hair_bsdf());
+		if (p_kind == "hair_shell_cast") {
+			// One mesh for the shell and its shadow (scalp_ribbons = None): the mesh is the shadow's, and is drawn in
+			// the rest of the way to the shell's outline for the camera only.
+			const String offset = "VERTEX += simulated_offset(CUSTOM0);\n";
+			ERR_FAIL_COND_V_MSG(!code.contains(offset), Ref<Shader>(), "MetaHuman: HAIR_SHELL no longer has the place its inset goes.");
+			code = code.replace(offset, offset + "\tif (!IN_SHADOW_PASS) {\n\t\tVERTEX -= NORMAL * " + String::num(SHELL_INSET - SHADOW_SHELL_INSET) + ";\n\t}\n");
+		}
 	}
-	// The variants above edit HAIR_STRANDS by text; a replace that stops matching would ship the
-	// blended shader under another name without a word.
-	if (p_kind.begins_with("hair_strands_") && !String(MetaHumanShaders::HAIR_STRANDS).contains(MetaHumanShaders::HAIR_STRANDS_ALPHA_LINE)) {
-		ERR_PRINT("MetaHuman: HAIR_STRANDS_ALPHA_LINE no longer matches HAIR_STRANDS, so the " + p_kind + " shader is the blended one.");
+	// The hair model's shaders (the scalp's strands and the shell) march the groom's density grid towards each light.
+	if (code.contains("float hair_count_towards_light") && bool(p_ctx.option("metahuman/hair/density_shadow", true)) &&
+			(p_kind.begins_with("hair_shell") || code.contains("#define HAIR_SCALP"))) {
+		code = code.replace("//HAIR_GRID_FRAGMENT", MetaHumanShaders::HAIR_GRID_FRAGMENT).replace("//HAIR_GRID\n", MetaHumanShaders::HAIR_GRID);
+		code = code.replace_first("shader_type spatial;\n", "shader_type spatial;\n#define HAIR_DENSITY_SHADOW\n");
+		file += "_grid";
 	}
 	Ref<Shader> shader;
 	if (!code.is_empty()) {
-		shader.instantiate();
-		shader->set_code(code);
-		shader->set_name("MetaHuman_" + p_kind);
+		shader = metahuman_shared_shader(SHARED_SHADER_FOLDER, file, code);
 	}
 	p_ctx.shaders.insert(p_kind, shader);
 	return shader;
@@ -316,6 +460,177 @@ void _bind_texture(Context &p_ctx, const Ref<ShaderMaterial> &p_material, const 
 	}
 }
 
+// Unreal's ten wrinkle region masks, in the order of its T_head_wm_msk_Array (the slices SKIN_WRINKLE_FRAGMENT
+// reads). misc/export_wrinkle_masks.py writes them out of an Unreal install.
+const char *const WRINKLE_MASKS[] = {
+	"T_head_wm1_msk_01",
+	"T_head_wm1_msk_02",
+	"T_head_wm1_msk_03",
+	"T_head_wm1_msk_04a",
+	"T_head_wm2_msk_01",
+	"T_head_wm2_msk_02",
+	"T_head_wm2_msk_03a",
+	"T_head_wm3_msk_01",
+	"T_head_wm3_msk_02",
+	"T_head_wm13_msk_01",
+};
+// The masks are soft blobs: this is plenty, and the atlas is stored in the scene.
+constexpr int WRINKLE_MASK_SIZE = 512;
+
+Ref<Texture2D> _wrinkle_masks(Context &p_ctx) {
+	if (p_ctx.wrinkle_masks_loaded) {
+		return p_ctx.wrinkle_masks;
+	}
+	p_ctx.wrinkle_masks_loaded = true;
+
+	const String folder = p_ctx.option("metahuman/materials/wrinkle_masks", String());
+	if (folder.is_empty()) {
+		return Ref<Texture2D>();
+	}
+	Vector<Ref<Image>> slices;
+	for (const char *name : WRINKLE_MASKS) {
+		const String path = folder.path_join(String(name) + ".png");
+		if (!FileAccess::exists(path)) {
+			break;
+		}
+		// Read as a file: they need not be imported textures.
+		Ref<Image> image = memnew(Image);
+		if (image->load_png_from_buffer(FileAccess::get_file_as_bytes(path)) != OK) {
+			break;
+		}
+		image->convert(Image::FORMAT_RGBA8);
+		image->resize(WRINKLE_MASK_SIZE, WRINKLE_MASK_SIZE, Image::INTERPOLATE_BILINEAR);
+		slices.push_back(image);
+	}
+	if (slices.size() != (int)std::size(WRINKLE_MASKS)) {
+		if (slices.is_empty() && !DirAccess::dir_exists_absolute(folder)) {
+			print_line(vformat("MetaHuman: no wrinkle region masks in '%s', so the face gets no wrinkle or blood flow maps (see the MetaHuman guide).", folder));
+		} else {
+			WARN_PRINT(vformat("MetaHuman: '%s' lacks some of the ten wrinkle region masks (from %s.png); the face gets no wrinkle maps.", folder, WRINKLE_MASKS[slices.size()]));
+		}
+		return Ref<Texture2D>();
+	}
+	// Four tiles by three, as SKIN_WRINKLE_FRAGMENT reads them.
+	Ref<Image> atlas = Image::create_empty(WRINKLE_MASK_SIZE * 4, WRINKLE_MASK_SIZE * 3, false, Image::FORMAT_RGBA8);
+	for (int i = 0; i < slices.size(); i++) {
+		atlas->blit_rect(slices[i], Rect2i(0, 0, WRINKLE_MASK_SIZE, WRINKLE_MASK_SIZE), Point2i(i % 4, i / 4) * WRINKLE_MASK_SIZE);
+	}
+	atlas->generate_mipmaps();
+	p_ctx.wrinkle_masks = ImageTexture::create_from_image(atlas);
+	return p_ctx.wrinkle_masks;
+}
+
+// A copy of the face's skin material that also draws the wrinkle and blood flow maps, or null if the export
+// has none or the region masks are missing.
+// Unreal's pore mask and pore normal maps, from the same folder as the wrinkle masks (misc/export_wrinkle_masks.py
+// writes both). The mask first, then the normal maps in the order neutral, vertical, nose, horizontal.
+const char *const PORE_MAPS[] = {
+	"T_Pores_PoreMask",
+	"T_Pores_Neutral_Normal3C",
+	"T_Pores_Vertical_Normal3C",
+	"T_Pores_Nose_Normal3C",
+	"T_Pores_Horizontal_Normal3C",
+};
+constexpr int PORE_MAP_SIZE = 512;
+// Repeats of the neutral pore map per UV unit of a MetaHuman head, at the default `skin_detail_size`: Unreal's
+// Scalable Normals material tiles its coordinates 15 times, and every region's scale is 1.5.
+constexpr float PORE_TILING = 22.5f;
+
+const Vector<Ref<Texture2D>> &_pore_maps(Context &p_ctx) {
+	if (p_ctx.pore_maps_loaded) {
+		return p_ctx.pore_maps;
+	}
+	p_ctx.pore_maps_loaded = true;
+
+	const String folder = p_ctx.option("metahuman/materials/wrinkle_masks", String());
+	if (!p_ctx.option("metahuman/materials/region_pores", true) || folder.is_empty() || !DirAccess::dir_exists_absolute(folder)) {
+		return p_ctx.pore_maps;
+	}
+	Vector<Ref<Texture2D>> maps;
+	for (const char *name : PORE_MAPS) {
+		const String path = folder.path_join(String(name) + ".png");
+		Ref<Image> image = memnew(Image);
+		if (!FileAccess::exists(path) || image->load_png_from_buffer(FileAccess::get_file_as_bytes(path)) != OK) {
+			print_line(vformat("MetaHuman: '%s' has no %s.png, so the face gets one pore map all over. Run misc/export_wrinkle_masks.py again for the region pores.", folder, name));
+			return p_ctx.pore_maps;
+		}
+		image->convert(Image::FORMAT_RGBA8);
+		image->resize(PORE_MAP_SIZE, PORE_MAP_SIZE, Image::INTERPOLATE_BILINEAR);
+		if (!maps.is_empty()) {
+			// A normal map: keep x and y, and turn Unreal's green-down y into Godot's.
+			PackedByteArray data = image->get_data();
+			uint8_t *bytes = data.ptrw();
+			for (int i = 0; i < data.size(); i += 4) {
+				bytes[i + 1] = 255 - bytes[i + 1];
+			}
+			image->set_data(PORE_MAP_SIZE, PORE_MAP_SIZE, false, Image::FORMAT_RGBA8, data);
+			image->convert(Image::FORMAT_RG8);
+		}
+		image->generate_mipmaps();
+		maps.push_back(ImageTexture::create_from_image(image));
+	}
+	p_ctx.pore_maps = maps;
+	return p_ctx.pore_maps;
+}
+
+// Turns a head's skin material into the region pore one, if the maps are there.
+void _apply_region_pores(Context &p_ctx, const Ref<ShaderMaterial> &p_material) {
+	const Vector<Ref<Texture2D>> &maps = _pore_maps(p_ctx);
+	if (maps.is_empty()) {
+		return;
+	}
+	p_material->set_shader(_shader(p_ctx, "skin_pores"));
+	p_material->set_shader_parameter("pore_type_mask", maps[0]);
+	p_material->set_shader_parameter("detail_normal_map", maps[1]);
+	p_material->set_shader_parameter("pore_vertical_map", maps[2]);
+	p_material->set_shader_parameter("pore_nose_map", maps[3]);
+	p_material->set_shader_parameter("pore_horizontal_map", maps[4]);
+}
+
+Ref<ShaderMaterial> _wrinkle_material(Context &p_ctx, const Ref<Material> &p_material, const Dictionary &p_def) {
+	Ref<ShaderMaterial> source = p_material;
+	if (source.is_null()) {
+		return Ref<ShaderMaterial>();
+	}
+	static const char *ROLES[][2] = {
+		{ "normal_animated_wm1", "wrinkle_normal_1" },
+		{ "normal_animated_wm2", "wrinkle_normal_2" },
+		{ "normal_animated_wm3", "wrinkle_normal_3" },
+		{ "base_color_animated_cm1", "wrinkle_color_1" },
+		{ "base_color_animated_cm2", "wrinkle_color_2" },
+		{ "base_color_animated_cm3", "wrinkle_color_3" },
+	};
+	int found = 0;
+	const Array textures = p_def.get("textures", Array());
+	for (int i = 0; i < textures.size(); i++) {
+		const Dictionary texture = textures[i];
+		for (const auto &role : ROLES) {
+			if (String(texture.get("role", "")) == role[0]) {
+				found++;
+			}
+		}
+	}
+	if (found != (int)std::size(ROLES)) {
+		return Ref<ShaderMaterial>();
+	}
+	const Ref<Texture2D> masks = _wrinkle_masks(p_ctx);
+	if (masks.is_null()) {
+		return Ref<ShaderMaterial>();
+	}
+	Ref<ShaderMaterial> material = source->duplicate();
+	const bool region_pores = source->get_shader_parameter("pore_type_mask").get_type() != Variant::NIL;
+	material->set_shader(_shader(p_ctx, region_pores ? "skin_wrinkles_pores" : "skin_wrinkles"));
+	for (const auto &role : ROLES) {
+		// Data, also the colour ones: they are deltas around grey, under either name an export gives them
+		// (`*_WM1.png` up to Poly Hammer 0.2.1, `*_WM1_Delta.png` from 0.4.0, beside full maps the manifest
+		// does not name). Measured against 0.4.0's full maps: normals are 0.5 x (map - neutral) + 127.5, colors
+		// 2 x (map - neutral) + 127.5, which SKIN_WRINKLE_FRAGMENT's x4 and x0.5 undo (task 1143).
+		_bind_texture(p_ctx, material, p_def, role[0], role[1], TEXTURE_DELTA);
+	}
+	material->set_shader_parameter("wrinkle_masks", masks);
+	return material;
+}
+
 // True for the slots Unreal hides (`M_Hide`): saliva and the ear cartilage.
 bool _is_hidden_material(const Dictionary &p_def) {
 	return String(p_def.get("display_name", "")) == "M_Hide";
@@ -339,18 +654,25 @@ Ref<Material> _material(Context &p_ctx, const String &p_id, const String &p_fall
 		_bind_texture(p_ctx, material, def, "srmf", "srmf_map", TEXTURE_DATA);
 		_bind_texture(p_ctx, material, def, "scatter", "scatter_map", TEXTURE_DATA);
 		_bind_texture(p_ctx, material, def, "detail_normal", "detail_normal_map", TEXTURE_NORMAL);
+		if (type == "head") {
+			_apply_region_pores(p_ctx, material);
+		}
 	} else if (type == "eye_ball") {
 		material->set_shader(_shader(p_ctx, "eye"));
 		_bind_texture(p_ctx, material, def, "sclera_base_color", "sclera_color_map", TEXTURE_COLOR);
 		_bind_texture(p_ctx, material, def, "iris_base_color", "iris_color_map", TEXTURE_COLOR);
 		_bind_texture(p_ctx, material, def, "sclera_normal", "sclera_normal_map", TEXTURE_NORMAL);
 		_bind_texture(p_ctx, material, def, "iris_normal", "iris_normal_map", TEXTURE_NORMAL);
-	} else if (type == "eye_shell" || type == "eye_edge") {
+		_bind_texture(p_ctx, material, def, "veins", "veins_map", TEXTURE_COLOR);
+	} else if (type == "eye_shell") {
+		material->set_shader(_shader(p_ctx, "eye_occlusion"));
+	} else if (type == "eye_edge") {
 		material->set_shader(_shader(p_ctx, "wet"));
 	} else if (type == "teeth") {
 		material->set_shader(_shader(p_ctx, "teeth"));
 		_bind_texture(p_ctx, material, def, "base_color", "base_color_map", TEXTURE_COLOR);
 		_bind_texture(p_ctx, material, def, "normal", "normal_map", TEXTURE_NORMAL);
+		_bind_texture(p_ctx, material, def, "teeth_mask_001", "mouth_mask_map", TEXTURE_DATA);
 		_bind_texture(p_ctx, material, def, "teeth_mask_002", "mouth_depth_map", TEXTURE_DATA);
 	} else if (type == "eyelashes") {
 		material->set_shader(_shader(p_ctx, "eyelashes"));
@@ -361,8 +683,16 @@ Ref<Material> _material(Context &p_ctx, const String &p_id, const String &p_fall
 		_bind_texture(p_ctx, material, def, "normal", "normal_map", TEXTURE_NORMAL);
 		_bind_texture(p_ctx, material, def, "micro_normal", "micro_normal_map", TEXTURE_NORMAL);
 		const Dictionary fabric = def.get("fabric", Dictionary());
-		material->set_shader_parameter("fabric_color", _color(fabric.get("color", Variant()), Color(0.59, 0.59, 0.59)));
-		material->set_shader_parameter("stitch_color", _color(fabric.get("stitch_color", Variant()), Color(0.59, 0.59, 0.59)));
+		_bind_texture(p_ctx, material, def, "micro_height", "micro_height_map", TEXTURE_DATA);
+		_bind_texture(p_ctx, material, def, "macro_variation", "heather_map", TEXTURE_DATA);
+		if (material->get_shader_parameter("heather_map").get_type() != Variant::NIL) {
+			// Unreal's default shirt shows 93 % plain color over it (detailColor_txOverlay).
+			material->set_shader_parameter("heather_strength", 0.07);
+		}
+		// The manifest's colors are linear; source_color uniforms take sRGB.
+		const Color grey(0.59, 0.59, 0.59);
+		material->set_shader_parameter("fabric_color", _color(fabric.get("color", Variant()), grey).linear_to_srgb());
+		material->set_shader_parameter("stitch_color", _color(fabric.get("stitch_color", Variant()), grey).linear_to_srgb());
 		material->set_shader_parameter("micro_scale", fabric.get("micro_scale", 80.0));
 		material->set_shader_parameter("normal_strength", fabric.get("normal_strength", 1.0));
 		material->set_shader_parameter("micro_normal_strength", fabric.get("micro_normal_strength", 1.0));
@@ -422,8 +752,64 @@ struct InfluenceStronger {
 	bool operator()(const Influence &p_a, const Influence &p_b) const { return p_a.weight > p_b.weight; }
 };
 
+// The skin matrix of every bone with each face control alone at 1, as MetaHumanRig would pose it.
+Vector<Vector<Transform3D>> _face_poses(const Context &p_ctx, const LoadedDNA &p_dna, int p_lod) {
+	const Ref<MetaHumanDNA> &dna = p_dna.runtime;
+	const PackedStringArray raw_names = dna->get_raw_control_names();
+	Skeleton3D *skeleton = p_ctx.skeleton;
+	const Vector<MetaHumanDNA::Joint> &joints = dna->get_joints();
+	const rl4::ConstArrayView<uint16_t> attributes = dna->get_riglogic()->getJointVariableAttributeIndices(p_lod);
+	rl4::RigInstance *rig = rl4::RigInstance::create(dna->get_riglogic());
+	rig->setLOD(p_lod);
+	LocalVector<Transform3D> local;
+	local.resize(skeleton->get_bone_count());
+	LocalVector<Transform3D> globals;
+	globals.resize(local.size());
+	Vector<Vector<Transform3D>> poses;
+	for (int control = 0; control < raw_names.size(); control++) {
+		if (!raw_names[control].begins_with("CTRL_expressions.")) {
+			continue;
+		}
+		rl4::ArrayView<float> raw = rig->getRawControlValues();
+		for (int i = 0; i < raw_names.size() && i < (int)raw.size(); i++) {
+			// The correctives' driver joints stay at rest: the identity quaternion.
+			raw[i] = raw_names[i].ends_with(".qw") ? 1.0f : 0.0f;
+		}
+		raw[control] = 1.0f;
+		dna->get_riglogic()->calculate(rig);
+
+		for (uint32_t i = 0; i < local.size(); i++) {
+			local[i] = skeleton->get_bone_rest(i);
+		}
+		const rl4::ConstArrayView<float> deltas = rig->getJointOutputs();
+		for (const uint16_t attribute : attributes) {
+			const int joint = attribute / MetaHumanRigLogic::JOINT_ATTRIBUTE_COUNT;
+			if (joint >= joints.size()) {
+				continue;
+			}
+			const float *d = deltas.data() + joint * MetaHumanRigLogic::JOINT_ATTRIBUTE_COUNT;
+			const MetaHumanDNA::Joint &neutral = joints[joint];
+			const Quaternion rotation = (neutral.rotation * Quaternion(d[3], d[4], d[5], d[6])).normalized();
+			const Basis basis = Basis(rotation).scaled_local(neutral.scale + Vector3(d[7], d[8], d[9]));
+			const Vector3 position = neutral.translation + Vector3(d[0], d[1], d[2]) * MetaHumanDNA::DNA_TO_GODOT_SCALE;
+			local[p_dna.joint_bones[joint]] = Transform3D(basis, position);
+		}
+		Vector<Transform3D> pose;
+		pose.resize(local.size());
+		for (uint32_t i = 0; i < local.size(); i++) {
+			// Bones are added parent first.
+			const int parent = skeleton->get_bone_parent(i);
+			globals[i] = parent >= 0 ? globals[parent] * local[i] : local[i];
+			pose.write[i] = globals[i] * p_ctx.global_rests[i].affine_inverse();
+		}
+		poses.push_back(pose);
+	}
+	rl4::RigInstance::destroy(rig);
+	return poses;
+}
+
 // Builds one DNA mesh as an 8-weight skinned surface. Returns false when it has no triangles left.
-bool _build_dna_surface(Context &p_ctx, const LoadedDNA &p_dna, uint16_t p_mesh, const MeshInfo &p_info, Array &r_arrays) {
+bool _build_dna_surface(Context &p_ctx, const LoadedDNA &p_dna, uint16_t p_mesh, const MeshInfo &p_info, const Vector<Vector<Transform3D>> &p_fit_poses, Array &r_arrays) {
 	const dna::BinaryStreamReader *r = p_dna.reader.get();
 
 	const rl4::ConstArrayView<float> px = r->getVertexPositionXs(p_mesh);
@@ -512,6 +898,8 @@ bool _build_dna_surface(Context &p_ctx, const LoadedDNA &p_dna, uint16_t p_mesh,
 	weights.resize(vertex_count * 8);
 
 	LocalVector<Influence> influences;
+	LocalVector<int> full_bones;
+	LocalVector<float> full_weights;
 	for (int v = 0; v < vertex_count; v++) {
 		const uint32_t layout = layouts[v];
 		const uint32_t p = layout_positions[layout];
@@ -521,7 +909,7 @@ bool _build_dna_surface(Context &p_ctx, const LoadedDNA &p_dna, uint16_t p_mesh,
 		normals.write[v] = Vector3(nx[n], ny[n], nz[n]).normalized();
 		uvs.write[v] = Vector2(tu[t], 1.0 - tv[t]);
 
-		// Godot skins with at most 8 influences; keep the strongest and renormalize.
+		// Godot skins with at most 8 influences (metahuman_weight_fit.h).
 		const rl4::ConstArrayView<float> w = r->getSkinWeightsValues(p_mesh, p);
 		const rl4::ConstArrayView<uint16_t> j = r->getSkinWeightsJointIndices(p_mesh, p);
 		influences.clear();
@@ -532,14 +920,22 @@ bool _build_dna_surface(Context &p_ctx, const LoadedDNA &p_dna, uint16_t p_mesh,
 		}
 		influences.sort_custom<InfluenceStronger>();
 		float total = 0.0;
-		const uint32_t kept = MIN(influences.size(), 8u);
-		for (uint32_t k = 0; k < kept; k++) {
-			total += influences[k].weight;
+		for (const Influence &influence : influences) {
+			total += influence.weight;
 		}
+		full_bones.resize(influences.size());
+		full_weights.resize(influences.size());
+		for (uint32_t k = 0; k < influences.size(); k++) {
+			full_bones[k] = influences[k].bone;
+			full_weights[k] = influences[k].weight / total;
+		}
+		int fitted_bones[8] = {};
+		float fitted_weights[8] = {};
+		metahuman_fit_weights(vertices[v], full_bones.ptr(), full_weights.ptr(), influences.size(), p_fit_poses, fitted_bones, fitted_weights);
+		metahuman_quantize_weights(fitted_weights);
 		for (int k = 0; k < 8; k++) {
-			const bool used = (uint32_t)k < kept && total > 0.0f;
-			bones.write[v * 8 + k] = used ? influences[k].bone : 0;
-			weights.write[v * 8 + k] = used ? influences[k].weight / total : 0.0f;
+			bones.write[v * 8 + k] = fitted_bones[k];
+			weights.write[v * 8 + k] = fitted_weights[k];
 		}
 	}
 
@@ -628,7 +1024,9 @@ void _fit_skin_detail(Context &p_ctx, const Ref<Material> &p_material, const Arr
 	densities.sort();
 	const float meters_per_uv = densities[densities.size() / 2];
 	const float detail_size = MAX(0.001f, p_ctx.option("metahuman/materials/skin_detail_size", 0.012f));
-	material->set_shader_parameter("detail_normal_tiling", meters_per_uv / detail_size);
+	// The region pores keep Unreal's tiling of the head's UVs; `skin_detail_size` scales it all the same.
+	const bool region_pores = material->get_shader_parameter("pore_type_mask").get_type() != Variant::NIL;
+	material->set_shader_parameter("detail_normal_tiling", region_pores ? PORE_TILING * 0.012f / detail_size : meters_per_uv / detail_size);
 	if (p_lod0_end > 0.0f) {
 		material->set_shader_parameter("detail_fade_begin", p_lod0_end * 0.5f);
 		material->set_shader_parameter("detail_fade_end", p_lod0_end);
@@ -637,6 +1035,221 @@ void _fit_skin_detail(Context &p_ctx, const Ref<Material> &p_material, const Arr
 		material->set_shader_parameter("detail_fade_begin", 1e5f);
 		material->set_shader_parameter("detail_fade_end", 2e5f);
 	}
+}
+
+// The head occluder's units per metre: the ray test takes a triangle under a few millimetres for parallel
+// to every ray, so in metres the rays pass through the lids.
+constexpr float OCCLUDER_SCALE = 1000.0f;
+
+// The triangles of a surface for the rays of the bakes below, in millimetres.
+Ref<TriangleMesh> _occluder(const Array &p_arrays) {
+	const PackedVector3Array positions = p_arrays[Mesh::ARRAY_VERTEX];
+	const PackedInt32Array indices = p_arrays[Mesh::ARRAY_INDEX];
+	Vector<Vector3> faces;
+	faces.resize(indices.size());
+	for (int i = 0; i < indices.size(); i++) {
+		faces.write[i] = positions[indices[i]] * OCCLUDER_SCALE;
+	}
+	Ref<TriangleMesh> occluder;
+	occluder.instantiate();
+	occluder->create(faces);
+	return occluder;
+}
+
+// How much of the surroundings each vertex sees past the head, in COLOR.r: the eye and tear line shaders
+// take their reflections down by it, or they mirror the whole sky through the lids and the socket. Rays
+// over the hemisphere of the vertex normal, those from above counting for more, as a lid hides the sky.
+// Baked at rest, so it turns with the eyeball; the gaze moves the lids' edge little across it.
+void _bake_openness(const Ref<TriangleMesh> &p_occluder, Array &r_arrays) {
+	const PackedVector3Array vertices = r_arrays[Mesh::ARRAY_VERTEX];
+	const PackedVector3Array normals = r_arrays[Mesh::ARRAY_NORMAL];
+	if (p_occluder.is_null() || normals.size() != vertices.size()) {
+		return;
+	}
+	constexpr int DIRECTIONS = 192;
+	Vector3 directions[DIRECTIONS];
+	for (int i = 0; i < DIRECTIONS; i++) {
+		// A Fibonacci sphere: even, and the same at every import.
+		const real_t y = 1.0 - 2.0 * (i + 0.5) / DIRECTIONS;
+		const real_t radius = Math::sqrt(1.0 - y * y);
+		const real_t angle = i * 2.399963229728653;
+		directions[i] = Vector3(Math::cos(angle) * radius, y, Math::sin(angle) * radius);
+	}
+	PackedColorArray colors;
+	colors.resize(vertices.size());
+	Color *out = colors.ptrw();
+	for (int v = 0; v < vertices.size(); v++) {
+		const Vector3 normal = normals[v].normalized();
+		const Vector3 start = (vertices[v] + normal * 0.0002) * OCCLUDER_SCALE;
+		real_t open = 0.0;
+		real_t total = 0.0;
+		for (const Vector3 &direction : directions) {
+			const real_t facing = direction.dot(normal);
+			if (facing <= 0.05) {
+				continue;
+			}
+			const real_t weight = facing * (1.0 + 1.5 * MAX(direction.y, (real_t)0.0));
+			total += weight;
+			Vector3 point, hit_normal;
+			if (!p_occluder->intersect_ray(start, direction, point, hit_normal)) {
+				open += weight;
+			}
+		}
+		const float openness = total > 0.0 ? open / total : 0.0;
+		out[v] = Color(openness, openness, openness);
+	}
+	r_arrays[Mesh::ARRAY_COLOR] = colors;
+}
+
+// The eyeball's axis, out through the pupil, in each vertex's tangent space, in COLOR.gb: the eye shader bends
+// its view ray and dishes its iris about it, and it turns with the eyeball. It is the mean normal about the
+// middle of the UV, where the iris sits. Returns the UV units in a meter of eyeball there, or 0.
+float _bake_eye_axis(Array &r_arrays) {
+	const PackedVector3Array vertices = r_arrays[Mesh::ARRAY_VERTEX];
+	const PackedVector3Array normals = r_arrays[Mesh::ARRAY_NORMAL];
+	const PackedFloat32Array tangents = r_arrays[Mesh::ARRAY_TANGENT];
+	const PackedVector2Array uvs = r_arrays[Mesh::ARRAY_TEX_UV];
+	PackedColorArray colors = r_arrays[Mesh::ARRAY_COLOR];
+	if (vertices.is_empty() || normals.size() != vertices.size() || uvs.size() != vertices.size() || tangents.size() != vertices.size() * 4 || colors.size() != vertices.size()) {
+		return 0.0f;
+	}
+	const Vector2 middle(0.5, 0.5);
+	int apex = 0;
+	Vector3 axis;
+	for (int v = 0; v < vertices.size(); v++) {
+		if (uvs[v].distance_squared_to(middle) < uvs[apex].distance_squared_to(middle)) {
+			apex = v;
+		}
+		if (uvs[v].distance_to(middle) < 0.08) {
+			axis += normals[v].normalized();
+		}
+	}
+	if (axis.is_zero_approx()) {
+		axis = normals[apex];
+	}
+	axis.normalize();
+	double uv_total = 0.0;
+	double meter_total = 0.0;
+	Color *out = colors.ptrw();
+	for (int v = 0; v < vertices.size(); v++) {
+		const Vector3 normal = normals[v].normalized();
+		const Vector3 tangent(tangents[v * 4], tangents[v * 4 + 1], tangents[v * 4 + 2]);
+		const Vector3 binormal = normal.cross(tangent) * tangents[v * 4 + 3];
+		out[v].g = 0.5 + 0.5 * axis.dot(tangent);
+		out[v].b = 0.5 + 0.5 * axis.dot(binormal);
+		// Over the iris, not the pole itself, where the UV distance is noise.
+		const float uv_distance = uvs[v].distance_to(middle);
+		if (uv_distance > 0.05 && uv_distance < 0.15) {
+			const Vector3 from_apex = vertices[v] - vertices[apex];
+			uv_total += uvs[v].distance_to(uvs[apex]);
+			meter_total += (from_apex - axis * from_apex.dot(axis)).length();
+		}
+	}
+	r_arrays[Mesh::ARRAY_COLOR] = colors;
+	return meter_total > 0.0 ? float(uv_total / meter_total) : 0.0f;
+}
+
+// The skin's ambient occlusion and bent normal, as Unreal's head material takes from
+// T_MH_BentNormal_AO, but cast from this head's own shape. COLOR.r is the share of the sky a vertex sees past
+// the head (cosine-weighted), COLOR.gb the tangent space XY of the mean direction it sees it in, and COLOR.a is
+// 0 to say so: a mesh without vertex colors reads as white, which the shader takes for no bend.
+// Within `LID_REACH` of an eye joint the occlusion stops at `LID_FLOOR`: the lids fold under themselves with
+// the eyes open, and a blink brings the folds out, which would be dark bands. Unreal's map is that light there.
+constexpr float LID_REACH = 0.017f;
+constexpr float LID_FADE = 0.004f;
+constexpr float LID_FLOOR = 0.5f;
+
+struct SkinOcclusionBake {
+	static constexpr int RAYS = 128;
+
+	const TriangleMesh *occluder = nullptr;
+	const Vector3 *vertices = nullptr;
+	const Vector3 *normals = nullptr;
+	const float *tangents = nullptr;
+	const Vector<Vector3> *eyes = nullptr;
+	Color *out = nullptr;
+	Vector3 rays[RAYS];
+
+	void bake_vertex(uint32_t p_vertex, void *) {
+		const Vector3 normal = normals[p_vertex].normalized();
+		const Vector3 tangent = Vector3(tangents[p_vertex * 4], tangents[p_vertex * 4 + 1], tangents[p_vertex * 4 + 2]).normalized();
+		// The binormal the renderer builds from the same two.
+		const Vector3 binormal = normal.cross(tangent) * tangents[p_vertex * 4 + 3];
+		const Vector3 side = Math::abs(normal.x) < 0.9 ? Vector3(1, 0, 0) : Vector3(0, 1, 0);
+		const Vector3 axis_x = side.cross(normal).normalized();
+		const Vector3 axis_y = normal.cross(axis_x);
+		const Vector3 start = (vertices[p_vertex] + normal * 0.0002) * OCCLUDER_SCALE;
+		int open = 0;
+		Vector3 seen;
+		for (const Vector3 &ray : rays) {
+			const Vector3 direction = axis_x * ray.x + axis_y * ray.y + normal * ray.z;
+			Vector3 point, hit_normal;
+			if (!occluder->intersect_ray(start, direction, point, hit_normal)) {
+				open++;
+				seen += direction;
+			}
+		}
+		const Vector3 bent = open > 0 ? seen.normalized() : normal;
+		float occlusion = float(open) / RAYS;
+		for (const Vector3 &eye : *eyes) {
+			const float reach = CLAMP((LID_REACH + LID_FADE - float(vertices[p_vertex].distance_to(eye))) / LID_FADE, 0.0f, 1.0f);
+			occlusion = MAX(occlusion, LID_FLOOR * reach);
+		}
+		out[p_vertex] = Color(occlusion, 0.5f + 0.5f * float(bent.dot(tangent)), 0.5f + 0.5f * float(bent.dot(binormal)), 0.0f);
+	}
+};
+
+void _bake_skin_occlusion(const Ref<TriangleMesh> &p_occluder, const Vector<Vector3> &p_eyes, Array &r_arrays) {
+	const PackedVector3Array vertices = r_arrays[Mesh::ARRAY_VERTEX];
+	const PackedVector3Array normals = r_arrays[Mesh::ARRAY_NORMAL];
+	const PackedFloat32Array tangents = r_arrays[Mesh::ARRAY_TANGENT];
+	if (p_occluder.is_null() || normals.size() != vertices.size() || tangents.size() != vertices.size() * 4) {
+		return;
+	}
+	PackedColorArray colors;
+	colors.resize(vertices.size());
+	SkinOcclusionBake bake;
+	bake.occluder = p_occluder.ptr();
+	bake.vertices = vertices.ptr();
+	bake.normals = normals.ptr();
+	bake.tangents = tangents.ptr();
+	bake.eyes = &p_eyes;
+	bake.out = colors.ptrw();
+	// Cosine-weighted over the hemisphere around +Z, from a Fibonacci spiral: even, and the same at every import.
+	for (int i = 0; i < SkinOcclusionBake::RAYS; i++) {
+		const real_t u = (i + 0.5) / SkinOcclusionBake::RAYS;
+		const real_t radius = Math::sqrt(u);
+		const real_t angle = i * 2.399963229728653;
+		bake.rays[i] = Vector3(Math::cos(angle) * radius, Math::sin(angle) * radius, Math::sqrt(1.0 - u));
+	}
+	WorkerThreadPool::GroupID group = WorkerThreadPool::get_singleton()->add_template_group_task(&bake, &SkinOcclusionBake::bake_vertex, (void *)nullptr, vertices.size(), -1, true, "MetaHumanSkinOcclusion");
+	WorkerThreadPool::get_singleton()->wait_for_group_task_completion(group);
+	r_arrays[Mesh::ARRAY_COLOR] = colors;
+}
+
+// The shade of the lips and cheeks on the teeth, gums and tongue, in COLOR.r: darker towards the mouth
+// corners, and away from where the teeth meet, under the lips. Teeth mask 002 has the depth into the
+// mouth; no shadow map resolves either at this size.
+void _bake_mouth_shade(Array &r_arrays) {
+	const PackedVector3Array vertices = r_arrays[Mesh::ARRAY_VERTEX];
+	if (vertices.is_empty()) {
+		return;
+	}
+	AABB bounds(vertices[0], Vector3());
+	for (const Vector3 &v : vertices) {
+		bounds.expand_to(v);
+	}
+	const Vector3 center = bounds.get_center();
+	PackedColorArray colors;
+	colors.resize(vertices.size());
+	Color *out = colors.ptrw();
+	for (int i = 0; i < vertices.size(); i++) {
+		const float under_lip = 1.0f - 0.45f * Math::smoothstep(0.004f, 0.012f, (float)Math::abs(vertices[i].y - center.y));
+		const float corner = 1.0f - 0.6f * Math::smoothstep(0.006f, 0.026f, (float)Math::abs(vertices[i].x - center.x));
+		const float shade = under_lip * corner;
+		out[i] = Color(shade, shade, shade);
+	}
+	r_arrays[Mesh::ARRAY_COLOR] = colors;
 }
 
 void _add_dna_meshes(Context &p_ctx, const LoadedDNA &p_dna, const String &p_role, const float *p_default_distances, int p_default_distance_count, int p_max_lods) {
@@ -669,27 +1282,68 @@ void _add_dna_meshes(Context &p_ctx, const LoadedDNA &p_dna, const String &p_rol
 			if (info.hidden || (info.material_type == "eyelashes" && p_ctx.groom_eyelashes)) {
 				continue;
 			}
+			float eye_uv_per_meter = 0.0f;
 			Array arrays;
-			if (!_build_dna_surface(p_ctx, p_dna, mesh_index, info, arrays)) {
+			// The head's expressions are what losing influences spoils; its near LODs are what show it.
+			const Vector<Vector<Transform3D>> fit_poses = info.material_type == "head" && lod < 2 ? _face_poses(p_ctx, p_dna, lod) : Vector<Vector<Transform3D>>();
+			if (!_build_dna_surface(p_ctx, p_dna, mesh_index, info, fit_poses, arrays)) {
 				continue;
 			}
 			if (dna_name == "head_lod0_mesh") {
 				p_ctx.head_surface.set_from_arrays(arrays);
+				p_ctx.head_arrays = arrays;
+				p_ctx.head_occluder = _occluder(arrays);
 				const PackedVector3Array head_vertices = arrays[Mesh::ARRAY_VERTEX];
 				for (const Vector3 &v : head_vertices) {
 					p_ctx.head_vertices.push_back(v);
 				}
 			}
+			if (info.material_type == "head") {
+				// Each LOD against its own surface: a coarser one dips under LOD 0's.
+				Vector<Vector3> eyes;
+				for (const char *joint : { "FACIAL_L_Eye", "FACIAL_R_Eye" }) {
+					const int bone = p_ctx.skeleton->find_bone(joint);
+					if (bone >= 0) {
+						eyes.push_back(p_ctx.skeleton->get_bone_global_rest(bone).origin);
+					}
+				}
+				_bake_skin_occlusion(dna_name == "head_lod0_mesh" ? p_ctx.head_occluder : _occluder(arrays), eyes, arrays);
+			} else if (info.material_type == "eye_ball" || info.material_type == "eye_edge") {
+				_bake_openness(p_ctx.head_occluder, arrays);
+				if (info.material_type == "eye_ball") {
+					eye_uv_per_meter = _bake_eye_axis(arrays);
+				}
+			} else if (info.material_type == "teeth") {
+				_bake_mouth_shade(arrays);
+			}
 			const String material_id = info.material_id.is_empty() ? dna_name : info.material_id;
-			const Ref<Material> material = _material(p_ctx, material_id, dna_name.trim_suffix("_mesh"));
+			Ref<Material> material = _material(p_ctx, material_id, dna_name.trim_suffix("_mesh"));
 			if (lod == 0 && (info.material_type == "head" || info.material_type == "body")) {
 				_fit_skin_detail(p_ctx, material, arrays, end);
+			}
+			const Ref<ShaderMaterial> eye_material = material;
+			if (lod == 0 && eye_uv_per_meter > 0.0f && eye_material.is_valid()) {
+				eye_material->set_shader_parameter("uv_per_meter", eye_uv_per_meter);
+			}
+			bool wrinkles = false;
+			if (lod == 0 && info.material_type == "head" && p_ctx.material_defs.has(material_id)) {
+				const Ref<ShaderMaterial> wrinkled = _wrinkle_material(p_ctx, material, p_ctx.material_defs[material_id]);
+				if (wrinkled.is_valid()) {
+					material = wrinkled;
+					wrinkles = true;
+				}
 			}
 
 			Ref<ImporterMesh> mesh;
 			mesh.instantiate();
+			// The DNA carries its own LODs, each with a matching rig LOD.
+			mesh->set_meta("_authored_lods", true);
 			mesh->set_name(dna_name.trim_suffix("_mesh"));
-			mesh->add_surface(Mesh::PRIMITIVE_TRIANGLES, arrays, TypedArray<Array>(), Dictionary(), material, material.is_valid() ? material->get_name() : String(), Mesh::ARRAY_FLAG_USE_8_BONE_WEIGHTS);
+			// Past LOD 1 the lids are a few pixels.
+			// The face moves by joint translation, and a skinned normal only turns with its bones: the head's are
+			// recomputed after skinning, as Unreal does.
+			const uint64_t recompute = info.material_type == "head" ? (uint64_t)Mesh::ARRAY_FLAG_RECOMPUTE_SKINNED_NORMALS : 0;
+			mesh->add_surface(Mesh::PRIMITIVE_TRIANGLES, arrays, TypedArray<Array>(), Dictionary(), material, material.is_valid() ? material->get_name() : String(), Mesh::ARRAY_FLAG_USE_8_BONE_WEIGHTS | recompute);
 
 			ImporterMeshInstance3D *instance = memnew(ImporterMeshInstance3D);
 			instance->set_name(dna_name.trim_suffix("_mesh"));
@@ -702,6 +1356,10 @@ void _add_dna_meshes(Context &p_ctx, const LoadedDNA &p_dna, const String &p_rol
 				// Small, inside or transparent: their shadows cost a draw each for nothing visible.
 				instance->set_cast_shadows_setting(GeometryInstance3D::SHADOW_CASTING_SETTING_OFF);
 			}
+			if (wrinkles) {
+				// Where MetaHumanRig writes the face's wrinkle weights.
+				instance->set_meta("metahuman_wrinkles", true);
+			}
 			p_ctx.skeleton->add_child(instance, true);
 			instance->set_owner(p_ctx.skeleton->get_owner());
 		}
@@ -710,19 +1368,18 @@ void _add_dna_meshes(Context &p_ctx, const LoadedDNA &p_dna, const String &p_rol
 
 // Grooms -----------------------------------------------------------------------------------------
 
-enum GroomKind {
-	GROOM_SCALP,
-	GROOM_EYEBROWS,
-	GROOM_EYELASHES,
-	GROOM_FUZZ,
-	GROOM_UNKNOWN,
-};
-
 enum ScalpMode {
 	SCALP_NONE,
 	SCALP_SHELL,
 	// Decimated strands up close, the shell beyond metahuman/hair/scalp_strand_distance.
 	SCALP_STRANDS,
+};
+
+// Which of the scalp strands' ribbon meshes are made, when the strand pass draws the hair.
+enum ScalpRibbons {
+	SCALP_RIBBONS_ALL,
+	SCALP_RIBBONS_FAR,
+	SCALP_RIBBONS_NONE,
 };
 
 enum ScalpCoverage {
@@ -742,28 +1399,16 @@ enum EyelashMode {
 
 struct GroomSource {
 	String path;
-	GroomKind kind = GROOM_UNKNOWN;
+	MetaHumanHair::GroomKind kind = MetaHumanHair::GROOM_UNKNOWN;
 	Dictionary material; // The manifest's material, with hair_color.
 	Dictionary settings; // The component's groom settings (root_scale, tip_scale, ...).
+	// From the manifest's groom_groups[].physics: whether Unreal simulates this groom at all, and how
+	// far its strands keep from the body.
+	bool simulate = true;
+	float collision_radius = 0.0; // Meters.
+	// The widest strand's width in the groom asset, meters; 0 when the manifest has none.
+	float get_hair_width() const { return float(settings.get("width", 0.0)) * 0.01f; }
 };
-
-GroomKind _groom_kind(const String &p_name, const String &p_material_type) {
-	const String type = p_material_type.to_lower();
-	const String name = p_name.to_lower();
-	if (type == "eyebrows" || name.contains("eyebrow")) {
-		return GROOM_EYEBROWS;
-	}
-	if (type == "eyelashes_groom" || name.contains("eyelash")) {
-		return GROOM_EYELASHES;
-	}
-	if (type == "peach_fuzz" || name.contains("fuzz")) {
-		return GROOM_FUZZ;
-	}
-	if (type == "hair" || name == "hair" || name.contains("hair")) {
-		return GROOM_SCALP;
-	}
-	return GROOM_UNKNOWN;
-}
 
 // The grooms of the export: from the manifest's alembic components, else Grooms/*.abc by file name.
 Vector<GroomSource> _groom_sources(const Context &p_ctx) {
@@ -777,6 +1422,18 @@ Vector<GroomSource> _groom_sources(const Context &p_ctx) {
 		GroomSource source;
 		source.path = p_ctx.folder.path_join(String(component.get("path", "")));
 		source.settings = component.get("groom", Dictionary());
+		const Array groups = component.get("groom_groups", Array());
+		bool any_physics = false;
+		bool any_simulates = false;
+		for (int g = 0; g < groups.size(); g++) {
+			const Dictionary physics = Dictionary(groups[g]).get("physics", Dictionary());
+			if (physics.has("simulate")) {
+				any_physics = true;
+				any_simulates = any_simulates || bool(physics["simulate"]);
+			}
+			source.collision_radius = MAX(source.collision_radius, float(physics.get("collision_radius", 0.0)) * 0.01f);
+		}
+		source.simulate = !any_physics || any_simulates;
 		const Array materials = component.get("materials", Array());
 		if (!materials.is_empty()) {
 			const String id = Dictionary(materials[0]).get("name", "");
@@ -784,17 +1441,18 @@ Vector<GroomSource> _groom_sources(const Context &p_ctx) {
 				source.material = p_ctx.material_defs[id];
 			}
 		}
-		source.kind = _groom_kind(component.get("name", ""), source.material.get("type", ""));
+		source.kind = MetaHumanHair::groom_kind(component.get("name", ""), source.material.get("type", ""));
 		sources.push_back(source);
 	}
 	if (sources.is_empty()) {
 		const String dir = p_ctx.folder.path_join("Grooms");
-		for (const char *name : { "hair", "eyebrows", "eyelashes", "fuzz" }) {
-			const String path = dir.path_join(String(name) + ".abc");
-			if (FileAccess::exists(path)) {
+		PackedStringArray files = DirAccess::get_files_at(dir);
+		files.sort();
+		for (const String &file : files) {
+			if (file.get_extension().to_lower() == "abc") {
 				GroomSource source;
-				source.path = path;
-				source.kind = _groom_kind(name, "");
+				source.path = dir.path_join(file);
+				source.kind = MetaHumanHair::groom_kind(file.get_basename(), "");
 				sources.push_back(source);
 			}
 		}
@@ -802,54 +1460,85 @@ Vector<GroomSource> _groom_sources(const Context &p_ctx) {
 	return sources;
 }
 
-// First and last colors of a manifest color ramp.
-void _ramp_ends(const Dictionary &p_hair_color, const String &p_ramp, const Color &p_default, Color &r_first, Color &r_last) {
+// The color of a manifest ramp at p_position (0 to 1); the stops are in order.
+Color _ramp_at(const Array &p_ramp, float p_position, const Color &p_default) {
+	Color previous = p_default;
+	float previous_position = 0.0;
+	for (int i = 0; i < p_ramp.size(); i++) {
+		const Dictionary stop = p_ramp[i];
+		const float position = stop.get("position", 0.0);
+		const Color color = _color(stop.get("color", Variant()), p_default);
+		if (p_position <= position) {
+			return i == 0 ? color : previous.lerp(color, (p_position - previous_position) / MAX(position - previous_position, 1e-6f));
+		}
+		previous = color;
+		previous_position = position;
+	}
+	return previous;
+}
+
+// Both ramps as a 64 x 2 linear image, for ramps with stops between their ends.
+Ref<Texture2D> _ramp_texture(const Array &p_root_to_tip, const Array &p_variation, const Color &p_default) {
+	Ref<Image> image = Image::create_empty(64, 2, false, Image::FORMAT_RGBAH);
+	for (int x = 0; x < 64; x++) {
+		image->set_pixel(x, 0, _ramp_at(p_root_to_tip, x / 63.0f, p_default));
+		image->set_pixel(x, 1, _ramp_at(p_variation, x / 63.0f, p_default));
+	}
+	return ImageTexture::create_from_image(image);
+}
+
+// The manifest's hair_color in the uniforms the strand and shell shaders share. The colors are linear;
+// source_color uniforms take sRGB.
+void _set_hair_color(const Ref<ShaderMaterial> &p_material, const Dictionary &p_hair_color, bool p_shell) {
+	// A groom the manifest gives no color (or an export without a manifest) comes out a dark brown.
+	const Color base = _color(p_hair_color.get("color", Variant()), Color(0.035, 0.018, 0.009));
 	const Dictionary ramps = p_hair_color.get("ramps", Dictionary());
-	const Array ramp = ramps.get(p_ramp, Array());
-	r_first = p_default;
-	r_last = p_default;
-	if (ramp.is_empty()) {
+	p_material->set_shader_parameter("hair_color", base.linear_to_srgb());
+
+	// MetaHuman greys hair by giving white_amount of the strands the color at the white strand ramp's start.
+	const Array white = ramps.get("white_strands", Array());
+	p_material->set_shader_parameter("white_amount", CLAMP((float)p_hair_color.get("white_amount", 0.0), 0.0f, 1.0f));
+	p_material->set_shader_parameter("white_color", _ramp_at(white, 0.0, Color(0.45, 0.42, 0.38)).linear_to_srgb());
+	if (p_shell) {
 		return;
 	}
-	r_first = _color(Dictionary(ramp[0]).get("color", Variant()), p_default);
-	r_last = _color(Dictionary(ramp[ramp.size() - 1]).get("color", Variant()), p_default);
+	const Array root_to_tip = ramps.get("root_to_tip", Array());
+	const Array variation = ramps.get("variation", Array());
+	p_material->set_shader_parameter("root_color", _ramp_at(root_to_tip, 0.0, base).linear_to_srgb());
+	p_material->set_shader_parameter("tip_color", _ramp_at(root_to_tip, 1.0, base).linear_to_srgb());
+	p_material->set_shader_parameter("variation_a", _ramp_at(variation, 0.0, base).linear_to_srgb());
+	p_material->set_shader_parameter("variation_b", _ramp_at(variation, 1.0, base).linear_to_srgb());
+	if (root_to_tip.size() > 2 || variation.size() > 2) {
+		p_material->set_shader_parameter("ramp_map", _ramp_texture(root_to_tip, variation, base));
+		p_material->set_shader_parameter("use_ramp_map", true);
+	}
 }
 
 Ref<Material> _hair_material(Context &p_ctx, const GroomSource &p_source, bool p_shell, float p_max_width, bool p_has_groom_color) {
 	const Dictionary hair_color = p_source.material.get("hair_color", Dictionary());
-	const Color base = _color(hair_color.get("color", Variant()), Color(0.02, 0.015, 0.01));
 	Ref<ShaderMaterial> material;
 	material.instantiate();
 	material->set_name(String(p_source.material.get("display_name", p_source.path.get_file().get_basename())) + (p_shell ? "_Shell" : "_Strands"));
 	material->set_shader(_shader(p_ctx, p_shell ? "hair_shell" : "hair_strands"));
-	// Unreal's hair roughness drives a Marschner model; under Godot's GGX the same number gives a
-	// harsh, plastic highlight. Keep it from going below 0.5.
-	material->set_shader_parameter("roughness", MAX((float)hair_color.get("roughness", 0.4), p_shell ? 0.7f : 0.5f));
-	// The manifest's colors are linear; source_color uniforms take sRGB.
+	material->set_shader_parameter("roughness", CLAMP((float)hair_color.get("roughness", 0.4), 0.1f, 1.0f));
 	const bool use_groom_color = p_has_groom_color && hair_color.is_empty();
+	if (hair_color.is_empty() && !use_groom_color && !p_shell) {
+		WARN_PRINT(vformat("MetaHuman: no hair colour for '%s' (no manifest hair_color); using a dark brown.", p_source.path.get_file()));
+	}
 	material->set_shader_parameter("use_groom_color", use_groom_color ? 1.0 : 0.0);
-	if (p_shell) {
-		// A shell is lit like an opaque surface, but hair reads lighter than its strands' color because
-		// light scatters through it; without that a dark groom renders as black plastic. The square
-		// root lifts dark colors most (0.0003 -> 0.017 linear) and leaves light ones nearly alone.
-		const Color lifted(Math::sqrt(base.r), Math::sqrt(base.g), Math::sqrt(base.b));
-		material->set_shader_parameter("hair_color", lifted.linear_to_srgb());
-	} else {
-		Color root, tip, variation_a, variation_b;
-		_ramp_ends(hair_color, "root_to_tip", base, root, tip);
-		_ramp_ends(hair_color, "variation", base, variation_a, variation_b);
-		// The variation ramp holds absolute colors; the shader scales the root-to-tip color by it, so
-		// pass it as per-channel factors around the base color (linear, no sRGB hint).
-		const auto factor = [&base](const Color &p_color) {
-			return Vector3(p_color.r / MAX(base.r, 1e-5f), p_color.g / MAX(base.g, 1e-5f), p_color.b / MAX(base.b, 1e-5f)).clampf(0.0, 4.0);
-		};
-		material->set_shader_parameter("root_color", root.linear_to_srgb());
-		material->set_shader_parameter("tip_color", tip.linear_to_srgb());
-		material->set_shader_parameter("variation_a", factor(variation_a));
-		material->set_shader_parameter("variation_b", factor(variation_b));
+	_set_hair_color(material, hair_color, p_shell);
+	if (!p_shell) {
 		material->set_shader_parameter("max_width", p_max_width);
 		material->set_shader_parameter("root_scale", p_source.settings.get("root_scale", 1.0));
 		material->set_shader_parameter("tip_scale", p_source.settings.get("tip_scale", 0.5));
+		if (p_source.kind == MetaHumanHair::GROOM_FUZZ) {
+			// Unreal's peach fuzz is thin and takes the scene's lighting: it shows as a soft rim against
+			// the light. So its true coverage, no highlight of its own, and lit as the skin under it.
+			material->set_shader_parameter("coverage_exponent", 1.0);
+			material->set_shader_parameter("specular", 0.0);
+			material->set_shader_parameter("surface_light", 1.0);
+			material->set_shader(_shader(p_ctx, "hair_strands_fuzz"));
+		}
 	}
 	return material;
 }
@@ -889,11 +1578,22 @@ struct GroomRepresentation {
 	bool shell = false;
 	float visible_from = 0.0;
 	float visible_to = 0.0; // 0 is always.
-	bool opaque = false; // Strands only: opaque, depth-written and shadowed, for dense scalp hair.
+	float fade_out = 0.0; // Fades out from visible_to - fade_out to visible_to + fade_out, not at a hard edge.
+	bool opaque = false; // Strands only: the hair model, depth-written and shadowed, for scalp hair and beards.
+	float width_scale = 1.0; // Strands only: wider, to keep the mass of the strands left out.
 	float strand_fraction = 1.0;
 	int max_points = 0;
-	float crossfade = 0.0; // Meters of dithered fade at either end of the range.
 	bool shadows_only = false; // Shell only: casts the hair's shadow for strands, which cast none.
+	// Strands only: from thin_from to thin_to the set leaves out its strands one by one until thin_keep of
+	// them are left: the next set, or none where the shell takes over. 1 keeps them all.
+	float thin_from = 0.0;
+	float thin_to = 0.0;
+	float thin_keep = 1.0;
+	// Shell only: the shadow shell's mesh, drawn as well as casting (scalp_ribbons = None).
+	bool casting_shell = false;
+	// Shell only: it appears lock by lock from appear_from to appear_to.
+	float appear_from = 0.0;
+	float appear_to = 0.0;
 };
 
 // A groom's simulation, built once and shared by its representations.
@@ -904,19 +1604,108 @@ struct GroomDynamics {
 	PackedStringArray mesh_names;
 };
 
-// Collider spheres for the scalp groom: the skull, fitted to the head's vertices above the head joint,
-// then the neck, the upper spine and the shoulders.
-void _add_colliders(const Context &p_ctx, const Ref<MetaHumanHairSimulation> &p_simulation, const LocalVector<Vector3> &p_head_vertices) {
+// The bones that carry a collider, or end one: a body vertex counts for the nearest of these above
+// the bone it is weighted to most (which gathers the correctives and twist bones in).
+const char *const COLLIDER_BONES[] = { "head", "neck_01", "neck_02", "spine_03", "spine_04", "spine_05",
+	"clavicle_l", "clavicle_r", "upperarm_l", "upperarm_r", "lowerarm_l", "lowerarm_r" };
+
+// The rest positions of the body's and the clothing's vertices (LOD 0), by collider bone.
+typedef HashMap<String, LocalVector<Vector3>> ColliderVertices;
+
+ColliderVertices _collider_vertices(const Context &p_ctx) {
+	ColliderVertices result;
+	const int bone_count = p_ctx.skeleton->get_bone_count();
+	LocalVector<int> group;
+	group.resize(bone_count);
+	for (int i = 0; i < bone_count; i++) {
+		group[i] = -1;
+		for (int b = i; b >= 0 && group[i] < 0; b = p_ctx.skeleton->get_bone_parent(b)) {
+			const String name = p_ctx.skeleton->get_bone_name(b);
+			for (const char *collider_bone : COLLIDER_BONES) {
+				if (name == collider_bone) {
+					group[i] = b;
+					break;
+				}
+			}
+		}
+	}
+	for (int i = 0; i < p_ctx.skeleton->get_child_count(); i++) {
+		ImporterMeshInstance3D *instance = Object::cast_to<ImporterMeshInstance3D>(p_ctx.skeleton->get_child(i));
+		// Coarser LODs begin farther away; grooms are not the body.
+		if (!instance || instance->get_mesh().is_null() || instance->get_visibility_range_begin() > 0.0f) {
+			continue;
+		}
+		const String instance_name = instance->get_name();
+		if (instance_name.ends_with("_strands") || instance_name.ends_with("_shell") || instance_name.ends_with("_shadow")) {
+			continue;
+		}
+		const Ref<ImporterMesh> mesh = instance->get_mesh();
+		for (int s = 0; s < mesh->get_surface_count(); s++) {
+			const Array arrays = mesh->get_surface_arrays(s);
+			const PackedVector3Array vertices = arrays[Mesh::ARRAY_VERTEX];
+			const PackedInt32Array bones = arrays[Mesh::ARRAY_BONES];
+			const PackedFloat32Array weights = arrays[Mesh::ARRAY_WEIGHTS];
+			if (vertices.is_empty() || bones.size() != weights.size()) {
+				continue;
+			}
+			const int per_vertex = bones.size() / vertices.size();
+			for (int v = 0; v < vertices.size(); v++) {
+				int bone = -1;
+				float best = 0.0;
+				for (int k = 0; k < per_vertex; k++) {
+					if (weights[v * per_vertex + k] > best) {
+						best = weights[v * per_vertex + k];
+						bone = bones[v * per_vertex + k];
+					}
+				}
+				// The importer's Skin binds bone i at index i.
+				if (bone >= 0 && bone < bone_count && group[bone] >= 0) {
+					result[p_ctx.skeleton->get_bone_name(group[bone])].push_back(vertices[v]);
+				}
+			}
+		}
+	}
+	return result;
+}
+
+// The radius of a capsule around the segment a-b, fitted to the vertices of the given bones that lie
+// beside it, or p_fallback when there are too few to tell.
+float _fit_radius(const ColliderVertices &p_vertices, std::initializer_list<String> p_bones, const Vector3 &p_a, const Vector3 &p_b, float p_fallback) {
+	const Vector3 axis = p_b - p_a;
+	const float length_squared = axis.length_squared();
+	LocalVector<float> distances;
+	for (const String &bone : p_bones) {
+		const LocalVector<Vector3> *vertices = p_vertices.getptr(bone);
+		if (!vertices) {
+			continue;
+		}
+		for (const Vector3 &v : *vertices) {
+			const float t = length_squared > 1e-8f ? (float)(v - p_a).dot(axis) / length_squared : 0.0f;
+			if (t >= 0.0f && t <= 1.0f) {
+				distances.push_back(v.distance_to(p_a + axis * t));
+			}
+		}
+	}
+	if (distances.size() < 16) {
+		return p_fallback;
+	}
+	distances.sort();
+	return CLAMP(distances[distances.size() * 3 / 4], p_fallback * 0.5f, p_fallback * 1.8f);
+}
+
+// Colliders for the scalp groom: a sphere for the skull, fitted to the head's vertices above the head
+// joint, then capsules for the neck, the upper back and each shoulder, as thick as the body and the
+// clothes there.
+void _add_colliders(const Context &p_ctx, const Ref<MetaHumanHairSimulation> &p_simulation, const LocalVector<Vector3> &p_head_vertices, const ColliderVertices &p_body_vertices) {
 	PackedInt32Array bones;
 	PackedVector3Array offsets;
+	PackedVector3Array tails;
 	PackedFloat32Array radii;
-	const auto add = [&](const String &p_bone, const Vector3 &p_center, float p_radius) {
-		const int bone = p_ctx.skeleton->find_bone(p_bone);
-		if (bone < 0) {
-			return;
-		}
-		bones.push_back(bone);
-		offsets.push_back(p_ctx.global_rests[bone].affine_inverse().xform(p_center));
+	const auto add = [&](int p_bone, const Vector3 &p_a, const Vector3 &p_b, float p_radius) {
+		const Transform3D inverse = p_ctx.global_rests[p_bone].affine_inverse();
+		bones.push_back(p_bone);
+		offsets.push_back(inverse.xform(p_a));
+		tails.push_back(inverse.xform(p_b));
 		radii.push_back(p_radius);
 	};
 	const int head = p_ctx.skeleton->find_bone("head");
@@ -939,32 +1728,40 @@ void _add_colliders(const Context &p_ctx, const Ref<MetaHumanHairSimulation> &p_
 				}
 			}
 			// The mean distance overstates the radius where the skull is narrow; hair sits on it.
-			add("head", center, distance / count * 0.85);
+			add(head, center, center, distance / count * 0.85);
 		}
 	}
-	for (const char *neck : { "neck_01", "neck_02" }) {
-		const int bone = p_ctx.skeleton->find_bone(neck);
-		if (bone >= 0) {
-			add(neck, p_ctx.global_rests[bone].origin, 0.055);
-		}
+	const auto origin = [&](int p_bone) { return p_ctx.global_rests[p_bone].origin; };
+	const int neck = p_ctx.skeleton->find_bone("neck_01");
+	if (head < 0 || neck < 0) {
+		WARN_PRINT("MetaHuman: the skeleton has no 'head' or 'neck_01' bone, so the hair will pass through the head or the neck.");
 	}
-	const int spine = p_ctx.skeleton->find_bone("spine_05");
-	if (spine >= 0) {
-		add("spine_05", p_ctx.global_rests[spine].origin, 0.1);
+	if (neck >= 0 && head >= 0) {
+		add(neck, origin(neck), origin(head), _fit_radius(p_body_vertices, { "neck_01", "neck_02" }, origin(neck), origin(head), 0.055));
+	}
+	const int spine = p_ctx.skeleton->find_bone("spine_04");
+	if (spine >= 0 && neck >= 0) {
+		const float radius = _fit_radius(p_body_vertices, { "spine_04", "spine_05" }, origin(spine), origin(neck), 0.1);
+		// The capsule's round end stops at the neck joint. Centred there, a ball as thick as the chest
+		// reaches the ears and throws the hair out sideways when the head tilts into it (task 1086).
+		add(spine, origin(spine), origin(neck).move_toward(origin(spine), radius), radius);
 	}
 	for (const char *side : { "l", "r" }) {
-		const int clavicle = p_ctx.skeleton->find_bone(String("clavicle_") + side);
-		const int upperarm = p_ctx.skeleton->find_bone(String("upperarm_") + side);
+		const String clavicle_name = String("clavicle_") + side;
+		const String upperarm_name = String("upperarm_") + side;
+		const int clavicle = p_ctx.skeleton->find_bone(clavicle_name);
+		const int upperarm = p_ctx.skeleton->find_bone(upperarm_name);
 		if (clavicle >= 0 && upperarm >= 0) {
-			add(String("clavicle_") + side, p_ctx.global_rests[clavicle].origin.lerp(p_ctx.global_rests[upperarm].origin, 0.6), 0.065);
+			add(clavicle, origin(clavicle), origin(upperarm), _fit_radius(p_body_vertices, { clavicle_name, upperarm_name }, origin(clavicle), origin(upperarm), 0.065));
 		}
 	}
 	p_simulation->set_collider_bones(bones);
 	p_simulation->set_collider_offsets(offsets);
+	p_simulation->set_collider_tails(tails);
 	p_simulation->set_collider_radii(radii);
 }
 
-bool _build_dynamics(Context &p_ctx, const MetaHumanGroom &p_groom, GroomDynamics &r_dynamics) {
+bool _build_dynamics(Context &p_ctx, const MetaHumanGroom &p_groom, float p_collision_radius, const ColliderVertices &p_body_vertices, GroomDynamics &r_dynamics) {
 	const int point_count = p_ctx.option("metahuman/hair/guide_points", 16);
 	PackedVector3Array rest;
 	PackedInt32Array root_bones;
@@ -1002,11 +1799,14 @@ bool _build_dynamics(Context &p_ctx, const MetaHumanGroom &p_groom, GroomDynamic
 	r_dynamics.simulation->set_rest_points(rest);
 	r_dynamics.simulation->set_root_bones(root_bones);
 	r_dynamics.simulation->set_root_weights(root_weights);
-	_add_colliders(p_ctx, r_dynamics.simulation, p_ctx.head_vertices);
+	_add_colliders(p_ctx, r_dynamics.simulation, p_ctx.head_vertices, p_body_vertices);
+	// Unreal's radius is for its own solver and bodies (Ava's hair says 5 cm); here it is a margin around
+	// colliders fitted to the skin and the clothes, so more than a centimetre only holds hair off them.
+	r_dynamics.simulation->set_collision_margin(MIN(p_collision_radius, 0.01f));
 	return true;
 }
 
-void _add_groom_instance(Context &p_ctx, const GroomSource &p_source, const MetaHumanGroom &p_groom, const GroomRepresentation &p_rep, GroomDynamics *p_dynamics) {
+void _add_groom_instance(Context &p_ctx, const GroomSource &p_source, const MetaHumanGroom &p_groom, const MetaHumanHair::HairVolume &p_volume, const GroomRepresentation &p_rep, GroomDynamics *p_dynamics, const String &p_suffix) {
 	const float distance_scale = p_ctx.option("metahuman/lods/distance_scale", 1.0f);
 	Array arrays;
 	float max_width = 0.0;
@@ -1025,6 +1825,13 @@ void _add_groom_instance(Context &p_ctx, const GroomSource &p_source, const Meta
 		settings.strand_fraction = p_rep.strand_fraction;
 		settings.max_points = p_rep.max_points;
 		settings.with_guides = p_dynamics != nullptr;
+		settings.with_rank = p_rep.thin_keep < 1.0f;
+		settings.volume = p_volume.is_empty() ? nullptr : &p_volume;
+		settings.skin_normals = p_source.kind == MetaHumanHair::GROOM_FUZZ;
+		// The groom gives Ava's fuzz six points a hair, 1.3 mm long at the median. Through three of them it strays
+		// under 0.1 mm from that on 95 hairs in 100 (half a pixel at 0.35 m is 0.12 mm), in 4 triangles instead of 10
+		// (task 1120).
+		settings.kept_points = p_source.kind == MetaHumanHair::GROOM_FUZZ ? FUZZ_POINTS : 0;
 		built = MetaHumanHair::build_strands(p_groom, p_ctx.head_surface, settings, arrays, max_width);
 	}
 	if (!built) {
@@ -1032,20 +1839,64 @@ void _add_groom_instance(Context &p_ctx, const GroomSource &p_source, const Meta
 		return;
 	}
 	_reduce_to_four_weights(arrays);
-
-	Ref<Material> material = _hair_material(p_ctx, p_source, p_rep.shell, max_width, !p_groom.colors.is_empty());
-	if (!p_rep.shell && p_rep.opaque) {
-		Ref<ShaderMaterial> strands = material;
-		const bool hashed = p_ctx.option("metahuman/hair/scalp_strand_coverage", (int)SCALP_COVERAGE_SOLID) == SCALP_COVERAGE_HASHED;
-		strands->set_shader(_shader(p_ctx, hashed ? "hair_strands_hashed" : "hair_strands_opaque"));
-		strands->set_shader_parameter("root_darkening", 0.5);
+	if (p_rep.shell) {
+		// The shell wraps the voxels round the strands, so it is drawn in to the strands' outline. Its shadow copy goes
+		// a little less far: the strands lie inside it, and its shadow spares the outer ones.
+		PackedVector3Array vertices = arrays[Mesh::ARRAY_VERTEX];
+		const PackedVector3Array normals = arrays[Mesh::ARRAY_NORMAL];
+		for (int i = 0; i < vertices.size(); i++) {
+			vertices.set(i, vertices[i] - normals[i] * (p_rep.shadows_only || p_rep.casting_shell ? SHADOW_SHELL_INSET : SHELL_INSET));
+		}
+		arrays[Mesh::ARRAY_VERTEX] = vertices;
 	}
-	const String name = p_source.path.get_file().get_basename() + (p_rep.shell ? (p_rep.shadows_only ? "_shadow" : "_shell") : "_strands");
+
+	Ref<ShaderMaterial> material = _hair_material(p_ctx, p_source, p_rep.shell, max_width, MetaHumanHair::groom_color_is_color(p_groom));
+	if (p_rep.casting_shell) {
+		material->set_shader(_shader(p_ctx, "hair_shell_cast"));
+	}
+	if (p_rep.shadows_only || p_rep.casting_shell) {
+		material->set_shader_parameter("shadow_offset", MetaHumanShaders::HAIR_SHADOW_OFFSET);
+	}
+	if (!p_rep.shell) {
+		material->set_shader_parameter("width_scale", p_rep.width_scale);
+		if (p_rep.opaque) {
+			const bool hashed = p_ctx.option("metahuman/hair/scalp_strand_coverage", (int)SCALP_COVERAGE_SOLID) == SCALP_COVERAGE_HASHED;
+			material->set_shader(_shader(p_ctx, hashed ? "hair_strands_hashed" : "hair_strands_opaque"));
+			material->set_shader_parameter("root_darkening", 0.5);
+			material->set_shader_parameter("min_pixel_width", 0.75);
+		}
+		if (p_rep.thin_keep < 1.0f) {
+			material->set_shader_parameter("thin_begin", p_rep.thin_from * distance_scale);
+			material->set_shader_parameter("thin_end", p_rep.thin_to * distance_scale);
+			material->set_shader_parameter("thin_keep", p_rep.thin_keep);
+		}
+	}
+	const String name = p_source.path.get_file().get_basename() + (p_rep.shell ? (p_rep.shadows_only ? "_shadow" : "_shell") : "_strands") + p_suffix;
 	Ref<ImporterMesh> mesh;
 	mesh.instantiate();
 	mesh->set_name(name);
 	const bool has_guides = arrays[Mesh::ARRAY_CUSTOM0].get_type() == Variant::PACKED_FLOAT32_ARRAY;
-	const uint64_t format = has_guides ? (uint64_t(Mesh::ARRAY_CUSTOM_RGBA_FLOAT) << Mesh::ARRAY_FORMAT_CUSTOM0_SHIFT) : 0;
+	uint64_t format = has_guides ? (uint64_t(Mesh::ARRAY_CUSTOM_RGBA_FLOAT) << Mesh::ARRAY_FORMAT_CUSTOM0_SHIFT) : 0;
+	if (arrays[Mesh::ARRAY_CUSTOM1].get_type() == Variant::PACKED_FLOAT32_ARRAY) {
+		format |= uint64_t(Mesh::ARRAY_CUSTOM_R_FLOAT) << Mesh::ARRAY_FORMAT_CUSTOM1_SHIFT;
+	}
+	if (p_rep.appear_to > p_rep.appear_from) {
+		material->set_shader_parameter("appear_begin", p_rep.appear_from * distance_scale);
+		material->set_shader_parameter("appear_end", p_rep.appear_to * distance_scale);
+	}
+	if (p_rep.thin_keep < 1.0f || p_rep.appear_to > p_rep.appear_from) {
+		// The point the renderer measures the visibility range to, for the shader to measure to as well.
+		AABB bounds;
+		const PackedVector3Array points = arrays[Mesh::ARRAY_VERTEX];
+		for (int i = 0; i < points.size(); i++) {
+			if (i == 0) {
+				bounds.position = points[i];
+			} else {
+				bounds.expand_to(points[i]);
+			}
+		}
+		material->set_shader_parameter("thin_center", bounds.get_center());
+	}
 	mesh->add_surface(Mesh::PRIMITIVE_TRIANGLES, arrays, TypedArray<Array>(), Dictionary(), material, material->get_name(), format);
 	if (has_guides && p_dynamics) {
 		p_dynamics->mesh_names.push_back(name);
@@ -1058,10 +1909,14 @@ void _add_groom_instance(Context &p_ctx, const GroomSource &p_source, const Meta
 	instance->set_skeleton_path(NodePath(".."));
 	instance->set_visibility_range_begin(p_rep.visible_from * distance_scale);
 	instance->set_visibility_range_end(p_rep.visible_to * distance_scale);
-	if (p_rep.crossfade > 0.0) {
-		// Dither from one representation to the next instead of popping.
-		instance->set_visibility_range_begin_margin(p_rep.visible_from > 0.0 ? p_rep.crossfade * distance_scale : 0.0);
-		instance->set_visibility_range_end_margin(p_rep.visible_to > 0.0 ? p_rep.crossfade * distance_scale : 0.0);
+	if (p_rep.fade_out > 0.0f) {
+		instance->set_visibility_range_end_margin(p_rep.fade_out * distance_scale);
+		instance->set_visibility_range_fade_mode(GeometryInstance3D::VISIBILITY_RANGE_FADE_SELF);
+	}
+	// Representations that thin or appear hand over at hard edges, with no margin, but are in fade mode all
+	// the same: MetaHumanRig gives the meshes that are not a hysteresis, which would move an edge away from
+	// where the thinning has finished.
+	if (p_rep.thin_keep < 1.0f || p_rep.appear_to > p_rep.appear_from) {
 		instance->set_visibility_range_fade_mode(GeometryInstance3D::VISIBILITY_RANGE_FADE_SELF);
 	}
 	if (!p_rep.shell) {
@@ -1081,34 +1936,92 @@ void _add_groom_instance(Context &p_ctx, const GroomSource &p_source, const Meta
 void _add_grooms(Context &p_ctx, const Vector<GroomSource> &p_sources) {
 	ERR_FAIL_COND_MSG(p_ctx.head_surface.is_empty(), "MetaHuman: no head LOD 0 to bind the grooms to.");
 	const float strand_fraction = p_ctx.option("metahuman/hair/strand_fraction", 1.0f);
+	const ColliderVertices body_vertices = _collider_vertices(p_ctx);
 	for (const GroomSource &source : p_sources) {
+		using namespace MetaHumanHair;
 		Vector<GroomRepresentation> reps;
+		Vector<String> suffixes; // Per representation, to keep the mesh names apart.
+		MetaHumanGroom groom;
+		bool loaded = false;
+		const auto load = [&]() {
+			if (!loaded) {
+				loaded = MetaHumanGroom::load(source.path, groom) == OK;
+			}
+			return loaded;
+		};
+		const auto add = [&](const GroomRepresentation &p_rep, const String &p_suffix = String()) {
+			reps.push_back(p_rep);
+			suffixes.push_back(p_suffix);
+		};
 		switch (source.kind) {
 			case GROOM_SCALP: {
 				const int mode = p_ctx.option("metahuman/hair/scalp", (int)SCALP_STRANDS);
-				const float switch_distance = p_ctx.option("metahuman/hair/scalp_strand_distance", 3.0f);
-				if (mode == SCALP_STRANDS) {
-					GroomRepresentation strands;
-					strands.opaque = true;
-					strands.strand_fraction = p_ctx.option("metahuman/hair/scalp_strand_fraction", 0.2f);
-					strands.max_points = p_ctx.option("metahuman/hair/scalp_strand_points", 10);
-					strands.visible_to = switch_distance;
-					strands.crossfade = 0.5;
-					reps.push_back(strands);
-				}
-				if (mode == SCALP_STRANDS) {
+				const float switch_distance = p_ctx.option("metahuman/hair/scalp_strand_distance", 6.0f);
+				// Ribbons are left out only where the strand pass draws the strands.
+				const int ribbons = mode == SCALP_STRANDS && bool(p_ctx.option("metahuman/hair/strand_pass", false))
+						? int(p_ctx.option("metahuman/hair/scalp_ribbons", (int)SCALP_RIBBONS_ALL))
+						: (int)SCALP_RIBBONS_ALL;
+				if (mode == SCALP_STRANDS && ribbons != SCALP_RIBBONS_NONE) {
+					// Fewer and wider strands with distance: the same mass of hair for fewer triangles.
+					const float fraction = p_ctx.option("metahuman/hair/scalp_strand_fraction", 0.4f);
+					const int points = p_ctx.option("metahuman/hair/scalp_strand_points", 10);
+					static const float tier_end[] = { 1.5f, 3.0f, 0.0f };
+					static const float tier_share[] = { 1.0f, 0.5f, 0.25f };
+					static const float tier_points[] = { 1.0f, 0.75f, 0.6f };
+					static const char *tier_suffix[] = { "", "_mid", "_far" };
+					float from = 0.0f;
+					// The far step alone stands in from the camera to the shell.
+					for (int tier = ribbons == SCALP_RIBBONS_FAR ? 2 : 0; tier < 3 && from < switch_distance; tier++) {
+						GroomRepresentation strands;
+						strands.opaque = true;
+						strands.strand_fraction = fraction * tier_share[tier];
+						strands.width_scale = 1.0f / tier_share[tier];
+						strands.max_points = MAX(4, (int)Math::round(points * tier_points[tier]));
+						strands.visible_from = from;
+						const float to = tier_end[tier] > 0.0f ? MIN(tier_end[tier], switch_distance) : switch_distance;
+						strands.visible_to = to;
+						// Nothing fades: a fading mesh is drawn blended, with no depth prepass, and every strand behind
+						// another is shaded. The set thins to what takes over from it instead.
+						if (to < switch_distance) {
+							// Into the next strand set, which is half of this one: thinned to it just short of the
+							// handover, then both are drawn for a few centimetres (they are the same strands, so
+							// the overlap costs little and no distance leaves a gap).
+							strands.thin_from = to * THIN_FROM;
+							strands.thin_to = to * THIN_TO;
+							strands.thin_keep = tier_share[tier + 1] / tier_share[tier];
+							strands.visible_to = to * THIN_OVERLAP;
+						} else {
+							// Into the shell: the strands go while it is already there behind them.
+							strands.thin_from = to;
+							strands.thin_to = to * SHELL_STRANDS_GONE;
+							strands.thin_keep = 0.0f;
+							strands.visible_to = to * SHELL_STRANDS_GONE * THIN_OVERLAP;
+						}
+						add(strands, tier_suffix[tier]);
+						from = to;
+					}
 					GroomRepresentation shadow;
 					shadow.shell = true;
 					shadow.shadows_only = true;
 					shadow.visible_to = switch_distance;
-					reps.push_back(shadow);
+					add(shadow);
 				}
-				if (mode == SCALP_STRANDS || mode == SCALP_SHELL) {
+				if (ribbons == SCALP_RIBBONS_NONE) {
+					// The shell is the stand-in at every distance, and what casts the strands' shadow.
+					GroomRepresentation shell;
+					shell.shell = true;
+					shell.casting_shell = true;
+					add(shell);
+				} else if (mode == SCALP_STRANDS || mode == SCALP_SHELL) {
 					GroomRepresentation shell;
 					shell.shell = true;
 					shell.visible_from = mode == SCALP_STRANDS ? switch_distance : 0.0f;
-					shell.crossfade = mode == SCALP_STRANDS ? 0.5f : 0.0f;
-					reps.push_back(shell);
+					if (mode == SCALP_STRANDS) {
+						shell.visible_from = switch_distance * SHELL_APPEAR_FROM;
+						shell.appear_from = switch_distance * SHELL_APPEAR_FROM;
+						shell.appear_to = switch_distance * SHELL_APPEAR_TO;
+					}
+					add(shell);
 				}
 			} break;
 			case GROOM_EYEBROWS:
@@ -1116,7 +2029,7 @@ void _add_grooms(Context &p_ctx, const Vector<GroomSource> &p_sources) {
 					GroomRepresentation strands;
 					strands.strand_fraction = strand_fraction;
 					strands.visible_to = FACE_LOD_DISTANCES[3];
-					reps.push_back(strands);
+					add(strands);
 				}
 				break;
 			case GROOM_EYELASHES:
@@ -1124,35 +2037,85 @@ void _add_grooms(Context &p_ctx, const Vector<GroomSource> &p_sources) {
 					GroomRepresentation strands;
 					strands.strand_fraction = strand_fraction;
 					strands.visible_to = FACE_LOD_DISTANCES[3];
-					reps.push_back(strands);
+					add(strands);
 				}
 				break;
 			case GROOM_FUZZ:
 				if (p_ctx.option("metahuman/hair/fuzz", (int)STRANDS_NONE) == STRANDS_ON) {
 					GroomRepresentation strands;
 					strands.strand_fraction = strand_fraction;
-					strands.visible_to = FACE_LOD_DISTANCES[0];
-					reps.push_back(strands);
+					strands.visible_to = FUZZ_DISTANCE;
+					strands.fade_out = FUZZ_FADE;
+					add(strands);
 				}
 				break;
 			case GROOM_UNKNOWN:
-				WARN_PRINT(vformat("MetaHuman: skipping groom '%s': not scalp hair, eyebrows, eyelashes or fuzz.", source.path));
+			case GROOM_BEARD:
+			case GROOM_MUSTACHE:
+				// Beards, moustaches and grooms of other names: short face grooms, bound to the head like the brows,
+				// without a shell or a simulation.
+				if (p_ctx.option("metahuman/hair/beard", (int)STRANDS_ON) == STRANDS_ON && load()) {
+					double length = 0.0;
+					for (uint32_t c = 0; c < groom.get_curve_count(); c++) {
+						for (uint32_t i = groom.curve_offsets[c] + 1; i < groom.curve_offsets[c + 1]; i++) {
+							length += groom.points[i].distance_to(groom.points[i - 1]);
+						}
+					}
+					GroomRepresentation strands;
+					strands.strand_fraction = strand_fraction;
+					strands.visible_to = FACE_LOD_DISTANCES[3];
+					// A dense beard has to sort against itself; stubble blends like the brows.
+					strands.opaque = groom.get_curve_count() > 5000 && length / groom.get_curve_count() > 0.005;
+					add(strands);
+					if (source.kind == GROOM_UNKNOWN) {
+						print_verbose(vformat("MetaHuman: groom '%s' is of no known kind; drawn as a short face groom.", source.path));
+					}
+				}
 				break;
 		}
-		if (reps.is_empty()) {
+		if (reps.is_empty() || !load()) {
 			continue;
 		}
-		MetaHumanGroom groom;
-		if (MetaHumanGroom::load(source.path, groom) != OK) {
-			continue;
+		// What is drawn also shadows: itself and the skin.
+		if (source.kind == GROOM_SCALP) {
+			p_ctx.scalp_strands.append(groom);
+		}
+		if (source.kind != GROOM_FUZZ && source.kind != GROOM_UNKNOWN) {
+			p_ctx.all_strands.append(groom);
+		}
+		if (source.kind == GROOM_EYEBROWS) {
+			for (uint32_t c = 0; c < groom.get_curve_count(); c++) {
+				if (!groom.is_guide[c] && groom.get_curve_size(c) > 0) {
+					p_ctx.brow_roots.push_back(groom.points[groom.curve_offsets[c]]);
+				}
+			}
+		}
+		HairVolume volume;
+		for (const GroomRepresentation &rep : reps) {
+			if (!rep.shell && rep.opaque) {
+				volume.build(groom);
+				break;
+			}
+		}
+		if (source.kind == GROOM_SCALP && p_ctx.option("metahuman/hair/strand_pass", false) && int(p_ctx.option("metahuman/hair/scalp_ribbons", (int)SCALP_RIBBONS_ALL)) != SCALP_RIBBONS_ALL) {
+			// The strand pass takes its colors and widths from the near step's material, which is not made.
+			const Ref<ShaderMaterial> material = _hair_material(p_ctx, source, false, 0.0f, MetaHumanHair::groom_color_is_color(groom));
+			material->set_shader_parameter("root_darkening", 0.5);
+			material->set_shader_parameter("width_scale", 1.0);
+			p_ctx.strand_materials.insert(source.path, material);
 		}
 		GroomDynamics dynamics;
-		const bool dynamic = source.kind == GROOM_SCALP && p_ctx.option("metahuman/hair/dynamic", true) && _build_dynamics(p_ctx, groom, dynamics);
-		for (const GroomRepresentation &rep : reps) {
-			_add_groom_instance(p_ctx, source, groom, rep, dynamic ? &dynamics : nullptr);
+		const bool dynamic = source.kind == GROOM_SCALP && source.simulate && p_ctx.option("metahuman/hair/dynamic", true) &&
+				_build_dynamics(p_ctx, groom, source.collision_radius, body_vertices, dynamics);
+		for (int i = 0; i < reps.size(); i++) {
+			_add_groom_instance(p_ctx, source, groom, volume, reps[i], dynamic ? &dynamics : nullptr, suffixes[i]);
 		}
 		if (dynamic && !dynamics.mesh_names.is_empty()) {
 			MetaHumanHairSimulator *simulator = memnew(MetaHumanHairSimulator);
+			// Past the distance where strands give way to the shell (and its fade), the hair is too
+			// small for its sway to show.
+			const float shell_distance = p_ctx.option("metahuman/hair/scalp_strand_distance", 6.0f);
+			simulator->set_simulation_distance(MAX(shell_distance + 0.5f, shell_distance * SHELL_STRANDS_GONE * THIN_OVERLAP) * float(p_ctx.option("metahuman/lods/distance_scale", 1.0f)));
 			simulator->set_name(source.path.get_file().get_basename().capitalize().replace(" ", "") + "Simulator");
 			simulator->set_simulation(dynamics.simulation);
 			TypedArray<NodePath> meshes;
@@ -1164,6 +2127,87 @@ void _add_grooms(Context &p_ctx, const Vector<GroomSource> &p_sources) {
 			p_ctx.pending_modifiers.push_back(simulator);
 		}
 	}
+}
+
+// Hair shadows: the density grids, the scalp mask and the node that keeps the grids on the head.
+void _add_hair_shadows(Context &p_ctx, const Vector<GroomSource> &p_sources) {
+	using namespace MetaHumanHairShadowImport;
+	Ref<Texture2D> mask;
+	Color tint;
+	if (p_ctx.option("metahuman/hair/scalp_mask", true) && !p_ctx.head_arrays.is_empty() &&
+			!(p_ctx.scalp_strands.is_empty() && p_ctx.brow_roots.is_empty())) {
+		const Ref<Image> image = bake_root_mask(p_ctx.head_arrays, p_ctx.scalp_strands.roots, p_ctx.brow_roots, 512);
+		if (image.is_valid()) {
+			image->generate_mipmaps();
+			mask = ImageTexture::create_from_image(image);
+		}
+		// The color of the hair at its root: the scalp groom's, else the brows'.
+		Color color(0.035, 0.018, 0.009);
+		for (const GroomSource &source : p_sources) {
+			const Dictionary hair_color = source.material.get("hair_color", Dictionary());
+			if ((source.kind == MetaHumanHair::GROOM_SCALP || source.kind == MetaHumanHair::GROOM_EYEBROWS) && hair_color.has("color")) {
+				const Color base = _color(hair_color["color"], color);
+				color = _ramp_at(Dictionary(hair_color.get("ramps", Dictionary())).get("root_to_tip", Array()), 0.0, base);
+				if (source.kind == MetaHumanHair::GROOM_SCALP) {
+					break;
+				}
+			}
+		}
+		tint = Color(Math::sqrt(color.r), Math::sqrt(color.g), Math::sqrt(color.b)).linear_to_srgb();
+	}
+
+	const Ref<MetaHumanHairDensity> hair_density = p_ctx.option("metahuman/hair/density_shadow", true)
+			? build_density(p_ctx.scalp_strands, p_ctx.head_occluder, OCCLUDER_SCALE)
+			: Ref<MetaHumanHairDensity>();
+	const Ref<MetaHumanHairDensity> skin_density = p_ctx.option("metahuman/hair/skin_occlusion", true)
+			? build_density(p_ctx.all_strands, Ref<TriangleMesh>(), 1.0f)
+			: Ref<MetaHumanHairDensity>();
+
+	TypedArray<NodePath> hair_meshes;
+	TypedArray<NodePath> skin_meshes;
+	for (int i = 0; i < p_ctx.skeleton->get_child_count(); i++) {
+		ImporterMeshInstance3D *instance = Object::cast_to<ImporterMeshInstance3D>(p_ctx.skeleton->get_child(i));
+		if (!instance || instance->get_mesh().is_null()) {
+			continue;
+		}
+		const Ref<ImporterMesh> mesh = instance->get_mesh();
+		for (int s = 0; s < mesh->get_surface_count(); s++) {
+			const Ref<ShaderMaterial> material = mesh->get_surface_material(s);
+			if (material.is_null() || material->get_shader().is_null()) {
+				continue;
+			}
+			const String code = material->get_shader()->get_code();
+			const NodePath path("../" + String(instance->get_name()));
+			if (code.contains("#define HAIR_DENSITY_SHADOW")) {
+				hair_meshes.push_back(path);
+			}
+			if (code.contains("uniform float hair_occlusion_density")) {
+				skin_meshes.push_back(path);
+				// Fuzz counts three times over: it has none of the skin's baked occlusion or bent normal, and must not
+				// stay lit in a crevice the skin around it has gone dark in.
+				const float denser = code.contains("uniform float surface_light") ? 3.0f : 1.0f;
+				material->set_shader_parameter("hair_occlusion_density", denser * float(p_ctx.option("metahuman/hair/skin_occlusion_density", 3.0f)));
+				material->set_shader_parameter("hair_occlusion_light", p_ctx.option("metahuman/hair/skin_occlusion_light", 0.7f));
+			}
+			// The mask is in the head's UVs: the other skin keeps its black default.
+			if (mask.is_valid() && code.contains("sampler2D scalp_mask") && String(instance->get_name()).begins_with("head_lod")) {
+				material->set_shader_parameter("scalp_mask", mask);
+				material->set_shader_parameter("scalp_tint", tint);
+			}
+			break;
+		}
+	}
+	if ((hair_density.is_null() || hair_meshes.is_empty()) && (skin_density.is_null() || skin_meshes.is_empty())) {
+		return;
+	}
+	MetaHumanHairShadow *shadow = memnew(MetaHumanHairShadow);
+	shadow->set_name("HairShadow");
+	shadow->set_hair_density(hair_density);
+	shadow->set_skin_density(skin_density);
+	shadow->set_hair_meshes(hair_meshes);
+	shadow->set_skin_meshes(skin_meshes);
+	// After the rig, which poses the head.
+	p_ctx.pending_modifiers.push_back(shadow);
 }
 
 // Clothing ---------------------------------------------------------------------------------------
@@ -1399,25 +2443,43 @@ void EditorSceneFormatImporterMetaHuman::get_import_options(const String &p_path
 	r_options->push_back(ResourceImporter::ImportOption(PropertyInfo(Variant::INT, "metahuman/lods/body_lod_count", PROPERTY_HINT_RANGE, "1,4,1"), 4));
 	r_options->push_back(ResourceImporter::ImportOption(PropertyInfo(Variant::FLOAT, "metahuman/lods/distance_scale", PROPERTY_HINT_RANGE, "0.1,10,0.01"), 1.0));
 	r_options->push_back(ResourceImporter::ImportOption(PropertyInfo(Variant::BOOL, "metahuman/materials/subsurface_scattering"), true));
+	r_options->push_back(ResourceImporter::ImportOption(PropertyInfo(Variant::BOOL, "metahuman/materials/eye_scatter"), true));
 	r_options->push_back(ResourceImporter::ImportOption(PropertyInfo(Variant::FLOAT, "metahuman/materials/skin_detail_size", PROPERTY_HINT_RANGE, "0.002,0.05,0.0005,suffix:m"), 0.012));
-	r_options->push_back(ResourceImporter::ImportOption(PropertyInfo(Variant::INT, "metahuman/hair/scalp", PROPERTY_HINT_ENUM, "None,Shell,Strands"), SCALP_STRANDS));
-	r_options->push_back(ResourceImporter::ImportOption(PropertyInfo(Variant::FLOAT, "metahuman/hair/scalp_strand_fraction", PROPERTY_HINT_RANGE, "0.02,1,0.01"), 0.2));
+	r_options->push_back(ResourceImporter::ImportOption(PropertyInfo(Variant::STRING, "metahuman/materials/wrinkle_masks", PROPERTY_HINT_DIR), "res://metahuman_wrinkle_masks"));
+	r_options->push_back(ResourceImporter::ImportOption(PropertyInfo(Variant::BOOL, "metahuman/materials/region_pores"), true));
+	r_options->push_back(ResourceImporter::ImportOption(PropertyInfo(Variant::INT, "metahuman/hair/scalp", PROPERTY_HINT_ENUM, "None,Shell,Strands", PROPERTY_USAGE_DEFAULT | PROPERTY_USAGE_UPDATE_ALL_IF_MODIFIED), SCALP_STRANDS));
+	r_options->push_back(ResourceImporter::ImportOption(PropertyInfo(Variant::FLOAT, "metahuman/hair/scalp_strand_fraction", PROPERTY_HINT_RANGE, "0.02,1,0.01"), 0.4));
 	r_options->push_back(ResourceImporter::ImportOption(PropertyInfo(Variant::INT, "metahuman/hair/scalp_strand_points", PROPERTY_HINT_RANGE, "4,64,1"), 10));
-	r_options->push_back(ResourceImporter::ImportOption(PropertyInfo(Variant::FLOAT, "metahuman/hair/scalp_strand_distance", PROPERTY_HINT_RANGE, "0.5,20,0.1,suffix:m"), 3.0));
+	r_options->push_back(ResourceImporter::ImportOption(PropertyInfo(Variant::FLOAT, "metahuman/hair/scalp_strand_distance", PROPERTY_HINT_RANGE, "0.5,20,0.1,suffix:m"), 6.0));
 	r_options->push_back(ResourceImporter::ImportOption(PropertyInfo(Variant::INT, "metahuman/hair/scalp_strand_coverage", PROPERTY_HINT_ENUM, "Solid,Hashed (needs TAA)"), SCALP_COVERAGE_SOLID));
 	r_options->push_back(ResourceImporter::ImportOption(PropertyInfo(Variant::BOOL, "metahuman/hair/dynamic"), true));
 	r_options->push_back(ResourceImporter::ImportOption(PropertyInfo(Variant::INT, "metahuman/hair/guide_points", PROPERTY_HINT_RANGE, "4,64,1"), 16));
+	r_options->push_back(ResourceImporter::ImportOption(PropertyInfo(Variant::BOOL, "metahuman/hair/strand_pass", PROPERTY_HINT_NONE, "", PROPERTY_USAGE_DEFAULT | PROPERTY_USAGE_UPDATE_ALL_IF_MODIFIED), false));
+	r_options->push_back(ResourceImporter::ImportOption(PropertyInfo(Variant::INT, "metahuman/hair/scalp_ribbons", PROPERTY_HINT_ENUM, "All Steps,Far Step Only,None"), SCALP_RIBBONS_ALL));
+	r_options->push_back(ResourceImporter::ImportOption(PropertyInfo(Variant::BOOL, "metahuman/hair/density_shadow"), true));
+	r_options->push_back(ResourceImporter::ImportOption(PropertyInfo(Variant::BOOL, "metahuman/hair/skin_occlusion"), true));
+	r_options->push_back(ResourceImporter::ImportOption(PropertyInfo(Variant::FLOAT, "metahuman/hair/skin_occlusion_density", PROPERTY_HINT_RANGE, "0,10,0.1"), 3.0));
+	r_options->push_back(ResourceImporter::ImportOption(PropertyInfo(Variant::FLOAT, "metahuman/hair/skin_occlusion_light", PROPERTY_HINT_RANGE, "0,1,0.01"), 0.7));
+	r_options->push_back(ResourceImporter::ImportOption(PropertyInfo(Variant::BOOL, "metahuman/hair/scalp_mask"), true));
 	r_options->push_back(ResourceImporter::ImportOption(PropertyInfo(Variant::INT, "metahuman/hair/eyebrows", PROPERTY_HINT_ENUM, "None,Strands"), STRANDS_ON));
 	r_options->push_back(ResourceImporter::ImportOption(PropertyInfo(Variant::INT, "metahuman/hair/eyelashes", PROPERTY_HINT_ENUM, "DNA Cards,Strands"), EYELASHES_STRANDS));
+	r_options->push_back(ResourceImporter::ImportOption(PropertyInfo(Variant::INT, "metahuman/hair/beard", PROPERTY_HINT_ENUM, "None,Strands"), STRANDS_ON));
 	r_options->push_back(ResourceImporter::ImportOption(PropertyInfo(Variant::INT, "metahuman/hair/fuzz", PROPERTY_HINT_ENUM, "None,Strands"), STRANDS_NONE));
 	r_options->push_back(ResourceImporter::ImportOption(PropertyInfo(Variant::FLOAT, "metahuman/hair/strand_fraction", PROPERTY_HINT_RANGE, "0.05,1,0.01"), 1.0));
 	r_options->push_back(ResourceImporter::ImportOption(PropertyInfo(Variant::FLOAT, "metahuman/hair/shell_voxel_size_mm", PROPERTY_HINT_RANGE, "1,10,0.1"), 3.0));
 	r_options->push_back(ResourceImporter::ImportOption(PropertyInfo(Variant::INT, "metahuman/hair/shell_triangles", PROPERTY_HINT_RANGE, "500,100000,100"), 8000));
 	r_options->push_back(ResourceImporter::ImportOption(PropertyInfo(Variant::BOOL, "metahuman/textures/configure_import"), true));
 	r_options->push_back(ResourceImporter::ImportOption(PropertyInfo(Variant::INT, "metahuman/textures/max_size", PROPERTY_HINT_ENUM, "No Limit:0,512:512,1024:1024,2048:2048,4096:4096,8192:8192"), 2048));
+	r_options->push_back(ResourceImporter::ImportOption(PropertyInfo(Variant::BOOL, "metahuman/textures/high_quality_color"), true));
 }
 
 Variant EditorSceneFormatImporterMetaHuman::get_option_visibility(const String &p_path, const String &p_scene_import_type, const String &p_option, const HashMap<StringName, Variant> &p_options) {
+	if (p_option == "metahuman/hair/scalp_ribbons") {
+		// Ribbons are left out only for strand hair that the strand pass draws.
+		const HashMap<StringName, Variant>::ConstIterator pass = p_options.find("metahuman/hair/strand_pass");
+		const HashMap<StringName, Variant>::ConstIterator scalp = p_options.find("metahuman/hair/scalp");
+		return pass && bool(pass->value) && (!scalp || int(scalp->value) == SCALP_STRANDS);
+	}
 	return true;
 }
 
@@ -1483,12 +2545,11 @@ Node *EditorSceneFormatImporterMetaHuman::import_scene(const String &p_path, uin
 	if (want_face) {
 		grooms = _groom_sources(ctx);
 		for (const GroomSource &groom : grooms) {
-			if (groom.kind == GROOM_EYELASHES && ctx.option("metahuman/hair/eyelashes", (int)EYELASHES_STRANDS) == EYELASHES_STRANDS) {
+			if (groom.kind == MetaHumanHair::GROOM_EYELASHES && ctx.option("metahuman/hair/eyelashes", (int)EYELASHES_STRANDS) == EYELASHES_STRANDS) {
 				ctx.groom_eyelashes = true;
 			}
 		}
 		_add_dna_meshes(ctx, face_dna, "head", FACE_LOD_DISTANCES, (int)std::size(FACE_LOD_DISTANCES), ctx.option("metahuman/lods/face_lod_count", 8));
-		_add_grooms(ctx, grooms);
 	}
 
 #ifdef MODULE_FBX_ENABLED
@@ -1502,6 +2563,47 @@ Node *EditorSceneFormatImporterMetaHuman::import_scene(const String &p_path, uin
 		}
 	}
 #endif
+	// After the clothing, which the hair's colliders are fitted to as well as the body.
+	if (want_face) {
+		_add_grooms(ctx, grooms);
+		_add_hair_shadows(ctx, grooms);
+		// Real strands, over the ribbons made above (opt-in).
+		if (ctx.option("metahuman/hair/strand_pass", false)) {
+			MetaHumanStrandImport::FaceGroom face;
+			face.surface = &ctx.head_surface;
+			const PackedVector3Array head_vertices = ctx.head_arrays.is_empty() ? PackedVector3Array() : PackedVector3Array(ctx.head_arrays[Mesh::ARRAY_VERTEX]);
+			AABB head_bounds;
+			for (int i = 0; i < head_vertices.size(); i++) {
+				if (i == 0) {
+					head_bounds.position = head_vertices[i];
+				} else {
+					head_bounds.expand_to(head_vertices[i]);
+				}
+			}
+			face.head_center = head_bounds.get_center();
+			const float distance_scale = ctx.option("metahuman/lods/distance_scale", 1.0f);
+			for (const GroomSource &source : grooms) {
+				if (source.kind != MetaHumanHair::GROOM_SCALP) {
+					const bool fuzz = source.kind == MetaHumanHair::GROOM_FUZZ;
+					face.visible_distance = (fuzz ? FUZZ_DISTANCE : FACE_LOD_DISTANCES[3]) * distance_scale;
+					face.visible_margin = fuzz ? FUZZ_FADE * distance_scale : 0.0f;
+					if (!ctx.head_surface.is_empty() && !ctx.head_occluder.is_null()) {
+						MetaHumanStrandImport::add(ctx.skeleton, source.path, source.get_hair_width(), ctx.head_occluder, OCCLUDER_SCALE, NodePath(), &face);
+					}
+				} else {
+					// The groom's simulator, if _add_grooms() made one: it joins the skeleton later.
+					const String simulator_name = source.path.get_file().get_basename().capitalize().replace(" ", "") + "Simulator";
+					NodePath simulator;
+					for (const Node *modifier : ctx.pending_modifiers) {
+						if (modifier->get_name() == StringName(simulator_name)) {
+							simulator = NodePath("../" + simulator_name);
+						}
+					}
+					MetaHumanStrandImport::add(ctx.skeleton, source.path, source.get_hair_width(), ctx.head_occluder, OCCLUDER_SCALE, simulator, nullptr, ctx.strand_materials.has(source.path) ? ctx.strand_materials[source.path] : Ref<ShaderMaterial>());
+				}
+			}
+		}
+	}
 
 	MetaHumanRig *rig = memnew(MetaHumanRig);
 	rig->set_name("MetaHumanRig");

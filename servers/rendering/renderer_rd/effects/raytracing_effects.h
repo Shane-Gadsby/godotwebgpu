@@ -40,10 +40,39 @@
 #include "servers/rendering/renderer_rd/shaders/effects/rt_guides.glsl.gen.h"
 #include "servers/rendering/renderer_rd/shaders/effects/rt_reflections.glsl.gen.h"
 #include "servers/rendering/renderer_rd/shaders/effects/rt_shadows.glsl.gen.h"
+#include "servers/rendering/renderer_rd/shaders/effects/rt_world_cache_update.glsl.gen.h"
+#include "servers/rendering/renderer_rd/storage_rd/render_buffer_custom_data_rd.h"
 #include "servers/rendering/renderer_rd/storage_rd/render_scene_buffers_rd.h"
 #include "servers/rendering/rendering_server_enums.h"
 
 namespace RendererRD {
+
+// The world space radiance cache's buffers (shaders/effects/rt_world_cache_inc.glsl), one for each viewport that renders
+// with rendering/raytracing/world_radiance_cache. They are kept through a reconfigure: the cells are in world space.
+class RaytracingWorldCache : public RenderBufferCustomDataRD {
+	GDCLASS(RaytracingWorldCache, RenderBufferCustomDataRD);
+
+public:
+	static constexpr uint32_t CELLS = 1 << 19; // 64 bytes each: 32 MiB. A power of two: the shader masks with it.
+	static constexpr uint32_t UPDATES = 32768; // Cells an update works out, about: with more asked for, each takes a turn.
+	static constexpr uint32_t LIST = 1 << 17; // Cells a frame's list holds.
+	static constexpr uint32_t CELL_SIZE = 64;
+	static constexpr uint32_t HEADER_SIZE = 16; // The dispatch's three group counts and the list's length.
+
+	RID cells;
+	RID list; // What the trace passes ask for.
+	RID work; // The list being updated.
+	RID results; // The update's results, before they go into the cells.
+	RID args; // The update's indirect dispatch.
+	uint32_t light_hash = 0;
+	uint32_t fast_frames = 0; // Frames left of short averages, after the lighting changed.
+
+	bool allocate();
+	virtual void configure(RenderSceneBuffersRD *p_render_buffers) override {}
+	virtual void free_data() override;
+	virtual void free_data_for_reconfigure() override {}
+	~RaytracingWorldCache() { free_data(); }
+};
 
 // Ray traced passes on top of the scene's acceleration structures (RaytracingScene): the compute shaders that trace, and
 // the denoiser they share. Only ever created on a device with ray queries.
@@ -176,6 +205,10 @@ public:
 		};
 		Reflection reflection = REFLECTION_NONE;
 		Color reflection_color;
+		// The world space radiance cache off screen hits are lit from; null without it.
+		RaytracingWorldCache *cache = nullptr;
+		bool cache_sharp = false; // Each hit still works out its own lights (reflections).
+		bool cache_debug = false; // The GI pass shows the cache at the surfaces the camera sees.
 	};
 
 	struct ShadowLight {
@@ -263,8 +296,19 @@ private:
 		float misc[4];
 		float reflection[4];
 		uint32_t counts[4];
+		uint32_t cache[4];
 		float lights[HitShading::MAX_LIGHTS][8];
 		float positional[HitShading::MAX_POSITIONAL][16];
+	};
+
+	struct WorldCachePushConstant {
+		float max_distance;
+		float bias;
+		uint32_t rays;
+		uint32_t max_count;
+		uint32_t alpha_test;
+		uint32_t apply;
+		uint32_t pad[2];
 	};
 
 	struct GIPushConstant {
@@ -278,7 +322,8 @@ private:
 		uint32_t interleave;
 		uint32_t closest_hit;
 		uint32_t alpha_test;
-		uint32_t pad[2];
+		uint32_t environment_rays;
+		uint32_t pad;
 	};
 
 	struct TemporalPushConstant {
@@ -325,6 +370,13 @@ private:
 	RtGiShaderRD gi_shader;
 	RID gi_shader_version;
 	RID gi_pipelines[2]; // By whether the radiance map is an array.
+
+	RtWorldCacheUpdateShaderRD world_cache_shader;
+	RID world_cache_shader_version;
+	RID world_cache_pipelines[2]; // By whether the radiance map is an array.
+	// Bound in the cache's place where there is none: the shader's set has to be complete.
+	RID no_cache_cells;
+	RID no_cache_list;
 
 	RtReflectionsShaderRD reflections_shader;
 	RID reflections_shader_version;
@@ -420,6 +472,8 @@ public:
 		uint32_t samples = 1;
 		uint32_t interleave = 1;
 		bool closest_hit = false;
+		// Off screen hits of a pixel that get a ray for the environment's light, at most (rt_gi.glsl); 0: every one of them.
+		uint32_t environment_rays = 0;
 	};
 
 	static constexpr uint32_t TRACE_INTERLEAVE_COMPACT = 0x100; // RT_INTERLEAVE_COMPACT in rt_common_inc.glsl.
@@ -429,6 +483,11 @@ public:
 	// The interleave value a trace pass's push constant takes: p_interleave with the compact flag, unless
 	// GODOT_RT_SKIP=compact asks for the full dispatch (a debugging aid, read every frame; the same pixels either way).
 	static uint32_t trace_interleave(uint32_t p_interleave);
+
+	// Updates the cells the trace passes (and the last update's rays) asked for: after those passes, with set_hit_shading()
+	// naming the cache. p_max_distance: how far the cells' rays look for a surface; p_max_count: updates a cell's average
+	// runs over.
+	void update_world_cache(float p_max_distance, uint32_t p_max_count);
 
 	// Traces diffuse bounce rays into the noisy texture of the global illumination context.
 	void trace_gi(Ref<RenderSceneBuffersRD> p_render_buffers, RID p_depth, RID p_normal_roughness, RID p_last_frame, const GISettings &p_settings);

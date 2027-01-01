@@ -11,11 +11,11 @@ concurrency:
 
 jobs:
   # First stage: Only static checks, fast and prevent expensive builds from running.
-  # Gated on refs/heads/main so a manually-dispatched run on another branch is a no-op
-  # (push events are already restricted to main above).
+  # Push events are restricted to main above. A manual dispatch (Actions tab, or `gh workflow run runner.yml --ref webgpu-4.8`)
+  # runs the whole matrix on any branch, so a failure shows before the merge to main; only the draft release is main's alone.
 
   static-checks:
-    if: ${{ github.ref == 'refs/heads/main' && (!vars.DISABLE_GODOT_CI || github.run_attempt > 1 || github.event_name == 'workflow_dispatch') }}
+    if: ${{ !vars.DISABLE_GODOT_CI || github.run_attempt > 1 || github.event_name == 'workflow_dispatch' }}
     name: 📊 Static checks
     uses: ./.github/workflows/static_checks.yml
 
@@ -83,6 +83,7 @@ jobs:
   # of its steps ran, "The job was not acquired by Runner of type hosted"), the release is still
   # drafted without the Apple files, and its notes say so. An Apple job that ran and failed, or
   # any other failed build, still stops the draft. The first step below tells the two apart.
+  # A dispatched run on another branch stops before this stage: only main drafts a release.
 
   draft-release:
     name: 📦 Draft release
@@ -98,7 +99,7 @@ jobs:
     # Only static-checks gates the job itself: whether every other build passed is decided in its first step, where the
     # reason is written to the log. A job condition over the reusable workflows' results skipped this job silently in run
     # 51363143394, with nothing to say which result it did not accept.
-    if: always() && needs.static-checks.result == 'success'
+    if: always() && github.ref == 'refs/heads/main' && needs.static-checks.result == 'success'
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -202,6 +203,13 @@ jobs:
             artifacts \
             "${{ steps.version.outputs.version }}" \
             "artifacts/godot-webgpu-export-templates-${{ steps.version.outputs.version }}.tpz"
+
+      # NVIDIA's licence does not let the fork hand its libraries on: nothing attached to the release may hold them or
+      # have been built with DLSS.
+      - name: Check the release for NVIDIA code
+        run: |
+          shopt -s nullglob
+          python3 misc/scripts/check_no_nvidia.py artifacts/godot-webgpu-*.zip artifacts/godot-webgpu-*.tpz artifacts/editor-plugins/*
 
       - name: Draft release
         uses: softprops/action-gh-release@v3

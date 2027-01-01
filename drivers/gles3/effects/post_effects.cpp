@@ -30,8 +30,11 @@
 
 #include "post_effects.h"
 
+#include "drivers/gles3/storage/config.h"
+
 #ifdef GLES3_ENABLED
 
+#include "drivers/gles3/rasterizer_util_gles3.h"
 #include "drivers/gles3/storage/texture_storage.h"
 
 using namespace GLES3;
@@ -47,7 +50,6 @@ PostEffects::PostEffects() {
 
 	post.shader.initialize();
 	post.shader_version = post.shader.version_create();
-	post.shader.version_initialize(post.shader_version, PostShaderGLES3::MODE_DEFAULT);
 
 	{ // Screen Triangle.
 		glGenBuffers(1, &screen_triangle);
@@ -90,35 +92,43 @@ void PostEffects::_draw_screen_triangle() {
 
 void PostEffects::post_copy(
 		GLuint p_dest_framebuffer, Size2i p_dest_size, GLuint p_source_color,
-		GLuint p_source_depth, bool p_ssao_enabled, int p_ssao_quality_level, float p_ssao_strength, float p_ssao_radius,
-		Size2i p_source_size, float p_luminance_multiplier, const Glow::Level *p_glow_buffers, float p_glow_intensity,
-		float p_srgb_white, uint32_t p_view, bool p_use_multiview, uint64_t p_spec_constants, bool p_bilinear_filtering) {
+		Size2i p_source_size, float p_luminance_multiplier, const GlowSettings *p_glow,
+		float p_glow_white, uint32_t p_view, bool p_use_multiview, uint64_t p_spec_constants, bool p_bilinear_filtering, float p_upscale_sharpness, const Point2i &p_dest_origin, bool p_flip_y) {
 	glDisable(GL_DEPTH_TEST);
 	glDepthMask(GL_FALSE);
 	glDisable(GL_BLEND);
 
 	glBindFramebuffer(GL_FRAMEBUFFER, p_dest_framebuffer);
-	glViewport(0, 0, p_dest_size.x, p_dest_size.y);
+	glViewport(p_dest_origin.x, p_dest_origin.y, p_dest_size.x, p_dest_size.y);
 
 	PostShaderGLES3::ShaderVariant mode = PostShaderGLES3::MODE_DEFAULT;
 	uint64_t flags = p_spec_constants;
 	if (p_use_multiview) {
 		flags |= PostShaderGLES3::USE_MULTIVIEW;
 	}
-	if (p_glow_buffers != nullptr) {
+	if (p_glow != nullptr) {
 		flags |= PostShaderGLES3::USE_GLOW;
-	}
-	if (p_ssao_enabled) {
-		if (p_ssao_quality_level == RSE::ENV_SSAO_QUALITY_VERY_LOW) {
-			flags |= PostShaderGLES3::USE_SSAO_ABYSS;
-		} else if (p_ssao_quality_level == RSE::ENV_SSAO_QUALITY_LOW) {
-			flags |= PostShaderGLES3::USE_SSAO_LOW;
-		} else if (p_ssao_quality_level == RSE::ENV_SSAO_QUALITY_HIGH) {
-			flags |= PostShaderGLES3::USE_SSAO_HIGH;
-		} else if (p_ssao_quality_level == RSE::ENV_SSAO_QUALITY_ULTRA) {
-			flags |= PostShaderGLES3::USE_SSAO_MEGA;
-		} else {
-			flags |= PostShaderGLES3::USE_SSAO_MED;
+		switch (p_glow->blend_mode) {
+			case RSE::ENV_GLOW_BLEND_MODE_ADDITIVE:
+				flags |= PostShaderGLES3::USE_GLOW_ADD;
+				break;
+			case RSE::ENV_GLOW_BLEND_MODE_SOFTLIGHT:
+				flags |= PostShaderGLES3::USE_GLOW_SOFTLIGHT;
+				break;
+			case RSE::ENV_GLOW_BLEND_MODE_REPLACE:
+				flags |= PostShaderGLES3::USE_GLOW_REPLACE;
+				break;
+			case RSE::ENV_GLOW_BLEND_MODE_MIX:
+				flags |= PostShaderGLES3::USE_GLOW_MIX;
+				break;
+			case RSE::ENV_GLOW_BLEND_MODE_SCREEN:
+				break;
+		}
+		if (p_glow->map != 0) {
+			flags |= PostShaderGLES3::USE_GLOW_MAP;
+		}
+		if (Config::get_singleton()->radiance.encoded) {
+			flags |= PostShaderGLES3::USE_ENCODED_GLOW;
 		}
 	}
 	if (p_luminance_multiplier != 1.0) {
@@ -128,39 +138,48 @@ void PostEffects::post_copy(
 		flags |= PostShaderGLES3::USE_LIGHT_SHAFTS;
 	}
 
+	if (auto_exposure_texture != 0) {
+		flags |= PostShaderGLES3::USE_AUTO_EXPOSURE;
+	}
+
+	if (p_upscale_sharpness >= 0.0) {
+		flags |= PostShaderGLES3::USE_UPSCALE_SHARPEN;
+	}
+
+	if (p_flip_y) {
+		flags |= PostShaderGLES3::FLIP_Y;
+	}
+
 	bool success = post.shader.version_bind_shader(post.shader_version, mode, flags);
 	if (!success) {
 		return;
+	}
+	if (p_dest_framebuffer != GLES3::TextureStorage::system_fbo) {
+		// Every pixel is written below, so there is nothing to load first.
+		RasterizerUtilGLES3::invalidate_framebuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0);
 	}
 
 	GLenum texture_target = p_use_multiview ? GL_TEXTURE_2D_ARRAY : GL_TEXTURE_2D;
 	glActiveTexture(GL_TEXTURE0);
 	glBindTexture(texture_target, p_source_color);
 
-	glTexParameteri(texture_target, GL_TEXTURE_MAG_FILTER, p_bilinear_filtering ? GL_LINEAR : GL_NEAREST);
-	glTexParameteri(texture_target, GL_TEXTURE_MIN_FILTER, p_bilinear_filtering ? GL_LINEAR : GL_NEAREST);
+	// FXAA blends by reading between texels.
+	const bool filter_linear = p_bilinear_filtering || (flags & PostShaderGLES3::USE_FXAA);
+	glTexParameteri(texture_target, GL_TEXTURE_MAG_FILTER, filter_linear ? GL_LINEAR : GL_NEAREST);
+	glTexParameteri(texture_target, GL_TEXTURE_MIN_FILTER, filter_linear ? GL_LINEAR : GL_NEAREST);
 
-	if (p_ssao_enabled) {
-		glActiveTexture(GL_TEXTURE3);
-		glBindTexture(texture_target, p_source_depth);
-		glTexParameteri(texture_target, GL_TEXTURE_MAG_FILTER, GL_NEAREST); // Thanks to mrjustaguy!
-		glTexParameteri(texture_target, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-
-		post.shader.version_set_uniform(PostShaderGLES3::SSAO_INTENSITY, p_ssao_strength, post.shader_version, mode, flags);
-		post.shader.version_set_uniform(PostShaderGLES3::SSAO_RADIUS_FRAC, p_ssao_radius, post.shader_version, mode, flags);
-		post.shader.version_set_uniform(PostShaderGLES3::SSAO_PRN_UV, // This converts the UV coordinate into a pseudo-random number.
-				p_source_size.x * 1.087f * ((1.0f + sqrt(5.0f)) / 2.0f),
-				p_source_size.y * 1.087f * ((9.0f + sqrt(221.0f)) / 10.0f),
-				post.shader_version, mode, flags);
-	}
-
-	if (p_glow_buffers != nullptr) {
+	if (p_glow != nullptr) {
 		glActiveTexture(GL_TEXTURE1);
-		glBindTexture(GL_TEXTURE_2D, p_glow_buffers[0].color);
+		glBindTexture(GL_TEXTURE_2D, p_glow->glow.color);
+		if (p_glow->map != 0) {
+			glActiveTexture(GL_TEXTURE7);
+			glBindTexture(GL_TEXTURE_2D, p_glow->map);
+			post.shader.version_set_uniform(PostShaderGLES3::GLOW_MAP_STRENGTH, p_glow->map_strength, post.shader_version, mode, flags);
+		}
 
-		post.shader.version_set_uniform(PostShaderGLES3::PIXEL_SIZE, 1.0 / p_source_size.x, 1.0 / p_source_size.y, post.shader_version, mode, flags);
-		post.shader.version_set_uniform(PostShaderGLES3::GLOW_INTENSITY, p_glow_intensity, post.shader_version, mode, flags);
-		post.shader.version_set_uniform(PostShaderGLES3::SRGB_WHITE, p_srgb_white, post.shader_version, mode, flags);
+		post.shader.version_set_uniform(PostShaderGLES3::GLOW_SCALE, p_glow->glow.scale, post.shader_version, mode, flags);
+		post.shader.version_set_uniform(PostShaderGLES3::GLOW_INTENSITY, p_glow->intensity, post.shader_version, mode, flags);
+		post.shader.version_set_uniform(PostShaderGLES3::GLOW_WHITE, p_glow_white, post.shader_version, mode, flags);
 	}
 
 	if (flags & PostShaderGLES3::USE_LIGHT_SHAFTS) {
@@ -169,19 +188,29 @@ void PostEffects::post_copy(
 		post.shader.version_set_uniform(PostShaderGLES3::LIGHT_SHAFTS_SCALE, light_shafts_scale.r, light_shafts_scale.g, light_shafts_scale.b, post.shader_version, mode, flags);
 	}
 
+	if (flags & PostShaderGLES3::USE_AUTO_EXPOSURE) {
+		glActiveTexture(GL_TEXTURE3);
+		glBindTexture(GL_TEXTURE_2D, auto_exposure_texture);
+		post.shader.version_set_uniform(PostShaderGLES3::AUTO_EXPOSURE_SCALE, auto_exposure_scale, post.shader_version, mode, flags);
+	}
+
+	if (flags & PostShaderGLES3::USE_UPSCALE_SHARPEN) {
+		post.shader.version_set_uniform(PostShaderGLES3::SHARPEN_STEP, 1.0 / p_dest_size.x, 1.0 / p_dest_size.y, post.shader_version, mode, flags);
+		post.shader.version_set_uniform(PostShaderGLES3::SHARPEN_AMOUNT, Math::pow(2.0f, -p_upscale_sharpness), post.shader_version, mode, flags);
+	}
 	post.shader.version_set_uniform(PostShaderGLES3::VIEW, float(p_view), post.shader_version, mode, flags);
 	post.shader.version_set_uniform(PostShaderGLES3::LUMINANCE_MULTIPLIER, p_luminance_multiplier, post.shader_version, mode, flags);
 
 	_draw_screen_triangle();
 
 	// Reset state
-	if (p_glow_buffers != nullptr) {
+	if (p_glow != nullptr) {
 		glActiveTexture(GL_TEXTURE1);
 		glBindTexture(GL_TEXTURE_2D, 0);
-	}
-	if (p_ssao_enabled) {
-		glActiveTexture(GL_TEXTURE3);
-		glBindTexture(texture_target, 0);
+		if (p_glow->map != 0) {
+			glActiveTexture(GL_TEXTURE7);
+			glBindTexture(GL_TEXTURE_2D, 0);
+		}
 	}
 
 	if (flags & PostShaderGLES3::USE_LIGHT_SHAFTS) {
@@ -189,6 +218,12 @@ void PostEffects::post_copy(
 		glBindTexture(GL_TEXTURE_2D, 0);
 	}
 	light_shafts_texture = 0; // One frame's shafts at a time.
+
+	if (flags & PostShaderGLES3::USE_AUTO_EXPOSURE) {
+		glActiveTexture(GL_TEXTURE3);
+		glBindTexture(GL_TEXTURE_2D, 0);
+	}
+	auto_exposure_texture = 0;
 
 	// Return back to nearest
 	glActiveTexture(GL_TEXTURE0);
@@ -199,7 +234,6 @@ void PostEffects::post_copy(
 	glDisable(GL_BLEND);
 	glEnable(GL_DEPTH_TEST);
 	glDepthMask(GL_TRUE);
-	ShaderGLES3::use_program(0);
 	glBindFramebuffer(GL_FRAMEBUFFER, GLES3::TextureStorage::system_fbo);
 }
 

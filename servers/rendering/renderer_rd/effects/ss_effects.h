@@ -33,6 +33,7 @@
 #include "servers/rendering/renderer_rd/pipeline_deferred_rd.h"
 #include "servers/rendering/renderer_rd/shaders/effects/gtao.glsl.gen.h"
 #include "servers/rendering/renderer_rd/shaders/effects/screen_space_contact_shadows.glsl.gen.h"
+#include "servers/rendering/renderer_rd/shaders/effects/screen_space_contact_shadows_filter.glsl.gen.h"
 #include "servers/rendering/renderer_rd/shaders/effects/screen_space_reflection.glsl.gen.h"
 #include "servers/rendering/renderer_rd/shaders/effects/screen_space_reflection_downsample.glsl.gen.h"
 #include "servers/rendering/renderer_rd/shaders/effects/screen_space_reflection_filter.glsl.gen.h"
@@ -72,6 +73,8 @@
 #define RB_MIP_LEVEL SNAME("mip_level")
 
 #define RB_SSCS SNAME("sscs")
+#define RB_SSCS_RAW SNAME("sscs_raw")
+#define RB_SSCS_RESOLVED SNAME("sscs_resolved")
 
 class RenderSceneBuffersRD;
 
@@ -140,6 +143,11 @@ public:
 		float horizon = 0.06;
 		float sharpness = 0.98;
 
+		// GTAO only.
+		bool bent_normals = false;
+		bool visibility_bitmask = false;
+		float visibility_bitmask_thickness = 0.25;
+
 		Size2i full_screen_size;
 	};
 
@@ -149,7 +157,8 @@ public:
 	/* GTAO */
 	// GTAO replaces ASSAO when the project setting rendering/environment/ssao/method selects it. It uses the same
 	// Environment settings (SSAOSettings) and project quality settings, and writes the same RB_SCOPE_SSAO/RB_FINAL
-	// texture, so the scene shader, the AO light affect settings and the SSAO debug draw need no change.
+	// texture, so the AO light affect settings and the SSAO debug draw need no change. With bent normals that texture
+	// is RGBA8 and also holds the bent normal, which the scene shader and the SDFGI gather read.
 	void ssao_set_method(RSE::EnvironmentSSAOMethod p_method);
 
 	// Loads the GTAO shaders and makes their pipelines now, which otherwise wait for the first frame that draws GTAO.
@@ -161,6 +170,7 @@ public:
 		bool half_size = false;
 		Size2i working_size;
 		uint32_t mipmaps = 1;
+		bool bent_normals = false;
 	};
 
 	void gtao_allocate_buffers(Ref<RenderSceneBuffersRD> p_render_buffers, GTAORenderBuffers &p_gtao_buffers, const SSAOSettings &p_settings);
@@ -183,7 +193,7 @@ public:
 	RSE::SubSurfaceScatteringQuality sss_get_quality() const;
 	void sss_set_scale(float p_scale, float p_depth_scale);
 
-	void sub_surface_scattering(Ref<RenderSceneBuffersRD> p_render_buffers, RID p_diffuse, RID p_depth, const Projection &p_camera, const Size2i &p_screen_size);
+	void sub_surface_scattering(Ref<RenderSceneBuffersRD> p_render_buffers, RID p_diffuse, RID p_depth, RID p_albedo, const Projection &p_camera, const Size2i &p_screen_size);
 
 	/* Screen Space Shadows */
 	struct SSCSRenderBuffers {
@@ -197,7 +207,7 @@ public:
 	};
 
 	void sscs_allocate_buffers(Ref<RenderSceneBuffersRD> p_render_buffers, SSCSRenderBuffers &p_sscs_buffers, uint32_t p_contact_shadow_count);
-	void screen_space_contact_shadows(Ref<RenderSceneBuffersRD> p_render_buffers, SSCSRenderBuffers &p_sscs_buffers, const SSCSSettings &p_settings, const Projection *p_projections, Vector3 p_light_direction, uint32_t p_light_index, float p_blur, float p_taa_frame_count);
+	void screen_space_contact_shadows(Ref<RenderSceneBuffersRD> p_render_buffers, SSCSRenderBuffers &p_sscs_buffers, const SSCSSettings &p_settings, const Projection *p_projections, const Vector4 &p_light, uint32_t p_light_index, float p_blur, float p_taa_frame_count);
 
 private:
 	/* Settings */
@@ -465,6 +475,13 @@ private:
 		GTAO_DENOISE,
 		GTAO_DENOISE_FINAL,
 		GTAO_UPSAMPLE,
+		// The second shader group, loaded only when bent normals or the visibility bitmask are first asked for.
+		GTAO_MAIN_BENT,
+		GTAO_MAIN_BITMASK,
+		GTAO_MAIN_BENT_BITMASK,
+		GTAO_DENOISE_BENT,
+		GTAO_DENOISE_FINAL_BENT,
+		GTAO_UPSAMPLE_BENT,
 		GTAO_MAX
 	};
 
@@ -496,7 +513,8 @@ private:
 		int32_t scale;
 
 		float sky_view_z;
-		float pad[3];
+		float thickness;
+		float pad[2];
 	};
 
 	// Mirrors gtao.glsl's Params for every other mode.
@@ -520,9 +538,11 @@ private:
 		RID shader_version;
 		PipelineDeferredRD pipelines[GTAO_MAX];
 		bool ready = false; // The shader group is on and the pipelines made.
+		bool extras_ready = false; // The same for the second group.
 	} gtao;
 
 	void _ensure_gtao();
+	void _ensure_gtao_extras();
 
 	/* Screen Space Reflection */
 
@@ -617,10 +637,19 @@ private:
 	struct ScreenSpaceContactShadows {
 		ScreenSpaceContactShadowsShaderRD sscs_shader;
 		RID sscs_shader_version;
-		PipelineDeferredRD sscs_pipelines[SCREEN_SPACE_CONTACT_SHADOWS_MAX];
+		PipelineDeferredRD sscs_pipelines[SCREEN_SPACE_CONTACT_SHADOWS_MAX * 2]; // The second half writes for the filter.
 		RID border_sampler;
 
+		ScreenSpaceContactShadowsFilterShaderRD filter_shader;
+		RID filter_shader_version;
+		PipelineDeferredRD filter_pipelines[2]; // Resolve, soften.
 	} sscs;
+
+	struct ScreenSpaceContactShadowsFilterPushConstant {
+		int32_t screen_size[2];
+		float surface_thickness;
+		float blur;
+	};
 
 	struct ScreenSpaceContactShadowsPushConstant {
 		int32_t screen_size[2];
@@ -651,15 +680,24 @@ private:
 		float scale;
 
 		float depth_scale;
-		uint32_t pad[3];
+		float aspect;
+		uint32_t use_albedo;
+		uint32_t use_burley;
 	};
 
+	static constexpr int SSS_MAX_TAPS = 13;
+
 	struct SubSurfaceScattering {
+		// Burley's skin profile as taps: rgb weight, then distance as a share of the material's radius.
+		RID burley_buffer;
+		Vector3 burley_mean_free_path = Vector3(-1, -1, -1);
 		SubSurfaceScatteringPushConstant push_constant;
 		SubsurfaceScatteringShaderRD shader;
 		RID shader_version;
 		PipelineDeferredRD pipelines[SUBSURFACE_SCATTERING_MODE_MAX];
 	} sss;
+
+	void sss_update_burley_kernel(const Vector3 &p_mean_free_path);
 };
 
 } // namespace RendererRD

@@ -109,6 +109,8 @@ private:
 		struct VolumeUBO {
 			float fog_frustum_size_begin[2];
 			float fog_frustum_size_end[2];
+			float fog_frustum_center_begin[2];
+			float fog_frustum_center_end[2];
 
 			float fog_frustum_end;
 			float z_near;
@@ -150,6 +152,8 @@ private:
 		struct ParamsUBO {
 			float fog_frustum_size_begin[2];
 			float fog_frustum_size_end[2];
+			float fog_frustum_center_begin[2];
+			float fog_frustum_center_end[2];
 
 			float fog_frustum_end;
 			float ambient_inject;
@@ -197,7 +201,7 @@ private:
 
 	} volumetric_fog;
 
-	Vector3i _point_get_position_in_froxel_volume(const Vector3 &p_point, float fog_end, const Vector2 &fog_near_size, const Vector2 &fog_far_size, float volumetric_fog_detail_spread, const Vector3 &fog_size, const Transform3D &p_cam_transform);
+	Vector3i _point_get_position_in_froxel_volume(const Vector3 &p_point, float fog_end, const Vector2 &fog_near_size, const Vector2 &fog_far_size, const Vector2 &fog_near_center, const Vector2 &fog_far_center, float volumetric_fog_detail_spread, const Vector3 &fog_size, const Transform3D &p_cam_transform);
 
 	struct FogShaderData : public RendererRD::MaterialStorage::ShaderData {
 		bool valid = false;
@@ -332,6 +336,11 @@ public:
 		RID sky_uniform_set;
 
 		int last_shadow_filter = -1;
+
+		// The textures bound in the gi_dependent_sets that can be replaced without the set becoming invalid: a default
+		// stands in until the real one exists (the shadow atlases are only created once a light casts a shadow).
+		static constexpr uint32_t BOUND_TEXTURE_COUNT = 4 + RendererRD::GI::MAX_VOXEL_GI_INSTANCES;
+		RID bound_textures[BOUND_TEXTURE_COUNT];
 
 		// If the device doesn't support image atomics, use storage buffers instead.
 		RD::UniformType atomic_type = RD::UNIFORM_TYPE_IMAGE;

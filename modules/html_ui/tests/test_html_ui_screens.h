@@ -908,6 +908,24 @@ TEST_CASE("[HtmlUI][Screens] selectors: :-godot-device() and ::-godot-virtual-cu
 // ---------------------------------------------------------------------------------------------------------------------
 // gamepad comfort
 
+TEST_CASE("[HtmlUI][Screens] a slanted right stick leaves an overflow-x: hidden axis alone") {
+	ActionGuard guard;
+	HtmlView::set_input_device("gamepad");
+	HtmlView *view = make_view("<div id='box' style='overflow-x:hidden;overflow-y:auto;height:100px;width:200px'><div style='height:600px;width:900px'><button id='b' style='display:block;height:20px'>b</button></div></div>", Size2(300, 200));
+	view->set_stick_scroll_speed(1000.0f);
+	view->get_element_by_id("b")->focus();
+	Input *input = Input::get_singleton();
+	input->action_press("html_ui_scroll_down", 0.7f);
+	input->action_press("html_ui_scroll_right", 0.7f);
+	view->process_frame_for_test(0.1);
+	const Vector2 scrolled = view->get_element_by_id("box")->get_scroll_position();
+	CHECK(scrolled.y > 10.0f);
+	CHECK(scrolled.x == 0.0f);
+	input->action_release("html_ui_scroll_down");
+	input->action_release("html_ui_scroll_right");
+	memdelete(view);
+}
+
 TEST_CASE("[HtmlUI][Screens] the right stick scrolls the container under the focus") {
 	ActionGuard guard;
 	HtmlView::set_input_device("gamepad");

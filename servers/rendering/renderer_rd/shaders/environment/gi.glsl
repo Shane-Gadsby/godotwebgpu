@@ -124,6 +124,10 @@ scene_data;
 layout(r8ui, set = 0, binding = 19) uniform restrict readonly uimage2D vrs_buffer;
 #endif
 
+// GTAO's ambient occlusion texture, which holds the view space bent normal (octahedral) in gb when
+// params.use_bent_normals is set.
+layout(set = 0, binding = 20) uniform texture2D bent_normal_buffer;
+
 layout(push_constant, std430) uniform Params {
 	uint max_voxel_gi_instances;
 	bool high_quality_vct;
@@ -134,7 +138,7 @@ layout(push_constant, std430) uniform Params {
 
 	float z_near;
 	float z_far;
-	float pad2;
+	uint use_bent_normals;
 	float pad3;
 }
 params;
@@ -199,8 +203,15 @@ vec3 reconstruct_position(ivec2 screen_pos) {
 	}
 }
 
-void sdfvoxel_gi_process(uint cascade, vec3 cascade_pos, vec3 cam_pos, vec3 cam_normal, vec3 cam_specular_normal, float roughness, out vec3 diffuse_light, out vec3 specular_light) {
+// cam_diffuse_normal is where the ambient light is read from: the surface normal, or the bent normal. The probes are
+// weighted and the point is biased by the surface normal either way.
+void sdfvoxel_gi_process(uint cascade, vec3 cascade_pos, vec3 cam_pos, vec3 cam_normal, vec3 cam_diffuse_normal, vec3 cam_specular_normal, float roughness, out vec3 diffuse_light, out vec3 specular_light) {
 	cascade_pos += cam_normal * sdfgi.normal_bias;
+	// A step towards the camera too (cam_pos is relative to it): the normal only lifts a point off its own surface, so a
+	// floor pixel against a wall could land behind the wall by the depth buffer's precision and take the probes outside.
+	// DDGI calls this the view bias (Majercik et al., "Scaling Probe-Based Real-Time Dynamic Global Illumination for
+	// Production", JCGT 2021).
+	cascade_pos -= normalize(cam_pos) * 0.05;
 
 	vec3 base_pos = floor(cascade_pos);
 	//cascade_pos += mix(vec3(0.0),vec3(0.01),lessThan(abs(cascade_pos-base_pos),vec3(0.01))) * cam_normal;
@@ -208,12 +219,16 @@ void sdfvoxel_gi_process(uint cascade, vec3 cascade_pos, vec3 cam_pos, vec3 cam_
 
 	vec4 diffuse_accum = vec4(0.0);
 	vec3 specular_accum;
+	// The same sums with probes on or inside geometry left out, used where a probe in the open is well seen (below).
+	vec4 diffuse_open = vec4(0.0);
+	vec3 specular_open = vec3(0.0);
+	float open_seen = 0.0;
 
 	ivec3 tex_pos = ivec3(probe_base_pos.xy, int(cascade));
 	tex_pos.x += probe_base_pos.z * sdfgi.probe_axis_size;
 	tex_pos.xy = tex_pos.xy * (SDFGI_OCT_SIZE + 2) + ivec2(1);
 
-	vec3 diffuse_posf = (vec3(tex_pos) + vec3(octahedron_encode(cam_normal) * float(SDFGI_OCT_SIZE), 0.0)) * sdfgi.lightprobe_tex_pixel_size;
+	vec3 diffuse_posf = (vec3(tex_pos) + vec3(octahedron_encode(cam_diffuse_normal) * float(SDFGI_OCT_SIZE), 0.0)) * sdfgi.lightprobe_tex_pixel_size;
 
 	vec3 specular_posf = (vec3(tex_pos) + vec3(octahedron_encode(cam_specular_normal) * float(SDFGI_OCT_SIZE), 0.0)) * sdfgi.lightprobe_tex_pixel_size;
 
@@ -238,6 +253,7 @@ void sdfvoxel_gi_process(uint cascade, vec3 cascade_pos, vec3 cam_pos, vec3 cam_
 
 		// Compute lightprobe occlusion
 
+		float open = 1.0; // 0 for a probe on or inside geometry.
 		if (sdfgi.use_occlusion) {
 			ivec3 occ_indexv = abs((sdfgi.cascades[cascade].probe_world_offset + probe_posi) & ivec3(1, 1, 1)) * ivec3(1, 2, 4);
 			vec4 occ_mask = mix(vec4(0.0), vec4(1.0), equal(ivec4(occ_indexv.x | occ_indexv.y), ivec4(0, 1, 2, 3)));
@@ -251,7 +267,27 @@ void sdfvoxel_gi_process(uint cascade, vec3 cascade_pos, vec3 cam_pos, vec3 cam_
 			occ_pos *= sdfgi.occlusion_renormalize;
 			float occlusion = dot(textureLod(sampler3D(occlusion_texture, linear_sampler), occ_pos, 0.0), occ_mask);
 
-			weight *= max(occlusion, 0.01);
+			// Weights this small are mostly filtering between an open voxel and a closed one, and a probe outdoors is bright
+			// enough to show through even a hundredth of its weight: crush them, as DDGI does below 0.2 (Majercik et al.,
+			// "Dynamic Diffuse Global Illumination with Ray-Traced Irradiance Fields", JCGT 2019).
+			float seen = occlusion;
+			if (occlusion < 0.2) {
+				occlusion *= occlusion * occlusion / (0.2 * 0.2);
+			}
+			// The floor only keeps the weights from all being zero. It has to be tiny: where walls meet, the one probe the
+			// point can see often has a very small trilinear weight, and a 1% floor let the hidden probes outside (some
+			// hundreds of times brighter than a closed room) draw a bright seam. DDGI floors its weight at 1e-6 for the same
+			// reason: Majercik et al., "Dynamic Diffuse Global Illumination with Ray-Traced Irradiance Fields", JCGT 2019.
+			weight *= max(occlusion, 0.000001);
+			// A probe on or inside a surface sees half through it, yet the occlusion above counts it as visible to the
+			// points beside it: where a wall lies on a row of probes, that drew a white line along the wall's edges. The SDF
+			// at the probe tells such a probe apart (0 inside, one voxel's worth on a face, more in the open), and it is left
+			// out while a probe in the open is well seen. DDGI likewise switches off probes inside geometry (Majercik et
+			// al., "Scaling Probe-Based Real-Time Dynamic Global Illumination for Production", JCGT 2021). Only then: in a
+			// thin room of a coarse cascade the open probes may all be outdoors, and leaving out the others leaks them in.
+			float probe_distance = sdf_cascades_sample(cascade, linear_sampler, probe_pos * sdfgi.probe_to_uvw, 0.0).r * 255.0;
+			open = smoothstep(1.0, 2.0, probe_distance);
+			open_seen = max(open_seen, open * smoothstep(0.1, 0.4, seen));
 		}
 
 		// Compute lightprobe texture position
@@ -263,6 +299,8 @@ void sdfvoxel_gi_process(uint cascade, vec3 cascade_pos, vec3 cam_pos, vec3 cam_
 		diffuse = textureLod(sampler2DArray(lightprobe_texture, linear_sampler), pos_uvw, 0.0).rgb;
 
 		diffuse_accum += vec4(diffuse * weight * sdfgi.cascades[cascade].exposure_normalization, weight);
+		float open_weight = weight * max(open, 0.001); // Never all zero.
+		diffuse_open += vec4(diffuse * open_weight * sdfgi.cascades[cascade].exposure_normalization, open_weight);
 
 		{
 			vec3 specular = vec3(0.0);
@@ -277,30 +315,35 @@ void sdfvoxel_gi_process(uint cascade, vec3 cascade_pos, vec3 cam_pos, vec3 cam_
 			}
 
 			specular_accum += specular * weight * sdfgi.cascades[cascade].exposure_normalization;
+			specular_open += specular * open_weight * sdfgi.cascades[cascade].exposure_normalization;
 		}
 	}
 
 	if (diffuse_accum.a > 0.0) {
 		diffuse_accum.rgb /= diffuse_accum.a;
-	}
-
-	diffuse_light = diffuse_accum.rgb;
-
-	if (diffuse_accum.a > 0.0) {
 		specular_accum /= diffuse_accum.a;
 	}
+	if (diffuse_open.a > 0.0) {
+		diffuse_open.rgb /= diffuse_open.a;
+		specular_open /= diffuse_open.a;
+	}
+
+	diffuse_light = mix(diffuse_accum.rgb, diffuse_open.rgb, open_seen);
+	specular_accum = mix(specular_accum, specular_open, open_seen);
 
 	specular_light = specular_accum;
 }
 
-void sdfgi_process(vec3 vertex, vec3 normal, vec3 reflection, float roughness, out vec4 ambient_light, out vec4 reflection_light) {
+void sdfgi_process(vec3 vertex, vec3 normal, vec3 diffuse_normal, vec3 reflection, float roughness, out vec4 ambient_light, out vec4 reflection_light) {
 	//make vertex orientation the world one, but still align to camera
 	vertex.y *= sdfgi.y_mult;
 	normal.y *= sdfgi.y_mult;
+	diffuse_normal.y *= sdfgi.y_mult;
 	reflection.y *= sdfgi.y_mult;
 
 	//renormalize
 	normal = normalize(normal);
+	diffuse_normal = normalize(diffuse_normal);
 	reflection = normalize(reflection);
 
 	vec3 cam_pos = vertex;
@@ -337,7 +380,7 @@ void sdfgi_process(vec3 vertex, vec3 normal, vec3 reflection, float roughness, o
 
 		float blend;
 		vec3 diffuse, specular;
-		sdfvoxel_gi_process(cascade, cascade_pos, cam_pos, cam_normal, reflection, roughness, diffuse, specular);
+		sdfvoxel_gi_process(cascade, cascade_pos, cam_pos, cam_normal, diffuse_normal, reflection, roughness, diffuse, specular);
 
 		{
 			//process blend
@@ -367,7 +410,7 @@ void sdfgi_process(vec3 vertex, vec3 normal, vec3 reflection, float roughness, o
 			} else {
 				vec3 diffuse2, specular2;
 				cascade_pos = (cam_pos - sdfgi.cascades[cascade + 1].position) * sdfgi.cascades[cascade + 1].to_probe;
-				sdfvoxel_gi_process(cascade + 1, cascade_pos, cam_pos, cam_normal, reflection, roughness, diffuse2, specular2);
+				sdfvoxel_gi_process(cascade + 1, cascade_pos, cam_pos, cam_normal, diffuse_normal, reflection, roughness, diffuse2, specular2);
 				diffuse = mix(diffuse, diffuse2, blend);
 				specular = mix(specular, specular2, blend);
 			}
@@ -633,13 +676,23 @@ void process_gi(ivec2 pos, vec3 vertex, inout vec4 ambient_light, inout vec4 ref
 			roughness = 1.0 - roughness;
 		}
 		roughness /= (127.0 / 255.0);
-		vec3 view = -normalize(mat3(scene_data.cam_transform) * (vertex - scene_data.eye_offset[gl_GlobalInvocationID.z].xyz));
+		// An orthographic camera sees every point along its own axis.
+		vec3 view = params.orthogonal ? normalize(mat3(scene_data.cam_transform) * vec3(0.0, 0.0, 1.0)) : -normalize(mat3(scene_data.cam_transform) * (vertex - scene_data.eye_offset[gl_GlobalInvocationID.z].xyz));
 		vertex = mat3(scene_data.cam_transform) * vertex;
 		normal = normalize(mat3(scene_data.cam_transform) * normal);
 		vec3 reflection = normalize(reflect(-view, normal));
 
 #ifdef USE_SDFGI
-		sdfgi_process(vertex, normal, reflection, roughness, ambient_light, reflection_light);
+		vec3 diffuse_normal = normal;
+		if (params.use_bent_normals != 0u) {
+			// Octahedral decode, as effects/gtao.glsl encodes it.
+			vec2 e = texelFetch(sampler2D(bent_normal_buffer, linear_sampler), pos, 0).gb * 2.0 - 1.0;
+			vec3 bent = vec3(e, 1.0 - abs(e.x) - abs(e.y));
+			float t = max(-bent.z, 0.0);
+			bent.xy += vec2(bent.x >= 0.0 ? -t : t, bent.y >= 0.0 ? -t : t);
+			diffuse_normal = normalize(mat3(scene_data.cam_transform) * normalize(bent));
+		}
+		sdfgi_process(vertex, normal, diffuse_normal, reflection, roughness, ambient_light, reflection_light);
 #endif
 
 #ifdef USE_VOXEL_GI_INSTANCES

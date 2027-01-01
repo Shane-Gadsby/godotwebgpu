@@ -210,7 +210,7 @@ bool transform_is_participant(const LayoutTree &p_tree, BoxId p_box) {
 	if (!st || b.anonymous || b.type == BOX_TEXT || b.type == BOX_INLINE || st->position == POSITION_FIXED) {
 		return false;
 	}
-	if (!st->has_transform_family() && !st->backface_hidden) {
+	if (!st->has_transform_family() && !st->transform3d().backface_hidden) {
 		return false;
 	}
 	const BoxId parent = transform_logical_parent(p_tree, p_box);
@@ -263,7 +263,7 @@ Matrix4 transform_parent_perspective(const LayoutTree &p_tree, BoxId p_box) {
 		return Matrix4();
 	}
 	const Box &pb = p_tree.boxes[parent];
-	if (!pb.style || pb.style->perspective <= 0.0f) {
+	if (!pb.style || pb.style->transform3d().perspective <= 0.0f) {
 		return Matrix4();
 	}
 	// Inside a scroll container the content is laid out where it is and drawn moved by the scroll; the perspective origin stays on the box.
@@ -276,7 +276,7 @@ Matrix4 transform_box_matrix(const LayoutTree &p_tree, BoxId p_box, bool *r_any)
 	bool any = false;
 	Matrix4 m;
 	const BoxId parent = transform_logical_parent(p_tree, p_box);
-	if (parent != INVALID_BOX && p_tree.boxes[parent].style && p_tree.boxes[parent].style->perspective > 0.0f && b.style) {
+	if (parent != INVALID_BOX && p_tree.boxes[parent].style && p_tree.boxes[parent].style->transform3d().perspective > 0.0f && b.style) {
 		m = transform_parent_perspective(p_tree, p_box);
 		any = true;
 	}
@@ -632,7 +632,7 @@ bool bsp_sort(const LayoutTree &p_tree, LocalVector<TransformPlane> &r_planes, b
 			bp.pi[r] /= n;
 		}
 		const Box &b = p_tree.boxes[pl.box];
-		if (!pl.in_front || (b.style && b.style->backface_hidden && transform_plane_is_backface(pl.matrix)) || (p_for_paint && !transform_plane_may_paint(p_tree, pl.box))) {
+		if (!pl.in_front || (b.style && b.style->transform3d().backface_hidden && transform_plane_is_backface(pl.matrix)) || (p_for_paint && !transform_plane_may_paint(p_tree, pl.box))) {
 			bp.usable = false;
 			continue;
 		}
@@ -713,7 +713,7 @@ bool transform_plane_may_paint(const LayoutTree &p_tree, BoxId p_box) {
 	if (!st || b.type == BOX_REPLACED || b.type == BOX_TEXT) {
 		return true;
 	}
-	if (st->background_color.a > 0.0f || !st->background_layers.is_empty() || !st->box_shadow.is_empty() || !st->filter.is_empty() || !st->backdrop_filter.is_empty() || st->has_mask() || !st->box_reflect.none) {
+	if (st->background_color.a > 0.0f || !st->background_layers.is_empty() || !st->box_shadow.is_empty() || !st->effects().filter.is_empty() || !st->effects().backdrop_filter.is_empty() || st->has_mask() || !st->mask().box_reflect.none) {
 		return true;
 	}
 	if (st->outline_style != BORDER_NONE && st->outline_width > 0.0f) {

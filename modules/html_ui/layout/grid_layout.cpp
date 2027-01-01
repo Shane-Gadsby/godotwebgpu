@@ -29,6 +29,7 @@
 /**************************************************************************/
 
 #include "flexgrid_common.h"
+#include "layout_work_stats.h"
 
 #include "core/templates/hash_map.h"
 #include "core/templates/local_vector.h"
@@ -400,7 +401,7 @@ public:
 	void run(const AvailableSpace &p_space, float p_cb_w, float p_cb_h);
 	void run_masonry(float p_cb_h);
 	void run_masonry_rows(float p_cb_h);
-	float intrinsic_width(bool p_max);
+	float intrinsic_width(bool p_max, float *r_other = nullptr);
 };
 
 // ---------------------------------------------------------------- Setup
@@ -497,7 +498,7 @@ void GridLayout::build_names() {
 		}
 	}
 	// Implicit named lines from grid-template-areas: `name-start` and `name-end` (CSS Grid 7.3).
-	const GridTemplateAreas &areas = style.grid_template_areas;
+	const GridTemplateAreas &areas = style.grid().grid_template_areas;
 	if (areas.columns > 0 && areas.rows > 0) {
 		HashMap<StringName, Rect2i> rects;
 		for (int r = 0; r < areas.rows; r++) {
@@ -682,9 +683,9 @@ void GridLayout::resolve_axis(const Edge &p_s, const Edge &p_e, int p_ax, bool &
 
 // CSS Grid 8.5: the auto-placement algorithm.
 void GridLayout::place_items() {
-	const int major = (style.grid_auto_flow & GRID_AUTO_FLOW_COLUMN) ? 0 : 1; // the axis the cursor wraps along
+	const int major = (style.grid().grid_auto_flow & GRID_AUTO_FLOW_COLUMN) ? 0 : 1; // the axis the cursor wraps along
 	const int minor = 1 - major;
-	const bool dense = (style.grid_auto_flow & GRID_AUTO_FLOW_DENSE) != 0;
+	const bool dense = (style.grid().grid_auto_flow & GRID_AUTO_FLOW_DENSE) != 0;
 
 	int min_start[2] = { 0, 0 };
 	for (GridItem &it : items) {
@@ -799,7 +800,7 @@ void GridLayout::place_items() {
 
 void GridLayout::build_tracks(int p_ax) {
 	const float basis = content_size[p_ax];
-	const Vector<GridTrackSize> &autos = p_ax == 0 ? style.grid_auto_columns : style.grid_auto_rows;
+	const Vector<GridTrackSize> &autos = p_ax == 0 ? style.grid().grid_auto_columns : style.grid().grid_auto_rows;
 	GridTrackSize default_auto;
 	default_auto.kind = GridTrackSize::LENGTH;
 	default_auto.min = Length::make(Length::AUTO);
@@ -919,7 +920,7 @@ void GridLayout::compute_gutters(int p_ax) {
 void GridLayout::fetch_imports() {
 	for (int ax = 0; ax < 2; ax++) {
 		sub_axis[ax] = false;
-		const GridTrackList &list = ax == 0 ? style.grid_template_columns : style.grid_template_rows;
+		const GridTrackList &list = ax == 0 ? style.grid().grid_template_columns : style.grid().grid_template_rows;
 		if (!list.subgrid) {
 			continue;
 		}
@@ -934,9 +935,10 @@ void GridLayout::fetch_imports() {
 }
 
 void GridLayout::prepare() {
+	layout_work().grid_setups++;
 	rtl = style.direction == DIRECTION_RTL;
 	for (int ax = 0; ax < 2; ax++) {
-		const GridTrackList &list = ax == 0 ? style.grid_template_columns : style.grid_template_rows;
+		const GridTrackList &list = ax == 0 ? style.grid().grid_template_columns : style.grid().grid_template_rows;
 		exp[ax] = Expanded();
 		if (sub_axis[ax]) {
 			const SubgridImport &imp = import_[ax];
@@ -966,7 +968,7 @@ void GridLayout::prepare() {
 		expand_template(list, content_size[ax], gap[ax], exp[ax]);
 		explicit_count[ax] = (int)exp[ax].tracks.size();
 	}
-	const GridTemplateAreas &areas = style.grid_template_areas;
+	const GridTemplateAreas &areas = style.grid().grid_template_areas;
 	explicit_count[0] = MAX(explicit_count[0], areas.columns);
 	explicit_count[1] = MAX(explicit_count[1], areas.rows);
 	build_names();
@@ -1010,8 +1012,8 @@ void GridLayout::mark_subgrid_items() {
 		if (b.type != BOX_GRID || !b.style) {
 			continue;
 		}
-		it.sub[0] = b.style->grid_template_columns.subgrid && !style.grid_template_columns.masonry;
-		it.sub[1] = b.style->grid_template_rows.subgrid && !style.grid_template_rows.masonry;
+		it.sub[0] = b.style->grid().grid_template_columns.subgrid && !style.grid().grid_template_columns.masonry;
+		it.sub[1] = b.style->grid().grid_template_rows.subgrid && !style.grid().grid_template_rows.masonry;
 	}
 }
 
@@ -1191,6 +1193,7 @@ float GridLayout::measure_content_height(GridItem &p_it) {
 	if (p_it.content_h >= 0.0f) {
 		return p_it.content_h;
 	}
+	layout_work().grid_height_measures++;
 	const float w = p_it.used_w >= 0.0f ? p_it.used_w : e.max_content_width(p_it.id);
 	p_it.content_h = snap(e.height_for_width(p_it.id, w));
 	const Box &b = e.box(p_it.id);
@@ -1203,6 +1206,7 @@ float GridLayout::measure_content_height(GridItem &p_it) {
 // The outer size an item contributes to a track in one axis (CSS Grid 6.6, 11.5.1): kind 0 min-content contribution,
 // 1 max-content contribution, 2 minimum contribution.
 float GridLayout::contribution(GridItem &p_it, int p_ax, int p_kind) {
+	layout_work().grid_contributions++;
 	const Box &b = e.box(p_it.id);
 	const ComputedStyle &s = *b.style;
 	const float margins = margin_sum(p_it, p_ax);
@@ -1514,7 +1518,7 @@ float GridLayout::tracks_total(int p_ax) const {
 // Clamps a content-box size of the container in an axis by its min/max size (rows only: the width is decided before).
 float GridLayout::clamp_content(int p_ax, float p_value) {
 	if (p_ax == 1 && !intrinsic) {
-		return e.clamp_height(id, p_value + cs.pbv, -1.0f) - cs.pbv;
+		return e.clamp_height(id, p_value + cs.pbv, cs.cb_h) - cs.pbv;
 	}
 	return p_value;
 }
@@ -1598,6 +1602,8 @@ void GridLayout::size_axis(int p_ax, float p_avail, bool p_max_content) {
 	if (n == 0) {
 		return;
 	}
+	layout_work().grid_axes_sized++;
+	layout_work().grid_tracks_sized += n;
 	// The items of the subgrids in this axis size the tracks instead of the subgrids themselves.
 	struct VirtualItems {
 		LocalVector<GridItem> &items;
@@ -1650,9 +1656,18 @@ void GridLayout::size_axis(int p_ax, float p_avail, bool p_max_content) {
 			continue;
 		}
 		has_item[i] = 1;
-		acc_minimum[i] = MAX(acc_minimum[i], contribution(it, p_ax, 2));
-		acc_minc[i] = MAX(acc_minc[i], contribution(it, p_ax, 0));
-		acc_maxc[i] = MAX(acc_maxc[i], contribution(it, p_ax, 1));
+		// Only the contributions the track's functions read below (task 704): a track of a fixed size reads none of them, and an item of it is not
+		// measured (a text item would build a paragraph for each, a stretched one would be laid out to find a height nobody reads).
+		const Track &rt = T[i];
+		if (rt.min_fn == Track::AUTO) {
+			acc_minimum[i] = MAX(acc_minimum[i], contribution(it, p_ax, 2));
+		}
+		if (rt.min_fn == Track::MIN_CONTENT || rt.max_fn == Track::MIN_CONTENT) {
+			acc_minc[i] = MAX(acc_minc[i], contribution(it, p_ax, 0));
+		}
+		if (rt.min_fn == Track::MAX_CONTENT || rt.max_fn == Track::MAX_CONTENT || rt.max_fn == Track::AUTO || rt.max_fn == Track::FIT_CONTENT) {
+			acc_maxc[i] = MAX(acc_maxc[i], contribution(it, p_ax, 1));
+		}
 	}
 	for (int i = 0; i < n; i++) {
 		Track &t = T[i];
@@ -1873,6 +1888,8 @@ void GridLayout::size_axis(int p_ax, float p_avail, bool p_max_content) {
 		float fr = 0.0f;
 		if (p_avail >= 0.0f) {
 			fr = find_fr(p_ax, 0, n, p_avail);
+		} else if (intrinsic && !p_max_content) {
+			fr = 0.0f; // 11.7.1: under a min-content constraint the used flex fraction is zero, so `1fr 1fr` is as wide as the two items' own minimums, not twice the widest
 		} else {
 			fr = 0.0f;
 			for (const Track &t : T) {
@@ -2096,9 +2113,9 @@ void GridLayout::place_out_of_flow(const Vector2 &p_content_origin) {
 				al[ax] = phys;
 			}
 			b.has_static_area = true;
-			b.static_area = Rect2(p_content_origin, Vector2(cs.content_w, content_size[1] >= 0.0f ? content_size[1] : 0.0f));
-			b.static_align_x = al[0];
-			b.static_align_y = al[1];
+			b.rare_mut().static_area = Rect2(p_content_origin, Vector2(cs.content_w, content_size[1] >= 0.0f ? content_size[1] : 0.0f));
+			b.rare_mut().static_align_x = al[0];
+			b.rare_mut().static_align_y = al[1];
 			b.border_rect.position = p_content_origin;
 		}
 		if (b.containing_block != id) {
@@ -2145,7 +2162,7 @@ void GridLayout::place_out_of_flow(const Vector2 &p_content_origin) {
 		}
 		if (any) {
 			b.has_abspos_cb = true;
-			b.abspos_cb = Rect2(Vector2(lo[0], lo[1]), Vector2(MAX(0.0f, hi[0] - lo[0]), MAX(0.0f, hi[1] - lo[1])));
+			b.rare_mut().abspos_cb = Rect2(Vector2(lo[0], lo[1]), Vector2(MAX(0.0f, hi[0] - lo[0]), MAX(0.0f, hi[1] - lo[1])));
 		}
 	}
 }
@@ -2205,8 +2222,8 @@ void GridLayout::set_baselines() {
 void GridLayout::record_used_tracks() {
 	Box &self = e.box(id);
 	for (int ax = 0; ax < 2; ax++) {
-		GridUsedAxis &u = self.grid_used[ax];
-		const GridTrackList &list = ax == 0 ? style.grid_template_columns : style.grid_template_rows;
+		GridUsedAxis &u = self.rare_mut().grid_used[ax];
+		const GridTrackList &list = ax == 0 ? style.grid().grid_template_columns : style.grid().grid_template_rows;
 		if (list.masonry || (list.subgrid && !sub_axis[ax]) || tracks[ax].is_empty()) {
 			u.valid = false;
 			continue;
@@ -2259,15 +2276,19 @@ void GridLayout::run(const AvailableSpace &p_space, float p_cb_w, float p_cb_h) 
 	gap[1] = snap(resolve_px(style.row_gap, cs.content_h));
 	// `grid-template-rows: masonry` (the draft's spelling), or display: grid-lanes with lanes that are columns (the default direction).
 	// grid-lanes-direction: normal takes the direction from the templates: lanes that are rows when only grid-template-rows is given.
-	const bool lanes_rows = style.display_grid_lanes && (style.grid_lanes_direction == 1 || (style.grid_lanes_direction == 0 && !style.grid_template_rows.none && style.grid_template_columns.none));
+	const bool lanes_rows = style.display_grid_lanes && (style.grid().grid_lanes_direction == 1 || (style.grid().grid_lanes_direction == 0 && !style.grid().grid_template_rows.none && style.grid().grid_template_columns.none));
 	const bool lanes = style.display_grid_lanes && !lanes_rows;
 	if (lanes_rows) {
-		e.box(id).grid_used[0].valid = e.box(id).grid_used[1].valid = false;
+		if (e.box(id).has_rare()) {
+			e.box(id).rare_mut().grid_used[0].valid = e.box(id).rare_mut().grid_used[1].valid = false;
+		}
 		run_masonry_rows(p_cb_h);
 		return;
 	}
-	if (lanes || (style.grid_template_rows.masonry && !style.grid_template_columns.masonry)) {
-		e.box(id).grid_used[0].valid = e.box(id).grid_used[1].valid = false;
+	if (lanes || (style.grid().grid_template_rows.masonry && !style.grid().grid_template_columns.masonry)) {
+		if (e.box(id).has_rare()) {
+			e.box(id).rare_mut().grid_used[0].valid = e.box(id).rare_mut().grid_used[1].valid = false;
+		}
 		run_masonry(p_cb_h);
 		return;
 	}
@@ -2301,7 +2322,9 @@ void GridLayout::run(const AvailableSpace &p_space, float p_cb_w, float p_cb_h) 
 		registered.push_back(Pair<int, BoxId>(0, it.id));
 		Box &sbx = e.box(it.id);
 		sbx.cache_cur.valid = false;
-		sbx.cache_prev.valid = false;
+		if (sbx.has_cache_prev()) {
+			sbx.cache_prev_mut().valid = false;
+		}
 		sbx.summary_state = false;
 		sbx.hfw_valid = false;
 	}
@@ -2373,7 +2396,9 @@ void GridLayout::run(const AvailableSpace &p_space, float p_cb_w, float p_cb_h) 
 		if (it.sub[0] || it.sub[1]) {
 			Box &sbx = e.box(it.id);
 			sbx.cache_cur.valid = false; // what it lays out depends on the tracks, which its cache key does not hold
-			sbx.cache_prev.valid = false;
+			if (sbx.has_cache_prev()) {
+				sbx.cache_prev_mut().valid = false;
+			}
 			sbx.summary_state = false;
 			sbx.hfw_valid = false;
 		}
@@ -2388,7 +2413,7 @@ void GridLayout::run(const AvailableSpace &p_space, float p_cb_w, float p_cb_h) 
 
 	// Size containment: the content does not make the box taller (min-height and max-height still apply).
 	const bool size_contained = (e.size_axes(id) & CONTAINER_AXIS_BLOCK) != 0;
-	e.box(id).border_rect.size = Vector2(cs.width, cs.height >= 0.0f ? cs.height : (size_contained ? snap(e.clamp_height(id, cs.pbv + e.contain_intrinsic(id, false), p_cb_h)) : snap(inner_h + cs.pbv)));
+	e.box(id).border_rect.size = Vector2(cs.width, cs.height >= 0.0f ? cs.height : (size_contained ? snap(e.clamp_height(id, cs.pbv + e.contain_intrinsic(id, false), p_cb_h)) : snap(container_auto_height(e, id, inner_h + cs.pbv, cs.pbv, p_cb_h))));
 	place_out_of_flow(content_origin);
 	set_baselines();
 	record_used_tracks();
@@ -2404,7 +2429,7 @@ void GridLayout::run_masonry(float p_cb_h) {
 	rtl = style.direction == DIRECTION_RTL;
 	exp[0] = Expanded();
 	exp[1] = Expanded();
-	expand_template(style.grid_template_columns, content_size[0], gap[0], exp[0]);
+	expand_template(style.grid().grid_template_columns, content_size[0], gap[0], exp[0]);
 	explicit_count[0] = (int)exp[0].tracks.size();
 	explicit_count[1] = 0;
 	build_names();
@@ -2462,7 +2487,7 @@ void GridLayout::run_masonry(float p_cb_h) {
 		order.push_back(i);
 	}
 	// A percentage is of the content box in the grid axis (the width, for lanes that are columns), `infinite` is a tolerance nothing is outside of.
-	const float tolerance = style.flow_tolerance.kind == Length::FIXED ? MAX(0.0f, resolve_px(style.flow_tolerance, cs.content_w >= 0.0f ? cs.content_w : 0.0f)) : style.font_size;
+	const float tolerance = style.grid().flow_tolerance.kind == Length::FIXED ? MAX(0.0f, resolve_px(style.grid().flow_tolerance, cs.content_w >= 0.0f ? cs.content_w : 0.0f)) : style.font_size;
 	LocalVector<float> top;
 	top.resize(items.size());
 	float tallest = 0.0f;
@@ -2529,7 +2554,7 @@ void GridLayout::run_masonry(float p_cb_h) {
 		place_box(e, it.id, Vector2(area.position.x + it.x_off, content_origin.y + top[i] + it.y_off));
 	}
 	const bool size_contained = (e.size_axes(id) & CONTAINER_AXIS_BLOCK) != 0;
-	e.box(id).border_rect.size = Vector2(cs.width, cs.height >= 0.0f ? cs.height : (size_contained ? snap(e.clamp_height(id, cs.pbv + e.contain_intrinsic(id, false), p_cb_h)) : snap(inner_h + cs.pbv)));
+	e.box(id).border_rect.size = Vector2(cs.width, cs.height >= 0.0f ? cs.height : (size_contained ? snap(e.clamp_height(id, cs.pbv + e.contain_intrinsic(id, false), p_cb_h)) : snap(container_auto_height(e, id, inner_h + cs.pbv, cs.pbv, p_cb_h))));
 	place_out_of_flow(content_origin);
 	set_baselines();
 }
@@ -2543,7 +2568,7 @@ void GridLayout::run_masonry_rows(float p_cb_h) {
 	rtl = style.direction == DIRECTION_RTL;
 	exp[0] = Expanded();
 	exp[1] = Expanded();
-	expand_template(style.grid_template_rows, content_size[1], gap[1], exp[1]);
+	expand_template(style.grid().grid_template_rows, content_size[1], gap[1], exp[1]);
 	explicit_count[0] = 0;
 	explicit_count[1] = (int)exp[1].tracks.size();
 	build_names();
@@ -2599,7 +2624,7 @@ void GridLayout::run_masonry_rows(float p_cb_h) {
 		running.push_back(0.0f);
 	}
 	// A percentage is of the content box in the grid axis (the height, for lanes that are rows).
-	const float tolerance = style.flow_tolerance.kind == Length::FIXED ? MAX(0.0f, resolve_px(style.flow_tolerance, cs.content_h >= 0.0f ? cs.content_h : 0.0f)) : style.font_size;
+	const float tolerance = style.grid().flow_tolerance.kind == Length::FIXED ? MAX(0.0f, resolve_px(style.grid().flow_tolerance, cs.content_h >= 0.0f ? cs.content_h : 0.0f)) : style.font_size;
 	LocalVector<float> left;
 	left.resize(items.size());
 	int prev_lane = -1;
@@ -2671,12 +2696,12 @@ void GridLayout::run_masonry_rows(float p_cb_h) {
 		place_box(e, it.id, Vector2(x, area.position.y + it.y_off));
 	}
 	const bool size_contained = (e.size_axes(id) & CONTAINER_AXIS_BLOCK) != 0;
-	e.box(id).border_rect.size = Vector2(cs.width, cs.height >= 0.0f ? cs.height : (size_contained ? snap(e.clamp_height(id, cs.pbv + e.contain_intrinsic(id, false), p_cb_h)) : snap(inner_h + cs.pbv)));
+	e.box(id).border_rect.size = Vector2(cs.width, cs.height >= 0.0f ? cs.height : (size_contained ? snap(e.clamp_height(id, cs.pbv + e.contain_intrinsic(id, false), p_cb_h)) : snap(container_auto_height(e, id, inner_h + cs.pbv, cs.pbv, p_cb_h))));
 	place_out_of_flow(content_origin);
 	set_baselines();
 }
 
-float GridLayout::intrinsic_width(bool p_max) {
+float GridLayout::intrinsic_width(bool p_max, float *r_other) {
 	intrinsic = true;
 	const ComputedStyle &s = style;
 	cs.pbh = style_pb(s, true);
@@ -2707,7 +2732,17 @@ float GridLayout::intrinsic_width(bool p_max) {
 	for (const Track &t : tracks[0]) {
 		total += t.base + t.gutter_after;
 	}
-	return snap(total + cs.pbh);
+	const float result = snap(total + cs.pbh);
+	if (r_other) {
+		// The other width from the same set-up (task 704): the tracks are sized again, the template and the placement are not made again.
+		size_axis(0, -1.0f, !p_max);
+		float other_total = 0.0f;
+		for (const Track &t : tracks[0]) {
+			other_total += t.base + t.gutter_after;
+		}
+		*r_other = snap(other_total + cs.pbh);
+	}
+	return result;
 }
 
 } // namespace
@@ -2717,12 +2752,12 @@ void LayoutEngine::layout_grid_container(BoxId p_box, const AvailableSpace &p_sp
 	layout.run(p_space, p_cb_width, p_cb_height);
 }
 
-float LayoutEngine::grid_intrinsic_width(BoxId p_box, bool p_max) {
+float LayoutEngine::grid_intrinsic_width(BoxId p_box, bool p_max, float *r_other) {
 	if (size_axes(p_box) & CONTAINER_AXIS_INLINE) {
 		return FlexGrid::snap(FlexGrid::style_pb(*box(p_box).style, true) + contain_intrinsic(p_box, true)); // Inline-size containment: no content size, contain-intrinsic-size instead.
 	}
 	GridLayout layout(*this, p_box);
-	return layout.intrinsic_width(p_max);
+	return layout.intrinsic_width(p_max, r_other);
 }
 
 } // namespace HtmlUI

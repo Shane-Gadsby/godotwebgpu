@@ -59,7 +59,7 @@ namespace HtmlUI {
 //   optional      block period 100 ms; never swaps in (a font that is not there by then is for the next page)
 //
 // The periods count from the first time the face was wanted: here the start of the document. HtmlView.font_load_delay (or the project
-// setting `html_ui/debug/font_load_delay`, in seconds: a slow disk, a throttled export) holds every face back until that many seconds,
+// setting `html_ui/debug/font_load_delay`, in milliseconds: a slow disk, a throttled export) holds every face back until that long,
 // which makes the periods visible on a machine whose files arrive at once. HtmlView::update_now() is the synchronous update: it waits
 // for the faces on their way (a script that asks for the page now wants it as it will look).
 class FontDisplay {
@@ -102,6 +102,7 @@ private:
 		bool blocked = false; // the family is counted as blocked
 		bool as_resource = false; // loaded by ResourceLoader's threaded request (else `job`)
 		bool plain = false; // a sandboxed page's: the file is read as a font file, never by ResourceLoader or taken from its cache
+		bool from_file = false; // read from the file by a job of this view (and then offered to the other views: see shared_font())
 		Job *job = nullptr;
 		int64_t task = -1;
 		bool done = false; // registered, or given up
@@ -120,7 +121,7 @@ public:
 private:
 	HashMap<String, Ref<Font>> loaded; // by path: kept across sheet changes
 	double elapsed = 0.0;
-	float load_delay = -1.0f; // -1: the project setting
+	double load_delay = -1.0; // seconds; // -1: the project setting
 
 	void _start(Pending &p);
 	// Whether the load of p has finished (its font is set, or it failed and font is null).
@@ -128,8 +129,8 @@ private:
 	void _release(Pending &p);
 
 public:
-	void set_load_delay(float p_seconds) { load_delay = p_seconds; }
-	float get_load_delay() const;
+	void set_load_delay(double p_seconds) { load_delay = p_seconds; }
+	double get_load_delay() const;
 	// Whether a view's first layout waits for its faces (they are local files: the wait is a read). Where loads run on the main thread
 	// anyway (a build with no worker threads: a web export without thread support loads each face inside add()) the wait costs nothing
 	// and the page is laid out once, in its own font; elsewhere the first frame goes on in the fallback, and the text that wants a face is
@@ -146,7 +147,10 @@ public:
 	// Waits for every face on its way (their arrival still follows the clock and the debug delay: call tick() after).
 	void wait_all();
 	bool is_waiting() const { return !pending.is_empty(); }
+	uint32_t get_held_count() const { return pending.size(); } // the faces still kept (tests: a face that is done is not)
 	bool is_loading() const;
+	// Whether a face of this set is yet to be registered (tick() registers it into the list in force: the view puts its own back first).
+	bool has_unfinished() const;
 	// Faces kept from before (the sheet changed): what the view has loaded in all.
 	int get_loaded_count() const { return loaded.size(); }
 	~FontDisplay() { begin(); }

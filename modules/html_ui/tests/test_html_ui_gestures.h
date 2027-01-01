@@ -155,7 +155,7 @@ TEST_CASE("[HtmlUI][Gestures] long press: cancelled by moving, by cancelling the
 	seen.clear();
 	seen.prevent = false;
 	{
-		SettingScope quick("html_ui/gestures/long_press_time", 0.2);
+		SettingScope quick("html_ui/gestures/long_press_time", 200.0);
 		view->gui_input(touch(0, Vector2(100, 100), true));
 		view->process_frame_for_test(0.25);
 		CHECK(seen.joined() == "-godot-long-press@t,contextmenu@t");
@@ -199,7 +199,7 @@ TEST_CASE("[HtmlUI][Gestures] double tap: two quick taps close together") {
 	CHECK(seen.joined() == "");
 	// A wider window by the setting.
 	{
-		SettingScope wide("html_ui/gestures/double_tap_time", 1.0);
+		SettingScope wide("html_ui/gestures/double_tap_time", 1000.0);
 		view->process_frame_for_test(1.5);
 		tap(Vector2(100, 100));
 		view->process_frame_for_test(0.7);
@@ -244,7 +244,7 @@ TEST_CASE("[HtmlUI][Gestures] swipe: direction and velocity, and what is too sho
 	swipe(Vector2(50, 100), Vector2(250, 100), 1.5); // too slow
 	CHECK(seen.joined() == "");
 	{
-		SettingScope patient("html_ui/gestures/swipe_time", 2.0);
+		SettingScope patient("html_ui/gestures/swipe_time", 2000.0);
 		SettingScope slow("html_ui/gestures/swipe_velocity", 50.0);
 		swipe(Vector2(50, 100), Vector2(250, 100), 1.5);
 		CHECK(seen.joined() == "-godot-swipe@t");

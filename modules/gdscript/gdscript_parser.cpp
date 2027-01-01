@@ -147,6 +147,7 @@ GDScriptParser::GDScriptParser() {
 		register_annotation(MethodInfo("@icon", PropertyInfo(Variant::STRING, "icon_path")), AnnotationInfo::SCRIPT, &GDScriptParser::icon_annotation);
 		register_annotation(MethodInfo("@static_unload"), AnnotationInfo::SCRIPT, &GDScriptParser::static_unload_annotation);
 		register_annotation(MethodInfo("@abstract"), AnnotationInfo::SCRIPT | AnnotationInfo::CLASS | AnnotationInfo::FUNCTION, &GDScriptParser::abstract_annotation);
+		register_annotation(MethodInfo("@observable"), AnnotationInfo::SCRIPT | AnnotationInfo::CLASS | AnnotationInfo::VARIABLE, &GDScriptParser::observable_annotation);
 		// Onready annotation.
 		register_annotation(MethodInfo("@onready"), AnnotationInfo::VARIABLE, &GDScriptParser::onready_annotation);
 		// Export annotations.
@@ -449,7 +450,9 @@ Error GDScriptParser::parse(const String &p_source_code, const String &p_script_
 	Vector<BlockRecord> *log = block_log; // GDB: `clear()` resets every member.
 	Vector<QuestionMarkRecord> *question_log = question_mark_log;
 	Vector<ArrowReturnRecord> *arrow_log = arrow_return_log;
+	const int levels = max_nesting;
 	clear();
+	max_nesting = levels;
 	block_log = log;
 	question_mark_log = question_log;
 	arrow_return_log = arrow_log;
@@ -861,6 +864,10 @@ void GDScriptParser::parse_program() {
 
 	parse_class_body(true);
 
+	if (has_observable_annotation(head)) {
+		make_class_observable(head);
+	}
+
 	head->end_line = current.end_line;
 	head->end_column = current.end_column;
 
@@ -963,6 +970,7 @@ bool GDScriptParser::has_class(const GDScriptParser::ClassNode *p_class) const {
 }
 
 GDScriptParser::ClassNode *GDScriptParser::parse_class(bool p_is_static) {
+	const Nesting nesting_scope(this);
 	ClassNode *n_class = alloc_node<ClassNode>();
 
 	make_completion_context(COMPLETION_DECLARATION, n_class);
@@ -1117,6 +1125,22 @@ void GDScriptParser::parse_class_member(T *(GDScriptParser::*p_parse_function)(b
 			doc_comment_line = annotation->start_line - 1;
 		}
 #endif // TOOLS_ENABLED
+	}
+
+	if constexpr (std::is_same_v<T, VariableNode>) {
+		for (const AnnotationNode *annotation : member->annotations) {
+			if (annotation->name == SNAME("@observable")) {
+				make_observable(member, true);
+				break;
+			}
+		}
+		if (member->property == VariableNode::PROP_NONE && current_class != nullptr && has_observable_annotation(current_class) && current_class->outer == nullptr) {
+			make_observable(member, false); // the whole script is `@observable`: its annotations came before its first member
+		}
+	} else if constexpr (std::is_same_v<T, ClassNode>) {
+		if (has_observable_annotation(member)) {
+			make_class_observable(member);
+		}
 	}
 
 #ifdef TOOLS_ENABLED
@@ -1989,6 +2013,7 @@ bool GDScriptParser::register_annotation(const MethodInfo &p_info, uint32_t p_ta
 }
 
 GDScriptParser::SuiteNode *GDScriptParser::parse_suite(const String &p_context, SuiteNode *p_suite, bool p_for_lambda) {
+	const Nesting nesting_scope(this);
 	SuiteNode *suite = p_suite != nullptr ? p_suite : alloc_node<SuiteNode>();
 	// GDB: Every block is a suite after its `:`.
 	const bool logged = previous.type == GDScriptTokenizer::Token::COLON;
@@ -2439,6 +2464,7 @@ GDScriptParser::ForNode *GDScriptParser::parse_for() {
 }
 
 GDScriptParser::IfNode *GDScriptParser::parse_if(const String &p_token) {
+	const Nesting nesting_scope(this);
 	IfNode *n_if = alloc_node<IfNode>();
 
 	n_if->condition = parse_expression(false);
@@ -2655,6 +2681,7 @@ GDScriptParser::MatchBranchNode *GDScriptParser::parse_match_branch() {
 }
 
 GDScriptParser::PatternNode *GDScriptParser::parse_match_pattern(PatternNode *p_root_pattern) {
+	const Nesting nesting_scope(this);
 	PatternNode *pattern = alloc_node<PatternNode>();
 	reset_extents(pattern, current);
 
@@ -2833,7 +2860,16 @@ GDScriptParser::WhileNode *GDScriptParser::parse_while() {
 	return n_while;
 }
 
+void GDScriptParser::_refuse_nesting() {
+	push_error("Safe mode: nested too deeply.");
+	// Nothing more is read, so every function that is recursing sees the end of the file and returns.
+	while (current.type != GDScriptTokenizer::Token::TK_EOF) {
+		advance();
+	}
+}
+
 GDScriptParser::ExpressionNode *GDScriptParser::parse_precedence(Precedence p_precedence, bool p_can_assign, bool p_stop_on_assign) {
+	const Nesting nesting_scope(this);
 	// Switch multiline mode on for grouping tokens.
 	// Do this early to avoid the tokenizer generating whitespace tokens.
 	switch (current.type) {
@@ -3957,6 +3993,7 @@ GDScriptParser::ExpressionNode *GDScriptParser::parse_invalid_token(ExpressionNo
 }
 
 GDScriptParser::TypeNode *GDScriptParser::parse_type(bool p_allow_void) {
+	const Nesting nesting_scope(this);
 	TypeNode *type = alloc_node<TypeNode>();
 	reset_extents(type, current);
 	make_completion_context(p_allow_void ? COMPLETION_TYPE_NAME_OR_VOID : COMPLETION_TYPE_NAME, type);
@@ -4628,6 +4665,112 @@ bool GDScriptParser::abstract_annotation(AnnotationNode *p_annotation, Node *p_t
 		return true;
 	}
 	ERR_FAIL_V_MSG(false, R"("@abstract" annotation can only be applied to classes and functions.)");
+}
+
+bool GDScriptParser::observable_annotation(AnnotationNode *p_annotation, Node *p_target, ClassNode *p_class) {
+	// The setters are made while parsing (make_observable); this only accepts the annotation where it may be.
+	return true;
+}
+
+bool GDScriptParser::has_observable_annotation(const ClassNode *p_class) {
+	for (const AnnotationNode *annotation : p_class->annotations) {
+		if (annotation->name == SNAME("@observable")) {
+			return true;
+		}
+	}
+	return false;
+}
+
+// Every plain member variable of a class marked `@observable`: not a static one, not one that has a getter or a setter of its own, not one
+// whose name starts with an underscore (those are the script's own, not the model's).
+void GDScriptParser::make_class_observable(ClassNode *p_class) {
+	for (const ClassNode::Member &member : p_class->members) {
+		if (member.type != ClassNode::Member::VARIABLE) {
+			continue;
+		}
+		make_observable(member.variable, false);
+	}
+}
+
+bool GDScriptParser::make_observable(VariableNode *p_variable, bool p_explicit) {
+	if (p_variable->setter != nullptr && p_variable->property == VariableNode::PROP_INLINE && p_variable->setter->identifier != nullptr && p_variable->setter_parameter != nullptr && p_variable->setter_parameter->name == SNAME("@value")) {
+		return true; // made already (the variable and its class both say `@observable`)
+	}
+	if (!p_explicit && String(p_variable->identifier->name).begins_with("_")) {
+		return false; // the whole class is `@observable`: names that start with an underscore are the script's own
+	}
+	if (p_variable->is_static || p_variable->property != VariableNode::PROP_NONE) {
+		if (p_explicit) {
+			push_error(vformat(R"("@observable" cannot be applied to variable "%s": it is static, or it has a setter or getter of its own (call notify_property() there).)", p_variable->identifier->name), p_variable);
+		}
+		return false;
+	}
+
+	const StringName name = p_variable->identifier->name;
+
+	FunctionNode *function = alloc_recovery_node<FunctionNode>();
+	reset_extents(function, p_variable);
+	IdentifierNode *function_identifier = alloc_recovery_node<IdentifierNode>();
+	set_synthetic_extents(function_identifier);
+	function_identifier->name = "@" + String(name) + "_setter";
+	function->identifier = function_identifier;
+	function->is_static = false;
+
+	// The parameter's name cannot be written in a script, so it never hides a member (a variable called `value`).
+	ParameterNode *parameter = alloc_recovery_node<ParameterNode>();
+	reset_extents(parameter, p_variable);
+	IdentifierNode *parameter_identifier = alloc_recovery_node<IdentifierNode>();
+	set_synthetic_extents(parameter_identifier);
+	parameter_identifier->name = SNAME("@value");
+	parameter->identifier = parameter_identifier;
+	function->parameters_indices[parameter_identifier->name] = 0;
+	function->parameters.push_back(parameter);
+
+	SuiteNode *body = alloc_recovery_node<SuiteNode>();
+	reset_extents(body, p_variable);
+	body->parent_function = function;
+	body->add_local(parameter, function);
+
+	// `name = @value`: inside its own setter a variable is written directly, so this does not call the setter again.
+	IdentifierNode *target = alloc_recovery_node<IdentifierNode>();
+	reset_extents(target, p_variable);
+	target->name = name;
+	target->suite = body;
+	IdentifierNode *source = alloc_recovery_node<IdentifierNode>();
+	set_synthetic_extents(source);
+	source->name = parameter_identifier->name;
+	source->suite = body;
+	source->source = IdentifierNode::FUNCTION_PARAMETER;
+	source->parameter_source = parameter;
+	source->source_function = function;
+	AssignmentNode *assignment = alloc_recovery_node<AssignmentNode>();
+	reset_extents(assignment, p_variable);
+	assignment->operation = AssignmentNode::OP_NONE;
+	assignment->variant_op = Variant::OP_MAX;
+	assignment->assignee = target;
+	assignment->assigned_value = source;
+	body->statements.push_back(assignment);
+
+	// `notify_property(&"name")`
+	IdentifierNode *callee = alloc_recovery_node<IdentifierNode>();
+	reset_extents(callee, p_variable);
+	callee->name = SNAME("notify_property");
+	callee->suite = body;
+	LiteralNode *argument = alloc_recovery_node<LiteralNode>();
+	reset_extents(argument, p_variable);
+	argument->value = name;
+	CallNode *call = alloc_recovery_node<CallNode>();
+	reset_extents(call, p_variable);
+	call->callee = callee;
+	call->function_name = callee->name;
+	call->arguments.push_back(argument);
+	body->statements.push_back(call);
+
+	function->body = body;
+	p_variable->property = VariableNode::PROP_INLINE;
+	p_variable->setter = function;
+	p_variable->setter_parameter = parameter_identifier;
+	return true;
 }
 
 bool GDScriptParser::onready_annotation(AnnotationNode *p_annotation, Node *p_target, ClassNode *p_class) {

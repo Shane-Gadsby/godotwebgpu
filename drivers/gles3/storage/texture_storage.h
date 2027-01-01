@@ -37,6 +37,7 @@
 #include "core/templates/paged_array.h"
 #include "core/templates/rb_map.h"
 #include "core/templates/rid_owner.h"
+#include "drivers/gles3/effects/scratch_buffers.h"
 #include "drivers/gles3/shaders/canvas_sdf.glsl.gen.h"
 #include "drivers/gles3/storage/config.h"
 #include "servers/rendering/rendering_server_enums.h"
@@ -164,6 +165,8 @@ struct Texture {
 	bool is_proxy = false;
 	bool is_from_native_handle = false;
 	bool is_render_target = false;
+	// The texture of a render target which is drawn straight into the window, so it has no picture (see get_texture()).
+	bool screen_only = false;
 
 	RID proxy_to;
 	LocalVector<RID> proxies;
@@ -204,6 +207,11 @@ struct Texture {
 	GLuint tex_id = 0;
 
 	uint16_t stored_cube_sides = 0;
+
+	// The size, levels and internal format of the storage the last upload made (of 2D, cube and array textures).
+	Size2i storage_size;
+	int storage_mipmaps = 0;
+	GLenum storage_internal_format = 0;
 
 	RenderTarget *render_target = nullptr;
 
@@ -254,101 +262,161 @@ struct Texture {
 	}
 
 	// texture state
+
+	// Writes the filter or repeat into the texture object, which must be bound on the active unit. For uploads and for passes of
+	// the renderer's own; the next `gl_bind()` may replace it.
 	void gl_set_filter(RSE::CanvasItemTextureFilter p_filter) {
+		state_claimed = false;
 		if (p_filter == state_filter) {
 			return;
 		}
-		Config *config = Config::get_singleton();
 		state_filter = p_filter;
 		GLenum pmin = GL_NEAREST;
 		GLenum pmag = GL_NEAREST;
-		GLint max_lod = 0;
 		GLfloat anisotropy = 1.0f;
-		switch (state_filter) {
-			case RSE::CANVAS_ITEM_TEXTURE_FILTER_NEAREST: {
-				pmin = GL_NEAREST;
-				pmag = GL_NEAREST;
-				max_lod = 0;
-			} break;
-			case RSE::CANVAS_ITEM_TEXTURE_FILTER_LINEAR: {
-				pmin = GL_LINEAR;
-				pmag = GL_LINEAR;
-				max_lod = 0;
-			} break;
-			case RSE::CANVAS_ITEM_TEXTURE_FILTER_NEAREST_WITH_MIPMAPS_ANISOTROPIC: {
-				anisotropy = config->anisotropic_level;
-			};
-				[[fallthrough]];
-			case RSE::CANVAS_ITEM_TEXTURE_FILTER_NEAREST_WITH_MIPMAPS: {
-				pmag = GL_NEAREST;
-				if (mipmaps <= 1) {
-					pmin = GL_NEAREST;
-					max_lod = 0;
-				} else if (config->use_nearest_mip_filter) {
-					pmin = GL_NEAREST_MIPMAP_NEAREST;
-					max_lod = mipmaps - 1;
-				} else {
-					pmin = GL_NEAREST_MIPMAP_LINEAR;
-					max_lod = mipmaps - 1;
-				}
-			} break;
-			case RSE::CANVAS_ITEM_TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC: {
-				anisotropy = config->anisotropic_level;
-			};
-				[[fallthrough]];
-			case RSE::CANVAS_ITEM_TEXTURE_FILTER_LINEAR_WITH_MIPMAPS: {
-				pmag = GL_LINEAR;
-				if (mipmaps <= 1) {
-					pmin = GL_LINEAR;
-					max_lod = 0;
-				} else if (config->use_nearest_mip_filter) {
-					pmin = GL_LINEAR_MIPMAP_NEAREST;
-					max_lod = mipmaps - 1;
-				} else {
-					pmin = GL_LINEAR_MIPMAP_LINEAR;
-					max_lod = mipmaps - 1;
-				}
-			} break;
-			default: {
-				return;
-			} break;
+		if (!_get_filter_params(p_filter, mipmaps > 1, pmin, pmag, anisotropy)) {
+			return;
 		}
 		glTexParameteri(target, GL_TEXTURE_MIN_FILTER, pmin);
 		glTexParameteri(target, GL_TEXTURE_MAG_FILTER, pmag);
 		glTexParameteri(target, GL_TEXTURE_BASE_LEVEL, 0);
-		glTexParameteri(target, GL_TEXTURE_MAX_LEVEL, max_lod);
-		if (config->support_anisotropic_filter) {
+		// Every level, whatever the filter: a filter without mipmaps reads the first only, and a sampler with them needs the rest.
+		glTexParameteri(target, GL_TEXTURE_MAX_LEVEL, MAX(mipmaps - 1, 0));
+		if (Config::get_singleton()->support_anisotropic_filter) {
 			glTexParameterf(target, _GL_TEXTURE_MAX_ANISOTROPY_EXT, anisotropy);
 		}
 	}
 	void gl_set_repeat(RSE::CanvasItemTextureRepeat p_repeat) {
+		state_claimed = false;
 		if (p_repeat == state_repeat) {
 			return;
 		}
 		state_repeat = p_repeat;
 		GLenum prep = GL_CLAMP_TO_EDGE;
-		switch (state_repeat) {
-			case RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED: {
-				prep = GL_CLAMP_TO_EDGE;
-			} break;
-			case RSE::CANVAS_ITEM_TEXTURE_REPEAT_ENABLED: {
-				prep = GL_REPEAT;
-			} break;
-			case RSE::CANVAS_ITEM_TEXTURE_REPEAT_MIRROR: {
-				prep = GL_MIRRORED_REPEAT;
-			} break;
-			default: {
-				return;
-			} break;
+		if (!_get_repeat_param(p_repeat, prep)) {
+			return;
 		}
 		glTexParameteri(target, GL_TEXTURE_WRAP_T, prep);
 		glTexParameteri(target, GL_TEXTURE_WRAP_R, prep);
 		glTexParameteri(target, GL_TEXTURE_WRAP_S, prep);
 	}
 
+	// Binds the texture to the active unit, to be sampled with this filter and repeat. The first use after an upload puts them
+	// on the texture object; a use that differs leaves the texture alone and binds a sampler object to the unit, so one texture
+	// can be sampled two ways at once and going from one to the other costs one call.
+	void gl_bind(GLenum p_target, RSE::CanvasItemTextureFilter p_filter, RSE::CanvasItemTextureRepeat p_repeat) {
+		GLSamplers::bind_texture_keep_sampler(p_target, tex_id);
+		GLuint sampler = 0;
+		if (p_target == _GL_TEXTURE_EXTERNAL_OES) {
+			// External textures take few states, and no sampler is made for them.
+			gl_set_filter(p_filter);
+			gl_set_repeat(p_repeat);
+		} else {
+			// A proxy shares another texture's object, so it never writes there.
+			if (!state_claimed && !is_proxy) {
+				gl_set_filter(p_filter);
+				gl_set_repeat(p_repeat);
+				state_claimed = true;
+			}
+			if (is_proxy || _without_mipmaps(p_filter) != _without_mipmaps(state_filter) || p_repeat != state_repeat) {
+				sampler = gl_get_sampler(_without_mipmaps(p_filter), p_repeat, mipmaps > 1);
+			}
+		}
+		GLSamplers::set(GLSamplers::state.active_unit, sampler);
+	}
+
+	// A sampler object for a filter and repeat, made on first use.
+	static GLuint gl_get_sampler(RSE::CanvasItemTextureFilter p_filter, RSE::CanvasItemTextureRepeat p_repeat, bool p_use_mipmaps) {
+		GLenum pmin = GL_NEAREST;
+		GLenum pmag = GL_NEAREST;
+		GLenum prep = GL_CLAMP_TO_EDGE;
+		GLfloat anisotropy = 1.0f;
+		if (!_get_filter_params(p_filter, p_use_mipmaps, pmin, pmag, anisotropy) || !_get_repeat_param(p_repeat, prep)) {
+			return 0;
+		}
+		GLuint &sampler = GLSamplers::state.objects[p_filter][p_repeat][p_use_mipmaps ? 1 : 0];
+		if (sampler == 0) {
+			glGenSamplers(1, &sampler);
+			glSamplerParameteri(sampler, GL_TEXTURE_MIN_FILTER, pmin);
+			glSamplerParameteri(sampler, GL_TEXTURE_MAG_FILTER, pmag);
+			glSamplerParameteri(sampler, GL_TEXTURE_WRAP_S, prep);
+			glSamplerParameteri(sampler, GL_TEXTURE_WRAP_T, prep);
+			glSamplerParameteri(sampler, GL_TEXTURE_WRAP_R, prep);
+			if (Config::get_singleton()->support_anisotropic_filter) {
+				glSamplerParameterf(sampler, _GL_TEXTURE_MAX_ANISOTROPY_EXT, anisotropy);
+			}
+		}
+		return sampler;
+	}
+
 private:
 	RSE::CanvasItemTextureFilter state_filter = RSE::CANVAS_ITEM_TEXTURE_FILTER_MAX;
 	RSE::CanvasItemTextureRepeat state_repeat = RSE::CANVAS_ITEM_TEXTURE_REPEAT_MAX;
+	bool state_claimed = false; // Whether a `gl_bind()` chose what is on the texture object.
+
+	// On a texture without mipmaps the plain mipmap filters are the same as the filters without.
+	RSE::CanvasItemTextureFilter _without_mipmaps(RSE::CanvasItemTextureFilter p_filter) const {
+		if (mipmaps <= 1) {
+			if (p_filter == RSE::CANVAS_ITEM_TEXTURE_FILTER_NEAREST_WITH_MIPMAPS) {
+				return RSE::CANVAS_ITEM_TEXTURE_FILTER_NEAREST;
+			}
+			if (p_filter == RSE::CANVAS_ITEM_TEXTURE_FILTER_LINEAR_WITH_MIPMAPS) {
+				return RSE::CANVAS_ITEM_TEXTURE_FILTER_LINEAR;
+			}
+		}
+		return p_filter;
+	}
+
+	static bool _get_filter_params(RSE::CanvasItemTextureFilter p_filter, bool p_use_mipmaps, GLenum &r_min, GLenum &r_mag, GLfloat &r_anisotropy) {
+		const Config *config = Config::get_singleton();
+		r_anisotropy = 1.0f;
+		switch (p_filter) {
+			case RSE::CANVAS_ITEM_TEXTURE_FILTER_NEAREST: {
+				r_min = r_mag = GL_NEAREST;
+			} break;
+			case RSE::CANVAS_ITEM_TEXTURE_FILTER_LINEAR: {
+				r_min = r_mag = GL_LINEAR;
+			} break;
+			case RSE::CANVAS_ITEM_TEXTURE_FILTER_NEAREST_WITH_MIPMAPS_ANISOTROPIC: {
+				r_anisotropy = config->anisotropic_level;
+			};
+				[[fallthrough]];
+			case RSE::CANVAS_ITEM_TEXTURE_FILTER_NEAREST_WITH_MIPMAPS: {
+				r_mag = GL_NEAREST;
+				r_min = !p_use_mipmaps ? GL_NEAREST : (config->use_nearest_mip_filter ? GL_NEAREST_MIPMAP_NEAREST : GL_NEAREST_MIPMAP_LINEAR);
+			} break;
+			case RSE::CANVAS_ITEM_TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC: {
+				r_anisotropy = config->anisotropic_level;
+			};
+				[[fallthrough]];
+			case RSE::CANVAS_ITEM_TEXTURE_FILTER_LINEAR_WITH_MIPMAPS: {
+				r_mag = GL_LINEAR;
+				r_min = !p_use_mipmaps ? GL_LINEAR : (config->use_nearest_mip_filter ? GL_LINEAR_MIPMAP_NEAREST : GL_LINEAR_MIPMAP_LINEAR);
+			} break;
+			default: {
+				return false;
+			} break;
+		}
+		return true;
+	}
+
+	static bool _get_repeat_param(RSE::CanvasItemTextureRepeat p_repeat, GLenum &r_wrap) {
+		switch (p_repeat) {
+			case RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED: {
+				r_wrap = GL_CLAMP_TO_EDGE;
+			} break;
+			case RSE::CANVAS_ITEM_TEXTURE_REPEAT_ENABLED: {
+				r_wrap = GL_REPEAT;
+			} break;
+			case RSE::CANVAS_ITEM_TEXTURE_REPEAT_MIRROR: {
+				r_wrap = GL_MIRRORED_REPEAT;
+			} break;
+			default: {
+				return false;
+			} break;
+		}
+		return true;
+	}
 };
 
 struct Decal {
@@ -413,6 +481,12 @@ struct RenderTarget {
 	Size2i velocity_target_size;
 
 	bool hdr = false; // For Compatibility this effects both 2D and 3D rendering!
+	// HDR 2D (board task 920): a float target that 2D draws into in linear light, as the RenderingDevice renderers do.
+	bool linear_capable = false;
+	// What the colour texture holds now. 3D writes sRGB-encoded colour and leaves it so: it is converted only when 2D
+	// draws over it, so a viewport with only 3D in it costs what it did.
+	bool holds_linear = false;
+	Ref<ScratchBuffers> convert_buffers;
 	GLuint color_internal_format = GL_RGBA8;
 	GLuint color_format = GL_RGBA;
 	GLuint color_type = GL_UNSIGNED_BYTE;
@@ -421,6 +495,7 @@ struct RenderTarget {
 
 	GLuint sdf_texture_write = 0;
 	GLuint sdf_texture_write_fb = 0;
+	GLuint sdf_process_fb = 0;
 	GLuint sdf_texture_process[2] = { 0, 0 };
 	GLuint sdf_texture_read = 0;
 	RSE::ViewportSDFOversize sdf_oversize = RSE::VIEWPORT_SDF_OVERSIZE_120_PERCENT;
@@ -430,6 +505,12 @@ struct RenderTarget {
 
 	bool is_transparent = false;
 	bool direct_to_screen = false;
+	int window_height = 0; // Zero: not shown in a window, or not known.
+
+	// The GL row a screen rectangle starts at: GL counts up from the window's bottom, the rectangle is given from its top.
+	int get_screen_gl_y(int p_top, int p_height) const;
+	bool screen_auto = false; // direct_to_screen was set by render_target_set_screen_if_possible(), not by the project.
+	bool screen_copy_wanted = false; // Something needed the picture as a texture: this target keeps its own from then on.
 
 	bool used_in_frame = false;
 	RSE::ViewportMSAA msaa = RSE::VIEWPORT_MSAA_DISABLED;
@@ -490,6 +571,8 @@ private:
 		struct Texture {
 			int users;
 			Rect2 uv_rect;
+			// Omni light projectors among the users: the atlas then holds the panorama as a dual paraboloid.
+			int panorama_to_dp_users = 0;
 		};
 
 		struct SortItem {
@@ -525,12 +608,13 @@ private:
 	struct DecalIDAllocator {
 		LocalVector<bool> allocations;
 		LocalVector<uint8_t> map;
-		LocalVector<uint64_t> last_pass;
+		LocalVector<uint64_t> view_stamp; // The last view whose buffer held the decal.
 	} decal_id_allocator;
+	uint64_t decal_view_stamp = 0; // One per update_decal_buffer() call.
 
 	int32_t allocate_decal_id();
 	void free_decal_id(int32_t p_id);
-	void map_decal_id(int32_t p_id, uint32_t p_index, uint64_t p_last_pass);
+	void map_decal_id(int32_t p_id, uint32_t p_index);
 
 	mutable RID_Owner<DecalInstance> decal_instance_owner;
 
@@ -591,6 +675,11 @@ private:
 
 	void _clear_render_target(RenderTarget *rt);
 	void _update_render_target_color(RenderTarget *rt);
+	void _render_target_leave_screen(RenderTarget *rt, bool p_keep_picture);
+	// Before p_texture is read: a viewport's own texture keeps the picture from now on. True if it was not keeping it.
+	bool _texture_2d_read_leaves_screen(RID p_texture);
+	static void _render_target_create_depth(RenderTarget *rt);
+	static void _render_target_attach_depth(RenderTarget *rt);
 	void _update_render_target_velocity(RenderTarget *rt);
 	void _create_render_target_backbuffer(RenderTarget *rt);
 	void _render_target_allocate_sdf(RenderTarget *rt);
@@ -601,6 +690,31 @@ private:
 	void _texture_set_3d_data(RID p_texture, const Vector<Ref<Image>> &p_data, bool p_initialize);
 	void _texture_set_swizzle(Texture *p_texture, Image::Format p_real_format);
 	Vector<Ref<Image>> _texture_3d_read_framebuffer(Texture *p_texture) const;
+
+	/* 2D readback without glGetTexImage */
+
+	const Texture *_texture_2d_read_source(RID p_texture, const Texture *p_fallback) const;
+	void _texture_2d_read_rgba8(const Texture *p_texture, uint8_t *r_pixels) const;
+	Ref<Image> _texture_2d_image_from_rgba8(const Vector<uint8_t> &p_data, const Size2i &p_size, Image::Format p_format, bool p_mipmaps, const String &p_path) const;
+
+#ifdef WEB_ENABLED
+	// texture_2d_get_async(): the pixels wait in a pack buffer until the fence says the GPU has written them. Collected
+	// oldest first, so requests complete in the order they were made.
+	struct Readback {
+		RID texture;
+		Callable callback;
+		GLuint buffer = 0;
+		GLsync fence = nullptr; // Null: there is nothing to read, the callback gets null.
+		Size2i size;
+		Image::Format format = Image::FORMAT_RGBA8;
+		bool mipmaps = false;
+		String path;
+	};
+	LocalVector<Readback> readbacks;
+	SafeNumeric<uint32_t> readback_count; // Read from the main thread.
+
+	void _free_readback(const Readback &p_readback) const;
+#endif // WEB_ENABLED
 
 	struct RenderTargetSDF {
 		CanvasSdfShaderGLES3 shader;
@@ -654,7 +768,11 @@ public:
 	Texture *get_texture(RID p_rid) const {
 		Texture *texture = texture_owner.get_or_null(p_rid);
 		if (texture && texture->is_proxy) {
-			return texture_owner.get_or_null(texture->proxy_to);
+			texture = texture_owner.get_or_null(texture->proxy_to);
+		}
+		// Whatever asks for it wants the picture, so from the next frame the target is drawn into a texture again.
+		if (texture && unlikely(texture->screen_only)) {
+			texture->render_target->screen_copy_wanted = true;
 		}
 		return texture;
 	}
@@ -697,6 +815,11 @@ public:
 
 	virtual Ref<Image> texture_2d_get(RID p_texture) const override;
 	virtual void texture_2d_get_async(RID p_texture, const Callable &p_callback) override;
+	virtual bool texture_2d_get_async_requested(RID p_texture) override;
+#ifdef WEB_ENABLED
+	virtual void texture_readbacks_poll() override;
+	virtual bool texture_readbacks_pending() const override { return readback_count.get() > 0; }
+#endif // WEB_ENABLED
 	virtual Ref<Image> texture_2d_layer_get(RID p_texture, int p_layer) const override;
 	virtual Vector<Ref<Image>> texture_3d_get(RID p_texture) const override;
 
@@ -797,6 +920,8 @@ public:
 
 		return t->uv_rect;
 	}
+	// Decals in the buffer for the view being drawn.
+	uint32_t get_visible_decal_count() const { return decal_count; }
 	void decal_atlas_set_filter(RSE::DecalFilter p_filter, bool p_force = false);
 
 	virtual void texture_add_to_decal_atlas(RID p_texture, bool p_panorama_to_dp = false) override;
@@ -833,8 +958,9 @@ public:
 		di->cull_mask = p_cull_mask;
 	}
 
-	_FORCE_INLINE_ uint64_t get_decal_last_pass(int32_t p_decal_id) {
-		return decal_id_allocator.last_pass[p_decal_id];
+	// Whether the last update_decal_buffer() put the decal in the buffer, at get_decal_map().
+	_FORCE_INLINE_ bool is_decal_in_view(int32_t p_decal_id) const {
+		return decal_id_allocator.view_stamp[p_decal_id] == decal_view_stamp;
 	}
 
 	_FORCE_INLINE_ uint8_t get_decal_map(int32_t p_decal_id) {
@@ -851,6 +977,8 @@ public:
 	/* RENDER TARGET API */
 
 	static GLuint system_fbo;
+	// The framebuffer to have bound while transform feedback runs.
+	static GLuint get_feedback_fbo();
 
 	RenderTarget *get_render_target(RID p_rid) { return render_target_owner.get_or_null(p_rid); }
 	bool owns_render_target(RID p_rid) { return render_target_owner.owns(p_rid); }
@@ -860,6 +988,7 @@ public:
 
 	virtual void render_target_set_position(RID p_render_target, int p_x, int p_y) override;
 	virtual Point2i render_target_get_position(RID p_render_target) const override;
+	virtual void render_target_set_window_height(RID p_render_target, int p_height) override;
 	virtual void render_target_set_size(RID p_render_target, int p_width, int p_height, uint32_t p_view_count) override;
 	virtual Size2i render_target_get_size(RID p_render_target) const override;
 	virtual void render_target_set_transparent(RID p_render_target, bool p_is_transparent) override;
@@ -868,6 +997,13 @@ public:
 	virtual bool render_target_get_transparent(RID p_render_target) const override;
 	virtual void render_target_set_direct_to_screen(RID p_render_target, bool p_direct_to_screen) override;
 	virtual bool render_target_get_direct_to_screen(RID p_render_target) const override;
+	virtual bool render_target_set_screen_if_possible(RID p_render_target, bool p_possible) override;
+	// Ends what render_target_set_screen_if_possible() started (nothing if it did not), before something which needs the
+	// target's texture. With p_keep_picture, what the window holds is copied into it, so this frame goes on as it was.
+	void render_target_leave_screen(RID p_render_target, bool p_keep_picture);
+	// A direct-to-screen target is the window itself, so it must be drawn the way up the screen shows it, not upside down as
+	// a texture is. If it is, returns true, with the target's lower left corner in the window.
+	bool render_target_get_screen_upright(RID p_render_target, Point2i &r_origin) const;
 	virtual bool render_target_was_used(RID p_render_target) const override;
 	void render_target_clear_used(RID p_render_target);
 	virtual void render_target_set_msaa(RID p_render_target, RSE::ViewportMSAA p_msaa) override;
@@ -877,6 +1013,12 @@ public:
 	virtual void render_target_do_msaa_resolve(RID p_render_target) override {}
 	virtual void render_target_set_use_hdr(RID p_render_target, bool p_use_hdr_2d) override;
 	virtual bool render_target_is_using_hdr(RID p_render_target) const override;
+	// Converts the colour texture to linear light or to sRGB encoding, if the target blends 2D in linear light and holds the other.
+	void render_target_set_color_linear(RID p_render_target, bool p_linear);
+	// How many render targets blend 2D in linear light: while there are none, nothing needs to ask about a texture.
+	uint32_t linear_render_target_count = 0;
+	// Whether a texture's texels are sRGB-encoded colors: what Forward+ has an sRGB format for.
+	static bool texture_holds_srgb(const Texture &p_texture);
 	virtual void render_target_set_use_debanding(RID p_render_target, bool p_use_debanding) override {}
 	virtual bool render_target_is_using_debanding(RID p_render_target) const override { return false; }
 
@@ -902,6 +1044,10 @@ public:
 	// internal format, read back as the render target's own texture is. p_tex_id stays the caller's.
 	void render_target_copy_texture_set(RID p_texture, GLuint p_tex_id, RID p_render_target);
 	GLuint render_target_get_depth(RID p_render_target) const;
+	// Makes and attaches the depth buffer, for 3D drawn straight into the render target (2D has no use for one).
+	void render_target_ensure_depth(RID p_render_target);
+	// Frees it again when the 3D moves to internal buffers. Returns true when something was freed.
+	bool render_target_release_depth(RID p_render_target);
 	bool render_target_get_depth_has_stencil(RID p_render_target) const;
 	void render_target_set_reattach_textures(RID p_render_target, bool p_reattach_textures) const;
 	bool render_target_is_reattach_textures(RID p_render_target) const;

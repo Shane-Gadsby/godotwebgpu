@@ -33,8 +33,11 @@
 #include "core/templates/hash_map.h"
 #include "core/variant/dictionary.h"
 #include "servers/rendering/canvas_gi_2d.h"
+#include "servers/rendering/canvas_gi_2d_capture.h"
+#include "servers/rendering/renderer_rd/pipeline_cache_rd.h"
 #include "servers/rendering/renderer_rd/shaders/effects/canvas_gi_cascade.glsl.gen.h"
 #include "servers/rendering/renderer_rd/shaders/effects/canvas_gi_jfa.glsl.gen.h"
+#include "servers/rendering/renderer_rd/shaders/effects/canvas_gi_occluder.glsl.gen.h"
 #include "servers/rendering/rendering_device.h"
 
 namespace RendererRD {
@@ -59,8 +62,14 @@ public:
 		float scale = 1.0f; // GI pixels per viewport pixel.
 	};
 
+	using Occluder = CanvasGI2D::Occluder;
+
 	CanvasGI();
 	~CanvasGI();
+
+	// Draws the occluders into the capture of p_render_target (after prepare(), before the items). p_vertex_format is the format of
+	// the triangles' vertex arrays.
+	void draw_occluders(RID p_render_target, const LocalVector<Occluder> &p_occluders, const Transform2D &p_canvas_transform, float p_bounce);
 
 	// Makes (or resizes, or keeps) the targets of a viewport's render target and returns the one to draw the capture into, cleared
 	// by the first draw that reaches it. False when the passes cannot run.
@@ -96,6 +105,9 @@ private:
 	};
 	static_assert(sizeof(PushConstant) <= 128, "WebGPU emulates at most 128 bytes of push constants.");
 
+	using OccluderState = CanvasGI2D::OccluderState;
+	using OccluderVertex = CanvasGI2D::OccluderVertex;
+
 	struct Targets {
 		RID capture_render_target;
 		RID jfa[2];
@@ -104,10 +116,24 @@ private:
 		CanvasGI2D::Settings settings;
 		bool ran = false; // trace() ran for the last frame that asked for GI.
 		uint32_t passes = 0; // compute passes of the last trace.
+		uint32_t occluder_draws = 0; // draw calls the occluders took in the last capture.
+		uint32_t occluder_uploads = 0; // times the occluders' vertices were built and uploaded since the targets were made.
+		// The occluders in the capture, merged in canvas space into one buffer drawn with one call (board task 928). Kept until
+		// an occluder, its shape or the bounce changes; the camera moves through the push constant alone.
+		LocalVector<OccluderState> occluder_state;
+		float occluder_bounce = 0.0f;
+		LocalVector<uint32_t> occluder_indices;
+		uint32_t occluder_vertex_count = 0;
+		RID occluder_vertex_buffer;
+		RID occluder_vertex_array;
+		RID occluder_index_buffer;
+		RID occluder_index_array;
 		uint64_t frame = UINT64_MAX; // the frame of the last trace.
 	};
 
 	void _free_targets(Targets &r_targets);
+	void _free_occluder_buffers(Targets &r_targets);
+	void _update_occluders(Targets &r_targets, const LocalVector<Occluder> &p_occluders, float p_bounce);
 	RID _create_texture(const Size2i &p_size) const;
 	void _ensure_pipelines();
 
@@ -117,6 +143,17 @@ private:
 	CanvasGiCascadeShaderRD cascade_shader;
 	RID cascade_shader_version;
 	RID cascade_pipeline;
+	CanvasGiOccluderShaderRD occluder_shader;
+	RID occluder_shader_version;
+	PipelineCacheRD occluder_pipeline;
+	RD::VertexFormatID occluder_vertex_format = RD::INVALID_ID;
+
+	struct OccluderPushConstant {
+		float modelview[8]; // canvas to clip space
+		float width[2];
+		float pad[2];
+	};
+	static_assert(sizeof(OccluderPushConstant) <= 128, "WebGPU emulates at most 128 bytes of push constants.");
 
 	HashMap<RID, Targets> targets;
 };

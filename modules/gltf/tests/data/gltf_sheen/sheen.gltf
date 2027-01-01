@@ -1,0 +1,229 @@
+{
+  "asset": {
+    "version": "2.0",
+    "generator": "Test for KHR_materials_sheen, made by hand"
+  },
+  "extensionsUsed": [
+    "KHR_materials_sheen"
+  ],
+  "scene": 0,
+  "scenes": [
+    {
+      "nodes": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ]
+    }
+  ],
+  "nodes": [
+    {
+      "name": "Factors",
+      "mesh": 0
+    },
+    {
+      "name": "BlackIsOff",
+      "mesh": 1
+    },
+    {
+      "name": "Shared",
+      "mesh": 2
+    },
+    {
+      "name": "Separate",
+      "mesh": 3
+    },
+    {
+      "name": "RoughnessTextureOnly",
+      "mesh": 4
+    }
+  ],
+  "meshes": [
+    {
+      "name": "Factors",
+      "primitives": [
+        {
+          "attributes": {
+            "POSITION": 0
+          },
+          "material": 0
+        }
+      ]
+    },
+    {
+      "name": "BlackIsOff",
+      "primitives": [
+        {
+          "attributes": {
+            "POSITION": 0
+          },
+          "material": 1
+        }
+      ]
+    },
+    {
+      "name": "Shared",
+      "primitives": [
+        {
+          "attributes": {
+            "POSITION": 0
+          },
+          "material": 2
+        }
+      ]
+    },
+    {
+      "name": "Separate",
+      "primitives": [
+        {
+          "attributes": {
+            "POSITION": 0
+          },
+          "material": 3
+        }
+      ]
+    },
+    {
+      "name": "RoughnessTextureOnly",
+      "primitives": [
+        {
+          "attributes": {
+            "POSITION": 0
+          },
+          "material": 4
+        }
+      ]
+    }
+  ],
+  "materials": [
+    {
+      "name": "Factors",
+      "extensions": {
+        "KHR_materials_sheen": {
+          "sheenColorFactor": [
+            0.5,
+            0.25,
+            1.0
+          ],
+          "sheenRoughnessFactor": 0.3
+        }
+      }
+    },
+    {
+      "name": "BlackIsOff",
+      "extensions": {
+        "KHR_materials_sheen": {
+          "sheenRoughnessFactor": 0.3
+        }
+      }
+    },
+    {
+      "name": "Shared",
+      "extensions": {
+        "KHR_materials_sheen": {
+          "sheenColorFactor": [
+            1,
+            1,
+            1
+          ],
+          "sheenRoughnessFactor": 1,
+          "sheenColorTexture": {
+            "index": 2
+          },
+          "sheenRoughnessTexture": {
+            "index": 2
+          }
+        }
+      }
+    },
+    {
+      "name": "Separate",
+      "extensions": {
+        "KHR_materials_sheen": {
+          "sheenColorFactor": [
+            1,
+            1,
+            1
+          ],
+          "sheenRoughnessFactor": 1,
+          "sheenColorTexture": {
+            "index": 0
+          },
+          "sheenRoughnessTexture": {
+            "index": 1
+          }
+        }
+      }
+    },
+    {
+      "name": "RoughnessTextureOnly",
+      "extensions": {
+        "KHR_materials_sheen": {
+          "sheenColorFactor": [
+            1,
+            1,
+            1
+          ],
+          "sheenRoughnessFactor": 0.5,
+          "sheenRoughnessTexture": {
+            "index": 1
+          }
+        }
+      }
+    }
+  ],
+  "textures": [
+    {
+      "source": 0
+    },
+    {
+      "source": 1
+    },
+    {
+      "source": 2
+    }
+  ],
+  "images": [
+    {
+      "uri": "color.png"
+    },
+    {
+      "uri": "rough.png"
+    },
+    {
+      "uri": "both.png"
+    }
+  ],
+  "accessors": [
+    {
+      "bufferView": 0,
+      "componentType": 5126,
+      "count": 3,
+      "type": "VEC3",
+      "min": [
+        0,
+        0,
+        0
+      ],
+      "max": [
+        1,
+        1,
+        0
+      ]
+    }
+  ],
+  "bufferViews": [
+    {
+      "buffer": 0,
+      "byteLength": 36
+    }
+  ],
+  "buffers": [
+    {
+      "byteLength": 36,
+      "uri": "data:application/octet-stream;base64,AAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAgD8AAAAA"
+    }
+  ]
+}

@@ -1,0 +1,168 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="DialogueLocalisation" inherits="RefCounted" api_type="core" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../../../doc/class.xsd">
+	<brief_description>
+		Line IDs, translation files, recording scripts and the reports that go with them, for [code].talk[/code] conversations.
+	</brief_description>
+	<description>
+		Everything about localising and voicing conversations that is not playing them. All methods are static and work from the [code]#id[/code] of a line or choice, the key a translation and a recording are found by. Files are given as paths of [code].talk[/code] files, or folders (every file in them); an empty array is every [code].talk[/code] file of the project.
+		[b]How a translation is found.[/b] At run time the [DialogueRunner] asks the project's translations for the line by its ID (a CSV key), and if there is none by the text with the ID as context (a PO [code]msgctxt[/code]); with neither, the text in the file shows. Speaker names are keyed [code]speaker.&lt;id&gt;[/code] and a locked choice's reason [code]&lt;choice id&gt;.locked[/code]. So an edit to a line keeps its translation (the ID did not change) and the translator is told with [code]changed[/code] in the CSV's [code]_status[/code] column.
+		[b]Translation files.[/b] [method make_pot] writes a PO template (context is the line ID, the comments say who speaks, in which node, what came before and any translator note), and [method make_csv] a CSV that Godot's CSV importer reads, with the context in [code]_[/code] columns it ignores, merging with what a translator has already filled in.
+		[b]Recording scripts.[/b] [method make_recording_script] and [method save_recording_scripts] give each actor (the speaker's [code]actor:[/code] property, or the speaker) a sheet of ID, file name, speaker, line, context, direction and status. [method make_snapshot] records what every line says on a day; a later export given that snapshot as [code]since[/code] lists only the lines that are new or changed, the pickups.
+		[codeblocks]
+		[gdscript]
+		# A script, for the actor of Marra, with what has been recorded already marked:
+		var options := {"actor": "marra", "format": "html", "voice_bank": DialogueVoiceBank.new()}
+		var page := DialogueLocalisation.make_recording_script(PackedStringArray(["res://dialogue"]), options)
+		[/gdscript]
+		[/codeblocks]
+		From the command line, [code]godot --headless --dialogue-check --missing-translations --missing-audio[/code] reports the same gaps.
+		Making a translation template and a pseudo-localised line:
+		[codeblocks]
+		[gdscript skip-lint]
+		var files := PackedStringArray(["res://dialogue/marra.talk"])
+		var pot := DialogueLocalisation.make_pot(files)                  # a PO template: msgctxt is the line ID
+		var csv := DialogueLocalisation.make_csv(files, PackedStringArray(["de", "fr"]))
+		print(pot.contains("mar-0001"), " ", csv.begins_with("keys,"))   # true true
+
+		print(DialogueLocalisation.pseudo_localise("Hello [b]you[/b]", DialogueLocalisation.PSEUDO_BOTH))
+		[/gdscript]
+		[/codeblocks]
+	</description>
+	<tutorials>
+	</tutorials>
+	<methods>
+		<method name="fill_line_ids" qualifiers="static">
+			<return type="int" />
+			<param index="0" name="files" type="PackedStringArray" default="PackedStringArray()" />
+			<description>
+				Gives every line and choice in [param files] that has no [code]#id[/code] one, and writes the files back. A file keeps the prefix its IDs already have; a file with none gets three letters of its name, made different from the prefix of every other file, so no two files share an ID. Returns how many IDs were made.
+			</description>
+		</method>
+		<method name="get_id_clashes" qualifiers="static">
+			<return type="Array" />
+			<param index="0" name="resource" type="DialogueResource" />
+			<param index="1" name="path" type="String" />
+			<description>
+				Returns a problem ([code]file[/code], [code]line[/code], [code]column[/code], [code]severity[/code], [code]code[/code], [code]message[/code]) for each ID of [param resource] that another conversation of the project also uses. The code is [code]line.id_duplicate_file[/code]. Empty outside a project.
+			</description>
+		</method>
+		<method name="get_lines" qualifiers="static">
+			<return type="Array" />
+			<param index="0" name="files" type="PackedStringArray" default="PackedStringArray()" />
+			<param index="1" name="include_choices" type="bool" default="true" />
+			<description>
+				Returns what a translator or an actor works on, in file order, as [Dictionary]s: [code]id[/code], [code]kind[/code] ([code]line[/code], [code]choice[/code], [code]locked[/code] or [code]speaker[/code]), [code]file[/code], [code]line[/code], [code]column[/code], [code]speaker[/code], [code]speaker_name[/code], [code]actor[/code], [code]node[/code], [code]text[/code], [code]context[/code], [code]preceding[/code], [code]direction[/code] (the [code]#dir:[/code] tag, one word: a value with a space in it is not read as a tag, see [DialogueResource]), [code]listener[/code] (the [code]#to:[/code] tag), [code]mood[/code], [code]vo_status[/code] (the [code]#vo:[/code] tag), [code]notes[/code] and [code]spoken[/code]. A line with no ID is left out, and an ID used twice is listed once.
+			</description>
+		</method>
+		<method name="get_missing_translations" qualifiers="static">
+			<return type="Array" />
+			<param index="0" name="files" type="PackedStringArray" default="PackedStringArray()" />
+			<param index="1" name="locales" type="PackedStringArray" default="PackedStringArray()" />
+			<description>
+				Returns a problem for each line, choice, locked reason and speaker name that has no translation in a locale, with [code]id[/code], [code]locale[/code] and [code]kind[/code] besides the usual [code]file[/code], [code]line[/code], [code]column[/code], [code]severity[/code], [code]code[/code] ([code]translation.missing[/code]) and [code]message[/code]. An empty [param locales] is [method get_translation_locales].
+			</description>
+		</method>
+		<method name="get_missing_voice" qualifiers="static">
+			<return type="Array" />
+			<param index="0" name="files" type="PackedStringArray" default="PackedStringArray()" />
+			<param index="1" name="locales" type="PackedStringArray" default="PackedStringArray()" />
+			<param index="2" name="bank" type="DialogueVoiceBank" default="null" />
+			<param index="3" name="include_choices" type="bool" default="false" />
+			<description>
+				Returns a problem ([code]voice.missing[/code], shaped like [method get_missing_translations]) for each spoken line that has no recording of its own in a locale: the fallback locale's recording does not count (see [method DialogueVoiceBank.has_stream]). A line tagged [code]#vo:none[/code] is meant to be silent and is skipped. An empty [param locales] is the locale folders of the [param bank] (a new bank with the project's voice folder when [code]null[/code]). Choices count only with [param include_choices].
+			</description>
+		</method>
+		<method name="get_translation_locales" qualifiers="static">
+			<return type="PackedStringArray" />
+			<description>
+				Returns the locales the project has translations for, leaving out the language the text is written in (the project's fallback locale).
+			</description>
+		</method>
+		<method name="has_translation" qualifiers="static">
+			<return type="bool" />
+			<param index="0" name="line_id" type="String" />
+			<param index="1" name="text" type="String" />
+			<param index="2" name="locale" type="String" />
+			<description>
+				Returns [code]true[/code] when the project's translations have the line for [param locale] (or its language), by the ID or by [param text] with the ID as context. There is no fallback to another locale.
+			</description>
+		</method>
+		<method name="make_csv" qualifiers="static">
+			<return type="String" />
+			<param index="0" name="files" type="PackedStringArray" default="PackedStringArray()" />
+			<param index="1" name="locales" type="PackedStringArray" default="PackedStringArray()" />
+			<param index="2" name="options" type="Dictionary" default="{}" />
+			<description>
+				Returns a CSV for Godot's CSV translation importer: a [code]keys[/code] column of line IDs, a column for the source locale holding the text, a column for each of [param locales], and [code]_kind[/code], [code]_speaker[/code], [code]_node[/code], [code]_context[/code], [code]_notes[/code], [code]_source[/code] and [code]_status[/code] columns the importer ignores. [code]_status[/code] says [code]new[/code] or [code]changed[/code] for a line that is new, or whose text differs from the one in [code]existing[/code].
+				[param options]: [code]source_locale[/code] (the project's fallback locale by default), and [code]existing[/code], the text of an earlier export or the path of one, whose translations are kept by key.
+			</description>
+		</method>
+		<method name="make_pot" qualifiers="static">
+			<return type="String" />
+			<param index="0" name="files" type="PackedStringArray" default="PackedStringArray()" />
+			<param index="1" name="options" type="Dictionary" default="{}" />
+			<description>
+				Returns a PO template with one entry per line, choice, locked reason and speaker name: [code]msgctxt[/code] is the line ID, [code]msgid[/code] the text, and the comments say who speaks, in which node, what came before, the translator note and the direction. [param options]: [code]project[/code], the name for the header.
+			</description>
+		</method>
+		<method name="make_recording_script" qualifiers="static">
+			<return type="String" />
+			<param index="0" name="files" type="PackedStringArray" default="PackedStringArray()" />
+			<param index="1" name="options" type="Dictionary" default="{}" />
+			<description>
+				Returns a recording script as CSV or HTML: for each spoken line the ID, the file name the recording should have, speaker, actor, listener, line, context, direction, mood, node and status.
+				[param options]: [code]actor[/code] (only this actor or speaker), [code]format[/code] ([code]"csv"[/code] or [code]"html"[/code]), [code]locale[/code] (put in the file names as [code]de/mar-0001.wav[/code]), [code]extension[/code] ([code]"wav"[/code]), [code]choices[/code] (include what the player says), [code]title[/code], [code]voice_bank[/code] (a [DialogueVoiceBank]: a line it has audio for is [code]recorded[/code], else [code]none[/code]) and [code]since[/code] (a snapshot from [method make_snapshot], its text or its path: only lines that are new or whose text changed are listed, with the old text, and a recorded one becomes [code]needs_pickup[/code]).
+				The status is the line's [code]#vo:[/code] tag when it has one ([code]placeholder[/code], [code]final[/code]), else derived as above. The actor is the speaker's [code]actor:[/code] property when declared ([code]speaker marra "Marra" actor:Jo[/code]), else the speaker.
+			</description>
+		</method>
+		<method name="make_snapshot" qualifiers="static">
+			<return type="String" />
+			<param index="0" name="files" type="PackedStringArray" default="PackedStringArray()" />
+			<param index="1" name="label" type="String" default="&quot;&quot;" />
+			<param index="2" name="date" type="String" default="&quot;&quot;" />
+			<description>
+				Returns JSON that records what every spoken line and choice says, with a [param label] and a [param date] (today when empty). Keep it when a script is handed to the studio; give it as [code]since[/code] to [method make_recording_script] later to get only the pickups.
+			</description>
+		</method>
+		<method name="pseudo_localise" qualifiers="static">
+			<return type="String" />
+			<param index="0" name="text" type="String" />
+			<param index="1" name="mode" type="int" default="3" />
+			<description>
+				Returns [param text] accented and/or lengthened, to test layouts. BBCode tags, [code]{expression}[/code] markers and backslash escapes are left as they are. [constant PSEUDO_ACCENTS] swaps letters for accented look-alikes ([code]Hello[/code] becomes [code]Héllo[/code]); [constant PSEUDO_LONG] doubles vowels, adds filler words to about 40% more characters and wraps the text in [code]«[/code] and [code]»[/code], so a box that clips the end is seen clipping the closing mark.
+			</description>
+		</method>
+		<method name="save_recording_scripts" qualifiers="static">
+			<return type="PackedStringArray" />
+			<param index="0" name="files" type="PackedStringArray" />
+			<param index="1" name="folder" type="String" />
+			<param index="2" name="options" type="Dictionary" default="{}" />
+			<description>
+				Writes one recording script per actor into [param folder] ([code]marra.csv[/code], or [code]marra_pickup.html[/code] when [code]since[/code] is given) and returns the paths written. [param options] are [method make_recording_script]'s; [code]actor[/code] limits it to one. Next to each CSV it writes a [code].csv.import[/code] file that sets the importer to [code]keep[/code], because Godot would otherwise import a CSV under [code]res://[/code] as a translation and make a [code].translation[/code] file for each column of the sheet.
+			</description>
+		</method>
+		<method name="translate_line" qualifiers="static">
+			<return type="String" />
+			<param index="0" name="line_id" type="String" />
+			<param index="1" name="text" type="String" />
+			<param index="2" name="locale" type="String" default="&quot;&quot;" />
+			<description>
+				Returns what the project's translations say for a line: by the ID, then by [param text] with the ID as context, in [param locale] (the game's when empty) and then the fallback locale. Returns [param text] when there is none. The engine's pseudolocalization setting is not applied.
+			</description>
+		</method>
+	</methods>
+	<constants>
+		<constant name="PSEUDO_OFF" value="0" enum="PseudoMode">
+			The text is left as written. This is the default of [member DialogueRunner.pseudo_localisation].
+		</constant>
+		<constant name="PSEUDO_ACCENTS" value="1" enum="PseudoMode">
+			Letters are swapped for accented look-alikes.
+		</constant>
+		<constant name="PSEUDO_LONG" value="2" enum="PseudoMode">
+			Words are lengthened and the text is wrapped in [code]«[/code] and [code]»[/code].
+		</constant>
+		<constant name="PSEUDO_BOTH" value="3" enum="PseudoMode">
+			Accents and extra length together, the usual way to test a box: the line is accented and about 40% longer, wrapped in [code]«[/code] and [code]»[/code] so a clipped line shows its missing end.
+		</constant>
+	</constants>
+</class>

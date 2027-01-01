@@ -48,6 +48,25 @@ const float CV_MARGIN = 1.5f;
 const int CV_JUDGE_PASSES = 3; // judgements in full (what is relevant may stop being) before the ones that only add
 const int CV_MAX_PASSES = 8;
 
+// The chain of boxes that hold a box. Nearly always a handful, so the first of them live on the stack: this runs for every Lottie that has
+// a new picture, and for every box a pass judges.
+struct BoxChain {
+	static constexpr uint32_t INLINE_COUNT = 48;
+	BoxId ids[INLINE_COUNT];
+	uint32_t count = 0;
+	LocalVector<BoxId> more;
+	void push_back(BoxId p_id) {
+		if (count < INLINE_COUNT) {
+			ids[count] = p_id;
+		} else {
+			more.push_back(p_id);
+		}
+		count++;
+	}
+	uint32_t size() const { return count; }
+	BoxId operator[](uint32_t p_index) const { return p_index < INLINE_COUNT ? ids[p_index] : more[p_index - INLINE_COUNT]; }
+};
+
 } // namespace
 
 // Whether the box is, or is near enough to, a part of the page that can be seen: its border box moved by the scroll of every container
@@ -56,7 +75,7 @@ const int CV_MAX_PASSES = 8;
 // else (a transform, position: sticky, the top layer) is taken as on screen: never skipped, which is always correct.
 bool HtmlView::_cv_on_screen(BoxId p_box, const Vector2 &p_margin) const {
 	// The chain of boxes that hold it: the containing block of a positioned box, the parent of the others.
-	LocalVector<BoxId> chain;
+	BoxChain chain;
 	chain.push_back(p_box);
 	bool fixed = false; // held by the viewport itself: the document's scroll does not move it
 	for (BoxId cur = p_box; chain.size() < 4096;) {
@@ -221,7 +240,7 @@ void HtmlView::_force_geometry(NodeId p_node) {
 	if (!layout_tree.has_skipped) {
 		return;
 	}
-	HashMap<NodeId, BoxId>::ConstIterator it = layout_tree.node_to_box.find(p_node);
+	NodeBoxMap::ConstIterator it = layout_tree.node_to_box.find(p_node);
 	if (!it) {
 		return;
 	}

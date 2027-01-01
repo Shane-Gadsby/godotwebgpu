@@ -37,7 +37,7 @@ dynamic resolution, spatial audio, and performance. Keep to what you can act on.
 | Capability | Ask | Forward+ native (Vulkan) | Forward+ web (WebGPU) | Mobile | Compatibility |
 | --- | --- | --- | --- | --- | --- |
 | Hardware ray tracing | `RenderingServer.is_raytracing_supported()`, `Viewport.is_raytracing_supported()` | RTX-class GPUs with ray queries | no | no | no |
-| DLSS | `RenderingServer.is_dlss_supported()` | only in a build you make with NVIDIA's SDK | no (FSR 2 used) | no | no |
+| DLSS | `RenderingServer.is_dlss_supported()` | only in builds you make with NVIDIA's SDK (exports: below) | no (FSR 2 used) | no | no |
 | FSR 3 upscaling, frame generation | `is_fsr3_supported()`, `is_fsr3_frame_generation_supported()` | yes (frame generation on Vulkan) | no (FSR 2 used) | no | no |
 | Virtual geometry | `is_virtual_geometry_supported()` | Vulkan, with multi-draw-indirect count | no (full-detail meshes) | no | no |
 | GPU-driven culling | `is_gpu_driven_supported()` | yes | no (CPU culling) | no | no |
@@ -46,7 +46,7 @@ dynamic resolution, spatial audio, and performance. Keep to what you can act on.
 | 3D particle lights | `is_particle_lights_supported()` | yes | yes | no effect | no effect |
 | Physical atmosphere, clouds, wet surfaces, water | `is_atmosphere_supported()`, `is_volumetric_clouds_supported()`, `is_weather_supported()`, `is_water_supported()` | yes | yes | no (flat water plane) | no |
 | Terrain | `is_terrain_supported()` | yes | yes | draws, untested | draws, untested |
-| 2D global illumination | (no query; see the 2D guide) | yes | yes | yes (not phones by default) | no |
+| 2D global illumination | (no query; see the 2D guide) | yes | yes | yes (not phones by default) | yes (not phones by default; needs float color buffers) |
 
 A software WebGPU adapter runs Mobile, so everything in the Forward+ rows reads "no" there.
 
@@ -146,6 +146,14 @@ Set per viewport with `Viewport.raytracing_shadows`, `raytracing_ambient_occlusi
 `_LOW` (one ray per pixel), `_MEDIUM`, `_HIGH`, `_ULTRA` (4 to 8 rays). Plan it for the high end of your graphics options. A web
 export warns for each ray tracing setting the project uses. 3D particles can also be ray traced (`raytraced_particles.rst`).
 
+Surfaces the camera cannot see get sky light only where the sky can be seen from them, so closed rooms stay dark
+off screen. Two project settings:
+
+- `rendering/raytracing/global_illumination/environment_rays` (default 0, two sky rays a pixel; 1, every hit): high
+  quality only, costs more for a little less noise.
+- `rendering/raytracing/world_radiance_cache` (default `false`, experimental): adds further bounces off screen and
+  fixes dim mirrors, for 32 MiB a viewport. Mirrors can look mottled and windowless rooms come out too bright.
+
 ## 5. DLSS and FSR 3
 
 Official Godot has nearest, bilinear, FSR 1 and FSR 2.2. This fork adds FSR 3.1 and DLSS. All are temporal: they replace TAA,
@@ -155,7 +163,7 @@ antialiasing (Native AA, DLAA).
 | | FSR 2.2 | FSR 3.1 | DLSS |
 | --- | --- | --- | --- |
 | GPU | any that runs Forward+ | any with 32-bit image atomics | NVIDIA RTX |
-| Drivers | Vulkan, D3D12, Metal, WebGPU | Vulkan, D3D12, Metal | Vulkan on x86_64 Linux |
+| Drivers | Vulkan, D3D12, Metal, WebGPU | Vulkan, D3D12, Metal | Vulkan on x86_64 Linux and Windows |
 | In released builds | yes | yes | **no** (NVIDIA's license: you add it when compiling the editor) |
 | Frame generation | no | yes, on Vulkan: `Viewport.fsr3_frame_generation` | yes, RTX 40 and newer: `Viewport.dlss_frame_generation` |
 | Selected by | `Viewport.SCALING_3D_MODE_FSR2` | `Viewport.SCALING_3D_MODE_FSR3`, quality `Viewport.fsr3_quality` | `Viewport.SCALING_3D_MODE_DLSS`, quality `Viewport.dlss_quality` |
@@ -163,10 +171,23 @@ antialiasing (Native AA, DLAA).
 - The quality level fixes the render resolution, so `Viewport.scaling_3d_scale` does not apply while FSR 3 or DLSS is in use.
   `Viewport.fsr_sharpness` (0.2) sets sharpening. Quality enums: `Viewport.FSR3_QUALITY_NATIVE_AA`, `_QUALITY`, `_BALANCED`,
   `_PERFORMANCE`, `_ULTRA_PERFORMANCE`; `Viewport.DLSS_QUALITY_DLAA`, `_QUALITY`, `_BALANCED`, `_PERFORMANCE`, `_ULTRA_PERFORMANCE`.
+- **Shipping DLSS in your own game** (Linux and Windows x86_64): `install_dlss.py --accept-nvidia-license` (add
+  `--platform windows` on Linux for Windows games), build the DLSS templates (`./build-linux.sh --dlss-templates` for Linux,
+  `--dlss-windows-templates` for Windows cross-built from Linux, `build-windows.ps1 -DlssTemplates` on Windows), then turn
+  on the export preset's `dlss/enabled` (off by default). On, the export uses the `linux_<release|debug>.x86_64.dlss` or
+  `windows_<release|debug>_x86_64.dlss.exe` template and copies NVIDIA's libraries and licence text, and fails if any is
+  missing. Off, no NVIDIA file is exported. DLSS runs on the Vulkan driver only, so a Windows project must not ask for
+  Direct3D 12. NVIDIA's licence applies to the game (notify them before a commercial release, attribution, EULA terms).
 - DLSS Ray Reconstruction (`Viewport.dlss_ray_reconstruction`) replaces the denoiser of the hardware ray traced effects.
 - **On the web** a viewport that asks for FSR 3 or DLSS renders with FSR 2 at the same quality's resolution, and frame generation
   does nothing. In Mobile and Compatibility such a viewport renders with bilinear scaling.
 - A Compatibility renderer ignores TAA, FSR 1 and FSR 2 (bilinear).
+- With FSR 2 or FSR 3 (Forward+, opaque viewport), alpha antialiasing on Alpha Scissor or Alpha Hash materials is drawn as a
+  plain cut-out the upscaler antialiases, so foliage does not flicker.
+  `rendering/scaling_3d/fsr3_accumulation_added_per_frame` defaults to 1.0 (AMD: 0.333).
+- FSR 2 with `rendering/scaling_3d/history_scale` 2.0 leaves a trail for a few frames behind things moving across foliage or
+  hair (FSR 2's own; FSR 3's is far smaller).
+- GTAO (`rendering/environment/ssao/method`) has `ssao/bent_normals` and `ssao/visibility_bitmask`, both off, small gain.
 - Frame generation holds each real frame back half a frame time: turn on low latency mode with it (`rendering/low_latency/mode`).
 
 ## 6. Virtual geometry, GPU-driven culling and the other native-only GPU features
@@ -220,9 +241,13 @@ func apply_audio_options() -> void:
   with Box3D, so 33 sounds at high quality use a fraction of a millisecond a frame. Reverb's convolution is 1 to 3 percent of a core.
   Use simple colliders, not detailed meshes. Measure with `AudioServer.get_occlusion_stats()` and `get_reverb_stats()`; lower a
   quality before turning a feature off.
-- **Limits:** HRTF needs stereo output (surround keeps its own panning) and `AudioWorklet` on the web. Occlusion has no diffraction
-  (a sound behind a corner is as muffled as behind a wall) and one cutoff per material (`AudioServer.set_occlusion_layer_material()`
-  sets a material per physics layer). Reverb has two frequency bands and no early reflections. On the web a bus effect on the reverb
+- **Limits:** HRTF needs stereo output (surround keeps its own panning) and `AudioWorklet` on the web. Diffraction
+  is on wherever occlusion is (sound goes round corners and through doorways); one cutoff per material (`AudioServer.set_occlusion_layer_material()`
+  sets a material per physics layer). Occlusion and reverb have three bands (below 500 Hz, to 2 kHz, above;
+  `AcousticMaterial.low_frequency_transmission` and `mid_frequency_absorption`, -1 = same as the other). Early reflections
+  are off by default (`audio/general/3d_early_reflections`, `AudioServer.early_reflections_enabled`,
+  `audio/acoustics/early_reflections_max_sounds` 16, web 8, `AudioStreamPlayer3D.use_early_reflections`): one bounce only,
+  and with reverb on the first 100 ms are counted twice. On the web a bus effect on the reverb
   bus does not reach a Sample-playback sound, because Sample playback runs no bus effects.
 - Everything on the web audio side (Sample playback by default, no bus effects, autoplay) is in `Web-Export-Agent-Guide.md`.
 
@@ -234,6 +259,7 @@ These change what an existing project does with no edit. The full list is `about
 | --- | --- | --- |
 | Web renderer | `rendering/renderer/rendering_method.web` follows the project's method | Compatibility |
 | 2D lights past 15 on an item | keeps the 15 that matter most (`rendering/2d/lighting/light_selection` Importance) | the first 15 in list order |
+| Subsurface transmittance | true thickness with cascades, omni and area lights, and works with spot lights; `Light3D.shadow_transmittance_bias` only moves the lookup | the bias is taken off the thickness; spot lights let no light through |
 | 3D physics | Box3D | GodotPhysics3D (Jolt for new projects) |
 | Export template version | ends in `.webgpu` | |
 | `OS.has_environment()` on the web | always `true` | depends on the variable |

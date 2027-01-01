@@ -1,0 +1,146 @@
+{
+ "viewport": [
+  800,
+  600
+ ],
+ "boxes": [
+  {
+   "path": "html",
+   "id": "",
+   "tag": "html",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 600,
+   "text": []
+  },
+  {
+   "path": "html>body",
+   "id": "",
+   "tag": "body",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 600,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)",
+   "id": "",
+   "tag": "div",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 122,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)>button:nth-child(1)",
+   "id": "",
+   "tag": "button",
+   "x": 28,
+   "y": 38.922,
+   "w": 98.578,
+   "h": 44.156,
+   "text": [
+    [
+     48.875,
+     51,
+     56.828,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(1)>button:nth-child(2)",
+   "id": "",
+   "tag": "button",
+   "x": 142.578,
+   "y": 38.922,
+   "w": 97.078,
+   "h": 44.156,
+   "text": [
+    [
+     163.453,
+     51,
+     55.328,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(1)>button:nth-child(3)",
+   "id": "",
+   "tag": "button",
+   "x": 255.656,
+   "y": 38.922,
+   "w": 109.938,
+   "h": 44.156,
+   "text": [
+    [
+     276.531,
+     51,
+     68.188,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(1)>button:nth-child(4)",
+   "id": "",
+   "tag": "button",
+   "x": 381.594,
+   "y": 38.922,
+   "w": 65.125,
+   "h": 44.156,
+   "text": [
+    [
+     402.469,
+     51,
+     23.375,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(1)>button:nth-child(5)",
+   "id": "",
+   "tag": "button",
+   "x": 462.719,
+   "y": 28,
+   "w": 91.297,
+   "h": 66,
+   "text": [
+    [
+     492.719,
+     49,
+     31.297,
+     24
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(1)>a:nth-child(6)",
+   "id": "",
+   "tag": "a",
+   "x": 570.016,
+   "y": 48,
+   "w": 58.125,
+   "h": 26,
+   "text": [
+    [
+     586.016,
+     53,
+     26.125,
+     15
+    ]
+   ]
+  }
+ ],
+ "fixture": "fw_openprops_button",
+ "tolerance": 0,
+ "generator": {
+  "browser": "chrome (system)",
+  "version": "159.0.8154.112"
+ }
+}

@@ -37,6 +37,7 @@
 #include "media_provider.h"
 
 #include "core/io/resource_loader.h"
+#include "core/os/mutex.h"
 #include "scene/resources/texture.h"
 
 #include <cmath>
@@ -167,6 +168,11 @@ String attr_or_empty(const Dom &p_dom, NodeId p_node, const char *p_name) {
 	return v ? *v : String();
 }
 
+// field-sizing: content (CSS Forms 1): the width of a text as the line it is on makes it, unrounded (what Chrome sizes the field by).
+float field_text_width(const FontMetricsPx &p_fm, const ComputedStyle &p_style, const String &p_text) {
+	return p_fm.font.is_valid() ? p_fm.font->get_string_size(p_text, HORIZONTAL_ALIGNMENT_LEFT, -1, 1000).x * p_style.font_size / 1000.0f : 0.0f;
+}
+
 bool is_collapsible_whitespace_only(const String &p_text) {
 	for (int i = 0; i < p_text.length(); i++) {
 		char32_t c = p_text[i];
@@ -178,6 +184,29 @@ bool is_collapsible_whitespace_only(const String &p_text) {
 }
 
 } // namespace
+
+namespace {
+Mutex icb_style_mutex;
+ComputedStyle *icb_style_shared = nullptr;
+} // namespace
+
+const ComputedStyle *shared_icb_style() {
+	MutexLock lock(icb_style_mutex);
+	if (!icb_style_shared) {
+		icb_style_shared = memnew(ComputedStyle);
+		icb_style_shared->display = DISPLAY_BLOCK;
+		css_settle_decorations(*icb_style_shared, false);
+	}
+	return icb_style_shared;
+}
+
+void release_shared_icb_style() {
+	MutexLock lock(icb_style_mutex);
+	if (icb_style_shared) {
+		memdelete(icb_style_shared);
+	}
+	icb_style_shared = nullptr;
+}
 
 ComputedStyle *FlowCtx::make_anonymous_style(const ComputedStyle *p_parent, Display p_display) {
 	// CSS 2 section 9.2.1.1: anonymous boxes inherit, and get initial values for the rest. Were anything else of the parent here, it would be
@@ -192,6 +221,15 @@ ComputedStyle *FlowCtx::make_anonymous_style(const ComputedStyle *p_parent, Disp
 	return a;
 }
 
+const ComputedStyle *FlowCtx::shared_anonymous_style(const ComputedStyle *p_parent, Display p_display) {
+	if (!shared_anonymous || shared_anonymous_parent != p_parent || shared_anonymous_display != p_display) {
+		shared_anonymous = make_anonymous_style(p_parent, p_display);
+		shared_anonymous_parent = p_parent;
+		shared_anonymous_display = p_display;
+	}
+	return shared_anonymous;
+}
+
 namespace {
 
 bool box_establishes_bfc(const ComputedStyle &p_style, Display p_display, bool p_parent_flex_or_grid) {
@@ -199,14 +237,18 @@ bool box_establishes_bfc(const ComputedStyle &p_style, Display p_display, bool p
 }
 
 BoxId add_box(FlowCtx &p_ctx, BoxType p_type, NodeId p_node, const ComputedStyle *p_style, PseudoElement p_pseudo, bool p_anonymous) {
-	Box nb;
+	// Made in its place in the array: the box (over a kilobyte) is written once, not built on the stack and copied.
+	LocalVector<Box> &boxes = p_ctx.tree.boxes;
+	const uint32_t index = boxes.size();
+	boxes.resize(index + 1);
+	p_ctx.tree.boxes_built_total++;
+	Box &nb = boxes[index];
 	nb.type = p_type;
 	nb.node = p_node;
 	nb.style = p_style;
 	nb.pseudo = p_pseudo;
 	nb.anonymous = p_anonymous;
-	p_ctx.tree.boxes.push_back(nb);
-	return p_ctx.tree.boxes.size() - 1;
+	return index;
 }
 
 void append_child_box(FlowCtx &p_ctx, BoxId p_parent, BoxId p_child) {
@@ -249,6 +291,7 @@ void collect_children(FlowCtx &p_ctx, BoxId p_parent, LocalVector<BoxId> &r_out)
 
 // A box the builder leaves out of its parent's list of children (it keeps its node_to_box entry): see LayoutTree::dropped_children.
 void drop_box(FlowCtx &p_ctx, BoxId p_parent, BoxId p_box) {
+	p_ctx.tree.boxes_dropped_total++;
 	p_ctx.tree.dropped_children[p_parent].push_back(p_box);
 }
 
@@ -397,7 +440,7 @@ void compute_replaced_intrinsics(FlowCtx &p_ctx, BoxId p_box, NodeId p_node) {
 	} else if (tag == SNAME("input")) {
 		String type = attr_or_empty(dom, p_node, "type").to_lower();
 		float line = MAX(fm.ascent + fm.descent + fm.line_gap, s.line_height.kind == LineHeight::NORMAL ? 0.0f : s.computed_line_height()); // the inner editor takes the line-height
-		p_ctx.b(p_box).field_line = line;
+		p_ctx.b(p_box).rare_mut().field_line = line;
 		if (type == "image") {
 			// An image button: the picture it loads, else the room its alt text (or "Submit") and a 16px broken-image icon take.
 			String src = attr_or_empty(dom, p_node, "src");
@@ -469,6 +512,16 @@ void compute_replaced_intrinsics(FlowCtx &p_ctx, BoxId p_box, NodeId p_node) {
 				widest = Math::round(3.3055f * s.font_size);
 			}
 			size = Vector2(Math::ceil(chars * avg + widest - avg), line);
+			if (s.field_sizing_content && (type.is_empty() || type == "text" || type == "search" || type == "url" || type == "tel" || type == "email" || type == "password")) {
+				// field-sizing: content: as wide as the value, or the placeholder while there is none (1px for neither), whatever `size` says.
+				String shown = attr_or_empty(dom, p_node, "value");
+				if (shown.is_empty()) {
+					shown = attr_or_empty(dom, p_node, "placeholder");
+				} else if (type == "password") {
+					shown = String::chr(0x2022).repeat(shown.length());
+				}
+				size.x = shown.is_empty() ? 1.0f : field_text_width(fm, s, shown);
+			}
 		}
 	} else if (tag == SNAME("textarea")) {
 		float cols = 20, rows = 2, v = 0;
@@ -483,7 +536,22 @@ void compute_replaced_intrinsics(FlowCtx &p_ctx, BoxId p_box, NodeId p_node) {
 		float max_em = 0.0f;
 		const float cols_w = font_control_metrics(fm.font, avg_em, max_em) ? Math::ceil(cols * font_control_char_width(avg_em, s.font_size)) : Math::round(cols * zero_w); // GetAvgCharWidth * cols
 		// A row is the line height the textarea has: its own when set, else the font's normal one (LayoutTextControlMultiLine).
-		size = Vector2(cols_w + 15.0f, rows * (s.line_height.kind == LineHeight::NORMAL ? fm.ascent + fm.descent + fm.line_gap : s.computed_line_height()));
+		const float row_h = s.line_height.kind == LineHeight::NORMAL ? fm.ascent + fm.descent + fm.line_gap : s.computed_line_height();
+		size = Vector2(cols_w + 15.0f, rows * row_h);
+		if (s.field_sizing_content) {
+			// field-sizing: content: the longest line by the number of lines of the value (the placeholder while there is none), whatever rows
+			// and cols say. A width that is given makes the lines wrap, and the height follows (layout_replaced_impl()).
+			String shown = dom.get_text_content(p_node);
+			if (shown.is_empty()) {
+				shown = attr_or_empty(dom, p_node, "placeholder");
+			}
+			const Vector<String> lines = shown.replace("\r\n", "\n").split("\n", true);
+			float widest_line = 0.0f;
+			for (const String &line_text : lines) {
+				widest_line = MAX(widest_line, field_text_width(fm, s, line_text));
+			}
+			size = Vector2(shown.is_empty() ? 1.0f : MAX(widest_line, 1.0f), MAX(1, (int)lines.size()) * row_h);
+		}
 	} else if (tag == SNAME("select")) {
 		float w = 0;
 		for (NodeId c = dom.get(p_node).first_child; c != INVALID_NODE; c = dom.get(c).next_sibling) {
@@ -644,7 +712,7 @@ int list_reset_value(FlowCtx &p_ctx, NodeId p_list) {
 
 // ::marker is font-variant-numeric: tabular-nums in Blink's UA style, so the digits of a number all have one width.
 void add_tabular_nums(ComputedStyle &r_style) {
-	r_style.font_feature_settings = r_style.font_feature_settings.is_empty() ? String("\"tnum\" 1") : r_style.font_feature_settings + ", \"tnum\" 1";
+	r_style.set_rare(&inherited_text_record::font_feature_settings, r_style.inherited_text().font_feature_settings.is_empty() ? String("\"tnum\" 1") : r_style.inherited_text().font_feature_settings + ", \"tnum\" 1");
 }
 
 bool counter_ops_name(const Vector<CounterOp> &p_ops, const StringName &p_name) {
@@ -666,14 +734,14 @@ struct ReversedScan {
 	bool done = false;
 
 	bool resets(NodeId p_node, const ComputedStyle &p_style) const {
-		return counter_ops_name(p_style.counter_reset, name) || (name == SNAME("list-item") && is_list_container(ctx.dom.get(p_node).tag));
+		return counter_ops_name(p_style.misc().counter_reset, name) || (name == SNAME("list-item") && is_list_container(ctx.dom.get(p_node).tag));
 	}
 
 	// One element's, or pseudo-element's, effect: its increment (the implicit list-item one included) and its counter-set.
 	void apply(NodeId p_node, const ComputedStyle &p_style, bool p_is_element) {
 		int increment = 0;
 		bool has_increment = false;
-		for (const CounterOp &op : p_style.counter_increment) {
+		for (const CounterOp &op : p_style.misc().counter_increment) {
 			if (op.name == name) {
 				increment += op.value;
 				has_increment = true;
@@ -688,7 +756,7 @@ struct ReversedScan {
 		}
 		bool sets = false;
 		int set_value = 0;
-		for (const CounterOp &op : p_style.counter_set) {
+		for (const CounterOp &op : p_style.misc().counter_set) {
 			if (op.name == name) {
 				sets = true;
 				set_value = op.value;
@@ -776,11 +844,11 @@ bool counters_contained(const ComputedStyle &p_style) {
 // counter-increment and counter-set change the counters outside it (Chrome 159, probed: the subtree has a scope of its own).
 void counters_apply(FlowCtx &p_ctx, NodeId p_node, const ComputedStyle &p_style, Display p_display, NodeId p_creator_parent, bool p_is_element, bool p_contained = false) {
 	const Dom &dom = p_ctx.dom;
-	const StringName list_item("list-item");
-	if (!p_style.counter_reset.is_empty() || !p_style.counter_increment.is_empty() || !p_style.counter_set.is_empty()) {
+	const StringName &list_item = SNAME("list-item");
+	if (!p_style.misc().counter_reset.is_empty() || !p_style.misc().counter_increment.is_empty() || !p_style.misc().counter_set.is_empty()) {
 		p_ctx.tree.counters_author = true;
 	}
-	for (const CounterOp &op : p_style.counter_reset) {
+	for (const CounterOp &op : p_style.misc().counter_reset) {
 		if (p_contained) {
 			break;
 		}
@@ -788,14 +856,14 @@ void counters_apply(FlowCtx &p_ctx, NodeId p_node, const ComputedStyle &p_style,
 		const int value = op.has_value ? op.value : (p_is_element ? reversed_initial_value(p_ctx, p_node, p_style, op.name) : 0);
 		p_ctx.counters.reset(op.name, value, p_creator_parent, op.reversed);
 	}
-	if (p_is_element && !p_contained && is_list_container(dom.get(p_node).tag) && !counter_ops_name(p_style.counter_reset, list_item)) {
+	if (p_is_element && !p_contained && is_list_container(dom.get(p_node).tag) && !counter_ops_name(p_style.misc().counter_reset, list_item)) {
 		p_ctx.counters.reset(list_item, list_reset_value(p_ctx, p_node), p_creator_parent);
 	}
-	for (const CounterOp &op : p_style.counter_increment) {
+	for (const CounterOp &op : p_style.misc().counter_increment) {
 		p_ctx.counters.increment(op.name, op.value, p_creator_parent);
 	}
 	const bool is_item = p_is_element && p_display == DISPLAY_LIST_ITEM;
-	if (is_item && !counter_ops_name(p_style.counter_increment, list_item)) {
+	if (is_item && !counter_ops_name(p_style.misc().counter_increment, list_item)) {
 		const NodeId parent = dom.get(p_node).parent;
 		if (parent == INVALID_NODE || dom.get(parent).type != NODE_ELEMENT || !is_list_container(dom.get(parent).tag)) {
 			if (is_numeric_list_style(p_style.list_style_type)) {
@@ -804,10 +872,10 @@ void counters_apply(FlowCtx &p_ctx, NodeId p_node, const ComputedStyle &p_style,
 		}
 		p_ctx.counters.increment(list_item, list_item_step(dom, parent) < 0 || p_ctx.counters.is_reversed(list_item) ? -1 : 1, p_creator_parent);
 	}
-	for (const CounterOp &op : p_style.counter_set) {
+	for (const CounterOp &op : p_style.misc().counter_set) {
 		p_ctx.counters.set(op.name, op.value, p_creator_parent);
 	}
-	if (is_item && dom.get(p_node).tag == SNAME("li") && !counter_ops_name(p_style.counter_set, list_item)) {
+	if (is_item && dom.get(p_node).tag == SNAME("li") && !counter_ops_name(p_style.misc().counter_set, list_item)) {
 		const String *v = dom.get_attribute(p_node, SNAME("value"));
 		if (v && v->is_valid_int()) {
 			p_ctx.counters.set(list_item, v->to_int(), p_creator_parent);
@@ -894,11 +962,11 @@ String quote_text(FlowCtx &p_ctx, const ComputedStyle &p_style, const StringName
 		}
 		level = --p_ctx.quote_depth;
 	}
-	if (p_kind == ContentItem::NO_OPEN_QUOTE || p_kind == ContentItem::NO_CLOSE_QUOTE || p_style.quotes_mode == 1) {
+	if (p_kind == ContentItem::NO_OPEN_QUOTE || p_kind == ContentItem::NO_CLOSE_QUOTE || p_style.inherited_text().quotes_mode == 1) {
 		return String();
 	}
-	Vector<String> marks = p_style.quotes;
-	if (p_style.quotes_mode == 0) {
+	Vector<String> marks = p_style.inherited_text().quotes;
+	if (p_style.inherited_text().quotes_mode == 0) {
 		marks.clear();
 		auto_quotes(p_lang, marks);
 	}
@@ -1127,8 +1195,8 @@ void build_list_marker(FlowCtx &p_ctx, BoxId p_item_box, NodeId p_li, const Comp
 	// list-style-image: the image is the marker when it loads (7 px of padding after it, as Blink's marker has), else the type's.
 	const bool has_marker_content = p_ctx.styles.get_pseudo(p_li, PSEUDO_ELEMENT_MARKER) && !p_ctx.styles.get_pseudo(p_li, PSEUDO_ELEMENT_MARKER)->content_none;
 	Vector2 marker_image_size;
-	if (!has_marker_content && p_li_style->list_style_image.image_kind == BackgroundLayer::IMAGE_URL && generated_image_natural(p_ctx, p_li_style->list_style_image.url, p_li_style->list_style_image.image_resolution, marker_image_size)) {
-		const BackgroundLayer &li = p_li_style->list_style_image;
+	if (!has_marker_content && p_li_style->inherited_text().list_style_image.image_kind == BackgroundLayer::IMAGE_URL && generated_image_natural(p_ctx, p_li_style->inherited_text().list_style_image.url, p_li_style->inherited_text().list_style_image.image_resolution, marker_image_size)) {
+		const BackgroundLayer &li = p_li_style->inherited_text().list_style_image;
 		const bool inside = p_li_style->list_style_position == 1;
 		BoxId holder;
 		if (inside) {
@@ -1142,13 +1210,13 @@ void build_list_marker(FlowCtx &p_ctx, BoxId p_item_box, NodeId p_li, const Comp
 			p_ctx.b(holder).establishes_bfc = true;
 			p_ctx.b(holder).has_inline_children = true;
 		}
-		p_ctx.b(holder).marker_announce = "  ";
+		p_ctx.b(holder).rare_mut().marker_announce = "  ";
 		const ComputedStyle *holder_style = p_ctx.b(holder).style;
 		add_generated_image(p_ctx, holder, p_li, holder_style, PSEUDO_ELEMENT_MARKER, li.url, li.image_resolution, 7.0f);
 		append_child_box(p_ctx, p_item_box, holder);
 		return;
 	}
-	if (!has_marker_content && (p_li_style->list_style_image.image_kind == BackgroundLayer::IMAGE_GRADIENT || p_li_style->list_style_image.image_kind == BackgroundLayer::IMAGE_SHADER)) {
+	if (!has_marker_content && (p_li_style->inherited_text().list_style_image.image_kind == BackgroundLayer::IMAGE_GRADIENT || p_li_style->inherited_text().list_style_image.image_kind == BackgroundLayer::IMAGE_SHADER)) {
 		// A gradient (or a shader()) has no size: Blink makes the marker half the font's rounded ascent square (LayoutListMarkerImage::DefaultSize, so
 		// 8 px for Inter at 16 px and 7 for a font whose ascent rounds to 14), sitting on the baseline with the 7 px after it that an
 		// image marker has. (Probed in Chrome 159 with Inter at 17 sizes from 10 to 64 px: the parity fixture list_style_gradient_sizes.)
@@ -1166,9 +1234,9 @@ void build_list_marker(FlowCtx &p_ctx, BoxId p_item_box, NodeId p_li, const Comp
 			p_ctx.b(holder).establishes_bfc = true;
 			p_ctx.b(holder).has_inline_children = true;
 		}
-		p_ctx.b(holder).marker_announce = "  ";
+		p_ctx.b(holder).rare_mut().marker_announce = "  ";
 		ComputedStyle *st = p_ctx.make_anonymous_style(p_ctx.b(holder).style, DISPLAY_INLINE_BLOCK);
-		st->generated_gradient = p_li_style->list_style_image;
+		st->misc_mut().generated_gradient = p_li_style->inherited_text().list_style_image;
 		st->margin[1] = Length::make_px(7.0f);
 		BoxId id = add_box(p_ctx, BOX_REPLACED, p_li, st, PSEUDO_ELEMENT_MARKER, false);
 		p_ctx.b(id).inline_level = true;
@@ -1187,7 +1255,7 @@ void build_list_marker(FlowCtx &p_ctx, BoxId p_item_box, NodeId p_li, const Comp
 	// An image that did not load still makes the marker an image marker in Blink (probed at 10, 16 and 32 px): the type's marker is drawn
 	// as usual, but an inside one has the image marker's margins (none before, 7 px after) in place of its own, so a symbol is
 	// (ascent * 2/3 + 1) / 2 + 2 + 7 wide and a text marker is 7 px wider than the type's. An outside marker is unchanged.
-	const bool failed_image = !has_marker_content && p_li_style->list_style_image.image_kind == BackgroundLayer::IMAGE_URL;
+	const bool failed_image = !has_marker_content && p_li_style->inherited_text().list_style_image.image_kind == BackgroundLayer::IMAGE_URL;
 	// disc, circle and square are shapes in Blink (ListMarkerPainter::PaintSymbol), never a glyph: the text box keeps the bullet for the
 	// layout, and paint draws the shape from the font's rounded ascent.
 	const uint8_t symbol_shape = !has_marker_content && p_li_style->list_style_type <= 2 ? (uint8_t)(p_li_style->list_style_type + 1) : 0;
@@ -1233,7 +1301,7 @@ void build_list_marker(FlowCtx &p_ctx, BoxId p_item_box, NodeId p_li, const Comp
 		}
 		BoxId inl = add_box(p_ctx, BOX_INLINE, p_li, inl_style, PSEUDO_ELEMENT_MARKER, false);
 		p_ctx.b(inl).inline_level = true;
-		p_ctx.b(inl).marker_announce = announce;
+		p_ctx.b(inl).rare_mut().marker_announce = announce;
 		const ComputedStyle *text_style = ms;
 		if (is_numeric_list_style(p_li_style->list_style_type)) {
 			ComputedStyle *tn = p_ctx.make_anonymous_style(ms, DISPLAY_INLINE);
@@ -1244,9 +1312,9 @@ void build_list_marker(FlowCtx &p_ctx, BoxId p_item_box, NodeId p_li, const Comp
 		p_ctx.b(t).inline_level = true;
 		p_ctx.b(t).text = text;
 		p_ctx.b(t).marker_shape = symbol_shape;
-		p_ctx.b(t).marker_symbol = symbol_text;
-		p_ctx.b(t).marker_ascent = symbol_ascent;
-		p_ctx.b(t).marker_start_shift = -1.0f; // (Blink's fragment starts 1 px before the box here: its start margin is -1, ours is in the end margin)
+		p_ctx.b(t).rare_mut().marker_symbol = symbol_text;
+		p_ctx.b(t).rare_mut().marker_ascent = symbol_ascent;
+		p_ctx.b(t).rare_mut().marker_start_shift = -1.0f; // (Blink's fragment starts 1 px before the box here: its start margin is -1, ours is in the end margin)
 		append_child_box(p_ctx, inl, t);
 		append_child_box(p_ctx, p_item_box, inl);
 	} else {
@@ -1267,13 +1335,13 @@ void build_list_marker(FlowCtx &p_ctx, BoxId p_item_box, NodeId p_li, const Comp
 		BoxId blk = add_box(p_ctx, BOX_BLOCK_CONTAINER, p_li, as, PSEUDO_ELEMENT_MARKER, true);
 		p_ctx.b(blk).establishes_bfc = true;
 		p_ctx.b(blk).has_inline_children = true;
-		p_ctx.b(blk).marker_announce = announce;
+		p_ctx.b(blk).rare_mut().marker_announce = announce;
 		BoxId t = add_box(p_ctx, BOX_TEXT, INVALID_NODE, as, PSEUDO_ELEMENT_MARKER, true);
 		p_ctx.b(t).inline_level = true;
 		p_ctx.b(t).text = text;
 		p_ctx.b(t).marker_shape = symbol_shape;
-		p_ctx.b(t).marker_symbol = symbol_text;
-		p_ctx.b(t).marker_ascent = symbol_ascent;
+		p_ctx.b(t).rare_mut().marker_symbol = symbol_text;
+		p_ctx.b(t).rare_mut().marker_ascent = symbol_ascent;
 		append_child_box(p_ctx, blk, t);
 		append_child_box(p_ctx, p_item_box, blk);
 	}
@@ -1392,9 +1460,15 @@ void restructure_ruby(FlowCtx &p_ctx, BoxId p_ruby) {
 }
 
 BoxId build_element_box(FlowCtx &p_ctx, BoxId p_parent, NodeId p_node, const ComputedStyle *p_style, Display p_display, bool p_parent_flex_or_grid, bool p_is_root) {
+	if (p_ctx.record_counters) {
+		p_ctx.counters_record(p_node, false);
+	}
 	counters_enter(p_ctx, p_node, *p_style, p_display);
 	BoxId id = build_element_box_inner(p_ctx, p_parent, p_node, p_style, p_display, p_parent_flex_or_grid, p_is_root);
 	counters_leave(p_ctx);
+	if (p_ctx.record_counters) {
+		p_ctx.counters_record(p_node, true);
+	}
 	if (id != INVALID_BOX && p_ctx.b(id).type != BOX_REPLACED) {
 		// The resize corner of a scrollable box (view/form_parts.cpp) is a fixed box beside it, not inside what scrolls.
 		const Dom &dom = p_ctx.dom;
@@ -1541,7 +1615,8 @@ BoxId build_element_box_inner(FlowCtx &p_ctx, BoxId p_parent, NodeId p_node, con
 	{
 		Box &bx = p_ctx.b(id);
 		bx.inline_level = inline_level;
-		bx.establishes_bfc = p_is_root || box_establishes_bfc(*p_style, d, p_parent_flex_or_grid);
+		// A <fieldset> is a block formatting context root (HTML 15.3.15): the margin of its last child stays inside it.
+		bx.establishes_bfc = p_is_root || box_establishes_bfc(*p_style, d, p_parent_flex_or_grid) || (p_node != INVALID_NODE && p_ctx.dom.get(p_node).tag == SNAME("fieldset"));
 	}
 	p_ctx.tree.node_to_box[p_node] = id;
 	p_ctx.b(id).top_layer = (dom.get(p_node).state & STATE_TOP_LAYER) != 0;
@@ -1630,7 +1705,67 @@ BoxId build_element_box_inner(FlowCtx &p_ctx, BoxId p_parent, NodeId p_node, con
 	return id;
 }
 
-void build_children_in_scope(FlowCtx &p_ctx, BoxId p_parent_in, NodeId p_element, bool p_parent_flex_or_grid);
+// p_details_pass: 0 everything; for a <details> that has a ::details-content box (it always has): 1 builds only its first <summary>, 2 builds the rest (the content), into the box.
+void build_children_in_scope(FlowCtx &p_ctx, BoxId p_parent_in, NodeId p_element, bool p_parent_flex_or_grid, int p_details_pass = 0);
+
+// ---- White space that gets no box (task 697) ----
+// The builder used to make a box for every text node and let fix_up_container() drop the ones that are only collapsible white space in a
+// place where it generates nothing: between blocks, at the edge of a block that holds blocks, between the items of a flex or grid
+// container, between the parts of a table. A box is 1.1 KB, and a flex container made an anonymous block and a style for the run too.
+// These helpers say, when the text node is met, that the fix-up is certain to drop it, so none is made. Where they are not certain (a
+// neighbour that is not a plain block in flow, a text node beside it, anything that is not white-space: normal) the box is made as before.
+
+// Whether a text node of white space is dropped in a table, row group, row or column group (fix_up_table_container(), and the column group case).
+bool parent_drops_all_white_space(FlowCtx &p_ctx, BoxId p_parent) {
+	const Box &pb = p_ctx.b(p_parent);
+	if (pb.type != BOX_BLOCK_CONTAINER || !pb.style || pb.pseudo != PSEUDO_ELEMENT_NONE) {
+		return false;
+	}
+	const Display td = pb.style->display;
+	return td == DISPLAY_TABLE || td == DISPLAY_INLINE_TABLE || td == DISPLAY_TABLE_ROW_GROUP || td == DISPLAY_TABLE_HEADER_GROUP || td == DISPLAY_TABLE_FOOTER_GROUP || td == DISPLAY_TABLE_ROW || td == DISPLAY_TABLE_COLUMN_GROUP;
+}
+
+// Whether the child element makes exactly one box, a plain block-level box in the flow (a block, flex, grid, flow-root, list-item or table
+// box that is not positioned, floated, replaced, in the top layer or a part of a control): what ends a run of inline content.
+bool makes_plain_block_in_flow(FlowCtx &p_ctx, NodeId p_child) {
+	const Dom &dom = p_ctx.dom;
+	const Node &cn = dom.get(p_child);
+	if (cn.type != NODE_ELEMENT || cn.internal || (cn.state & STATE_TOP_LAYER) != 0) {
+		return false;
+	}
+	const ComputedStyle *cs = p_ctx.styles.get(dom, p_child);
+	if (!cs || cs->position == POSITION_ABSOLUTE || cs->position == POSITION_FIXED || cs->float_side != 0 || cs->writing_mode != WRITING_MODE_HORIZONTAL_TB || cs->single_content_image() != nullptr || cs->uses_anchor_positioning()) {
+		return false;
+	}
+	const Display d = effective_display(*cs, false, false);
+	if (d != DISPLAY_BLOCK && d != DISPLAY_FLEX && d != DISPLAY_GRID && d != DISPLAY_FLOW_ROOT && d != DISPLAY_LIST_ITEM && d != DISPLAY_TABLE) {
+		return false;
+	}
+	const StringName &tag = cn.tag;
+	return !is_replaced_element(dom, p_child) && tag != SNAME("br") && tag != SNAME("wbr") && tag != SNAME("select") && tag != SNAME("details") && tag != SNAME("summary") && tag != SNAME("input") && tag != SNAME("button") && tag != SNAME("textarea") && tag != SNAME("img");
+}
+
+// Whether the child element, met next in a flex or grid container, closes the run of text before it: it makes a box (or a part of the
+// container's own) and is not display: none or contents.
+bool ws_neighbour_ends_run(FlowCtx &p_ctx, NodeId p_child) {
+	const Node &cn = p_ctx.dom.get(p_child);
+	const ComputedStyle *cs = cn.type == NODE_ELEMENT && !cn.internal ? p_ctx.styles.get(p_ctx.dom, p_child) : nullptr;
+	if (!cs) {
+		return false;
+	}
+	const Display d = effective_display(*cs, true, false);
+	return d != DISPLAY_NONE && d != DISPLAY_CONTENTS;
+}
+
+// Whether the box built last in p_parent is a plain block-level box in the flow of an element (or there is none: the start of the box).
+bool last_box_is_plain_block_or_none(FlowCtx &p_ctx, BoxId p_parent) {
+	const BoxId last = p_ctx.b(p_parent).last_child;
+	if (last == INVALID_BOX) {
+		return true;
+	}
+	const Box &lb = p_ctx.b(last);
+	return lb.style && lb.node != INVALID_NODE && !lb.anonymous && lb.pseudo == PSEUDO_ELEMENT_NONE && !lb.inline_level && (lb.type == BOX_BLOCK_CONTAINER || lb.type == BOX_FLEX || lb.type == BOX_GRID) && lb.style->position != POSITION_ABSOLUTE && lb.style->position != POSITION_FIXED && lb.style->float_side == 0 && !lb.top_layer;
+}
 
 // The children of an element with style containment see none of the counters outside it and leave none behind (its own ::before and
 // ::after, built by the caller, are outside that scope: Chrome 159 shows the element's own counter-increment in its ::before).
@@ -1648,8 +1783,69 @@ void build_children(FlowCtx &p_ctx, BoxId p_parent_in, NodeId p_element, bool p_
 	}
 }
 
-void build_children_in_scope(FlowCtx &p_ctx, BoxId p_parent_in, NodeId p_element, bool p_parent_flex_or_grid) {
+// The box of a details element's ::details-content (CSS Pseudo 4): a block (or what its display says) after the summary that holds the rest of the children.
+// INVALID_BOX when its display is none (the content is not shown) or contents (the caller builds the content into the details box itself).
+BoxId build_details_content_box(FlowCtx &p_ctx, BoxId p_parent, NodeId p_element, const ComputedStyle *p_style, bool p_parent_flex_or_grid) {
+	const Display d = effective_display(*p_style, p_parent_flex_or_grid, false);
+	if (d == DISPLAY_NONE || d == DISPLAY_CONTENTS) {
+		return INVALID_BOX;
+	}
+	BoxType type = BOX_BLOCK_CONTAINER;
+	bool inline_level = false;
+	switch (d) {
+		case DISPLAY_INLINE:
+			type = BOX_INLINE;
+			inline_level = true;
+			break;
+		case DISPLAY_INLINE_BLOCK:
+			inline_level = true;
+			break;
+		case DISPLAY_FLEX:
+			type = BOX_FLEX;
+			break;
+		case DISPLAY_INLINE_FLEX:
+			type = BOX_FLEX;
+			inline_level = true;
+			break;
+		case DISPLAY_GRID:
+			type = BOX_GRID;
+			break;
+		case DISPLAY_INLINE_GRID:
+			type = BOX_GRID;
+			inline_level = true;
+			break;
+		case DISPLAY_INLINE_TABLE:
+			inline_level = true;
+			break;
+		default:
+			break;
+	}
+	BoxId id = add_box(p_ctx, type, p_element, p_style, PSEUDO_ELEMENT_DETAILS_CONTENT, false);
+	p_ctx.b(id).inline_level = inline_level;
+	p_ctx.b(id).establishes_bfc = !(d == DISPLAY_INLINE || d == DISPLAY_BLOCK || d == DISPLAY_LIST_ITEM) || p_style->overflow_x == OVERFLOW_HIDDEN || p_style->overflow_x == OVERFLOW_SCROLL || p_style->overflow_x == OVERFLOW_AUTO || p_style->overflow_x == OVERFLOW_CLIP || p_style->overflow_y == OVERFLOW_HIDDEN || p_style->overflow_y == OVERFLOW_SCROLL || p_style->overflow_y == OVERFLOW_AUTO || p_style->overflow_y == OVERFLOW_CLIP;
+	append_child_box(p_ctx, p_parent, id);
+	return id;
+}
+
+void build_children_in_scope(FlowCtx &p_ctx, BoxId p_parent_in, NodeId p_element, bool p_parent_flex_or_grid, int p_details_pass) {
 	const Dom &dom = p_ctx.dom;
+	if (p_details_pass == 0 && dom.get(p_element).tag == SNAME("details") && !dom.get(p_element).internal) {
+		const ComputedStyle *content_style = p_ctx.styles.get_pseudo(p_element, PSEUDO_ELEMENT_DETAILS_CONTENT);
+		if (content_style) {
+			// The summary, then the box of ::details-content with everything else in it (a closed one is empty: its content is skipped, its padding and border are not).
+			build_children_in_scope(p_ctx, p_parent_in, p_element, p_parent_flex_or_grid, 1);
+			const BoxId wrap = build_details_content_box(p_ctx, split_tail_of(p_ctx, p_parent_in), p_element, content_style, p_parent_flex_or_grid);
+			if (wrap != INVALID_BOX) {
+				if (dom.has_attribute(p_element, SNAME("open"))) {
+					const BoxType wt = p_ctx.b(wrap).type;
+					build_children_in_scope(p_ctx, wrap, p_element, wt == BOX_FLEX || wt == BOX_GRID, 2);
+				}
+			} else if (effective_display(*content_style, p_parent_flex_or_grid, false) == DISPLAY_CONTENTS && dom.has_attribute(p_element, SNAME("open"))) {
+				build_children_in_scope(p_ctx, p_parent_in, p_element, p_parent_flex_or_grid, 2);
+			}
+			return;
+		}
+	}
 	BoxId p_parent = p_parent_in;
 	BoxId open_run = INVALID_BOX; // flex/grid: the anonymous item collecting the current run of text
 	// Which children become boxes. A select shows its own parts, or (a list box, or its picker, which is a part of its own)
@@ -1675,6 +1871,15 @@ void build_children_in_scope(FlowCtx &p_ctx, BoxId p_parent_in, NodeId p_element
 	}
 	// A closed <details> shows its first <summary> and nothing else (HTML 15.4.3).
 	NodeId only_child = INVALID_NODE;
+	NodeId first_summary = INVALID_NODE; // p_details_pass: which child is the summary
+	if (p_details_pass != 0) {
+		for (NodeId c = dom.get(p_element).first_child; c != INVALID_NODE; c = dom.get(c).next_sibling) {
+			if (dom.get(c).type == NODE_ELEMENT && dom.get(c).tag == SNAME("summary")) {
+				first_summary = c;
+				break;
+			}
+		}
+	}
 	bool closed_details = false;
 	if (dom.get(p_element).tag == SNAME("details") && !dom.has_attribute(p_element, SNAME("open"))) {
 		closed_details = true;
@@ -1686,7 +1891,7 @@ void build_children_in_scope(FlowCtx &p_ctx, BoxId p_parent_in, NodeId p_element
 		}
 	}
 	// A <details> with no <summary> shows the one its shadow tree supplies: a disclosure marker and "Details" (Chrome 159, one line high).
-	if (dom.get(p_element).tag == SNAME("details") && !dom.get(p_element).internal) {
+	if (p_details_pass != 2 && dom.get(p_element).tag == SNAME("details") && !dom.get(p_element).internal) {
 		bool has_summary = false;
 		for (NodeId c = dom.get(p_element).first_child; c != INVALID_NODE && !has_summary; c = dom.get(c).next_sibling) {
 			has_summary = dom.get(c).type == NODE_ELEMENT && dom.get(c).tag == SNAME("summary");
@@ -1725,9 +1930,13 @@ void build_children_in_scope(FlowCtx &p_ctx, BoxId p_parent_in, NodeId p_element
 			}
 		}
 	}
-	for (const NodeId c : shown_children) {
+	for (uint32_t si = 0; si < shown_children.size(); si++) {
+		const NodeId c = shown_children[si];
 		p_parent = split_tail_of(p_ctx, p_parent_in); // a block-level descendant may have split the inline since
 		if (closed_details && c != only_child) {
+			continue;
+		}
+		if ((p_details_pass == 1 && c != first_summary) || (p_details_pass == 2 && c == first_summary)) {
 			continue;
 		}
 		const Node &cn = dom.get(c);
@@ -1751,10 +1960,29 @@ void build_children_in_scope(FlowCtx &p_ctx, BoxId p_parent_in, NodeId p_element
 			if (!ts) {
 				continue;
 			}
+			if (p_ctx.tree.white_space_skip_enabled && mode == CHILDREN_ALL && !closed_details && ts->white_space_collapse == WS_COLLAPSE && is_collapsible_whitespace_only(cn.text)) {
+				// White space the fix-up would drop: when it is the whole of a run of text between the items of a flex or grid container
+				// (nothing before it in the run, and the next child an element that ends the run, or none), or between blocks (a block in
+				// the flow before it or nothing, a block in the flow after it or nothing, and at least one of them), or in a table part.
+				const bool after_none = si + 1 >= shown_children.size();
+				bool skip = false;
+				if (p_parent_flex_or_grid) {
+					skip = open_run == INVALID_BOX && (after_none || ws_neighbour_ends_run(p_ctx, shown_children[si + 1]));
+				} else if (parent_drops_all_white_space(p_ctx, p_parent)) {
+					skip = true;
+				} else if (p_ctx.b(p_parent).type == BOX_BLOCK_CONTAINER && p_ctx.b(p_parent).pseudo == PSEUDO_ELEMENT_NONE) {
+					const bool before_none = p_ctx.b(p_parent).last_child == INVALID_BOX;
+					skip = last_box_is_plain_block_or_none(p_ctx, p_parent) && (after_none || makes_plain_block_in_flow(p_ctx, shown_children[si + 1])) && !(before_none && after_none);
+				}
+				if (skip) {
+					p_ctx.tree.white_space_skipped_total++;
+					continue;
+				}
+			}
 			if (p_parent_flex_or_grid) {
 				if (open_run == INVALID_BOX) {
 					const ComputedStyle *parent_style = p_ctx.b(p_parent).style;
-					ComputedStyle *as = p_ctx.make_anonymous_style(parent_style, DISPLAY_BLOCK);
+					const ComputedStyle *as = p_ctx.shared_anonymous_style(parent_style, DISPLAY_BLOCK);
 					open_run = add_box(p_ctx, BOX_BLOCK_CONTAINER, INVALID_NODE, as, PSEUDO_ELEMENT_NONE, true);
 					p_ctx.b(open_run).establishes_bfc = true;
 					p_ctx.b(open_run).has_inline_children = true;
@@ -1812,7 +2040,7 @@ bool is_ignorable_whitespace_box(FlowCtx &p_ctx, BoxId p_box) {
 }
 
 BoxId make_anonymous_table_box(FlowCtx &p_ctx, const ComputedStyle *p_parent_style, Display p_display, const LocalVector<BoxId> &p_children) {
-	ComputedStyle *as = p_ctx.make_anonymous_style(p_parent_style, p_display);
+	const ComputedStyle *as = p_ctx.shared_anonymous_style(p_parent_style, p_display);
 	BoxId anon = add_box(p_ctx, BOX_BLOCK_CONTAINER, INVALID_NODE, as, PSEUDO_ELEMENT_NONE, true);
 	p_ctx.b(anon).establishes_bfc = true;
 	relink_children(p_ctx, anon, p_children);
@@ -2008,7 +2236,7 @@ void fix_up_container(FlowCtx &p_ctx, BoxId p_box) {
 					run.clear();
 					return;
 				}
-				ComputedStyle *as = p_ctx.make_anonymous_style(p_ctx.b(p_box).style, DISPLAY_BLOCK);
+				const ComputedStyle *as = p_ctx.shared_anonymous_style(p_ctx.b(p_box).style, DISPLAY_BLOCK);
 				BoxId anon = add_box(p_ctx, BOX_BLOCK_CONTAINER, INVALID_NODE, as, PSEUDO_ELEMENT_NONE, true);
 				p_ctx.b(anon).has_inline_children = true;
 				for (BoxId r : run) {
@@ -2230,6 +2458,16 @@ void FlowCtx::first_line_sources(BoxId p_root, LocalVector<FirstLineSource> &r_o
 
 namespace {
 
+// Whether any element has a ::first-letter style in this result (first_part_style() finds nothing otherwise).
+bool result_has_first_letter(const StyleResult &p_styles) {
+	for (const StyleResult::PseudoStyle &ps : p_styles.pseudo_styles) {
+		if (ps.which == PSEUDO_ELEMENT_FIRST_LETTER) {
+			return true;
+		}
+	}
+	return false;
+}
+
 void apply_first_letter(FlowCtx &p_ctx, BoxId p_root) {
 	{
 		const Box &rb = p_ctx.b(p_root);
@@ -2329,6 +2567,317 @@ void apply_first_letter(FlowCtx &p_ctx, BoxId p_root) {
 
 } // namespace
 
+// ---- The counters at every element, for a rebuild of one subtree (task 745) ----
+
+bool FlowCtx::counters_listed(NodeId p_node) {
+	// A page with no counters of its own: its lists, and what is directly in them, are all there is to know the counters of.
+	if (is_list_container(dom.get(p_node).tag)) {
+		return true;
+	}
+	const NodeId parent = dom.get(p_node).parent;
+	return parent != INVALID_NODE && dom.get(parent).type == NODE_ELEMENT && is_list_container(dom.get(parent).tag);
+}
+
+bool FlowCtx::counters_kept_for(NodeId p_node) {
+	CounterStates *cs = tree.counter_states;
+	if (!record_counters || !cs || !cs->complete) {
+		return false;
+	}
+	return tree.counters_author || (cs->lists_only && counters_listed(p_node));
+}
+
+void FlowCtx::counters_record(NodeId p_node, bool p_exit) {
+	CounterStates *cs = tree.counter_states;
+	if (!cs || !cs->complete || (cs->lists_only && !counters_listed(p_node))) {
+		return;
+	}
+	CounterStates::Pair &pair = cs->nodes[p_node];
+	LocalVector<CounterScope::Instance> &into = p_exit ? pair.exit : pair.entry;
+	cs->instances -= into.size();
+	into = counters.get_instances();
+	cs->instances += into.size();
+	for (const CounterScope::Instance &inst : into) {
+		cs->reversed = cs->reversed || inst.reversed;
+	}
+	if (cs->instances > CounterStates::MAX_INSTANCES) {
+		cs->complete = false;
+		counters_failed = true; // (a full build drops the states, and the layout after it goes on without them)
+	}
+}
+
+bool FlowCtx::counters_seed(NodeId p_node, bool p_inserted) {
+	CounterStates *cs = tree.counter_states;
+	if (!cs || !cs->complete) {
+		return false;
+	}
+	if (!p_inserted) {
+		const CounterStates::Pair *pair = cs->nodes.getptr(p_node);
+		if (!pair) {
+			return false;
+		}
+		counters.set_instances(pair->entry);
+		return true;
+	}
+	// An element with no box yet: where the one before it left off. Elements that show nothing (display: none) and what is not an element
+	// leave the counters as they were.
+	for (NodeId s = dom.get(p_node).prev_sibling; s != INVALID_NODE; s = dom.get(s).prev_sibling) {
+		if (dom.get(s).type != NODE_ELEMENT) {
+			continue;
+		}
+		const ComputedStyle *ss = styles.get(dom, s);
+		if (!ss) {
+			return false;
+		}
+		if (!tree.node_to_box.find(s)) {
+			if (ss->display == DISPLAY_NONE) {
+				continue; // (not built)
+			}
+			return false; // (display: contents has no box and does apply counters)
+		}
+		if ((dom.get(s).dirty & (DIRTY_LAYOUT_SELF | DIRTY_CHILD_LIST)) && !counters_rebuilt.has(s)) {
+			return false; // it is not built again yet: its states are the ones of before, or of a node that had its number
+		}
+		const CounterStates::Pair *pair = cs->nodes.getptr(s);
+		if (!pair) {
+			return false;
+		}
+		counters.set_instances(pair->exit);
+		return true;
+	}
+	// The first element in its parent: where the parent's own counter properties, and its ::before, left the document.
+	const NodeId parent = dom.get(p_node).parent;
+	const CounterStates::Pair *parent_pair = parent != INVALID_NODE && dom.get(parent).type == NODE_ELEMENT ? cs->nodes.getptr(parent) : nullptr;
+	const NodeBoxMap::ConstIterator parent_box = parent_pair ? tree.node_to_box.find(parent) : NodeBoxMap::ConstIterator();
+	if (!parent_box || !b(parent_box->value).style || b(parent_box->value).anonymous || b(parent_box->value).pseudo != PSEUDO_ELEMENT_NONE) {
+		return false;
+	}
+	const Box &pb = b(parent_box->value);
+	const bool grand_flex_or_grid = pb.parent != INVALID_BOX && (b(pb.parent).type == BOX_FLEX || b(pb.parent).type == BOX_GRID);
+	const Display pd = effective_display(*pb.style, grand_flex_or_grid, pb.parent == 0);
+	counters.set_instances(parent_pair->entry);
+	counters_enter(*this, parent, *pb.style, pd);
+	const ComputedStyle *before = styles.get_pseudo(parent, PSEUDO_ELEMENT_BEFORE);
+	if (before && !before->content_none) {
+		const bool parent_flex_or_grid = pb.type == BOX_FLEX || pb.type == BOX_GRID;
+		const Display bd = effective_display(*before, parent_flex_or_grid, false);
+		if (bd != DISPLAY_NONE && bd != DISPLAY_CONTENTS) {
+			counters_apply(*this, parent, *before, bd, parent, false);
+		}
+	}
+	return true;
+}
+
+// Whether an element, or its ::before, ::after or marker, reads or changes a counter of the name (a list item reads list-item).
+static bool counters_reads(const StyleResult &p_styles, const Dom &p_dom, NodeId p_node, const StringName &p_name, bool p_after_only) {
+	const ComputedStyle *own = p_styles.get(p_dom, p_node);
+	auto style_reads = [&](const ComputedStyle *p_style) {
+		if (!p_style) {
+			return false;
+		}
+		if (counter_ops_name(p_style->misc().counter_reset, p_name) || counter_ops_name(p_style->misc().counter_increment, p_name) || counter_ops_name(p_style->misc().counter_set, p_name)) {
+			return true;
+		}
+		for (const ContentItem &item : p_style->content_items) {
+			if ((item.kind == ContentItem::COUNTER || item.kind == ContentItem::COUNTERS) && item.name == p_name) {
+				return true;
+			}
+		}
+		return false;
+	};
+	if (!p_after_only) {
+		if (style_reads(own)) {
+			return true;
+		}
+		if (p_name == SNAME("list-item") && ((own && own->display == DISPLAY_LIST_ITEM) || is_list_container(p_dom.get(p_node).tag))) {
+			return true;
+		}
+		if (style_reads(p_styles.get_pseudo(p_node, PSEUDO_ELEMENT_BEFORE)) || style_reads(p_styles.get_pseudo(p_node, PSEUDO_ELEMENT_MARKER))) {
+			return true;
+		}
+	}
+	return style_reads(p_styles.get_pseudo(p_node, PSEUDO_ELEMENT_AFTER));
+}
+
+// How an element in the scope of a counter that changed takes part in it, for what follows a change (counters_settle()).
+enum CounterTouch : uint8_t {
+	COUNTER_TOUCH_NONE,
+	COUNTER_TOUCH_READ, // its text shows the counter (content, a list item's marker): the box that holds it is built again
+	COUNTER_TOUCH_BARRIER, // it resets or sets the counter, or isolates its scope: what follows it does not move with the change, and the page is laid out in full
+};
+
+// An element, or its ::before, ::after or marker, that resets or sets the counter (a list is one for list-item, and so is an item with a value), or
+// has style containment, is a barrier. One that reads it, in its content or by being a list item that shows a number, is a reader. One that only
+// increments it follows the change on its own (its states move by what the rest moved by).
+static CounterTouch counters_touch(const StyleResult &p_styles, const Dom &p_dom, NodeId p_node, const StringName &p_name) {
+	const ComputedStyle *own = p_styles.get(p_dom, p_node);
+	bool reads = false;
+	const ComputedStyle *list[4] = { own, p_styles.get_pseudo(p_node, PSEUDO_ELEMENT_BEFORE), p_styles.get_pseudo(p_node, PSEUDO_ELEMENT_MARKER), p_styles.get_pseudo(p_node, PSEUDO_ELEMENT_AFTER) };
+	for (const ComputedStyle *style : list) {
+		if (!style) {
+			continue;
+		}
+		if (counter_ops_name(style->misc().counter_reset, p_name) || counter_ops_name(style->misc().counter_set, p_name) || counters_contained(*style)) {
+			return COUNTER_TOUCH_BARRIER;
+		}
+		for (const ContentItem &item : style->content_items) {
+			if ((item.kind == ContentItem::COUNTER || item.kind == ContentItem::COUNTERS) && item.name == p_name) {
+				reads = true;
+			}
+		}
+	}
+	if (p_name == SNAME("list-item")) {
+		const Node &n = p_dom.get(p_node);
+		if (is_list_container(n.tag)) {
+			return COUNTER_TOUCH_BARRIER; // (it resets list-item)
+		}
+		if (own && own->display == DISPLAY_LIST_ITEM) {
+			if (n.tag == SNAME("li") && p_dom.has_attribute(p_node, SNAME("value"))) {
+				return COUNTER_TOUCH_BARRIER; // (it sets list-item)
+			}
+			reads = true;
+		}
+	}
+	return reads ? COUNTER_TOUCH_READ : COUNTER_TOUCH_NONE;
+}
+
+void FlowCtx::counters_settle(NodeId p_parent, NodeId p_prev, const LocalVector<CounterScope::Instance> &p_old_exit, const LocalVector<CounterScope::Instance> &p_new_exit) {
+	if (counters_failed) {
+		return;
+	}
+	CounterStates *cs = tree.counter_states;
+	if (!cs || p_old_exit.size() != p_new_exit.size() || p_parent == INVALID_NODE || !dom.is_alive(p_parent)) {
+		counters_failed = true;
+		return;
+	}
+	LocalVector<uint32_t> changed;
+	for (uint32_t i = 0; i < p_old_exit.size(); i++) {
+		const CounterScope::Instance &a = p_old_exit[i];
+		const CounterScope::Instance &b = p_new_exit[i];
+		if (a.name != b.name || a.creator_parent != b.creator_parent || a.reversed != b.reversed) {
+			counters_failed = true;
+			return;
+		}
+		if (a.value != b.value) {
+			changed.push_back(i);
+		}
+	}
+	// Nothing the rest of the page sees changed when `changed` is empty: an edit that touches no counter, or a subtree that numbers as it did.
+	for (const uint32_t i : changed) {
+		const StringName name = p_new_exit[i].name;
+		const NodeId creator = p_new_exit[i].creator_parent;
+		const int delta = p_new_exit[i].value - p_old_exit[i].value;
+		// A counter lives from the element that made it to the end of its parent: what it changed is seen by the elements after the
+		// subtree, up to there, and by the ::after of every element around the subtree up to there.
+		if (creator == INVALID_NODE || !dom.is_alive(creator) || !dom.is_inclusive_ancestor(creator, p_parent)) {
+			counters_failed = true;
+			return;
+		}
+		LocalVector<NodeId> around;
+		for (NodeId a = p_parent; a != INVALID_NODE; a = dom.get(a).parent) {
+			if (counters_reads(styles, dom, a, name, true)) {
+				counters_failed = true;
+				return;
+			}
+			if (a == creator) {
+				break;
+			}
+			around.push_back(a);
+		}
+		// What follows the changed run (p_prev is the element it follows, or its own element: the walk starts after it and its subtree).
+		NodeId first = INVALID_NODE;
+		if (p_prev != INVALID_NODE) {
+			first = dom.next_skipping_children(p_prev, creator);
+		} else if (dom.get(p_parent).first_child != INVALID_NODE) {
+			first = dom.get(p_parent).first_child;
+		} else {
+			first = dom.next_skipping_children(p_parent, creator);
+		}
+		LocalVector<NodeId> readers;
+		for (NodeId n = first; n != INVALID_NODE;) {
+			if (dom.get(n).type != NODE_ELEMENT) {
+				n = dom.next_in_tree_order(n, creator);
+				continue;
+			}
+			const ComputedStyle *ns = styles.get(dom, n);
+			if (ns && ns->display == DISPLAY_NONE) {
+				n = dom.next_skipping_children(n, creator); // (not built: it does nothing to the counters, and nothing in it shows one)
+				continue;
+			}
+			const CounterTouch touch = counters_touch(styles, dom, n, name);
+			if (touch == COUNTER_TOUCH_BARRIER) {
+				counters_failed = true;
+				return;
+			}
+			if (touch == COUNTER_TOUCH_READ) {
+				// It is rebuilt with the child of the parent that holds it: a reader anywhere else is not something this layout reaches.
+				NodeId top = n;
+				while (top != INVALID_NODE && dom.get(top).parent != p_parent) {
+					top = dom.get(top).parent;
+				}
+				if (top == INVALID_NODE) {
+					counters_failed = true;
+					return;
+				}
+				if (readers.is_empty() || readers[readers.size() - 1] != top) { // (in the document's order: the ones that show it are together)
+					readers.push_back(top);
+				}
+			}
+			n = dom.next_in_tree_order(n, creator);
+		}
+		// The states of the elements that see it follow, and the readers are to be built again.
+		auto follow = [&](LocalVector<CounterScope::Instance> &r_list) {
+			for (CounterScope::Instance &inst : r_list) {
+				if (inst.name == name && inst.creator_parent == creator) {
+					inst.value += delta;
+				}
+			}
+		};
+		for (const NodeId a : around) {
+			if (CounterStates::Pair *pair = cs->nodes.getptr(a)) {
+				follow(pair->exit);
+			}
+		}
+		for (NodeId n = first; n != INVALID_NODE; n = dom.next_in_tree_order(n, creator)) {
+			if (CounterStates::Pair *pair = cs->nodes.getptr(n)) {
+				follow(pair->entry);
+				follow(pair->exit);
+			}
+		}
+		for (const NodeId r : readers) {
+			if (!counters_followers_seen.has(r)) {
+				counters_followers_seen.insert(r);
+				counters_followers.push_back(r);
+			}
+		}
+	}
+}
+
+void FlowCtx::counters_removed(NodeId p_node) {
+	CounterStates *cs = tree.counter_states;
+	CounterStates::Pair *pair = cs ? cs->nodes.getptr(p_node) : nullptr;
+	if (!pair || !dom.is_alive(p_node)) {
+		counters_failed = true;
+		return;
+	}
+	const LocalVector<CounterScope::Instance> was(pair->exit);
+	const LocalVector<CounterScope::Instance> now(pair->entry);
+	pair->exit = pair->entry;
+	counters_settle(dom.get(p_node).parent, p_node, was, now);
+}
+
+void FlowCtx::counters_gone(NodeId p_node, NodeId p_parent, NodeId p_prev) {
+	CounterStates *cs = tree.counter_states;
+	CounterStates::Pair *pair = cs ? cs->nodes.getptr(p_node) : nullptr;
+	if (!pair) {
+		counters_failed = true;
+		return;
+	}
+	const LocalVector<CounterScope::Instance> was(pair->exit);
+	const LocalVector<CounterScope::Instance> now(pair->entry);
+	pair->exit = pair->entry;
+	counters_settle(p_parent, p_prev, was, now);
+}
+
 bool FlowCtx::is_outside_marker(BoxId p_box) {
 	const Box &bx = tree.boxes[p_box];
 	return bx.pseudo == PSEUDO_ELEMENT_MARKER && bx.type == BOX_BLOCK_CONTAINER && !bx.inline_level;
@@ -2369,7 +2918,7 @@ static void build_top_layer(FlowCtx &p_ctx, BoxId p_icb) {
 	tree.top_layer_nodes.clear();
 	for (NodeId n : p_ctx.dom.get_top_layer()) {
 		tree.top_layer_nodes.push_back(n);
-		const HashMap<NodeId, BoxId>::Iterator it = tree.node_to_box.find(n);
+		const NodeBoxMap::ConstIterator it = tree.node_to_box.find(n);
 		if (!it) {
 			continue;
 		}
@@ -2389,13 +2938,71 @@ static void build_top_layer(FlowCtx &p_ctx, BoxId p_icb) {
 	}
 }
 
+// The element and text nodes of the document that are not under a display: none element: about how many boxes a build makes.
+static uint32_t count_rendered_nodes(const Dom &p_dom, const StyleResult &p_styles) {
+	uint32_t count = 0;
+	const NodeId root = p_dom.get_document_element();
+	NodeId id = root;
+	while (id != INVALID_NODE) {
+		const Node &n = p_dom.get(id);
+		bool descend = false;
+		if (n.type == NODE_TEXT) {
+			count++;
+		} else if (n.type == NODE_ELEMENT) {
+			const ComputedStyle *style = p_styles.get(p_dom, id);
+			if (style && effective_display(*style, false, false) != DISPLAY_NONE) {
+				count++;
+				descend = true;
+			}
+		}
+		if (descend && n.first_child != INVALID_NODE) {
+			id = n.first_child;
+			continue;
+		}
+		// The next sibling of this node, or of the nearest ancestor that has one.
+		while (id != root && p_dom.get(id).next_sibling == INVALID_NODE) {
+			id = p_dom.get(id).parent;
+		}
+		id = id == root ? INVALID_NODE : p_dom.get(id).next_sibling;
+	}
+	return count;
+}
+
 void FlowCtx::build() {
 	// Reset.
 	tree.boxes.clear();
+	{
+		// A box for about every node that can have one (a few more for anonymous and pseudo-element ones): one block for the array, not a growth
+		// by half at a time. (A small page is left to grow by itself: a few boxes cost less than the room for a handful too many.) What is
+		// under display: none has no box, and is often most of a page (a tooltip in every cell, closed menus and dialogues), so it is not
+		// counted (task 817).
+		const uint32_t live = dom.get_live_node_count();
+		if (live > 64 && tree.boxes.get_capacity() < live + live / 8) {
+			const uint32_t rendered = count_rendered_nodes(dom, styles);
+			const uint32_t wanted = rendered + rendered / 8;
+			if (tree.boxes.get_capacity() < wanted) {
+				tree.boxes.reserve(wanted);
+			}
+		}
+	}
 	tree.node_to_box.clear();
 	tree.positioned_children.clear();
+	// The counters at every element are kept for a page whose styles have counters (task 745): the first layout that finds author counters
+	// is thereby made of the same build.
+	record_counters = (styles.may_have_counters || styles.may_have_numbered_lists) && dom.get_top_layer().is_empty();
+	if (record_counters) {
+		if (!tree.counter_states) {
+			tree.counter_states = memnew(CounterStates);
+		}
+		tree.counter_states->clear();
+		// (A page whose styles have no counters of their own keeps the counters of its lists alone, task 789.)
+		tree.counter_states->lists_only = !styles.may_have_counters;
+	} else if (tree.counter_states) {
+		memdelete(tree.counter_states);
+		tree.counter_states = nullptr;
+	}
 	// The initial containing block.
-	ComputedStyle *icb_style = make_anonymous_style(nullptr, DISPLAY_BLOCK);
+	const ComputedStyle *icb_style = shared_icb_style();
 	BoxId icb = add_box(*this, BOX_BLOCK_CONTAINER, INVALID_NODE, icb_style, PSEUDO_ELEMENT_NONE, true);
 	b(icb).establishes_bfc = true;
 	b(icb).border_rect = Rect2(0, 0, tree.viewport_width, tree.viewport_height);
@@ -2416,6 +3023,13 @@ void FlowCtx::build() {
 		d = DISPLAY_BLOCK;
 	}
 	build_element_box(*this, icb, root, rs, d, false, true);
+	// (Kept for a page with counters of its own, at every element, or for one with only lists, at them: a page that turned out to have counters its styles
+	// did not say has the states of its lists only, which would not do.)
+	if (tree.counter_states && (!tree.counter_states->complete || tree.counter_states->lists_only == tree.counters_author)) {
+		memdelete(tree.counter_states); // (nothing to start a rebuild from, or nothing that needs it)
+		tree.counter_states = nullptr;
+	}
+	record_counters = false;
 
 	// Box-tree fix-ups in tree order (anonymous wrapping creates new boxes, which need no further fix-up).
 	uint32_t count = tree.boxes.size();
@@ -2423,8 +3037,10 @@ void FlowCtx::build() {
 		fix_up_container(*this, i);
 	}
 	count = tree.boxes.size();
-	for (uint32_t i = 0; i < count; i++) {
-		apply_first_letter(*this, i); // after every inline formatting context root is known
+	if (result_has_first_letter(styles)) { // (a page with no ::first-letter rule skips the pass over every box)
+		for (uint32_t i = 0; i < count; i++) {
+			apply_first_letter(*this, i); // after every inline formatting context root is known
+		}
 	}
 
 	build_top_layer(*this, icb);
@@ -2508,9 +3124,26 @@ void FlowCtx::rebuild_children(BoxId p_box) {
 	const uint32_t first_new = tree.boxes.size();
 	// Counters are rebuilt from the owner on: the document has none of its own (layout_incremental() checks), so what a list
 	// item needs is its list's counter.
-	counters.clear();
-	if (d == DISPLAY_LIST_ITEM) {
-		counters_seed_list_item(*this, node);
+	// A page with counters of its own starts where the document stood at the element (task 745), and what it leaves for the rest of the page
+	// is compared with what it left.
+	const bool kept_states = counters_kept_for(node);
+	LocalVector<CounterScope::Instance> old_exit;
+	bool seeded = false;
+	if (kept_states) {
+		const CounterStates::Pair *pair = tree.counter_states->nodes.getptr(node);
+		if (pair) {
+			old_exit = pair->exit;
+		}
+		seeded = pair && counters_seed(node, false);
+		if (!seeded) {
+			counters_failed = true;
+		}
+	}
+	if (!seeded) {
+		counters.clear();
+		if (d == DISPLAY_LIST_ITEM) {
+			counters_seed_list_item(*this, node);
+		}
 	}
 	counters_enter(*this, node, *style, d);
 	if (d == DISPLAY_LIST_ITEM) {
@@ -2520,6 +3153,13 @@ void FlowCtx::rebuild_children(BoxId p_box) {
 	build_children(*this, p_box, node, flex_or_grid);
 	build_pseudo(*this, p_box, node, PSEUDO_ELEMENT_AFTER, flex_or_grid);
 	counters_leave(*this);
+	if (seeded) {
+		counters_rebuilt.insert(node);
+		counters_record(node, true);
+		if (!counters_failed) {
+			counters_settle(dom.get(node).parent, node, old_exit, counters.get_instances());
+		}
+	}
 	fix_up_container(*this, p_box);
 	const uint32_t count = tree.boxes.size();
 	for (uint32_t i = first_new; i < count; i++) {
@@ -2556,6 +3196,45 @@ bool is_plain_gone_block(const Box &p_box) {
 
 } // namespace
 
+// Whether an element whose style changed in geometry alone (Node::layout_geometry_only) can keep its boxes: it has a plain block-level box
+// in the flow, that a build of its new style would make again, not a part of a control, not in a page whose boxes are in frames (vertical
+// writing), and not the <img> that shows its alt text. An element with nothing in it has its box made new in place instead (renew_empty_child()).
+bool FlowCtx::can_keep_boxes(NodeId p_node) {
+	if (!dom.is_alive(p_node)) {
+		return false;
+	}
+	const Node &kn = dom.get(p_node);
+	if (!tree.keep_geometry_enabled || kn.type != NODE_ELEMENT || !kn.layout_geometry_only || kn.first_child == INVALID_NODE || kn.internal || tree.has_flows || kn.tag == SNAME("img") || (kn.state & STATE_TOP_LAYER) != 0) {
+		return false;
+	}
+	const NodeBoxMap::ConstIterator it = tree.node_to_box.find(p_node);
+	if (!it) {
+		return false;
+	}
+	const Box &bx = b(it->value);
+	if (!is_plain_block_child(bx, dom) || !bx.style || bx.field_parts || bx.content_image || bx.top_layer || bx.containing_block != INVALID_BOX) {
+		return false;
+	}
+	if (bx.style->position == POSITION_ABSOLUTE || bx.style->position == POSITION_FIXED || bx.style->position == POSITION_STICKY || bx.style->float_side != 0 || bx.style->is_multicol()) {
+		return false;
+	}
+	// Directly in the box of its parent's element, and neither it nor that is a part of a table (a table wraps what it holds, and its columns read
+	// every cell) or in columns (a box there may be split across them).
+	if (bx.parent == INVALID_BOX || (bx.style->display >= DISPLAY_TABLE && bx.style->display <= DISPLAY_TABLE_CAPTION)) {
+		return false;
+	}
+	for (BoxId a = bx.parent; a != INVALID_BOX; a = b(a).parent) {
+		const Box &ab = b(a);
+		if (a == bx.parent && (ab.anonymous || ab.node != kn.parent || !ab.style || (ab.style->display >= DISPLAY_TABLE && ab.style->display <= DISPLAY_TABLE_CAPTION))) {
+			return false;
+		}
+		if (ab.style && ab.type == BOX_BLOCK_CONTAINER && ab.style->is_multicol()) {
+			return false;
+		}
+	}
+	return true;
+}
+
 // The boxes of the owner's children whose element the DOM has taken from it (removed, or put somewhere else): only a plain block child
 // is looked at, anything else among the boxes (white space, inline content, a part) is left for plan_child_rebuild() to refuse.
 void FlowCtx::find_gone_children(BoxId p_owner, LocalVector<BoxId> &r_gone) {
@@ -2571,7 +3250,13 @@ void FlowCtx::find_gone_children(BoxId p_owner, LocalVector<BoxId> &r_gone) {
 	}
 }
 
-FlowCtx::ChildRebuild FlowCtx::plan_child_rebuild(BoxId p_owner, NodeId p_child, bool p_allow_shape_change, int &r_index, const LocalVector<BoxId> *p_gone) {
+bool FlowCtx::counters_known_at(NodeId p_owner) {
+	// Not where a counter counts down: the start value of a reversed one counts what is in its list, which a child that comes or goes changes
+	// (an <ol reversed>, reversed()). A page with no counters of its own knows them at its lists and what is in them.
+	return record_counters && tree.counters_tracked() && !tree.counter_states->reversed && list_item_step(dom, p_owner) > 0 && (tree.counters_author || is_list_container(dom.get(p_owner).tag));
+}
+
+FlowCtx::ChildRebuild FlowCtx::plan_child_rebuild(BoxId p_owner, NodeId p_child, bool p_allow_shape_change, int &r_index, const LocalVector<BoxId> *p_gone, bool p_batch) {
 	r_index = -1;
 	const Box &ob = b(p_owner);
 	if ((ob.type != BOX_BLOCK_CONTAINER && ob.type != BOX_FLEX && ob.type != BOX_GRID) || ob.has_inline_children || ob.anonymous || ob.node == INVALID_NODE || !ob.style) {
@@ -2589,6 +3274,11 @@ FlowCtx::ChildRebuild FlowCtx::plan_child_rebuild(BoxId p_owner, NodeId p_child,
 		return CHILD_REBUILD_NO;
 	}
 	const Display d = effective_display(*cs, parent_flex_or_grid, false);
+	// A page whose counters are known at every element (task 745) takes a child that applies counter properties of its own (a row that
+	// increments, a list item) like any other: it is built from the counters before it, and counters_settle() checks what it leaves against
+	// what it left (task 630). Not where a counter counts down: the start value of a reversed one counts what is in its list, which this
+	// child is one of (an <ol reversed>, reversed()).
+	const bool counters_known = counters_known_at(ob.node);
 	// An absolutely positioned child is only ever replaced by one (its box is placed by its containing block, which the caller finds
 	// again once it replaced it: LayoutEngine::layout_incremental() assigns the containing blocks when a positioned box came or went).
 	// One that appears, goes away or stops being positioned changes what its siblings are: all of them are rebuilt.
@@ -2603,7 +3293,7 @@ FlowCtx::ChildRebuild FlowCtx::plan_child_rebuild(BoxId p_owner, NodeId p_child,
 		if (tag == SNAME("br") || tag == SNAME("wbr") || tag == SNAME("select") || tag == SNAME("details") || tag == SNAME("summary")) {
 			return CHILD_REBUILD_NO;
 		}
-		if (!cs->counter_reset.is_empty() || !cs->counter_increment.is_empty() || !cs->counter_set.is_empty() || !cs->content_items.is_empty()) {
+		if ((!counters_known && (!cs->misc().counter_reset.is_empty() || !cs->misc().counter_increment.is_empty() || !cs->misc().counter_set.is_empty())) || !cs->content_items.is_empty()) {
 			return CHILD_REBUILD_NO;
 		}
 	} else {
@@ -2612,7 +3302,7 @@ FlowCtx::ChildRebuild FlowCtx::plan_child_rebuild(BoxId p_owner, NodeId p_child,
 	if (is_table_display(ob.style->display)) {
 		return CHILD_REBUILD_NO; // a table part wraps its children that are not parts of the next kind down in anonymous ones
 	}
-	if (is_list_container(dom.get(ob.node).tag)) {
+	if (!counters_known && is_list_container(dom.get(ob.node).tag) && !can_keep_boxes(p_child)) { // (an item whose geometry alone changed keeps its boxes, and so its number: task 630)
 		// The items of a list number each other: a child that is not an item, among children that are not, changes no number.
 		if (d == DISPLAY_LIST_ITEM) {
 			return CHILD_REBUILD_NO;
@@ -2627,7 +3317,7 @@ FlowCtx::ChildRebuild FlowCtx::plan_child_rebuild(BoxId p_owner, NodeId p_child,
 		}
 	}
 	// What it is now.
-	const HashMap<NodeId, BoxId>::ConstIterator it = tree.node_to_box.find(p_child);
+	const NodeBoxMap::ConstIterator it = tree.node_to_box.find(p_child);
 	bool old_box = false;
 	if (it) {
 		const Box &old = b(it->value);
@@ -2653,10 +3343,18 @@ FlowCtx::ChildRebuild FlowCtx::plan_child_rebuild(BoxId p_owner, NodeId p_child,
 				}
 			}
 		}
-		return has_gone ? CHILD_REBUILD_NO : CHILD_REBUILD_REPLACE;
+		if (has_gone && !p_batch) {
+			return CHILD_REBUILD_NO;
+		}
+		// Only its geometry changed (a size, a margin, a padding, a border width, a gap or a flex factor: Node::layout_geometry_only): the
+		// boxes are what a build of the new style would make, so the element keeps them, and is laid out again.
+		if (can_keep_boxes(p_child)) {
+			return CHILD_REBUILD_KEEP;
+		}
+		return CHILD_REBUILD_REPLACE;
 	}
 	if (!old_box && !new_box) {
-		return has_gone ? CHILD_REBUILD_NO : CHILD_REBUILD_NOTHING;
+		return has_gone && !p_batch ? CHILD_REBUILD_NO : CHILD_REBUILD_NOTHING;
 	}
 	// A box that appears or goes away: the children of the owner stay what a full build makes of them only when each of them is
 	// a plain box of an element (so there is no inline content around that the box would split or join, no pseudo-element box
@@ -2664,11 +3362,15 @@ FlowCtx::ChildRebuild FlowCtx::plan_child_rebuild(BoxId p_owner, NodeId p_child,
 	if (!p_allow_shape_change) {
 		return CHILD_REBUILD_NO;
 	}
+	if (p_batch) {
+		// (The owner's list is checked once for all the changed children: batch_shape_ok().)
+		return old_box ? CHILD_REBUILD_REMOVE : CHILD_REBUILD_INSERT;
+	}
 	LocalVector<BoxId> kids;
 	get_child_boxes(p_owner, kids);
 	if (has_gone) {
 		for (BoxId g : *p_gone) {
-			if (!is_plain_gone_block(b(g)) || (b(g).style && b(g).style->display == DISPLAY_LIST_ITEM && is_list_container(dom.get(ob.node).tag))) {
+			if (!is_plain_gone_block(b(g)) || (!counters_known && b(g).style && b(g).style->display == DISPLAY_LIST_ITEM && is_list_container(dom.get(ob.node).tag))) {
 				return CHILD_REBUILD_NO;
 			}
 			kids.erase(g);
@@ -2732,12 +3434,13 @@ FlowCtx::ChildRebuild FlowCtx::plan_children_gone(BoxId p_owner, const LocalVect
 	if (is_table_display(ob.style->display)) {
 		return CHILD_REBUILD_NO;
 	}
-	const bool list = is_list_container(dom.get(ob.node).tag);
+	// (The items of a list number each other: but where the counters are known at every element, what follows a list item that went is built again.)
+	const bool list = is_list_container(dom.get(ob.node).tag) && !counters_known_at(ob.node);
 	LocalVector<BoxId> kids;
 	get_child_boxes(p_owner, kids);
 	for (BoxId g : p_gone) {
 		if (!is_plain_gone_block(b(g)) || (list && b(g).style && b(g).style->display == DISPLAY_LIST_ITEM)) {
-			return CHILD_REBUILD_NO; // (the items of a list number each other)
+			return CHILD_REBUILD_NO;
 		}
 		kids.erase(g);
 	}
@@ -2779,6 +3482,135 @@ FlowCtx::ChildRebuild FlowCtx::plan_children_gone(BoxId p_owner, const LocalVect
 	return CHILD_REBUILD_REMOVE;
 }
 
+// Several children of an owner came, went or changed in one update (task 696): each was planned alone (p_batch), and the owner's boxes are
+// what a full build makes of it when every box that stays is a plain element box and they follow the DOM's elements, with the ones that
+// come put in their places. The walk is the one plan_child_rebuild() makes for a single child, over all of them.
+bool FlowCtx::batch_shape_ok(BoxId p_owner, const LocalVector<NodeId> &p_children, const LocalVector<ChildRebuild> &p_kinds, const LocalVector<BoxId> &p_gone) {
+	const Box &ob = b(p_owner);
+	const bool list = is_list_container(dom.get(ob.node).tag) && !counters_known_at(ob.node);
+	LocalVector<BoxId> kids;
+	get_child_boxes(p_owner, kids);
+	for (BoxId g : p_gone) {
+		if (!is_plain_gone_block(b(g)) || (list && b(g).style && b(g).style->display == DISPLAY_LIST_ITEM)) {
+			return false;
+		}
+		kids.erase(g);
+	}
+	bool removed = !p_gone.is_empty();
+	for (uint32_t k = 0; k < p_children.size(); k++) {
+		if (p_kinds[k] != CHILD_REBUILD_REMOVE) {
+			continue;
+		}
+		removed = true;
+		int at = -1;
+		for (uint32_t i = 0; i < kids.size(); i++) {
+			if (b(kids[i]).node == p_children[k]) {
+				at = (int)i;
+				break;
+			}
+		}
+		if (at < 0) {
+			return false;
+		}
+		kids.remove_at(at);
+	}
+	for (BoxId k : kids) {
+		if (!is_plain_block_child(b(k), dom)) {
+			return false;
+		}
+	}
+	// (The old box of a child that is rebuilt or kept is not one that stays in its place: where its box goes is the DOM's order, for a child that
+	// moved as well.)
+	for (uint32_t k = 0; k < p_children.size(); k++) {
+		for (uint32_t i = 0; i < kids.size(); i++) {
+			if (b(kids[i]).node == p_children[k]) {
+				kids.remove_at(i);
+				break;
+			}
+		}
+	}
+	HashMap<NodeId, ChildRebuild> changed;
+	for (uint32_t k = 0; k < p_children.size(); k++) {
+		changed[p_children[k]] = p_kinds[k];
+	}
+	uint32_t at = 0; // the next of kids the DOM's children must meet
+	bool inserted = false;
+	for (NodeId c = dom.get(ob.node).first_child; c != INVALID_NODE; c = dom.get(c).next_sibling) {
+		const Node &cn = dom.get(c);
+		if (cn.type != NODE_ELEMENT) {
+			continue;
+		}
+		const ChildRebuild *kind = changed.getptr(c);
+		if (kind) {
+			const ComputedStyle *cs = styles.get(dom, c);
+			inserted = inserted || *kind == CHILD_REBUILD_INSERT || ((*kind == CHILD_REBUILD_REPLACE || *kind == CHILD_REBUILD_KEEP) && cs && cs->display != DISPLAY_NONE && cs->position != POSITION_ABSOLUTE && cs->position != POSITION_FIXED && cs->float_side == 0);
+			continue; // its box (if it has one) goes where the DOM has the element
+		}
+		if (at < kids.size() && b(kids[at]).node == c) {
+			at++;
+			continue;
+		}
+		const ComputedStyle *ss = styles.get(dom, c);
+		if (!ss || ss->display != DISPLAY_NONE || cn.internal) {
+			return false; // a child without a box that is not hidden (display: contents, details, ...)
+		}
+	}
+	if (at != kids.size()) {
+		return false;
+	}
+	if (removed) {
+		// What is left must still hold a block in flow, or the owner would hold inline content (white space) after all.
+		bool in_flow = inserted;
+		for (BoxId k : kids) {
+			in_flow = in_flow || !is_out_of_flow(k);
+		}
+		if (!in_flow) {
+			return false;
+		}
+	}
+	if (list) {
+		// The items of a list number each other: a list with an item that comes, goes or changes is rebuilt whole (plan_child_rebuild() takes no item).
+		for (BoxId k : kids) {
+			if (b(k).style && b(k).style->display == DISPLAY_LIST_ITEM) {
+				return false;
+			}
+		}
+	}
+	return true;
+}
+
+void FlowCtx::order_child_boxes(BoxId p_owner, const LocalVector<NodeId> &p_children, const LocalVector<BoxId> &p_new_boxes, LocalVector<BoxId> &r_out) {
+	// (r_out is the owner's list as it stands, the boxes that went taken out, the old boxes of the changed children still in it.)
+	LocalVector<BoxId> kids;
+	kids.resize(r_out.size());
+	for (uint32_t i = 0; i < r_out.size(); i++) {
+		kids[i] = r_out[i];
+	}
+	r_out.clear();
+	HashMap<NodeId, BoxId> existing;
+	for (BoxId k : kids) {
+		if (b(k).node != INVALID_NODE) {
+			existing[b(k).node] = k;
+		}
+	}
+	HashMap<NodeId, BoxId> now;
+	for (uint32_t k = 0; k < p_children.size(); k++) {
+		now[p_children[k]] = p_new_boxes[k];
+	}
+	for (NodeId c = dom.get(b(p_owner).node).first_child; c != INVALID_NODE; c = dom.get(c).next_sibling) {
+		if (dom.get(c).type != NODE_ELEMENT) {
+			continue;
+		}
+		if (const BoxId *nb = now.getptr(c)) {
+			if (*nb != INVALID_BOX) {
+				r_out.push_back(*nb);
+			}
+		} else if (const BoxId *eb = existing.getptr(c)) {
+			r_out.push_back(*eb);
+		}
+	}
+}
+
 void FlowCtx::get_child_boxes(BoxId p_owner, LocalVector<BoxId> &r_out) {
 	collect_children(*this, p_owner, r_out);
 }
@@ -2793,6 +3625,9 @@ void FlowCtx::set_child_boxes(BoxId p_owner, const LocalVector<BoxId> &p_childre
 bool FlowCtx::renew_empty_child(BoxId p_owner, NodeId p_child, BoxId p_box) {
 	const Node &n = dom.get(p_child);
 	const Box &old = b(p_box);
+	if (tree.counters_author) {
+		return false; // (what an element does to the counters is part of building it)
+	}
 	if (n.first_child != INVALID_NODE || (n.state & STATE_TOP_LAYER) || old.type != BOX_BLOCK_CONTAINER || old.first_child != INVALID_BOX || old.contains_float || old.containing_block != INVALID_BOX || old.ruby != 0 || !old.lines.is_empty() || old.paragraph.is_valid() || !old.text_fragments.is_empty() || old.split_primary != INVALID_BOX || old.split_tail != INVALID_BOX) {
 		return false;
 	}
@@ -2822,7 +3657,7 @@ bool FlowCtx::renew_empty_child(BoxId p_owner, NodeId p_child, BoxId p_box) {
 
 // The box of one child element, built the way build_children() builds it. It is left out of the owner's list (the caller puts it
 // in with set_child_boxes()); its own subtree gets the fix-ups. Returns INVALID_BOX when the child generates no box.
-BoxId FlowCtx::rebuild_child(BoxId p_owner, NodeId p_child) {
+BoxId FlowCtx::rebuild_child(BoxId p_owner, NodeId p_child, bool p_inserted) {
 	Box &ob = b(p_owner);
 	const bool parent_flex_or_grid = ob.type == BOX_FLEX || ob.type == BOX_GRID;
 	const ComputedStyle *cs = styles.get(dom, p_child);
@@ -2832,9 +3667,39 @@ BoxId FlowCtx::rebuild_child(BoxId p_owner, NodeId p_child) {
 	const BoxId saved_last = ob.last_child;
 	// What the counters are in the owner's scope is not known here: the document has no counters of its own (layout_incremental()
 	// checks) and the owner is not a list, so a list item here is one outside a list, which is only built if it is not numbered.
-	counters.clear();
+	const bool kept_states = counters_kept_for(p_child);
+	LocalVector<CounterScope::Instance> old_exit;
+	bool seeded = false;
+	if (kept_states) {
+		// The counters at the child (task 745): its own states, or for one that has no box yet what the element before it left.
+		seeded = counters_seed(p_child, p_inserted);
+		if (seeded) {
+			if (p_inserted) {
+				old_exit = counters.get_instances(); // (it did nothing to the counters before)
+			} else {
+				old_exit = tree.counter_states->nodes[p_child].exit;
+			}
+		} else {
+			counters_failed = true;
+		}
+	}
+	if (!seeded) {
+		counters.clear();
+	}
 	const uint32_t first_new = tree.boxes.size();
 	const BoxId nb = build_element_box(*this, p_owner, p_child, cs, d, parent_flex_or_grid, false);
+	if (seeded) {
+		counters_rebuilt.insert(p_child);
+		if (!counters_failed) {
+			if (nb == INVALID_BOX) {
+				counters_failed = true; // (it left no states)
+			} else if (const CounterStates::Pair *pair = tree.counter_states->nodes.getptr(p_child)) {
+				counters_settle(dom.get(p_child).parent, p_child, old_exit, pair->exit);
+			} else {
+				counters_failed = true;
+			}
+		}
+	}
 	// build_element_box() appended the box to the owner's list: take it out again.
 	{
 		Box &o2 = b(p_owner);

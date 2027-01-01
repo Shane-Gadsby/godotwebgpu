@@ -57,6 +57,9 @@ const SceneFeatureMarker scene_feature_markers[] = {
 	{ "weather_set_enabled", SceneFeatureTextures::WEATHER },
 	{ "weather_set_parameter", SceneFeatureTextures::WEATHER },
 	{ "shadow_clipmap_quality", SceneFeatureTextures::SHADOW_CLIPMAP },
+	// The preset's lighting half can turn the atmosphere on from code.
+	{ "CinematicPreset.apply(", SceneFeatureTextures::AERIAL_PERSPECTIVE },
+	{ "CinematicPreset.apply_lighting(", SceneFeatureTextures::AERIAL_PERSPECTIVE },
 };
 
 bool bytes_contain(const Vector<uint8_t> &p_bytes, const char *p_needle) {
@@ -107,7 +110,8 @@ Vector<uint8_t> read_for_scan(const String &p_path) {
 	return bytes;
 }
 
-void scan_dir(const String &p_dir, uint64_t &r_mask) {
+// The files of p_dir that a scan reads.
+void collect_scanned_files(const String &p_dir, LocalVector<String> &r_files) {
 	static const char *scanned_extensions[] = { "tscn", "tres", "scn", "res", "gd", "gdb", "cs" };
 	Ref<DirAccess> da = DirAccess::open(p_dir);
 	if (da.is_null()) {
@@ -128,24 +132,25 @@ void scan_dir(const String &p_dir, uint64_t &r_mask) {
 			continue;
 		}
 		const String ext = name.get_extension().to_lower();
-		bool scanned = false;
 		for (const char *e : scanned_extensions) {
-			scanned = scanned || ext == e;
-		}
-		if (!scanned) {
-			continue;
-		}
-		const Vector<uint8_t> bytes = read_for_scan(path);
-		for (const SceneFeatureMarker &marker : scene_feature_markers) {
-			if (!(r_mask & marker.feature) && bytes_contain(bytes, marker.text)) {
-				r_mask |= marker.feature;
+			if (ext == e) {
+				r_files.push_back(path);
+				break;
 			}
 		}
 	}
 	da->list_dir_end();
 	for (const String &subdir : subdirs) {
-		scan_dir(subdir, r_mask);
+		collect_scanned_files(subdir, r_files);
 	}
+}
+
+LocalVector<String> scanned_project_files() {
+	LocalVector<String> files;
+	collect_scanned_files("res://", files);
+	// The walk above skips hidden folders, so it never sees what importers produce (a glTF scene's imported .scn).
+	collect_scanned_files(ProjectSettings::get_singleton()->get_imported_files_path(), files);
+	return files;
 }
 
 } // namespace
@@ -155,12 +160,27 @@ int64_t scene_feature_textures_for_export(const Ref<EditorExportPreset> &p_prese
 	if (int(p_preset->get_project_setting("rendering/lights_and_shadows/directional_shadow/clipmap_quality")) > 0) {
 		mask |= SceneFeatureTextures::SHADOW_CLIPMAP;
 	}
-	scan_dir("res://", mask);
-	// The scan above skips hidden folders, so it never sees what importers produce (a glTF scene's imported .scn).
-	scan_dir(ProjectSettings::get_singleton()->get_imported_files_path(), mask);
+	for (const String &path : scanned_project_files()) {
+		const Vector<uint8_t> bytes = read_for_scan(path);
+		for (const SceneFeatureMarker &marker : scene_feature_markers) {
+			if (!(mask & marker.feature) && bytes_contain(bytes, marker.text)) {
+				mask |= marker.feature;
+			}
+		}
+	}
 	// The clouds' shadow needs the atmosphere it belongs to.
 	if (mask & SceneFeatureTextures::CLOUD_SHADOW) {
 		mask |= SceneFeatureTextures::AERIAL_PERSPECTIVE;
 	}
 	return int64_t(mask);
+}
+
+Vector<String> project_files_naming(const char *p_text) {
+	Vector<String> paths;
+	for (const String &path : scanned_project_files()) {
+		if (bytes_contain(read_for_scan(path), p_text)) {
+			paths.push_back(path);
+		}
+	}
+	return paths;
 }

@@ -46,6 +46,7 @@
 #include "editor/editor_node.h"
 #include "editor/file_system/editor_paths.h"
 #include "editor/file_system/uid_change_dialog.h"
+#include "editor/import/resource_importer_texture.h"
 #include "editor/inspector/editor_resource_preview.h"
 #include "editor/script/script_editor_plugin.h"
 #include "editor/settings/editor_settings.h"
@@ -360,6 +361,10 @@ void EditorFileSystem::_first_scan_filesystem() {
 	// This is done after loading the global class names because autoloads and plugins can use
 	// global class names.
 	ep.step(TTR("Creating autoload scripts..."), 3, true);
+	// An autoload saved as a UID has no path yet in a project with no UID cache (never opened, as on a first export from
+	// the command line): the startup call came before UIDs could be scanned for. Without this, scripts naming it have
+	// no type for it and do not compile.
+	ProjectSettings::get_singleton()->fix_autoload_paths();
 	ProjectSettingsEditor::get_singleton()->init_autoloads();
 
 	ep.step(TTR("Initializing plugins..."), 4, true);
@@ -3016,12 +3021,15 @@ Error EditorFileSystem::_reimport_file(const String &p_file, const HashMap<Strin
 		generator_parameters = *p_generator_parameters;
 	}
 
+	Vector<String> old_dest_files;
 	if (FileAccess::exists(p_file + ".import")) {
 		//use existing
 		Ref<ConfigFile> cf;
 		cf.instantiate();
 		Error err = cf->load(p_file + ".import");
 		if (err == OK) {
+			old_dest_files = cf->get_value("deps", "dest_files", Vector<String>());
+
 			if (cf->has_section("params")) {
 				Vector<String> sk = cf->get_section_keys("params");
 				for (const String &E : sk) {
@@ -3117,8 +3125,25 @@ Error EditorFileSystem::_reimport_file(const String &p_file, const HashMap<Strin
 
 	List<String> import_variants;
 	List<String> gen_files;
+	// A 3D texture of a project that streams them is written by the streamed importer: the .import keeps the Texture2D
+	// importer and its options, so turning the setting off brings the usual import back.
+	Ref<ResourceImporter> writer = importer;
+	const bool is_texture = importer->get_importer_name() == "texture";
+	const bool streamable = is_texture && ResourceImporterTexture::can_stream(p_file, params);
+	if (streamable && ResourceImporterTexture::is_streaming_by_setting()) {
+		writer = ResourceFormatImporter::get_singleton()->get_importer_by_name("streamed_texture_2d");
+		ERR_FAIL_COND_V(writer.is_null(), ERR_BUG);
+	}
+
 	Variant meta;
-	Error err = importer->import(uid, p_file, base_path, params, &import_variants, &gen_files, &meta);
+	Error err = writer->import(uid, p_file, base_path, params, &import_variants, &gen_files, &meta);
+	if (is_texture && meta.get_type() == Variant::DICTIONARY) {
+		Dictionary d = meta;
+		d["streamable"] = streamable;
+		if (writer != importer) {
+			d["streamed_by_setting"] = true;
+		}
+	}
 
 	// As import is complete, save the .import file.
 
@@ -3135,8 +3160,8 @@ Error EditorFileSystem::_reimport_file(const String &p_file, const HashMap<Strin
 		if (version > 0) {
 			f->store_line("importer_version=" + itos(version));
 		}
-		if (!importer->get_resource_type().is_empty()) {
-			f->store_line("type=\"" + importer->get_resource_type() + "\"");
+		if (!writer->get_resource_type().is_empty()) {
+			f->store_line("type=\"" + writer->get_resource_type() + "\"");
 		}
 
 		f->store_line("uid=\"" + ResourceUID::get_singleton()->id_to_text(uid) + "\""); // Store in readable format.
@@ -3145,18 +3170,18 @@ Error EditorFileSystem::_reimport_file(const String &p_file, const HashMap<Strin
 		}
 
 		if (err == OK) {
-			if (importer->get_save_extension().is_empty()) {
+			if (writer->get_save_extension().is_empty()) {
 				//no path
 			} else if (import_variants.size()) {
 				//import with variants
 				for (const String &E : import_variants) {
-					String path = base_path.c_escape() + "." + E + "." + importer->get_save_extension();
+					String path = base_path.c_escape() + "." + E + "." + writer->get_save_extension();
 
 					f->store_line("path." + E + "=\"" + path + "\"");
 					dest_paths.push_back(path);
 				}
 			} else {
-				String path = base_path + "." + importer->get_save_extension();
+				String path = base_path + "." + writer->get_save_extension();
 				f->store_line("path=\"" + path + "\"");
 				dest_paths.push_back(path);
 			}
@@ -3218,6 +3243,17 @@ Error EditorFileSystem::_reimport_file(const String &p_file, const HashMap<Strin
 		}
 	}
 
+	// Changed settings can change the names of the imported files (`.ctex` to `.s3tc.ctex`): nothing
+	// refers to the old ones any more, and nothing else would ever delete them.
+	if (err == OK) {
+		const String imported_dir = ProjectSettings::get_singleton()->get_imported_files_path() + "/";
+		for (const String &old : old_dest_files) {
+			if (old.begins_with(imported_dir) && !dest_paths.has(old) && FileAccess::exists(old)) {
+				DirAccess::remove_absolute(old);
+			}
+		}
+	}
+
 	// Store the md5's of the various files. These are stored separately so that the .import files can be version controlled.
 	{
 		Ref<FileAccess> md5s = FileAccess::open(base_path + ".md5", FileAccess::WRITE);
@@ -3239,7 +3275,7 @@ Error EditorFileSystem::_reimport_file(const String &p_file, const HashMap<Strin
 		fs->files[cpos]->import_md5 = FileAccess::get_md5(p_file + ".import");
 		fs->files[cpos]->import_dest_paths = dest_paths;
 		fs->files[cpos]->deps = _get_dependencies(p_file);
-		fs->files[cpos]->type = importer->get_resource_type();
+		fs->files[cpos]->type = writer->get_resource_type();
 		fs->files[cpos]->resource_script_class = ResourceLoader::get_resource_script_class(p_file);
 		fs->files[cpos]->uid = uid;
 		_note_uid(p_file, known_uid, uid);

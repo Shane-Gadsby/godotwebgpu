@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+	<meta charset="utf-8">
+	<title>Game over</title>
+	<link rel="stylesheet" href="../tokens.css">
+	<link rel="stylesheet" href="../kit.css">
+</head>
+<body>
+	<main class="ui-screen ui-gameover" bind:class="kind" aria-labelledby="title">
+		<section class="ui-panel">
+			<h1 id="title" class="ui-title ui-title--hero" translate="no">{{ heading }}</h1>
+			<p id="reason" class="ui-subtitle" translate="no">{{ reason }}</p>
+			<ul id="stats" class="ui-stats" aria-label="Results">
+				<template bind:for="stat in stats" bind:key="stat.name">
+					<li><span>{{ stat.name }}</span><b>{{ stat.value }}</b></li>
+				</template>
+			</ul>
+			<nav class="ui-menu" aria-label="Game over">
+				<button id="retry" class="primary" autofocus bind:attr.hidden="not can_retry" on:click="_on_retry">Try again</button>
+				<button id="load" bind:attr.hidden="not can_load" on:click="_on_load">Load a save</button>
+				<button id="menu" on:click="_on_menu">Main menu</button>
+			</nav>
+		</section>
+		<footer class="ui-actionbar">
+			<span class="item"><godot-input action="ui_up"></godot-input><godot-input action="ui_down"></godot-input> Move</span>
+			<span class="item"><godot-input action="ui_accept"></godot-input> Select</span>
+		</footer>
+	</main>
+	<!-- What the editor's preview and the gallery show: the bindings above filled with a sample. The game ignores it. -->
+	<script type="application/json" id="html-sample-model">{"kind":"","heading":"You fell","reason":"The light went out in the Hollow.","stats":[{"name":"Distance","value":"4.2 km"},{"name":"Time","value":"12 min"}],"can_retry":true,"can_load":true}</script>
+</body>
+</html>

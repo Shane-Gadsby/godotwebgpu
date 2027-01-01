@@ -157,14 +157,9 @@ void RenderingServerDefault::_draw(bool p_swap_buffers, double frame_step) {
 		RSG::viewport->draw_viewports(p_swap_buffers);
 	}
 
-	if (!texture_readbacks.is_empty()) {
-		// After the viewports, so a readback requested during this frame sees what this frame drew.
-		GodotProfileZoneGrouped(_profile_zone, "texture_storage->texture_2d_get_async");
-		for (const TextureReadback &readback : texture_readbacks) {
-			RSG::texture_storage->texture_2d_get_async(readback.texture, readback.callback);
-		}
-		texture_readbacks.clear();
-	}
+	// After the viewports, so a readback requested during this frame sees what this frame drew.
+	GodotProfileZoneGrouped(_profile_zone, "texture_storage->texture_2d_get_async");
+	_process_texture_readbacks();
 
 	GodotProfileZoneGrouped(_profile_zone, "canvas_render->update");
 	RSG::canvas_render->update();
@@ -280,6 +275,20 @@ void RenderingServerDefault::_draw(bool p_swap_buffers, double frame_step) {
 void RenderingServerDefault::_texture_2d_get_async(RID p_texture, const Callable &p_callback) {
 	ERR_FAIL_COND_MSG(!p_callback.is_valid(), "texture_2d_get_async() needs a valid callback.");
 	texture_readbacks.push_back({ p_texture, p_callback });
+	texture_readbacks_queued.increment();
+	if (RSG::texture_storage->texture_2d_get_async_requested(p_texture)) {
+		redraw_request();
+	}
+}
+
+void RenderingServerDefault::_process_texture_readbacks() {
+	// Polled first: a read issued now cannot have finished.
+	RSG::texture_storage->texture_readbacks_poll();
+	for (const TextureReadback &readback : texture_readbacks) {
+		RSG::texture_storage->texture_2d_get_async(readback.texture, readback.callback);
+	}
+	texture_readbacks_queued.sub(texture_readbacks.size());
+	texture_readbacks.clear();
 }
 
 void RenderingServerDefault::_run_post_draw_steps() {
@@ -304,7 +313,8 @@ double RenderingServerDefault::get_frame_setup_time_cpu() const {
 }
 
 bool RenderingServerDefault::has_changed() const {
-	return changes > 0;
+	// A read that is still to come back needs frames to be collected in (Compatibility on the web).
+	return changes > 0 || RSG::texture_storage->texture_readbacks_pending();
 }
 
 void RenderingServerDefault::_init() {
@@ -607,6 +617,7 @@ void RenderingServerDefault::_thread_loop() {
 /* INTERPOLATION */
 
 void RenderingServerDefault::set_physics_interpolation_enabled(bool p_enabled) {
+	physics_interpolation_enabled = p_enabled;
 	RSG::canvas->set_physics_interpolation_enabled(p_enabled);
 	RSG::scene->set_physics_interpolation_enabled(p_enabled);
 }
@@ -638,7 +649,95 @@ void RenderingServerDefault::draw(bool p_present, double frame_step) {
 	ERR_FAIL_COND_MSG(!Thread::is_main_thread(), "Manually triggering the draw function from the RenderingServer can only be done on the main thread. Call this function from the main thread or use call_deferred().");
 	// Needs to be done before changes is reset to 0, to not force the editor to redraw.
 	RS::get_singleton()->emit_signal(SNAME("frame_pre_draw"));
+	_push_draw(p_present, frame_step);
+}
+
+bool RenderingServerDefault::_must_draw() const {
+	// Interpolated transforms differ on every frame between two physics ticks, without any call to the server.
+	if (changes > 0 || physics_interpolation_enabled || RSG::viewport->has_accumulating_viewports()) {
+		return true;
+	}
+	// Someone is waiting for a frame to be drawn (`await RenderingServer.frame_post_draw`, a screenshot).
+	if (!frame_drawn_callbacks.is_empty() || RS::get_singleton()->has_connections(SNAME("frame_post_draw"))) {
+		return true;
+	}
+#ifndef XR_DISABLED
+	// A headset is rendered every frame.
+	if (XRServer::get_singleton() && XRServer::get_singleton()->get_primary_interface().is_valid()) {
+		return true;
+	}
+#endif // XR_DISABLED
+	return false;
+}
+
+bool RenderingServerDefault::draw_if_changed(bool p_present, double p_frame_step) {
+	ERR_FAIL_COND_V(!Thread::is_main_thread(), false);
+	// First, so that what a listener changes (an AnimatedTexture's next frame) is seen below.
+	RS::get_singleton()->emit_signal(SNAME("frame_pre_draw"));
+	if (_must_draw()) {
+		settle_frames = SETTLE_FRAMES;
+	} else if (settle_frames > 0) {
+		settle_frames--;
+	} else {
+		// TIME in shaders keeps counting while nothing is drawn.
+		if (create_thread) {
+			command_queue.push(this, &RenderingServerDefault::_advance_time, p_frame_step);
+		} else {
+			_advance_time(p_frame_step);
+		}
+		return false;
+	}
+	_push_draw(p_present, p_frame_step);
+	return true;
+}
+
+void RenderingServerDefault::_advance_time(double p_frame_step) {
+	RSG::rasterizer->advance_time(p_frame_step);
+	// Nothing changed, so the render targets already hold what a read asks for: issue and collect without drawing.
+	_process_texture_readbacks();
+}
+
+void RenderingServerDefault::collect_readbacks() {
+	ERR_FAIL_COND(!Thread::is_main_thread());
+	bool pending = texture_readbacks_queued.get() != 0 || RSG::texture_storage->texture_readbacks_pending();
+#ifdef RD_ENABLED
+	pending = pending || (RD::get_singleton() && RD::get_singleton()->has_pending_readbacks());
+#endif // RD_ENABLED
+	if (!pending) {
+		return;
+	}
+	if (create_thread) {
+		command_queue.push(this, &RenderingServerDefault::_collect_readbacks);
+	} else {
+		_collect_readbacks();
+	}
+}
+
+void RenderingServerDefault::_collect_readbacks() {
+	// Nothing was drawn, so the textures already hold what a queued texture_2d_get_async() asks for.
+	_process_texture_readbacks();
+#ifdef RD_ENABLED
+	// An empty frame: recorded copies are submitted and finished ones delivered. No viewport is drawn or presented.
+	if (RD::get_singleton() && RD::get_singleton()->has_pending_readbacks()) {
+		RD::get_singleton()->swap_buffers(false);
+	}
+#endif // RD_ENABLED
+}
+
+void RenderingServerDefault::_push_draw(bool p_present, double frame_step) {
 	changes = 0;
+	if (p_present && RSG::rasterizer->is_opengl()) {
+		// Compatibility places a viewport's screen rectangle from the window's height. Asked here, on the main thread: the render
+		// thread asking the DisplayServer can deadlock.
+		for (const DisplayServerEnums::WindowID window : DisplayServer::get_singleton()->get_window_list()) {
+			const int height = DisplayServer::get_singleton()->window_get_size(window).y;
+			if (create_thread) {
+				command_queue.push(RSG::viewport, &RendererViewport::set_window_height, window, height);
+			} else {
+				RSG::viewport->set_window_height(window, height);
+			}
+		}
+	}
 	if (create_thread) {
 		if (external_render_thread_start) {
 			external_draws_pushed.fetch_add(1);

@@ -58,7 +58,7 @@ bool is_block_display(const ComputedStyle *p_style) {
 // The caret offset (in the box's text) a point p_local_x into a fragment is at.
 int32_t offset_in_fragment(const TextFragment &p_fragment, const Rect2 &p_view_rect, const Vector2 &p_point) {
 	TextServer *ts = TextServerManager::get_singleton() ? TextServerManager::get_singleton()->get_primary_interface().ptr() : nullptr;
-	if (ts && p_fragment.shaped.is_valid() && p_fragment.flow == 0 && !p_fragment.combined && p_fragment.inset == 0.0f) {
+	if (ts && p_fragment.shaped.is_valid() && p_fragment.flow == 0 && !p_fragment.combined && p_fragment.inset() == 0.0f) {
 		const Vector2i range = ts->shaped_text_get_range(p_fragment.shaped);
 		const int64_t base = range.x - p_fragment.text_start;
 		const float x = CLAMP(p_point.x - p_view_rect.position.x, 0.0f, p_view_rect.size.x);
@@ -136,12 +136,12 @@ const TouchSelection::Runs &TouchSelection::_runs(HtmlView &p_view) {
 		if (node.type == NODE_ELEMENT) {
 			if (!node.internal && !is_skipped_tag(node.tag)) {
 				const ComputedStyle *st = p_view._style_of(n);
-				descend = st && st->display != DISPLAY_NONE && st->user_select != 1 && st->used_content_visibility() != CONTENT_VISIBILITY_HIDDEN;
+				descend = st && st->display != DISPLAY_NONE && st->used_content_visibility() != CONTENT_VISIBILITY_HIDDEN; // (a `user-select: none` element's text is skipped below: a child can turn it back on with `text`)
 			}
 		} else if (node.type == NODE_TEXT && node.parent != INVALID_NODE) {
 			const ComputedStyle *ps = p_view._style_of(node.parent);
-			HashMap<NodeId, BoxId>::ConstIterator it = p_view.layout_tree.node_to_box.find(n);
-			if (ps && ps->visibility == VISIBILITY_VISIBLE && it && it->value < p_view.layout_tree.boxes.size()) {
+			NodeBoxMap::ConstIterator it = p_view.layout_tree.node_to_box.find(n);
+			if (ps && ps->visibility == VISIBILITY_VISIBLE && ps->user_select != 1 && it && it->value < p_view.layout_tree.boxes.size()) {
 				const Box &box = p_view.layout_tree.boxes[it->value];
 				if (box.type == BOX_TEXT && !box.text_fragments.is_empty() && box.text.length() > 0) {
 					Run run;
@@ -226,7 +226,7 @@ bool TouchSelection::_run_offset(HtmlView &p_view, NodeId p_text, Vector2 &r_off
 		r_offset = Vector2();
 		return false;
 	}
-	HashMap<NodeId, BoxId>::ConstIterator it = p_view.layout_tree.node_to_box.find(element);
+	NodeBoxMap::ConstIterator it = p_view.layout_tree.node_to_box.find(element);
 	const Rect2 border = p_view.layout_tree.boxes[it->value].border_rect;
 	r_offset = q[0] - border.position;
 	const Vector2 expected[4] = { border.position, border.position + Vector2(border.size.x, 0), border.position + border.size, border.position + Vector2(0, border.size.y) };
@@ -385,6 +385,8 @@ void TouchSelection::clear(HtmlView &p_view) {
 	const bool was = active;
 	active = false;
 	has_word = false;
+	by_mouse = false;
+	granularity = BY_CHAR;
 	drag = DRAG_NONE;
 	drag_touch = -1;
 	pending_clear = -1;
@@ -414,6 +416,8 @@ void TouchSelection::select_all(HtmlView &p_view) {
 	anchor = _endpoint(p_view, runs, a);
 	focus = _endpoint(p_view, runs, b);
 	has_word = false;
+	by_mouse = p_view.mouse_text_selection && !p_view.touch_text_selection; // (a script's select all on a desktop view has no handles to show)
+	granularity = BY_CHAR;
 	active = true;
 	_changed(p_view);
 }
@@ -489,6 +493,7 @@ bool TouchSelection::begin_from_long_press(HtmlView &p_view, const Vector2 &p_po
 	word_lo = anchor;
 	word_hi = focus;
 	has_word = true;
+	by_mouse = false;
 	active = true;
 	drag = DRAG_CONTINUE;
 	drag_touch = p_touch_index;
@@ -552,7 +557,11 @@ void TouchSelection::_drag_to(HtmlView &p_view, const Vector2 &p_finger) {
 	const Runs &runs = _runs(p_view);
 	Pos at;
 	if (_hit(p_view, runs, p_finger - grab_offset, true, at)) {
-		_apply_target(p_view, runs, at);
+		if (by_mouse) {
+			_apply_mouse_target(p_view, runs, at);
+		} else {
+			_apply_target(p_view, runs, at);
+		}
 	}
 }
 
@@ -560,7 +569,7 @@ void TouchSelection::_drag_to(HtmlView &p_view, const Vector2 &p_finger) {
 // Touches
 
 bool TouchSelection::_tap_to_clear_ok(HtmlView &p_view, const Vector2 &p_pos, double p_time) const {
-	return p_pos.distance_to(pending_pos) <= interaction_setting("html_ui/gestures/touch_slop", 8.0f) && p_time - pending_time < interaction_setting("html_ui/gestures/long_press_time", 0.5f);
+	return p_pos.distance_to(pending_pos) <= interaction_setting("html_ui/gestures/touch_slop", 8.0f) && p_time - pending_time < interaction_setting("html_ui/gestures/long_press_time", 500.0f) / 1000.0;
 }
 
 void TouchSelection::_perform_bar(HtmlView &p_view, int p_button) {
@@ -722,6 +731,9 @@ void TouchSelection::_geometry(HtmlView &p_view) {
 	}
 	first_rect = rects[0];
 	last_rect = rects[rects.size() - 1];
+	if (by_mouse) {
+		return; // a mouse has no handles to hold and no bar to tap: the highlight is all there is
+	}
 	const Rect2 view_rect(Vector2(), p_view.get_size());
 	handle_point[0] = Vector2(first_rect.position.x, first_rect.get_end().y);
 	handle_point[1] = Vector2(last_rect.get_end().x, last_rect.get_end().y);
@@ -872,6 +884,246 @@ void TouchSelection::_autoscroll(HtmlView &p_view, double p_delta) {
 	}
 }
 
+// ---------------------------------------------------------------------------------------------------------------------
+// The mouse (task 638)
+
+// The block the run is in: the runs on either side that have the same block container, which is what a triple click selects.
+bool TouchSelection::_block_at(const Runs &p_runs, const Pos &p_pos, Pos &r_lo, Pos &r_hi) const {
+	if (p_pos.run < 0 || p_pos.run >= (int)p_runs.runs.size()) {
+		return false;
+	}
+	const NodeId block = p_runs.runs[p_pos.run].block;
+	int first = p_pos.run, last = p_pos.run;
+	while (first > 0 && p_runs.runs[first - 1].block == block) {
+		first--;
+	}
+	while (last + 1 < (int)p_runs.runs.size() && p_runs.runs[last + 1].block == block) {
+		last++;
+	}
+	r_lo.run = first;
+	r_lo.offset = 0;
+	r_hi.run = last;
+	r_hi.offset = p_runs.runs[last].length;
+	return true;
+}
+
+// `user-select: all`: the whole text of the outermost element that has it, around the position. False when none does.
+bool TouchSelection::_all_extent(HtmlView &p_view, const Runs &p_runs, const Pos &p_pos, Pos &r_lo, Pos &r_hi) const {
+	if (p_pos.run < 0 || p_pos.run >= (int)p_runs.runs.size()) {
+		return false;
+	}
+	NodeId top = INVALID_NODE;
+	for (NodeId e = p_view._element_of(p_runs.runs[p_pos.run].node); e != INVALID_NODE && p_view.dom.is_alive(e) && p_view.dom.get(e).type == NODE_ELEMENT; e = p_view.dom.get(e).parent) {
+		const ComputedStyle *st = p_view._style_of(e);
+		if (st && st->user_select == 3) {
+			top = e;
+		}
+	}
+	if (top == INVALID_NODE) {
+		return false;
+	}
+	int first = p_pos.run, last = p_pos.run;
+	while (first > 0 && p_view.dom.is_inclusive_ancestor(top, p_runs.runs[first - 1].node)) {
+		first--;
+	}
+	while (last + 1 < (int)p_runs.runs.size() && p_view.dom.is_inclusive_ancestor(top, p_runs.runs[last + 1].node)) {
+		last++;
+	}
+	r_lo.run = first;
+	r_lo.offset = 0;
+	r_hi.run = last;
+	r_hi.offset = p_runs.runs[last].length;
+	return true;
+}
+
+// What the press or the drag point at selects as one unit: a character position, a word or a block, grown to the whole of an element
+// that has `user-select: all`.
+void TouchSelection::_range_at(HtmlView &p_view, const Runs &p_runs, const Pos &p_pos, Granularity p_by, Pos &r_lo, Pos &r_hi) const {
+	r_lo = r_hi = p_pos;
+	if (p_by == BY_WORD) {
+		_word_at(p_view, p_runs, p_pos, r_lo, r_hi);
+	} else if (p_by == BY_BLOCK) {
+		_block_at(p_runs, p_pos, r_lo, r_hi);
+	}
+	Pos all_lo, all_hi;
+	if (_all_extent(p_view, p_runs, p_pos, all_lo, all_hi)) {
+		if (all_lo < r_lo) {
+			r_lo = all_lo;
+		}
+		if (r_hi < all_hi) {
+			r_hi = all_hi;
+		}
+	}
+}
+
+// Moves the end that follows the pointer to p_target, by the unit the press began with: the unit under the pointer is selected whole
+// and the one the press began on stays whole at the other end.
+void TouchSelection::_apply_mouse_target(HtmlView &p_view, const Runs &p_runs, const Pos &p_target) {
+	Pos origin_lo, origin_hi;
+	if (!_resolve(p_view, p_runs, word_lo, origin_lo) || !_resolve(p_view, p_runs, word_hi, origin_hi)) {
+		return;
+	}
+	Pos lo, hi;
+	_range_at(p_view, p_runs, p_target, granularity, lo, hi);
+	Pos fixed, moving;
+	if (p_target < origin_lo) {
+		fixed = origin_hi;
+		moving = lo;
+	} else if (origin_hi < p_target) {
+		fixed = origin_lo;
+		moving = hi;
+	} else {
+		fixed = origin_lo;
+		moving = origin_hi;
+	}
+	const Endpoint a = _endpoint(p_view, p_runs, fixed);
+	const Endpoint f = _endpoint(p_view, p_runs, moving);
+	if (a == anchor && f == focus) {
+		return;
+	}
+	anchor = a;
+	focus = f;
+	_changed(p_view);
+}
+
+bool TouchSelection::mouse_press(HtmlView &p_view, const Ref<InputEventMouseButton> &p_event) {
+	if (!p_view.mouse_text_selection || p_event->get_button_index() != MouseButton::LEFT) {
+		return false;
+	}
+	const Vector2 pos = p_event->get_position();
+	const double now = p_view.pointers.now();
+	if (click_time >= 0.0 && now - click_time <= MULTI_CLICK_TIME && pos.distance_to(click_pos) <= MULTI_CLICK_DISTANCE) {
+		click_count = MIN(click_count + 1, 3);
+	} else {
+		click_count = 1;
+	}
+	click_time = now;
+	click_pos = pos;
+	const bool extend = p_event->is_shift_pressed() && active;
+	drag = DRAG_NONE;
+	p_view._update_if_pending();
+	const Runs &runs = _runs(p_view);
+	Pos at;
+	bool selectable = _hit(p_view, runs, pos, false, at);
+	if (selectable) {
+		// A link, a summary or something that can be dragged has its own press.
+		for (NodeId e = p_view._element_of(runs.runs[at.run].node); e != INVALID_NODE && p_view.dom.is_alive(e) && p_view.dom.get(e).type == NODE_ELEMENT; e = p_view.dom.get(e).parent) {
+			const StringName &tag = p_view.dom.get(e).tag;
+			if ((tag == SNAME("a") && p_view.dom.has_attribute(e, SNAME("href"))) || tag == SNAME("summary") || p_view.dom.has_attribute(e, SNAME("draggable"))) {
+				selectable = false;
+				break;
+			}
+		}
+	}
+	if (!selectable) {
+		if (active && !extend) {
+			clear(p_view); // a press on something else ends the selection
+		}
+		return false;
+	}
+	if (extend) {
+		// Shift+click: the end that stays is where it was, and the other follows the pointer by character until the button is up.
+		Pos fixed;
+		if (_resolve(p_view, runs, anchor, fixed)) {
+			word_lo = word_hi = anchor;
+			granularity = BY_CHAR;
+			by_mouse = true;
+			has_word = false;
+			drag = DRAG_MOUSE;
+			drag_moved = true;
+			finger = pos;
+			grab_offset = Vector2();
+			_apply_mouse_target(p_view, runs, at);
+			return true;
+		}
+	}
+	if (active) {
+		clear(p_view);
+	}
+	by_mouse = true;
+	has_word = false;
+	granularity = click_count == 1 ? BY_CHAR : (click_count == 2 ? BY_WORD : BY_BLOCK);
+	finger = pos;
+	grab_offset = Vector2();
+	drag_moved = false;
+	pending_clear = -1;
+	Pos lo, hi;
+	_range_at(p_view, runs, at, granularity, lo, hi);
+	if (granularity == BY_CHAR && lo == hi) {
+		// A plain press: nothing is selected until the pointer has moved.
+		press_endpoint = _endpoint(p_view, runs, at);
+		press_pos = pos;
+		drag = DRAG_MOUSE_PENDING;
+		return true;
+	}
+	if (lo == hi) {
+		// A double click on white space or a text with no word: it goes on as a plain press.
+		granularity = BY_CHAR;
+		press_endpoint = _endpoint(p_view, runs, at);
+		press_pos = pos;
+		drag = DRAG_MOUSE_PENDING;
+		return true;
+	}
+	anchor = _endpoint(p_view, runs, lo);
+	focus = _endpoint(p_view, runs, hi);
+	word_lo = anchor;
+	word_hi = focus;
+	active = true;
+	drag = DRAG_MOUSE;
+	drag_moved = true;
+	_changed(p_view);
+	return true;
+}
+
+void TouchSelection::mouse_motion(HtmlView &p_view, const Ref<InputEventMouseMotion> &p_event) {
+	if (drag != DRAG_MOUSE_PENDING && drag != DRAG_MOUSE) {
+		return;
+	}
+	if (!p_view.mouse_text_selection || !p_event->get_button_mask().has_flag(MouseButtonMask::LEFT)) {
+		drag = DRAG_NONE; // the release did not reach the view
+		return;
+	}
+	const Vector2 pos = p_event->get_position();
+	if (drag == DRAG_MOUSE_PENDING) {
+		if (pos.distance_to(press_pos) < MOUSE_DRAG_SLOP) {
+			return;
+		}
+		anchor = focus = word_lo = word_hi = press_endpoint;
+		active = true;
+		drag = DRAG_MOUSE;
+	}
+	_drag_to(p_view, pos);
+}
+
+void TouchSelection::mouse_release(HtmlView &p_view, const Ref<InputEventMouseButton> &p_event) {
+	if (p_event->get_button_index() != MouseButton::LEFT || (drag != DRAG_MOUSE_PENDING && drag != DRAG_MOUSE)) {
+		return;
+	}
+	drag = DRAG_NONE;
+	if (active && anchor == focus) {
+		clear(p_view); // dragged back to where it began: nothing is selected
+	}
+}
+
+bool TouchSelection::copy_key(HtmlView &p_view, const Ref<InputEventKey> &p_event) {
+	if (!active || p_event->get_keycode() != Key::C || !(p_event->is_ctrl_pressed() || p_event->is_meta_pressed()) || p_event->is_alt_pressed() || p_event->is_shift_pressed()) {
+		return false;
+	}
+	const String text = get_text(p_view);
+	if (text.is_empty()) {
+		return false;
+	}
+	clipboard_write(text);
+	return true;
+}
+
+void TouchSelection::mouse_option_off(HtmlView &p_view) {
+	drag = (drag == DRAG_MOUSE || drag == DRAG_MOUSE_PENDING) ? DRAG_NONE : drag;
+	if (active && by_mouse) {
+		clear(p_view);
+	}
+}
+
 void TouchSelection::tick(HtmlView &p_view, double p_delta) {
 	if (!active) {
 		if (draw_dirty) {
@@ -879,7 +1131,7 @@ void TouchSelection::tick(HtmlView &p_view, double p_delta) {
 		}
 		return;
 	}
-	if (!p_view.touch_text_selection) {
+	if (by_mouse ? !p_view.mouse_text_selection : !p_view.touch_text_selection) {
 		clear(p_view);
 		return;
 	}

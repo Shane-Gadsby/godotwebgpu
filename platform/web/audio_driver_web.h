@@ -70,9 +70,13 @@ private:
 		Vector3 hrtf_direction;
 		float occlusion_gain = 1.0;
 		float occlusion_cutoff_hz = 0.0;
+		float occlusion_low_gain = 1.0;
+		AudioReflections::Taps reflections;
+		int reflection_bus = 0;
 		float reverb_send = 0.0;
 		int reverb_zone = 0;
 		float reverb_listener_send = 0.0;
+		int reverb_bus = 0;
 		LocalVector<int32_t> buses;
 		LocalVector<float> volumes; // AuSC::MAX_CHANNELS_PER_BUS * 2 per bus.
 	};
@@ -142,12 +146,13 @@ public:
 	virtual void set_sample_hrtf_set(const Ref<AudioHRTFSet> &p_set) override;
 	virtual void set_sample_hrtf_quality(AuSE::HRTFQuality p_quality) override;
 	virtual void set_sample_playback_hrtf(const Ref<AudioSamplePlayback> &p_playback, bool p_enabled, const Vector3 &p_direction) override;
-	virtual void set_sample_playback_occlusion(const Ref<AudioSamplePlayback> &p_playback, float p_gain, float p_cutoff_hz) override;
+	virtual void set_sample_playback_occlusion(const Ref<AudioSamplePlayback> &p_playback, float p_gain, float p_cutoff_hz, float p_low_gain) override;
+	virtual void set_sample_playback_reflections(const Ref<AudioSamplePlayback> &p_playback, const AudioReflections::Taps &p_taps, int p_bus) override;
 	virtual bool is_reverb_supported() const override;
 	virtual void set_sample_reverb_impulse(const Ref<AudioReverbImpulse> &p_impulse, int p_zone) override;
 	virtual void set_sample_reverb_level(float p_level) override;
 	virtual void set_sample_reverb_bus(int p_bus) override;
-	virtual void set_sample_playback_reverb_send(const Ref<AudioSamplePlayback> &p_playback, float p_send, int p_zone, float p_listener_send) override;
+	virtual void set_sample_playback_reverb_send(const Ref<AudioSamplePlayback> &p_playback, float p_send, int p_zone, float p_listener_send, int p_bus) override;
 
 	virtual void set_sample_bus_count(int p_count) override;
 	virtual void remove_sample_bus(int p_index) override;

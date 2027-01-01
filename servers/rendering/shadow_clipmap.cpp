@@ -73,6 +73,8 @@ uint32_t ShadowClipmap::get_debug_flags() {
 			const String words = OS::get_singleton()->get_environment("GODOT_SHADOW_CLIPMAP_DEBUG");
 			result |= words.contains("no_invalidate") ? DEBUG_NO_INVALIDATE : 0;
 			result |= words.contains("no_blend") ? DEBUG_NO_BLEND : 0;
+			result |= words.contains("no_receiver_plane") ? DEBUG_NO_RECEIVER_PLANE : 0;
+			result |= words.contains("no_near_skip") ? DEBUG_NO_NEAR_SKIP : 0;
 		}
 		return result;
 	}();
@@ -117,14 +119,37 @@ ShadowClipmap::Settings ShadowClipmap::get_settings(RSE::ViewportShadowClipmapQu
 			s.pages_per_frame = 32;
 		} break;
 	}
+	if (p_quality >= RSE::VIEWPORT_SHADOW_CLIPMAP_QUALITY_HIGH) {
+		// Levels of 2 and 1 metres under the first one, centred 0.6 of their reach ahead of the camera, and
+		// distances counted by the lens (against a 70 degree one, see shadow_clipmap.h). Measured on a face against a reference shadow (webgpu_notes/pending/1130.md):
+		// without all three a close up is no sharper than the cascades.
+		s.near_levels = NEAR_LEVELS;
+		s.ahead = 0.6;
+		s.zoom = true;
+	}
+	if (s.near_levels > 0) {
+		s.inner_radius /= float(1u << NEAR_SPAN);
+	}
 	return s;
+}
+
+uint32_t ShadowClipmap::_layer_of(const Settings &p_settings, uint32_t p_level) {
+	if (!_near_shares_a_layer(p_settings)) {
+		return p_level;
+	}
+	return p_level < p_settings.near_levels ? p_level / 4 : (p_settings.near_levels + 3) / 4 + p_level - p_settings.near_levels;
+}
+
+uint32_t ShadowClipmap::get_layer_count(const Settings &p_settings, uint32_t p_levels) {
+	if (p_levels == 0) {
+		return 0;
+	}
+	return _layer_of(p_settings, p_levels - 1) + 1 + _layer_of(p_settings, MIN(get_dynamic_levels(p_settings), p_levels) - 1) + 1;
 }
 
 uint32_t ShadowClipmap::get_dynamic_levels(const Settings &p_settings) {
 	uint32_t count = 1;
-	double reach = p_settings.inner_radius;
-	while (reach * 2.0 <= DYNAMIC_RANGE && count < MAX_LEVELS) {
-		reach *= 2.0;
+	while (count < MAX_LEVELS && double(p_settings.inner_radius) * double(uint64_t(1) << _exponent(p_settings, count)) <= DYNAMIC_RANGE) {
 		count++;
 	}
 	return count;
@@ -132,22 +157,31 @@ uint32_t ShadowClipmap::get_dynamic_levels(const Settings &p_settings) {
 
 uint32_t ShadowClipmap::get_level_count_for(const Settings &p_settings, double p_max_distance) {
 	uint32_t count = 1;
-	double reach = p_settings.inner_radius;
-	while (reach < p_max_distance && count < MAX_LEVELS) {
-		reach *= 2.0;
+	while (count < MAX_LEVELS && double(p_settings.inner_radius) * double(uint64_t(1) << _exponent(p_settings, count - 1)) < p_max_distance) {
 		count++;
 	}
 	return count;
 }
 
 double ShadowClipmap::_texel_size(uint32_t p_level) const {
-	return double(settings.inner_radius) / (NOMINAL_PAGES * double(_page_texels())) * double(uint64_t(1) << p_level);
+	return double(settings.inner_radius) / (NOMINAL_PAGES * double(_page_texels(p_level))) * double(uint64_t(1) << _exponent(settings, p_level));
+}
+
+Vector2 ShadowClipmap::_focus(uint32_t p_level) const {
+	if (p_level >= settings.near_levels) {
+		return Vector2();
+	}
+	const Vector3 ahead = -camera_basis.get_column(2) * real_t(settings.ahead * NOMINAL_PAGES * _page_size(p_level));
+	return Vector2(basis.get_column(0).dot(ahead), basis.get_column(1).dot(ahead));
 }
 
 double ShadowClipmap::_z_half_range(uint32_t p_level) const {
 	// Receivers can sit as far below the camera as they are far away, so the range grows with the level; the floor is
 	// for the tall structure around a near level (a canyon wall, a tower) the camera flies past, and so that climbing or
 	// diving a few hundred metres does not move it (a move draws the whole level again).
+	if (p_level < settings.near_levels) {
+		return 128.0;
+	}
 	return MAX(6000.0, 4.0 * NOMINAL_PAGES * _page_size(p_level));
 }
 
@@ -309,7 +343,11 @@ void ShadowClipmap::_bound_dirty_pages(uint32_t p_level, uint32_t *p_bits) const
 
 void ShadowClipmap::_add_passes(uint32_t p_level, uint32_t *p_render, bool p_dynamic, LocalVector<Pass> &r_passes) const {
 	const Level &lv = levels[p_level];
-	const uint32_t page_texels = _page_texels();
+	const uint32_t page_texels = _page_texels(p_level);
+	Point2i origin;
+	if (p_level < settings.near_levels && _near_shares_a_layer(settings)) {
+		origin = Point2i(p_level % 2, (p_level / 2) % 2) * int(NEAR_RESOLUTION);
+	}
 	const double page = _page_size(p_level);
 	const double zr = _z_half_range(p_level);
 	bool covered[PAGES][PAGES] = {};
@@ -357,8 +395,8 @@ void ShadowClipmap::_add_passes(uint32_t p_level, uint32_t *p_render, bool p_dyn
 			Pass pass;
 			pass.level = p_level;
 			pass.dynamic = p_dynamic;
-			pass.layer = p_dynamic ? level_count + p_level : p_level;
-			pass.texels = Rect2i(int(px * page_texels), int(py * page_texels), int(w * page_texels), int(h * page_texels));
+			pass.layer = _layer_of(settings, p_level) + (p_dynamic ? _layer_of(settings, level_count - 1) + 1 : 0);
+			pass.texels = Rect2i(origin + Point2i(int(px * page_texels), int(py * page_texels)), Size2i(int(w * page_texels), int(h * page_texels)));
 			pass.x_min = double(lv.page_x + int64_t(i)) * page;
 			pass.x_max = double(lv.page_x + int64_t(i + w)) * page;
 			pass.y_min = double(lv.page_y + int64_t(j)) * page;
@@ -423,8 +461,11 @@ void ShadowClipmap::update(const FrameParams &p_params, RSE::ViewportShadowClipm
 	for (uint32_t l = 0; l < level_count; l++) {
 		Level &lv = levels[l];
 		const double page = _page_size(l);
-		const double pc_x = cam_x / page;
-		const double pc_y = cam_y / page;
+		const Vector2 focus = _focus(l);
+		const double target_x = cam_x + double(focus.x);
+		const double target_y = cam_y + double(focus.y);
+		const double pc_x = target_x / page;
+		const double pc_y = target_y / page;
 		if (!lv.initialised) {
 			lv.initialised = true;
 			lv.page_x = int64_t(Math::round(pc_x - double(PAGES) * 0.5));
@@ -456,6 +497,21 @@ void ShadowClipmap::update(const FrameParams &p_params, RSE::ViewportShadowClipm
 		}
 	}
 
+	// A near level nothing on screen is near enough to use is not drawn: a racing camera has nothing within 4 m, and
+	// would otherwise redraw both of them whole every frame.
+	for (uint32_t l = 0; l < MIN(settings.near_levels, level_count); l++) {
+		Level &lv = levels[l];
+		if (((p_params.near_wanted >> l) & 1u) || (get_debug_flags() & DEBUG_NO_NEAR_SKIP)) {
+			lv.unwanted_frames = 0;
+			if (lv.asleep) {
+				lv.asleep = false;
+				_invalidate_level(l, true);
+			}
+		} else if (!lv.asleep && ++lv.unwanted_frames > NEAR_HOLD_FRAMES) {
+			lv.asleep = true;
+		}
+	}
+
 	// Casters that moved or changed.
 	if (level_count > 0) {
 		for (const AABB &aabb : p_changed) {
@@ -466,7 +522,7 @@ void ShadowClipmap::update(const FrameParams &p_params, RSE::ViewportShadowClipm
 			_mark_aabb(aabb, dynamic_levels - 1, true);
 		}
 		for (const AABB &aabb : p_swaying) {
-			_mark_aabb(aabb, MIN(SWAYING_LEVELS, dynamic_levels) - 1, true);
+			_mark_aabb(aabb, MIN(get_swaying_levels(settings), dynamic_levels) - 1, true);
 		}
 	}
 
@@ -483,10 +539,24 @@ void ShadowClipmap::update(const FrameParams &p_params, RSE::ViewportShadowClipm
 			render[l][y] |= pending;
 		}
 	}
+	// What scrolled or was marked in a level that sleeps is forgotten: it starts over when it wakes.
+	for (uint32_t l = 0; l < MIN(settings.near_levels, level_count); l++) {
+		if (levels[l].asleep) {
+			for (uint32_t i = 0; i < VALID_WORDS; i++) {
+				levels[l].valid[i] = 0;
+				levels[l].must[i] = 0;
+				levels[l].dyn_dirty[i] = 0;
+				render[l][i] = 0;
+			}
+		}
+	}
 	LocalVector<BackgroundPage> background;
 	for (uint32_t l = 0; l < level_count; l++) {
 		Level &lv = levels[l];
 		background.clear();
+		if (lv.asleep) {
+			continue;
+		}
 		const double page = _page_size(l);
 		const double ctr_x = (double(lv.page_x) + double(PAGES) * 0.5) * page;
 		const double ctr_y = (double(lv.page_y) + double(PAGES) * 0.5) * page;
@@ -556,6 +626,13 @@ void ShadowClipmap::update(const FrameParams &p_params, RSE::ViewportShadowClipm
 	stat_passes = r_passes.size();
 }
 
+void ShadowClipmap::add_caster(const Pass &p_pass, const AABB &p_aabb) {
+	Level &lv = levels[p_pass.level];
+	// World up and not towards the light: a wide flat floor reaches a long way along a low sun, but no height.
+	lv.caster_top = MAX(lv.caster_top, double(p_aabb.position.y) + double(p_aabb.size.y));
+	lv.has_dynamic = lv.has_dynamic || p_pass.dynamic;
+}
+
 void ShadowClipmap::fill_gpu_data(GPUData &r_data) const {
 	memset(&r_data, 0, sizeof(GPUData));
 	if (!have_basis || level_count == 0) {
@@ -577,12 +654,16 @@ void ShadowClipmap::fill_gpu_data(GPUData &r_data) const {
 	r_data.header[2] = float(settings.inner_radius);
 	r_data.header[3] = float(MIN(get_dynamic_levels(settings), level_count));
 	r_data.header2[0] = (get_debug_flags() & DEBUG_NO_BLEND) ? 1.0f : 0.0f;
+	// A narrow lens puts more pixels on what it looks at: distances count as if seen through a 70 degree one.
+	r_data.header2[1] = (settings.zoom && params.tan_half_fov > 0.0) ? float(MIN(1.0, double(params.tan_half_fov) / Math::tan(Math::deg_to_rad(35.0)))) : 1.0f;
+	r_data.header2[3] = float(settings.near_levels);
+	r_data.header2[2] = (get_debug_flags() & DEBUG_NO_RECEIVER_PLANE) ? 0.0f : 1.0f;
 
 	for (uint32_t l = 0; l < level_count; l++) {
 		const Level &lv = levels[l];
 		const double t = _texel_size(l);
 		const double page = _page_size(l);
-		const double size = t * double(settings.resolution);
+		const double size = t * double(_level_resolution(l));
 		const double zr = _z_half_range(l);
 		const double ctr_x = (double(lv.page_x) + double(PAGES) * 0.5) * page;
 		const double ctr_y = (double(lv.page_y) + double(PAGES) * 0.5) * page;
@@ -590,7 +671,7 @@ void ShadowClipmap::fill_gpu_data(GPUData &r_data) const {
 		g.window[0] = float(ctr_x - cam_x);
 		g.window[1] = float(ctr_y - cam_y);
 		g.window[2] = float(1.0 / size);
-		g.window[3] = float(WINDOW_VALID_PAGES * page);
+		g.window[3] = lv.asleep ? 0.0f : float(WINDOW_VALID_PAGES * page); // Nothing is inside a sleeping level.
 		g.camera[0] = float(fract_d(cam_x / size));
 		g.camera[1] = float(fract_d(cam_y / size));
 		g.camera[2] = float((lv.z_center + zr) - cam_z);
@@ -599,10 +680,23 @@ void ShadowClipmap::fill_gpu_data(GPUData &r_data) const {
 		g.params[1] = float(phys_page(lv.page_x));
 		g.params[2] = float(phys_page(lv.page_y));
 		g.params[3] = float(NOMINAL_PAGES * page);
-		g.bias[0] = float(double(params.bias) / 100.0 * size);
+		// A near level's map is so small that a share of its width is no bias at all. It takes a cascade's over the same
+		// ground: a share of the depth range, the pancake plus twice the reach (the shader multiplies by the blur radius,
+		// as RendererRD::LightStorage does for cascades), so a light's bias means the same with either.
+		g.bias[0] = l < settings.near_levels ? float(double(params.bias) / 100.0 * (params.pancake_size + 2.0 * NOMINAL_PAGES * page)) : float(double(params.bias) / 100.0 * size);
 		g.bias[1] = float(double(params.normal_bias) * t);
 		g.bias[2] = float(double(params.transmittance_bias) / 100.0 * size);
 		g.bias[3] = float(t);
+		const Vector2 focus = _focus(l);
+		g.focus[0] = focus.x;
+		g.focus[1] = focus.y;
+		// The highest point of the level's casters, relative to the camera: a soft shadow's trace goes no higher.
+		g.focus[2] = float(lv.caster_top - double(camera_position.y));
+		g.place[0] = float(_layer_of(settings, l));
+		// A dynamic layer nothing was ever drawn into is not worth reading.
+		g.place[1] = lv.has_dynamic && l < MIN(get_dynamic_levels(settings), level_count) ? float(_layer_of(settings, level_count - 1) + 1 + _layer_of(settings, l)) : -1.0f;
+		g.place[2] = float(_level_resolution(l));
+		g.place[3] = l < settings.near_levels && _near_shares_a_layer(settings) ? float(l % 4) : 0.0f;
 		for (uint32_t i = 0; i < VALID_WORDS; i++) {
 			r_data.valid[l * VALID_WORDS + i] = lv.valid[i];
 		}
@@ -616,7 +710,13 @@ Dictionary ShadowClipmap::get_info() const {
 	}
 	info["levels"] = int(level_count);
 	info["resolution"] = int(settings.resolution);
-	info["page_texels"] = int(_page_texels());
+	info["page_texels"] = int(settings.resolution / PAGES); // Of the far levels; the near ones are NEAR_RESOLUTION at most.
+	info["near_levels"] = int(MIN(settings.near_levels, level_count));
+	int near_active = 0;
+	for (uint32_t l = 0; l < MIN(settings.near_levels, level_count); l++) {
+		near_active += levels[l].asleep ? 0 : 1;
+	}
+	info["near_levels_active"] = near_active;
 	info["max_range"] = get_max_range();
 	info["pages_rendered"] = int(stat_pages_rendered);
 	info["pages_dynamic"] = int(stat_pages_dynamic);

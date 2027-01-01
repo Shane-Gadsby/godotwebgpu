@@ -55,6 +55,10 @@ class HtmlView;
 // builder like a find match (`DisplayListContext::selection`), the handles and the bar are drawn by this class on a canvas item over the
 // page. See DESIGN.md "Selecting page text by touch".
 //
+// The mouse selects the same way when HtmlView.mouse_text_selection is on (off by default, task 638): a drag from text, a double click
+// for a word, a triple click for the block, Shift+click to extend, Ctrl+C to copy, and `user-select: all` for an element at one click.
+// The model, the hit test, the highlight and the copy are this class's; the handles and the bar are for fingers and are not drawn.
+//
 // HtmlView owns one TouchSelection and calls it from _touch_event() (a touch that lands on a handle or the bar never reaches the page),
 // gui_input() (Godot's mouse events made of such a touch), Pointers::_long_press() and its own frame.
 
@@ -90,7 +94,18 @@ public:
 		DRAG_NONE,
 		DRAG_HANDLE, // a finger that went down on a handle
 		DRAG_CONTINUE, // the finger of the long press that made the selection, still down: moving it extends the selection
+		DRAG_MOUSE_PENDING, // the left button went down on text and has not moved far enough to select (a click selects nothing)
+		DRAG_MOUSE, // the left button is down and moving it extends the selection
 	};
+	// How far a mouse drag moves the end that follows it: a character, a word (after a double click), a block (after a triple click).
+	enum Granularity {
+		BY_CHAR,
+		BY_WORD,
+		BY_BLOCK,
+	};
+	static constexpr float MOUSE_DRAG_SLOP = 3.0f; // px the button has to move before a press on text becomes a selection
+	static constexpr double MULTI_CLICK_TIME = 0.5; // s between presses that count as a double or a triple click
+	static constexpr float MULTI_CLICK_DISTANCE = 4.0f;
 	static constexpr float HANDLE_RADIUS = 11.0f;
 	static constexpr float TOUCH_TARGET = 48.0f; // the square around a handle that takes the finger (44 px at the least)
 	static constexpr float BAR_HEIGHT = 44.0f;
@@ -118,6 +133,15 @@ private:
 	int bar_touch = -1;
 	int bar_press = 0; // 1 Copy, 2 Select all
 	bool mouse_swallow = false; // Godot's mouse events of a touch the selection took
+
+	// The mouse's selection (task 638).
+	bool by_mouse = false; // the selection was made with the mouse: no handles and no bar
+	Granularity granularity = BY_CHAR;
+	Endpoint press_endpoint; // where the button went down (the selection begins there once the pointer moves)
+	Vector2 press_pos;
+	double click_time = -1.0; // the last press, for counting a double and a triple click
+	Vector2 click_pos;
+	int click_count = 0;
 
 	// Where things are, in the view's coordinates (compute_geometry()).
 	bool geometry_valid = false;
@@ -158,6 +182,10 @@ private:
 	void _draw(HtmlView &p_view);
 	void _autoscroll(HtmlView &p_view, double p_delta);
 	bool _tap_to_clear_ok(HtmlView &p_view, const Vector2 &p_pos, double p_time) const;
+	bool _block_at(const Runs &p_runs, const Pos &p_pos, Pos &r_lo, Pos &r_hi) const;
+	bool _all_extent(HtmlView &p_view, const Runs &p_runs, const Pos &p_pos, Pos &r_lo, Pos &r_hi) const;
+	void _range_at(HtmlView &p_view, const Runs &p_runs, const Pos &p_pos, Granularity p_by, Pos &r_lo, Pos &r_hi) const;
+	void _apply_mouse_target(HtmlView &p_view, const Runs &p_runs, const Pos &p_target);
 
 public:
 	bool is_active() const { return active; }
@@ -168,6 +196,15 @@ public:
 	bool touch_input(HtmlView &p_view, const Ref<InputEvent> &p_event);
 	// The mouse events Godot makes of a touch the selection took are swallowed.
 	bool swallows_mouse(HtmlView &p_view, const Ref<InputEvent> &p_event);
+	// The left button went down at the event's position and the page did not cancel it. True when it began or extended a selection (or is
+	// going to when the pointer moves); false when it was not on selectable text (a selection there was, is cleared unless Shift is held).
+	bool mouse_press(HtmlView &p_view, const Ref<InputEventMouseButton> &p_event);
+	void mouse_motion(HtmlView &p_view, const Ref<InputEventMouseMotion> &p_event);
+	void mouse_release(HtmlView &p_view, const Ref<InputEventMouseButton> &p_event);
+	// Ctrl+C (Cmd+C) with text selected copies it. True when it did.
+	bool copy_key(HtmlView &p_view, const Ref<InputEventKey> &p_event);
+	void mouse_option_off(HtmlView &p_view); // HtmlView.mouse_text_selection was turned off
+	bool needs_tick() const { return active || draw_dirty; }
 	void tick(HtmlView &p_view, double p_delta);
 	void clear(HtmlView &p_view);
 	void select_all(HtmlView &p_view);

@@ -11,7 +11,7 @@
 	--ui-surface-hover: #4a3320;
 	--ui-surface-sunken: #1b110a;
 	--ui-text: #f3e4c4;
-	--ui-text-muted: #b39a73;
+	--ui-text-muted: #c2aa84;
 	--ui-text-on-accent: #24160a;
 	--ui-accent: #e0b050;
 	--ui-accent-hover: #f2c872;
@@ -36,7 +36,10 @@
 	--ui-btn-clip: none;
 	--ui-panel-clip: none;
 	--ui-shadow: 0 10px 34px rgba(0, 0, 0, 0.6), inset 0 0 40px rgba(0, 0, 0, 0.35);
-	--ui-focus-ring: 0 0 16px rgba(242, 200, 114, 0.6);
+	--ui-focus-ring: 0 0 16px rgba(242, 200, 114, 0.6);      /* what the keyboard or the pad is on wears: a box-shadow, or none to hide it */
+	--ui-focus-ring-inset: inset 0 0 16px rgba(242, 200, 114, 0.6);  /* the same inside the edge, for what a window clips (a scroll region, a tree row) */
+	--ui-focus-ring-danger: 0 0 0 3px color-mix(in srgb, var(--ui-danger) 45%, transparent);  /* a danger button */
+	--ui-selected-ring: 0 0 16px rgba(242, 200, 114, 0.6);   /* what marks the selected slot of a hotbar or an inventory: not a focus look, so hiding the focus ring leaves it */
 	--ui-panel-background: linear-gradient(180deg, #32211450 0%, #2a1c12 18%, #24170e 100%);
 	--ui-button-background: linear-gradient(180deg, #4a3320 0%, #35231500 100%), #3a2718;
 	--ui-title-ornament: "\25C6\00a0";

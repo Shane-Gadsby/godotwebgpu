@@ -129,6 +129,8 @@ public:
 	static void remove_static_script(const String &p_fqcn);
 
 	static void clear();
+	// Undoes clear(), for a language started again after finish().
+	static void reopen();
 
 	GDScriptCache();
 	~GDScriptCache();

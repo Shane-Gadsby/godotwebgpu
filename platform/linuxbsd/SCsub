@@ -63,6 +63,14 @@ if env["dlss"]:
             env.Depends(
                 prog, env.Command("#bin/dlss/rel/" + os.path.basename(dlss_lib), dlss_lib, Copy("$TARGET", "$SOURCE"))
             )
+        # NVIDIA's licence text goes out with every DLSS export; the Windows libraries (when install_dlss.py fetched
+        # them too) are for exporting Windows games from here.
+        licence = os.path.join(env["dlss_sdk_path"], "LICENSE.txt")
+        env.Depends(prog, env.Command("#bin/dlss/NVIDIA-DLSS-LICENSE.txt", licence, Copy("$TARGET", "$SOURCE")))
+        for dlss_dll in glob.glob(os.path.join(env["dlss_sdk_path"], "lib", "windows", "rel", "nvngx_dlss*.dll")):
+            env.Depends(
+                prog, env.Command("#bin/dlss/rel/" + os.path.basename(dlss_dll), dlss_dll, Copy("$TARGET", "$SOURCE"))
+            )
 
 if env["debug_symbols"] and env["separate_debug_symbols"]:
     env.AddPostAction(prog, env.Run(platform_linuxbsd_builders.make_debug_linuxbsd))

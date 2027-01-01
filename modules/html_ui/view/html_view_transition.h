@@ -122,6 +122,14 @@ public:
 	// The name and code of the two shaders the images composite with, for the export baker (task 203).
 	static void get_shader_codes(Vector<Pair<String, String>> &r_codes);
 
+	// What transitions did, counted for tests (HtmlView::get_view_transition_stats_for_test()).
+	struct Stats {
+		uint32_t snapshots_made = 0; // a snapshot's viewport, canvas and painter made
+		uint32_t snapshots_updated = 0; // a live snapshot kept and brought up to date in place
+		uint32_t snapshots_redrawn = 0; // of those, the ones whose picture changed (the viewport rendered again)
+		uint32_t sheets_made = 0; // times the user agent sheet was written and handed to the style engine
+	};
+
 private:
 	struct Snapshot {
 		Rect2 rect; // Where the element was, in the unscrolled document.
@@ -135,9 +143,10 @@ private:
 		RID item; // The quad: moved, scaled and faded each frame.
 		RID material; // Its shader: how the image composites (see ViewTransitions::_sync_visuals()).
 		float scale = 1.0f;
+		Vector2i pixels; // the viewport's size, in device pixels
 		DisplayList list; // What was recorded (the painter keeps pointing at it).
 		// The fonts the text was drawn with: the glyph atlases the recorded items sample go with them, and the view frees its fonts when it
-		// reloads its @font-face rules (as the transition's own stylesheet makes it do).
+		// reloads its @font-face rules.
 		LocalVector<Ref<RefCounted>> fonts;
 	};
 	struct Entry {
@@ -167,7 +176,8 @@ private:
 
 	Ref<HtmlViewTransition> current;
 	LocalVector<Entry> entries;
-	Ref<CssStyleSheet> sheet; // The user agent rules of the pseudo-elements, and the keyframes of the groups.
+	Ref<CssStyleSheet> sheet; // The user agent rules of the pseudo-elements, and the keyframes of the groups: written again by each transition.
+	bool sheet_registered = false; // the view's sheet entries hold it (they keep it after the transition: its rules match nothing then)
 	NodeId overlay_root = INVALID_NODE;
 	RID content_holder; // The page's own canvas items go here while a transition runs, hidden.
 	RID overlay_item;
@@ -192,11 +202,15 @@ private:
 	uint64_t pending_since = 0;
 	int frames = 0;
 	uint64_t live_serial = 0; // the display list the new images were last recorded from
+	Stats stats;
 
 	bool _collect_named(HtmlView &p_view, LocalVector<Named> &r_out) const;
 	void _capture(HtmlView &p_view, const LocalVector<Named> &p_named, int p_only, const Rect2 &p_rect, Snapshot &r_snapshot);
 	void _extract(HtmlView &p_view, const LocalVector<Named> &p_named, int p_only, DisplayList &r_out) const;
 	void _free_snapshot(Snapshot &p_snapshot);
+	void _update_snapshot(HtmlView &p_view, const LocalVector<Named> &p_named, int p_only, const Rect2 &p_rect, Snapshot &r_snapshot, RID p_parent);
+	String _make_sheet(HtmlView &p_view) const;
+	void _install_sheet(HtmlView &p_view);
 	void _record(HtmlView &p_view, Snapshot &r_snapshot, RID p_parent);
 	void _ensure_shaders();
 	void _refresh_new(HtmlView &p_view);
@@ -204,7 +218,6 @@ private:
 	void _build_tree(HtmlView &p_view);
 	void _build_visuals(HtmlView &p_view);
 	void _sync_visuals(HtmlView &p_view);
-	String _make_sheet(HtmlView &p_view) const;
 	void _end(HtmlView &p_view, bool p_skipped, bool p_repaint);
 	void _freeze(HtmlView &p_view);
 	bool _capture_old(HtmlView &p_view);
@@ -216,12 +229,18 @@ private:
 	void _dispatch_page_event(HtmlView &p_view, const char *p_type, const Ref<HtmlViewTransition> &p_transition);
 
 public:
+	// Tests: the snapshots' painters keep a digest of what they recorded (CanvasPainter::set_record_digest()), set before a transition starts.
+	static inline bool record_digests_for_test = false;
+	// Tests: what the painter of one entry's snapshot (p_new: the new one) recorded, kept up to date in place, and what a painter made from
+	// the same list in one go records. False when the entry has no such snapshot.
+	bool snapshot_digests_for_test(HtmlView &p_view, int p_entry, bool p_new, uint64_t &r_kept, uint64_t &r_fresh);
 	// Starts a transition. At the next frame the old state is captured, p_update runs, the new state is captured and the animations start; until
 	// then nothing has been captured, so changes made right after this call are in the old state, as with document.startViewTransition().
 	Ref<HtmlViewTransition> start(HtmlView &p_view, const Callable &p_update, const PackedStringArray &p_types = PackedStringArray());
 	// A transition's types changed: the selectors that read them restyle.
 	void types_changed(HtmlView &p_view, HtmlViewTransition *p_transition);
 	// After each update: places the snapshots, ends the transition when its pseudo-elements stopped animating.
+	bool needs_tick() const { return active || queued || reveal_due || !orphans.is_empty(); }
 	void tick(HtmlView &p_view);
 	// A page is about to replace the one the view shows (HtmlView.load_html_string()). When both opt in with `@view-transition { navigation: auto }`
 	// the old page is captured now and held on screen; navigation_commit(), after the new page's first update, captures it and animates.
@@ -235,7 +254,8 @@ public:
 	RID paint_parent(RID p_default) const { return content_holder.is_valid() ? content_holder : p_default; }
 	bool is_active() const { return active; }
 	Ref<HtmlViewTransition> get_current() const { return active || queued || swapping ? current : Ref<HtmlViewTransition>(); }
-	CssStyleSheet *get_sheet() const { return active ? sheet.ptr() : nullptr; }
+	CssStyleSheet *get_sheet() const { return sheet_registered ? sheet.ptr() : nullptr; }
+	const Stats &get_stats() const { return stats; }
 	// The document went away or the view is being freed: drops everything.
 	void clear(HtmlView &p_view);
 };

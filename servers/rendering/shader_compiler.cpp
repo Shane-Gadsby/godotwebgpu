@@ -301,6 +301,57 @@ String ShaderCompiler::_get_sampler_name(ShaderLanguage::TextureFilter p_filter,
 	return String(name_mapping[p_filter + (p_repeat == ShaderLanguage::REPEAT_ENABLE ? ShaderLanguage::FILTER_DEFAULT : 0)]);
 }
 
+static bool _is_color_sampler(SL::DataType p_type) {
+	return p_type == SL::TYPE_SAMPLER2D || p_type == SL::TYPE_SAMPLER2DARRAY || p_type == SL::TYPE_SAMPLER3D ||
+			p_type == SL::TYPE_SAMPLERCUBE || p_type == SL::TYPE_SAMPLERCUBEARRAY || p_type == SL::TYPE_SAMPLEREXT;
+}
+
+// Whether a sampler expression reads a source_color texture, as GLSL: a test of its bit, the flag passed along with a
+// sampler argument, or "false".
+String ShaderCompiler::_source_color_flag(const SL::Node *p_sampler) const {
+	StringName name;
+	if (p_sampler->type == SL::Node::NODE_TYPE_VARIABLE) {
+		name = static_cast<const SL::VariableNode *>(p_sampler)->name;
+	} else if (p_sampler->type == SL::Node::NODE_TYPE_ARRAY) {
+		name = static_cast<const SL::ArrayNode *>(p_sampler)->name;
+	} else {
+		return "false";
+	}
+	if (const String *builtin = actions.source_color_builtins.getptr(name)) {
+		return *builtin;
+	}
+	if (shader->uniforms.has(name)) {
+		const SL::ShaderNode::Uniform &u = shader->uniforms[name];
+		if (u.use_color && u.texture_order >= 0 && u.texture_order < 32) {
+			return "((source_color_mask & (1u << " + itos(u.texture_order) + "u)) != 0u)";
+		}
+	} else if (function) {
+		for (const SL::FunctionNode::Argument &argument : function->arguments) {
+			if (argument.name == name) {
+				return _mkid(name) + "_source_color";
+			}
+		}
+	}
+	return "false";
+}
+
+static bool _is_matrix_type(SL::DataType p_type) {
+	return p_type == SL::TYPE_MAT2 || p_type == SL::TYPE_MAT3 || p_type == SL::TYPE_MAT4;
+}
+
+static String _return_typestr(const SL::FunctionNode *p_function) {
+	String type = p_function->return_type == SL::TYPE_STRUCT ? _mkid(p_function->return_struct_name) : _typestr(p_function->return_type);
+	if (p_function->return_array_size > 0) {
+		type += "[" + itos(p_function->return_array_size) + "]";
+	}
+	return type;
+}
+
+// The parameter's name in the signature; the body keeps the user's name for a local copy of it.
+static String _matrix_ref_name(const StringName &p_name) {
+	return "godot_ref_" + _mkid(p_name);
+}
+
 void ShaderCompiler::_dump_function_deps(const SL::ShaderNode *p_node, const StringName &p_for_func, const HashMap<StringName, String> &p_func_code, String &r_to_add, HashSet<StringName> &added) {
 	int fidx = -1;
 
@@ -340,19 +391,7 @@ void ShaderCompiler::_dump_function_deps(const SL::ShaderNode *p_node, const Str
 
 		r_to_add += "\n";
 
-		String header;
-		if (fnode->return_type == SL::TYPE_STRUCT) {
-			header = _mkid(fnode->return_struct_name);
-		} else {
-			header = _typestr(fnode->return_type);
-		}
-
-		if (fnode->return_array_size > 0) {
-			header += "[";
-			header += itos(fnode->return_array_size);
-			header += "]";
-		}
-
+		String header = _return_typestr(fnode);
 		header += " ";
 		header += _mkid(fnode->rname);
 		header += "(";
@@ -365,12 +404,16 @@ void ShaderCompiler::_dump_function_deps(const SL::ShaderNode *p_node, const Str
 			if (fnode->arguments[i].type == SL::TYPE_STRUCT) {
 				header += _qualstr(fnode->arguments[i].qualifier) + _mkid(fnode->arguments[i].struct_name) + " " + _mkid(fnode->arguments[i].name);
 			} else {
-				header += _qualstr(fnode->arguments[i].qualifier) + _prestr(fnode->arguments[i].precision) + _typestr(fnode->arguments[i].type) + " " + _mkid(fnode->arguments[i].name);
+				const String name = _is_matrix_copy_out(fnode->arguments[i]) ? _matrix_ref_name(fnode->arguments[i].name) : _mkid(fnode->arguments[i].name);
+				header += _qualstr(fnode->arguments[i].qualifier) + _prestr(fnode->arguments[i].precision) + _typestr(fnode->arguments[i].type) + " " + name;
 			}
 			if (fnode->arguments[i].array_size > 0) {
 				header += "[";
 				header += itos(fnode->arguments[i].array_size);
 				header += "]";
+			}
+			if (!actions.source_color_decode_function.is_empty() && _is_color_sampler(fnode->arguments[i].type)) {
+				header += ", bool " + _mkid(fnode->arguments[i].name) + "_source_color";
 			}
 		}
 
@@ -380,6 +423,41 @@ void ShaderCompiler::_dump_function_deps(const SL::ShaderNode *p_node, const Str
 
 		added.insert(uses_functions[k]);
 	}
+}
+
+// GLSL copies an `out` or `inout` argument back to the caller by itself, so no `matrix_store_function` call can be put
+// around that store. The function works on a local copy instead, and stores it into the parameter through the function
+// before it returns.
+bool ShaderCompiler::_is_matrix_copy_out(const SL::FunctionNode::Argument &p_argument) const {
+	return !actions.matrix_store_function.is_empty() && p_argument.qualifier != SL::ARGUMENT_QUALIFIER_IN && _is_matrix_type(p_argument.type) && p_argument.array_size == 0;
+}
+
+String ShaderCompiler::_matrix_copy_out_stores(const SL::FunctionNode *p_function, int p_level) const {
+	String code;
+	for (const SL::FunctionNode::Argument &argument : p_function->arguments) {
+		if (_is_matrix_copy_out(argument)) {
+			code += _mktab(p_level) + _matrix_ref_name(argument.name) + "=" + actions.matrix_store_function + "(" + _mkid(argument.name) + ");\n";
+		}
+	}
+	return code;
+}
+
+String ShaderCompiler::_wrap_matrix_copy_out(const SL::FunctionNode *p_function, const String &p_body, int p_level) const {
+	const String stores = _matrix_copy_out_stores(p_function, p_level);
+	if (stores.is_empty()) {
+		return p_body;
+	}
+	String code = _mktab(p_level - 1) + "{\n";
+	for (const SL::FunctionNode::Argument &argument : p_function->arguments) {
+		if (_is_matrix_copy_out(argument)) {
+			code += _mktab(p_level) + _prestr(argument.precision) + _typestr(argument.type) + " " + _mkid(argument.name);
+			if (argument.qualifier == SL::ARGUMENT_QUALIFIER_INOUT) {
+				code += "=" + actions.matrix_store_function + "(" + _matrix_ref_name(argument.name) + ")";
+			}
+			code += ";\n";
+		}
+	}
+	return code + p_body + stores + _mktab(p_level - 1) + "}\n";
 }
 
 static String _get_global_shader_uniform_from_type_and_index(const String &p_buffer, const String &p_index, ShaderLanguage::DataType p_type, bool p_function_access) {
@@ -457,6 +535,13 @@ static String _get_global_shader_uniform_from_type_and_index(const String &p_buf
 			ERR_FAIL_V("void");
 		}
 	}
+}
+
+String ShaderCompiler::_wrap_matrix_store(const SL::Node *p_value, SL::DataType p_type, const String &p_code) const {
+	if (actions.matrix_store_function.is_empty() || dumping_constant || !_is_matrix_type(p_type) || p_value->get_array_size() > 0) {
+		return p_code;
+	}
+	return actions.matrix_store_function + "(" + p_code + ")";
 }
 
 String ShaderCompiler::_dump_node_code(const SL::Node *p_node, int p_level, GeneratedCode &r_gen_code, IdentifierActions &p_actions, const DefaultIdentifierActions &p_default_actions, bool p_assigning, bool p_use_scope) {
@@ -781,7 +866,9 @@ String ShaderCompiler::_dump_node_code(const SL::Node *p_node, int p_level, Gene
 					gcode += "]";
 				}
 				gcode += "=";
+				dumping_constant = true;
 				gcode += _dump_node_code(cnode.initializer, p_level, r_gen_code, p_actions, p_default_actions, p_assigning);
+				dumping_constant = false;
 				gcode += ";\n";
 				for (int j = 0; j < STAGE_MAX; j++) {
 					r_gen_code.stage_globals[j] += gcode;
@@ -795,7 +882,8 @@ String ShaderCompiler::_dump_node_code(const SL::Node *p_node, int p_level, Gene
 				SL::FunctionNode *fnode = pnode->vfunctions[i].function;
 				function = fnode;
 				current_func_name = fnode->name;
-				function_code[fnode->name] = _dump_node_code(fnode->body, p_level + 1, r_gen_code, p_actions, p_default_actions, p_assigning);
+				const String body = _dump_node_code(fnode->body, p_level + 1, r_gen_code, p_actions, p_default_actions, p_assigning);
+				function_code[fnode->name] = _wrap_matrix_copy_out(fnode, body, p_level + 1);
 				function = nullptr;
 			}
 
@@ -854,6 +942,9 @@ String ShaderCompiler::_dump_node_code(const SL::Node *p_node, int p_level, Gene
 		case SL::Node::NODE_TYPE_VARIABLE_DECLARATION: {
 			SL::VariableDeclarationNode *vdnode = (SL::VariableDeclarationNode *)p_node;
 
+			const bool was_dumping_constant = dumping_constant;
+			dumping_constant = dumping_constant || vdnode->is_const;
+
 			String declaration;
 			declaration += _constr(vdnode->is_const);
 			if (vdnode->datatype == SL::TYPE_STRUCT) {
@@ -881,7 +972,9 @@ String ShaderCompiler::_dump_node_code(const SL::Node *p_node, int p_level, Gene
 				if (!is_array || vdnode->declarations[i].single_expression) {
 					if (!vdnode->declarations[i].initializer.is_empty()) {
 						declaration += "=";
-						declaration += _dump_node_code(vdnode->declarations[i].initializer[0], p_level, r_gen_code, p_actions, p_default_actions, p_assigning);
+						const SL::Node *value = vdnode->declarations[i].initializer[0];
+						const String value_code = _dump_node_code(value, p_level, r_gen_code, p_actions, p_default_actions, p_assigning);
+						declaration += is_array ? value_code : _wrap_matrix_store(value, vdnode->datatype, value_code);
 					}
 				} else {
 					int size = vdnode->declarations[i].initializer.size();
@@ -900,7 +993,8 @@ String ShaderCompiler::_dump_node_code(const SL::Node *p_node, int p_level, Gene
 							if (j > 0) {
 								declaration += ",";
 							}
-							declaration += _dump_node_code(vdnode->declarations[i].initializer[j], p_level, r_gen_code, p_actions, p_default_actions, p_assigning);
+							const SL::Node *value = vdnode->declarations[i].initializer[j];
+							declaration += _wrap_matrix_store(value, vdnode->datatype, _dump_node_code(value, p_level, r_gen_code, p_actions, p_default_actions, p_assigning));
 						}
 						declaration += ")";
 					}
@@ -908,6 +1002,7 @@ String ShaderCompiler::_dump_node_code(const SL::Node *p_node, int p_level, Gene
 			}
 
 			code += declaration;
+			dumping_constant = was_dumping_constant;
 		} break;
 		case SL::Node::NODE_TYPE_VARIABLE: {
 			SL::VariableNode *vnode = (SL::VariableNode *)p_node;
@@ -966,6 +1061,8 @@ String ShaderCompiler::_dump_node_code(const SL::Node *p_node, int p_level, Gene
 								r_gen_code.uses_screen_texture_mipmaps = true;
 							}
 							r_gen_code.uses_screen_texture = true;
+							r_gen_code.screen_texture_filter = MAX(r_gen_code.screen_texture_filter, u.filter == ShaderLanguage::FILTER_DEFAULT ? p_default_actions.default_filter : u.filter);
+							r_gen_code.screen_texture_repeat = MAX(r_gen_code.screen_texture_repeat, u.repeat == ShaderLanguage::REPEAT_DEFAULT ? p_default_actions.default_repeat : u.repeat);
 						} else if (u.hint == ShaderLanguage::ShaderNode::Uniform::HINT_NORMAL_ROUGHNESS_TEXTURE) {
 							name = "normal_roughness_buffer";
 							r_gen_code.uses_normal_roughness_texture = true;
@@ -1032,7 +1129,8 @@ String ShaderCompiler::_dump_node_code(const SL::Node *p_node, int p_level, Gene
 			code += "]";
 			code += "(";
 			for (int i = 0; i < sz; i++) {
-				code += _dump_node_code(acnode->initializer[i], p_level, r_gen_code, p_actions, p_default_actions, p_assigning);
+				const String value_code = _dump_node_code(acnode->initializer[i], p_level, r_gen_code, p_actions, p_default_actions, p_assigning);
+				code += _wrap_matrix_store(acnode->initializer[i], acnode->datatype, value_code);
 				if (i != sz - 1) {
 					code += ", ";
 				}
@@ -1170,7 +1268,12 @@ String ShaderCompiler::_dump_node_code(const SL::Node *p_node, int p_level, Gene
 			SL::OperatorNode *onode = (SL::OperatorNode *)p_node;
 
 			switch (onode->op) {
-				case SL::OP_ASSIGN:
+				case SL::OP_ASSIGN: {
+					const SL::Node *value = onode->arguments[1];
+					const String target_code = _dump_node_code(onode->arguments[0], p_level, r_gen_code, p_actions, p_default_actions, true);
+					const String value_code = _dump_node_code(value, p_level, r_gen_code, p_actions, p_default_actions, p_assigning);
+					code = target_code + _opstr(onode->op) + _wrap_matrix_store(value, onode->arguments[0]->get_datatype(), value_code);
+				} break;
 				case SL::OP_ASSIGN_ADD:
 				case SL::OP_ASSIGN_SUB:
 				case SL::OP_ASSIGN_MUL:
@@ -1224,6 +1327,8 @@ String ShaderCompiler::_dump_node_code(const SL::Node *p_node, int p_level, Gene
 					bool texture_func_no_uv = false;
 					bool texture_func_returns_data = false;
 					bool texture_func_simple = false;
+					bool texture_func_returns_color = false;
+					String source_color_flag;
 
 					if (onode->op == SL::OP_STRUCT) {
 						code += _mkid(vnode->name);
@@ -1241,6 +1346,8 @@ String ShaderCompiler::_dump_node_code(const SL::Node *p_node, int p_level, Gene
 							texture_func_no_uv = (vnode->name == "textureSize" || vnode->name == "textureQueryLevels");
 							texture_func_returns_data = texture_func_no_uv || vnode->name == "textureQueryLod";
 							texture_func_simple = vnode->name == "texture";
+							// textureGather() gives one channel of four texels, which is left as it is.
+							texture_func_returns_color = is_texture_func && !texture_func_returns_data && vnode->name != "textureGather";
 						} else if (p_default_actions.renames.has(vnode->name)) {
 							code += p_default_actions.renames[vnode->name];
 						} else {
@@ -1408,6 +1515,9 @@ String ShaderCompiler::_dump_node_code(const SL::Node *p_node, int p_level, Gene
 								}
 
 								code += node_code;
+								if (!actions.source_color_decode_function.is_empty()) {
+									source_color_flag = _source_color_flag(onode->arguments[i]);
+								}
 							} else {
 								code += node_code;
 							}
@@ -1428,11 +1538,20 @@ String ShaderCompiler::_dump_node_code(const SL::Node *p_node, int p_level, Gene
 						} else {
 							code += node_code;
 						}
+
+						// A user function takes, with each sampler, whether it is a source_color one.
+						if (!actions.source_color_decode_function.is_empty() && func != nullptr && _is_color_sampler(func->arguments[i - 1].type)) {
+							code += ", " + _source_color_flag(onode->arguments[i]);
+						}
 					}
 					code += ")";
+					if (texture_func_returns_color && !source_color_flag.is_empty() && source_color_flag != "false") {
+						code = actions.source_color_decode_function + "(" + code + ", " + source_color_flag + ")";
+					}
 					if (is_screen_texture && !texture_func_returns_data && actions.apply_luminance_multiplier) {
 						if (RS::get_singleton()->is_low_end()) {
-							code = "(" + code + " / vec4(vec3(scene_data_block.data.luminance_multiplier), 1.0))";
+							// Undoes the luminance multiplier, or encodes a linear frame (screen_texture_inc.glsl).
+							code = "screen_texture_value(" + code + ")";
 						} else {
 							code = "(" + code + " * vec4(vec3(sc_luminance_multiplier()), 1.0))";
 						}
@@ -1508,10 +1627,18 @@ String ShaderCompiler::_dump_node_code(const SL::Node *p_node, int p_level, Gene
 				code += _dump_node_code(cfnode->blocks[3], p_level + 1, r_gen_code, p_actions, p_default_actions, p_assigning);
 
 			} else if (cfnode->flow_op == SL::FLOW_OP_RETURN) {
+				const String stores = function ? _matrix_copy_out_stores(function, p_level) : String();
 				if (cfnode->expressions.size()) {
-					code = "return " + _dump_node_code(cfnode->expressions[0], p_level, r_gen_code, p_actions, p_default_actions, p_assigning) + ";";
+					String value = _dump_node_code(cfnode->expressions[0], p_level, r_gen_code, p_actions, p_default_actions, p_assigning);
+					if (stores.is_empty()) {
+						code = "return " + value + ";";
+					} else {
+						// The value first: it may still change the matrix.
+						value = _wrap_matrix_store(cfnode->expressions[0], function->return_type, value);
+						code = "{\n" + _mktab(p_level) + _return_typestr(function) + " godot_return=" + value + ";\n" + stores + _mktab(p_level) + "return godot_return;\n" + _mktab(p_level) + "}\n";
+					}
 				} else {
-					code = "return;";
+					code = stores.is_empty() ? String("return;") : "{\n" + stores + _mktab(p_level) + "return;\n" + _mktab(p_level) + "}\n";
 				}
 			} else if (cfnode->flow_op == SL::FLOW_OP_DISCARD) {
 				if (p_default_actions.usage_defines.has("DISCARD") && !used_name_defines.has("DISCARD")) {
@@ -1668,6 +1795,8 @@ Error ShaderCompiler::compile(RSE::ShaderMode p_mode, const String &p_code, Iden
 	r_gen_code.uses_global_textures = false;
 	r_gen_code.uses_screen_texture_mipmaps = false;
 	r_gen_code.uses_screen_texture = false;
+	r_gen_code.screen_texture_filter = ShaderLanguage::FILTER_NEAREST;
+	r_gen_code.screen_texture_repeat = ShaderLanguage::REPEAT_DISABLE;
 	r_gen_code.uses_depth_texture = false;
 	r_gen_code.uses_normal_roughness_texture = false;
 

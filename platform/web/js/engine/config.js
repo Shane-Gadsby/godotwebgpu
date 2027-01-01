@@ -68,9 +68,11 @@ const InternalConfig = function (initConfig) { // eslint-disable-line no-unused-
 		shaderPack: null,
 		/**
 		 * Baked shaders the export deferred out of the startup set (``<name>.shaders_extra.bin``):
-		 * shader groups nothing in the project was found to use. Fetched at low priority once
-		 * everything startup needs has been downloaded, so it never delays the first frame; a
-		 * shader the game needs before it arrives compiles from source as in an unbaked export.
+		 * shader groups nothing in the project was found to use. Never fetched at start: the engine
+		 * asks for the file (at low priority) the first time a shader in it is needed, so a game that
+		 * never draws one does not download it. A 3D view that needs Forward+'s advanced group waits
+		 * for the file (undrawn, at most 30 seconds); other shaders asked for before it arrives compile
+		 * from source as in an unbaked export. Later ones are read from it.
 		 *
 		 * @memberof EngineConfig
 		 * @default
@@ -78,9 +80,10 @@ const InternalConfig = function (initConfig) { // eslint-disable-line no-unused-
 		 */
 		shaderExtras: null,
 		/**
-		 * The export's per-family texture packs, ``{bc: '<name>.textures_bc.pck', etc2_astc: '...'}``,
-		 * when it shipped each VRAM compression family on its own. Only the one the device samples is
-		 * fetched, and written as ``<main pack>.textures.pck``, which the engine mounts.
+		 * The export's per-family texture packs, ``{bc: '<name>.textures_bc.pck', etc2_astc: '...',
+		 * bytes: {s3tc: 1, bptc: 1, etc2: 1, astc: 1, astc_hdr: 1}}``, when it shipped each VRAM compression family
+		 * on its own. Only one is fetched (see :js:meth:`Engine.pickTexturePack`), and written as
+		 * ``<main pack>.textures.pck``, which the engine mounts.
 		 *
 		 * @memberof EngineConfig
 		 * @default
@@ -115,6 +118,24 @@ const InternalConfig = function (initConfig) { // eslint-disable-line no-unused-
 		 * @default
 		 */
 		canvasResizePolicy: 2,
+		/**
+		 * The most canvas pixels per CSS pixel while the canvas follows the window (:js:attr:`canvasResizePolicy` ``2``,
+		 * or fullscreen). ``0`` means no limit, ``-1`` the renderer's default: ``2`` with WebGL 2, no limit with WebGPU.
+		 *
+		 * @memberof EngineConfig
+		 * @type {number}
+		 * @default
+		 */
+		canvasMaxPixelRatio: 0,
+		/**
+		 * The most pixels in a canvas that follows the window. ``0`` means no limit, ``-1`` the renderer's default:
+		 * ``2073600`` (1920x1080) with WebGL 2, no limit with WebGPU.
+		 *
+		 * @memberof EngineConfig
+		 * @type {number}
+		 * @default
+		 */
+		canvasMaxPixels: 0,
 		/**
 		 * The arguments to be passed as command line arguments on startup.
 		 *
@@ -247,10 +268,12 @@ const InternalConfig = function (initConfig) { // eslint-disable-line no-unused-
 		renderingDriver: '',
 		/**
 		 * The WebGL 2 build of an export made with the preset's "WebGPU with WebGL 2 fallback"
-		 * renderer, ``{executable: '<name>.webgl', glue: '<name>.webgl.js', args: [...]}``: its engine
+		 * renderer, ``{executable: '<name>.webgl', glue: '<name>.webgl.js', args: [...], webgpuGlue: '<name>.webgpu.js'}``: its engine
 		 * is ``<executable>.wasm`` (and ``<executable>.side.wasm`` with extensions), its JavaScript
 		 * glue is loaded from ``glue`` when it is chosen, and ``args`` are the command line that makes
-		 * it run the Compatibility renderer. The main pack is shared by both builds.
+		 * it run the Compatibility renderer. The main pack is shared by both builds. ``webgpuGlue`` is the
+		 * WebGPU build's glue, which ``<executable>.js`` then does not contain: the engine loads the
+		 * glue of the build it runs.
 		 *
 		 * @memberof EngineConfig
 		 * @default
@@ -300,6 +323,36 @@ const InternalConfig = function (initConfig) { // eslint-disable-line no-unused-
 		 * @type {boolean}
 		 */
 		webgpuWorkerCapable: false,
+		/**
+		 * Set by the engine at start (Engine.probeWebGL2): WebGL 2 is drawn on the CPU here.
+		 * @ignore
+		 * @type {boolean}
+		 */
+		softwareWebGL: false,
+		/**
+		 * Which GPU to ask the browser for, under both WebGPU and WebGL 2, on a machine with two:
+		 * ``'high-performance'``, ``'low-power'`` or ``'default'`` (the browser picks). A hint the
+		 * browser may ignore. Set by Godot export (``html/power_preference``).
+		 *
+		 * @memberof EngineConfig
+		 * @default
+		 * @type {string}
+		 */
+		powerPreference: 'high-performance',
+		/**
+		 * Asked by a fallback export when WebGPU could run here, so a project can still send a
+		 * machine to WebGL 2. It is given ``{vendor, architecture, device, description, features,
+		 * limits}`` of the adapter; returning ``'webgl'`` (or a Promise of it) picks the WebGL 2
+		 * build, anything else keeps WebGPU. Not asked when ``?godot_renderer=`` forces a renderer.
+		 *
+		 * @callback EngineConfig.onChooseRenderer
+		 * @param {Object} adapter The WebGPU adapter's description.
+		 */
+		/**
+		 * @ignore
+		 * @type {?function(!Object)}
+		 */
+		onChooseRenderer: null,
 		/**
 		 * @ignore
 		 * @export
@@ -475,19 +528,38 @@ const InternalConfig = function (initConfig) { // eslint-disable-line no-unused-
 		 * A callback function for being notified when the WebGPU device is lost (e.g. a GPU crash/reset,
 		 * or the browser reclaiming the device). Only relevant when ``renderingDriver`` is ``"webgpu"``.
 		 *
-		 * By default, the loss is only logged to the console. Provide this callback to show your own
-		 * recovery UI (e.g. an overlay offering to reload the page) — the engine itself cannot recover
-		 * from a lost GPU device once rendering has started.
+		 * The engine cannot recover a lost device in place. The loss is logged to the console and, in an
+		 * export with a WebGL 2 fallback, the page then reloads once into its WebGL 2 build. Return
+		 * ``false`` from this callback to stop that reload, for example to show your own recovery UI. A
+		 * loss with the reason ``"destroyed"`` (the page's own shutdown) never reloads.
 		 *
 		 * @callback EngineConfig.onWebGPUDeviceLost
 		 * @param {string} reason The reason the device was lost (e.g. ``"destroyed"`` or ``"unknown"``).
 		 * @param {string} message A human-readable message with additional detail, if any.
+		 * @return {boolean|undefined} ``false`` to stop the reload into WebGL 2.
 		 */
 		/**
 		 * @ignore
-		 * @type {?function(string, string)}
+		 * @type {?function(string, string):(boolean|undefined)}
 		 */
 		onWebGPUDeviceLost: null,
+		/**
+		 * A callback function for being notified when the WebGL 2 context is lost (a GPU reset, or a phone taking the GPU from a
+		 * background tab). The engine stops drawing, the game keeps running, and the page reloads once when the browser restores
+		 * the context, so unsaved state is lost. It does not reload by itself a second time within a minute.
+		 *
+		 * The argument is ``true`` when the page will reload once restored, and ``false`` when it will not (so offer a reload
+		 * button). Return ``false`` to keep the page. A game can do the same by cancelling the cancelable
+		 * ``godot-webgl-context-lost`` event on ``window``, which is also the moment to save.
+		 *
+		 * @callback EngineConfig.onWebGLContextLost
+		 * @param {boolean} willReload Whether the page reloads when the context is restored.
+		 */
+		/**
+		 * @ignore
+		 * @type {?function(boolean)}
+		 */
+		onWebGLContextLost: null,
 	};
 
 	/**
@@ -533,6 +605,8 @@ const InternalConfig = function (initConfig) { // eslint-disable-line no-unused-
 		this.texturePacks = parse('texturePacks', this.texturePacks);
 		this.locale = parse('locale', this.locale);
 		this.canvasResizePolicy = parse('canvasResizePolicy', this.canvasResizePolicy);
+		this.canvasMaxPixelRatio = parse('canvasMaxPixelRatio', this.canvasMaxPixelRatio);
+		this.canvasMaxPixels = parse('canvasMaxPixels', this.canvasMaxPixels);
 		this.persistentPaths = parse('persistentPaths', this.persistentPaths);
 		this.experimentalVK = parse('experimentalVK', this.experimentalVK);
 		this.focusCanvas = parse('focusCanvas', this.focusCanvas);
@@ -545,6 +619,8 @@ const InternalConfig = function (initConfig) { // eslint-disable-line no-unused-
 		this.webglFallback = parse('webglFallback', this.webglFallback);
 		this.preinitializedWebGPUDevice = parse('preinitializedWebGPUDevice', this.preinitializedWebGPUDevice);
 		this.webgpuWorkerCapable = parse('webgpuWorkerCapable', this.webgpuWorkerCapable);
+		this.powerPreference = parse('powerPreference', this.powerPreference);
+		this.onChooseRenderer = parse('onChooseRenderer', this.onChooseRenderer);
 		this.fileSizes = parse('fileSizes', this.fileSizes);
 		this.emscriptenPoolSize = parse('emscriptenPoolSize', this.emscriptenPoolSize);
 		this.godotPoolSize = parse('godotPoolSize', this.godotPoolSize);
@@ -555,6 +631,7 @@ const InternalConfig = function (initConfig) { // eslint-disable-line no-unused-
 		this.onTerminatePID = parse('onTerminatePID', this.onTerminatePID);
 		this.onExit = parse('onExit', this.onExit);
 		this.onWebGPUDeviceLost = parse('onWebGPUDeviceLost', this.onWebGPUDeviceLost);
+		this.onWebGLContextLost = parse('onWebGLContextLost', this.onWebGLContextLost);
 	};
 
 	/**
@@ -579,6 +656,9 @@ const InternalConfig = function (initConfig) { // eslint-disable-line no-unused-
 			// WebGPU: pass pre-initialized device if provided (for emscripten_webgpu_get_device()).
 			...(this.preinitializedWebGPUDevice ? { 'preinitializedWebGPUDevice': this.preinitializedWebGPUDevice } : {}),
 			'webgpuWorkerCapable': this.webgpuWorkerCapable,
+			// Read by the glue: the WebGL context's attributes and the "web_software_gl" feature tag.
+			'godotPowerPreference': this.powerPreference,
+			'godotSoftwareWebGL': this.softwareWebGL,
 			'instantiateWasm': function (imports, onSuccess) {
 				function done(result) {
 					onSuccess(result['instance'], result['module']);
@@ -649,6 +729,8 @@ const InternalConfig = function (initConfig) { // eslint-disable-line no-unused-
 			'pid': this.pid,
 			'canvas': this.canvas,
 			'canvasResizePolicy': this.canvasResizePolicy,
+			'canvasMaxPixelRatio': this.canvasMaxPixelRatio,
+			'canvasMaxPixels': this.canvasMaxPixels,
 			'locale': locale,
 			'virtualKeyboard': this.experimentalVK,
 			'godotPoolSize': this.godotPoolSize,
@@ -666,6 +748,7 @@ const InternalConfig = function (initConfig) { // eslint-disable-line no-unused-
 			},
 			'onStartupProgress': this.onStartupProgress,
 			'onPrintWarning': this.onPrintWarning,
+			'onWebGLContextLost': this.onWebGLContextLost,
 		};
 	};
 	return new Config(initConfig);

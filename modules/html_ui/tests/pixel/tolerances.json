@@ -4,6 +4,10 @@
   "off": 0.01,
   "mean": 1.5
  },
+ "focus_outline_*": {
+  "off": 0.001,
+  "why": "task 1029: tighter than the default on purpose. The ring is exact but for anti-aliased corners (0.08% at most), and a ring 1px off or square corners are 0.15% or more"
+ },
  "sb_*": {
   "channel": 36,
   "off": 2e-05,

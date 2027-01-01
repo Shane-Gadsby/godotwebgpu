@@ -278,6 +278,7 @@ private:
 			PRE_PROCESS_JUMP_FLOOD_UPSCALE,
 			PRE_PROCESS_OCCLUSION,
 			PRE_PROCESS_STORE,
+			PRE_PROCESS_RESOLVE_FACING,
 			PRE_PROCESS_MAX
 		};
 
@@ -478,6 +479,7 @@ public:
 		bool using_half_size_gi = false;
 
 		RID uniform_set[RendererSceneRender::MAX_RENDER_VIEWS];
+		RID uniform_set_bent_normals[RendererSceneRender::MAX_RENDER_VIEWS]; // The texture each set was made with.
 		RID scene_data_ubo;
 
 		RID get_voxel_gi_buffer();
@@ -623,7 +625,7 @@ public:
 			RID sdf_direct_light_static_uniform_set;
 			RID sdf_direct_light_dynamic_uniform_set;
 			RID scroll_uniform_set;
-			RID scroll_occlusion_uniform_set;
+			RID scroll_occlusion_uniform_sets[8]; // Only the first is used where one set binds all 8 images.
 			RID integrate_uniform_set;
 			RID lights_buffer;
 
@@ -641,6 +643,9 @@ public:
 		RID render_emission_aniso;
 		RID render_occlusion[8];
 		RID render_geom_facing;
+		// Without image atomics the SDF render writes one texel per facing direction here instead.
+		RID render_geom_facing_texels;
+		RID resolve_facing_uniform_set;
 
 		RID render_sdf[2];
 		RID render_sdf_half[2];
@@ -652,7 +657,7 @@ public:
 		RID jump_flood_half_uniform_set[2];
 		RID sdf_upscale_uniform_set;
 		int upscale_jfa_uniform_set_index;
-		RID occlusion_uniform_set;
+		RID occlusion_uniform_sets[8]; // Only the first is used where one set binds all 8 images.
 
 		uint32_t cascade_size = 128;
 
@@ -804,7 +809,7 @@ public:
 
 		float z_near;
 		float z_far;
-		float pad2;
+		uint32_t use_bent_normals;
 		float pad3;
 	};
 
@@ -847,7 +852,7 @@ public:
 	Ref<SDFGI> create_sdfgi(RID p_env, const Vector3 &p_world_position, uint32_t p_requested_history_size);
 
 	void setup_voxel_gi_instances(RenderDataRD *p_render_data, Ref<RenderSceneBuffersRD> p_render_buffers, const Transform3D &p_transform, const PagedArray<RID> &p_voxel_gi_instances, uint32_t &r_voxel_gi_instances_used);
-	void process_gi(Ref<RenderSceneBuffersRD> p_render_buffers, const RID *p_normal_roughness_slices, const RID *p_voxel_gi_buffer_slices, RID p_environment, uint32_t p_view_count, const Projection *p_projections, const Vector3 *p_eye_offsets, const Transform3D &p_cam_transform, const PagedArray<RID> &p_voxel_gi_instances);
+	void process_gi(Ref<RenderSceneBuffersRD> p_render_buffers, const RID *p_normal_roughness_slices, const RID *p_voxel_gi_buffer_slices, RID p_environment, uint32_t p_view_count, const Projection *p_projections, const Vector3 *p_eye_offsets, const Transform3D &p_cam_transform, const PagedArray<RID> &p_voxel_gi_instances, bool p_use_bent_normals);
 
 	RID voxel_gi_instance_create(RID p_base);
 	void voxel_gi_instance_set_transform_to_data(RID p_probe, const Transform3D &p_xform);

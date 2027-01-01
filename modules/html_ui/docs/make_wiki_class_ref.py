@@ -32,6 +32,7 @@ REPO_ROOT = Path(__file__).resolve().parents[3]
 DEFAULT_WIKI = REPO_ROOT.parent / "godotwebgpu.wiki"
 GODOT_DOCS = "https://docs.godotengine.org/en/stable/classes/class_{}.html"
 PAGE_PREFIX = "HTML-CSS-UI-Class-"
+
 INDEX_PAGE = PAGE_PREFIX + "Reference.md"
 
 

@@ -131,7 +131,7 @@ void main() {
 	l.flicker_depth = 0.0;
 	l.flicker_phase = 0.0;
 	l.rt_shadow_index = 0xFFFFFFFFu;
-	l.pad = 0.0;
+	l.sscs_index = 0xFFFFFFFFu;
 	l.atlas_rect = vec4(0.0);
 	l.shadow_matrix = mat4(0.0);
 	l.shadow_bias = 0.0;

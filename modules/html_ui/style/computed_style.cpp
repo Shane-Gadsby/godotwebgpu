@@ -50,6 +50,194 @@ float Length::resolve(float p_basis) const {
 	return r != r ? 0.0f : CLAMP(r, -CSS_MAX_LENGTH, CSS_MAX_LENGTH); // NaN is 0, infinity is the largest length
 }
 
+static bool custom_tokens_same(const CssTokenList &a, const CssTokenList &b) {
+	if (a.size() != b.size()) {
+		return false;
+	}
+	for (int i = 0; i < a.size(); i++) {
+		if (a[i].type != b[i].type || a[i].number != b[i].number || a[i].value != b[i].value) {
+			return false;
+		}
+	}
+	return true;
+}
+
+void CustomPropertyMap::set(const StringName &p_name, const CssTokenList &p_value) {
+	hashes_valid = false;
+	values[p_name] = p_value;
+	if (!hidden.is_empty()) {
+		hidden.erase(p_name);
+	}
+}
+
+void CustomPropertyMap::erase(const StringName &p_name) {
+	hashes_valid = false;
+	values.erase(p_name);
+	if (parent.is_valid() && parent->has(p_name)) {
+		hidden.insert(p_name);
+	}
+}
+
+int CustomPropertyMap::size() const {
+	if (parent.is_null()) {
+		return values.size();
+	}
+	int n = 0;
+	for_each([&](const StringName &, const CssTokenList &) { n++; });
+	return n;
+}
+
+void CustomPropertyMap::flatten(HashMap<StringName, CssTokenList> &r_out) const {
+	r_out.clear();
+	for_each([&](const StringName &p_name, const CssTokenList &p_value) { r_out[p_name] = p_value; });
+}
+
+Ref<CustomPropertyMap> CustomPropertyMap::make_over(const Ref<CustomPropertyMap> &p_parent, bool p_chain) {
+	Ref<CustomPropertyMap> m;
+	m.instantiate();
+	if (p_parent.is_null()) {
+		return m;
+	}
+	if (p_chain && p_parent->depth < MAX_DEPTH) {
+		m->parent = p_parent;
+		m->depth = p_parent->depth + 1;
+	} else {
+		p_parent->flatten(m->values);
+	}
+	return m;
+}
+
+static uint64_t custom_entry_hash(const StringName &p_name, const CssTokenList &p_value) {
+	uint64_t h = uint64_t(p_name.hash()) * 0x9E3779B97F4A7C15ull;
+	for (int i = 0; i < p_value.size(); i++) {
+		const CssToken &t = p_value[i];
+		h = (h ^ (uint64_t(t.type) + 0x7F4A7C15ull)) * 0x100000001B3ull;
+		h = (h ^ uint64_t(hash_murmur3_one_double(double(t.number)))) * 0x100000001B3ull;
+		h = (h ^ uint64_t(t.value.hash())) * 0x100000001B3ull;
+	}
+	return h ^ (h >> 29);
+}
+
+static bool custom_name_is_shader(const StringName &p_name) {
+	return String(p_name).begins_with("--shader-");
+}
+
+void CustomPropertyMap::set_canonical() {
+	if (parent.is_valid()) {
+		LocalVector<StringName> same;
+		for (const KeyValue<StringName, CssTokenList> &kv : values) {
+			const CssTokenList *above = parent->get(kv.key);
+			if (above && custom_tokens_same(*above, kv.value)) {
+				same.push_back(kv.key);
+			}
+		}
+		for (const StringName &n : same) {
+			values.erase(n);
+		}
+		if (!hidden.is_empty()) {
+			same.clear();
+			for (const StringName &n : hidden) {
+				if (!parent->has(n)) {
+					same.push_back(n);
+				}
+			}
+			for (const StringName &n : same) {
+				hidden.erase(n);
+			}
+		}
+	}
+	content_hash = 0;
+	shader_hash = 0;
+	if (parent.is_valid() && parent->hashes_valid) {
+		// What the parent says, less what this map takes from it, and what it puts in place.
+		content_hash = parent->content_hash;
+		shader_hash = parent->shader_hash;
+		const auto flip = [&](const StringName &p_name, const CssTokenList &p_value) {
+			const uint64_t h = custom_entry_hash(p_name, p_value);
+			content_hash ^= h;
+			if (custom_name_is_shader(p_name)) {
+				shader_hash ^= h;
+			}
+		};
+		for (const KeyValue<StringName, CssTokenList> &kv : values) {
+			if (const CssTokenList *above = parent->get(kv.key)) {
+				flip(kv.key, *above);
+			}
+			flip(kv.key, kv.value);
+		}
+		for (const StringName &n : hidden) {
+			if (const CssTokenList *above = parent->get(n)) {
+				flip(n, *above);
+			}
+		}
+	} else {
+		for_each([&](const StringName &p_name, const CssTokenList &p_value) {
+			const uint64_t h = custom_entry_hash(p_name, p_value);
+			content_hash ^= h;
+			if (custom_name_is_shader(p_name)) {
+				shader_hash ^= h;
+			}
+		});
+	}
+	hashes_valid = true;
+}
+
+bool CustomPropertyMap::equal(const CustomPropertyMap *p_a, const CustomPropertyMap *p_b) {
+	if (p_a == p_b) {
+		return true;
+	}
+	if (!p_a || !p_b) {
+		return (!p_a || p_a->is_empty()) && (!p_b || p_b->is_empty());
+	}
+	if (p_a->hashes_valid && p_b->hashes_valid) {
+		if (p_a->content_hash != p_b->content_hash) {
+			return false; // (the same map says the same hash: this is the answer for two maps that differ)
+		}
+		if (p_a->parent.ptr() == p_b && p_a->parent.is_valid()) {
+			return p_a->adds_nothing(); // trimmed: what it holds differs from its parent's
+		}
+		if (p_b->parent.ptr() == p_a && p_b->parent.is_valid()) {
+			return p_b->adds_nothing();
+		}
+	}
+	if (p_a->parent.ptr() == p_b->parent.ptr() && p_a->parent.is_valid()) {
+		// Two maps over the same parent, trimmed: the same when what they add is the same.
+		if (p_a->values.size() != p_b->values.size() || p_a->hidden.size() != p_b->hidden.size()) {
+			return false;
+		}
+		for (const KeyValue<StringName, CssTokenList> &kv : p_a->values) {
+			const CssTokenList *o = p_b->values.getptr(kv.key);
+			if (!o || !custom_tokens_same(kv.value, *o)) {
+				return false;
+			}
+		}
+		for (const StringName &n : p_a->hidden) {
+			if (!p_b->hidden.has(n)) {
+				return false;
+			}
+		}
+		return true;
+	}
+	if (p_a->parent.ptr() == p_b && p_a->adds_nothing()) {
+		return true;
+	}
+	if (p_b->parent.ptr() == p_a && p_b->adds_nothing()) {
+		return true;
+	}
+	if (p_a->size() != p_b->size()) {
+		return false;
+	}
+	bool same = true;
+	p_a->for_each([&](const StringName &p_name, const CssTokenList &p_value) {
+		if (!same) {
+			return;
+		}
+		const CssTokenList *o = p_b->get(p_name);
+		same = o && custom_tokens_same(p_value, *o);
+	});
+	return same;
+}
+
 const MotionStyle &ComputedStyle::motion() const {
 	static const MotionStyle initial;
 	return motion_box.is_valid() ? motion_box->style : initial;
@@ -269,6 +457,7 @@ ComputedStyle *StyleResult::writable(Dom &p_dom, NodeId p_node) {
 	styles.klass(copy) = old.klass;
 	styles.keyword(copy) = old.keyword;
 	styles.uses_customs(copy) = old.uses_customs;
+	styles.reads_viewport(copy) = old.reads_viewport;
 	move_to_slot(p_dom, p_node, copy);
 	return &styles.write(copy);
 }

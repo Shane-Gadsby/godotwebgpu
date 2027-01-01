@@ -1,0 +1,22 @@
+# Fixtures whose Chrome reference is shot by a headed Chrome on the real card, not by headless Chrome (task 801).
+# One fixture name per line, or a prefix ending in * . A fixture not listed keeps its headless reference.
+# Why: headless Chrome rasterises in software, and its blur is 4% to 6% narrower than the GPU's (see webgpu_notes/pending/801.md);
+# a user's Chrome has the GPU. Only fixtures with a blur belong here: the rest are the same pixels either way.
+backdrop_*
+blur_*
+box_shadow_blur
+box_shadow_large_blur
+drop_shadow_many
+filter_*
+img_shadow*
+text_shadow*
+mask_with_filter
+nested_clip_in_group
+nested_mask_in_clip
+inline_fragment_paint
+snap_cards
+t3d_layers
+tooltip_tail_*
+form_styled
+form_dark_styled
+figma_effects

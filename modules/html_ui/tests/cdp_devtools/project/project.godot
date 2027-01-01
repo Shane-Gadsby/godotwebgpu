@@ -6,6 +6,10 @@ config_version=5
 config/name="HTML UI DevTools Test"
 config/features=PackedStringArray("4.8")
 
+[autoload]
+
+Stats="*res://stats.gd"
+
 [editor_plugins]
 
 enabled=PackedStringArray("res://addons/cdp_test/plugin.cfg")

@@ -764,6 +764,8 @@ public:
 	// asynchronous, always ready) are what every other driver needs.
 	virtual void pipeline_set_async_creation(bool p_enabled) {}
 	virtual bool pipeline_is_ready(PipelineID p_pipeline) { return true; }
+	// How many of them are still compiling.
+	virtual uint32_t pipeline_get_async_count() const { return 0; }
 
 	// ----- BINDING -----
 
@@ -1253,6 +1255,10 @@ public:
 		// uploaded itself keeps a CPU copy instead (MeshStorage's MultiMesh buffer,
 		// webgpu_notes/TASKS.md §2.55).
 		API_TRAIT_BUFFER_READBACK_ASYNC,
+		// If non-zero, a shader that samples a depth buffer can only be given a texture of a depth format (WebGPU:
+		// such a binding is texture_depth_2d and rejects R32Float). Forward+ then resolves MSAA depth into a depth
+		// format too, rather than handing its effects the R32Float storage texture the compute resolve writes.
+		API_TRAIT_DEPTH_SAMPLING_NEEDS_DEPTH_FORMAT,
 	};
 
 	enum ShaderChangeInvalidation {

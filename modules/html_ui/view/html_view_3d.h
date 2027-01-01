@@ -44,6 +44,8 @@
 #include "scene/resources/material.h"
 #include "scene/resources/mesh.h"
 
+#include "modules/html_ui/view/html_deprecation.h"
+
 // A page on a surface in the 3D world: a flat panel, a curved screen, or any mesh with UVs. HtmlView3D owns a SubViewport with
 // an HtmlView in it and a mesh that shows the viewport's texture, and turns a ray (a mouse through a Camera3D, an XR controller,
 // anything that has an origin and a direction) into the same mouse events the page would get on a 2D screen, through the
@@ -137,6 +139,25 @@ private:
 	bool blit_requested = false;
 	uint64_t redraw_count = 0;
 	uint64_t blit_count = 0;
+	static inline uint64_t ray_tests = 0;
+	// The last ray tested against this panel and what it gave, for the inputs the answer is made from: the ray, the panel's transform, its
+	// shape and the mesh it picks on. Every panel hears each mouse event and asks every other panel whether it is nearer, so without this a
+	// panel is tested once by itself and once by each panel that it overlaps, for one event; and a laser pointer that has not moved tests
+	// the same ray again each frame.
+	struct RayCache {
+		bool valid = false;
+		Vector3 origin, direction;
+		Transform3D xform;
+		Vector2 size;
+		int shape = 0;
+		float curve_angle = 0.0f;
+		bool double_sided = false;
+		uint32_t mesh_serial = 0;
+		Hit hit;
+	};
+	mutable RayCache ray_cache;
+	uint32_t mesh_serial = 0; // grows whenever the triangles picked on are made again
+	Hit _cached_local_hit(const Vector3 &p_origin, const Vector3 &p_direction) const;
 	double since_redraw = 1e9;
 	void _mark_dirty();
 	bool _try_redraw();
@@ -249,6 +270,7 @@ private:
 
 	static LocalVector<HtmlView3D *> instances;
 	static HashMap<int, Ref<Shader>> shared_shaders;
+	static inline Ref<ShaderMaterial> blit_material; // the replacing copy of the viewport into the mipmapped texture (task 770)
 	static String _shader_code(bool p_double_sided, bool p_transparent);
 
 protected:
@@ -320,6 +342,8 @@ public:
 	void set_on_screen_for_test(bool p_on_screen); // what the renderer's visibility notifier would say
 	uint64_t get_redraw_count() const { return redraw_count; }
 	uint64_t get_blit_count() const { return blit_count; }
+	// How many rays have been tested against a panel's surface, all panels together (tests: the cost of one mouse event).
+	static uint64_t get_ray_tests_for_test() { return ray_tests; }
 	// Tests and tools: finish the copy into the mipmapped texture as the end of the frame would.
 	void complete_redraw_for_test();
 
@@ -372,11 +396,28 @@ public:
 	static const LocalVector<HtmlView3D *> &get_instances() { return instances; }
 	static void free_shared_shaders();
 	// The name and code of the four spatial shaders the quad can use (cull_back or cull_disabled, opaque or premultiplied blend), for the
-	// export baker (task 203). The key of the name is the one of shared_shaders: bit 0 double sided, bit 1 transparent.
+	// export baker (task 203). The key of the name is the one of shared_shaders: bit 0 double sided, bit 1 transparent; then the blit and the
+	// quad of a dragged item (get_drag_shader_codes(), task 1207).
 	static void get_shader_codes(Vector<Pair<String, String>> &r_codes);
+	static void get_drag_shader_codes(Vector<Pair<String, String>> &r_codes);
 
 	HtmlView3D();
 	~HtmlView3D();
+
+public:
+	// Deprecated names (html_deprecation.h).
+	bool _deprecated_has_mipmaps() const {
+		HtmlUI::warn_deprecated("HtmlView3D.has_mipmaps()", "is_mipmaps()");
+		return has_mipmaps();
+	}
+	bool _deprecated_has_mouse_input() const {
+		HtmlUI::warn_deprecated("HtmlView3D.has_mouse_input()", "is_mouse_input()");
+		return has_mouse_input();
+	}
+	bool _deprecated_has_gamepad_input() const {
+		HtmlUI::warn_deprecated("HtmlView3D.has_gamepad_input()", "is_gamepad_input()");
+		return has_gamepad_input();
+	}
 };
 
 VARIANT_ENUM_CAST(HtmlView3D::Shape);

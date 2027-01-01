@@ -97,6 +97,9 @@ Vector<LangQuickFix> lang_quick_fixes(const LangDocument &p_doc, const ProjectIn
 // nothing further than a third of the name's length, at least one).
 Vector<String> lang_nearest_names(const String &p_name, const Vector<String> &p_candidates, int p_max = 3);
 
+// The spelling distance lang_nearest_names() ranks by: an insert, a delete, a substitution or two neighbours swapped count one each.
+int lang_edit_distance(const String &p_a, const String &p_b);
+
 // The text of a severity ("error", "warning", "information", "hint").
 const char *lang_severity_name(LangSeverity p_severity);
 

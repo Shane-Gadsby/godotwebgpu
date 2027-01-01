@@ -25,7 +25,12 @@ extends EditorPlugin
 #                                           script error, "freed": its object was freed) to the element and clicks it; "again" only clicks
 #   {"cmd": "add_listener", "selector": "#buy", "type": "click", "capture": false}  adds a listener of the plugin's own to the element
 #   {"cmd": "debug_draw"}                 the preview's debug drawing mode (HtmlView.DebugDraw) and its update statistics
+#   {"cmd": "play_scene", "path": "res://empty.tscn"}  another scene is run (the editor's debugger server listens while it does: device_test.mjs)
 #   {"cmd": "play"} / {"cmd": "stop"}     the game (game.tscn) is run, in a window of its own, and the stop button
+#   {"cmd": "godot_breakpoint", "path": "res://hero.gd", "line": 12, "on": true}   a click in the gutter of Godot's own script editor (1-based line)
+#   {"cmd": "godot_gutter", "path": "res://hero.gd"}   the lines (1-based) the gutter of Godot's script editor shows as breakpoints for that script
+#   {"cmd": "show_script", "path": "res://hero.gd", "line": 12}   the script editor opens on that script (it stays on that screen, for a screenshot)
+#   {"cmd": "godot_breakpoints"}          what the Breakpoints list of each debugger tab holds: {"trees": [{path: [lines]}, ...]}
 #   {"cmd": "quit"}
 
 var dir := OS.get_environment("CDP_TEST_DIR")
@@ -54,11 +59,26 @@ func _frames(count := 3) -> void:
 		await get_tree().process_frame
 
 
+# The code editor of Godot's script editor that shows a script, opened at a line.
+func _script_editor_for(script: Script, line: int) -> CodeEdit:
+	EditorInterface.edit_script(script, line)
+	EditorInterface.set_main_screen_editor("Script")
+	await _frames(6)
+	for e in _find_all(EditorInterface.get_base_control(), "CodeEdit", []):
+		if e.is_visible_in_tree() and e.text.begins_with(script.source_code.substr(0, 40)):
+			return e
+	return null
+
+
 func _find_all(node: Node, cls: String, out: Array) -> Array:
 	if node.get_class() == cls:
 		out.push_back(node)
 	for child in node.get_children(true):
 		_find_all(child, cls, out)
+	# The Source and Styles docks of the UI screen are in the bottom panel (task 733); what is in them is still the screen's.
+	if node.get_class() == "HtmlUIEditor":
+		_find_all(node.get_source_dock(), cls, out)
+		_find_all(node.get_styles_dock(), cls, out)
 	return out
 
 
@@ -106,6 +126,7 @@ func _element_point(selector: String) -> Vector2:
 
 
 func _code_edit() -> CodeEdit:
+	_show_source_dock()
 	for e in _find_all(EditorInterface.get_base_control(), "CodeEdit", []):
 		if e.is_visible_in_tree() and e.text.contains("Inventory"):
 			return e
@@ -121,8 +142,15 @@ func _run() -> void:
 	var settings := EditorInterface.get_editor_settings()
 	# What the listener is before anyone turned it on: the setting's default and whether anything listens.
 	var before := {"default_enable": settings.get_setting("network/html_ui_devtools/enable"), "default_port": settings.get_setting("network/html_ui_devtools/port"), "listening": _screen().get_preview_state().devtools.listening}
+	# Two editors on one machine share the debugger's port (6007), and a game then joins the wrong editor: every part has a port of its own.
+	settings.set_setting("network/debug/remote_port", port + 7)
 	settings.set_setting("network/html_ui_devtools/port", port)
 	settings.set_setting("network/html_ui_devtools/enable", true)
+	# The device link of release exports (link_test): the one part that asks for it.
+	var link_port := OS.get_environment("CDP_TEST_LINK_PORT")
+	if not link_port.is_empty():
+		settings.set_setting("network/html_ui_devtools/device_link_port", int(link_port))
+		settings.set_setting("network/html_ui_devtools/device_link_enable", true)
 	await _frames(5)
 	_write("ready.json", {"port": port, "before": before, "state": _screen().get_preview_state()})
 	while true:
@@ -152,9 +180,47 @@ func _do(cmd: Dictionary) -> Dictionary:
 			EditorInterface.get_editor_settings().set_setting("run/window_placement/game_embed_mode", -1)
 			EditorInterface.play_custom_scene("res://game.tscn")
 			return {}
+		"play_scene":
+			EditorInterface.get_editor_settings().set_setting("run/window_placement/game_embed_mode", -1)
+			EditorInterface.play_custom_scene(str(cmd.path))
+			return {}
 		"stop":
 			EditorInterface.stop_playing_scene()
 			return {}
+		"godot_breakpoint":
+			var edit := await _script_editor_for(load(cmd.path) as Script, int(cmd.line))
+			if edit == null:
+				return {"error": "no code editor shows " + str(cmd.path)}
+			edit.set_line_as_breakpoint(int(cmd.line) - 1, bool(cmd.on))
+			await _frames(3)
+			EditorInterface.set_main_screen_editor("UI")
+			return {}
+		"godot_gutter":
+			var edit := await _script_editor_for(load(cmd.path) as Script, 1)
+			if edit == null:
+				return {"error": "no code editor shows " + str(cmd.path)}
+			var rows := []
+			for row in edit.get_breakpointed_lines():
+				rows.push_back(row + 1)
+			EditorInterface.set_main_screen_editor("UI")
+			return {"lines": rows}
+		"show_script":
+			# Godot's script editor shows a script (a look at its gutter), and stays on that screen.
+			var edit := await _script_editor_for(load(cmd.path) as Script, int(cmd.get("line", 1)))
+			return {} if edit != null else {"error": "no code editor shows " + str(cmd.path)}
+		"godot_breakpoints":
+			var trees := []
+			for t in _find_all(EditorInterface.get_base_control(), "Tree", []):
+				if t.get_root() == null or t.get_column_title(0) != "Breakpoints":
+					continue
+				var files := {}
+				for file in t.get_root().get_children():
+					var lines := []
+					for item in file.get_children():
+						lines.push_back(int(item.get_meta("line")))
+					files[file.get_text(0)] = lines
+				trees.push_back(files)
+			return {"trees": trees}
 		"click":
 			await _click_at(_element_point(cmd.selector))
 			await get_tree().create_timer(0.3).timeout
@@ -269,6 +335,12 @@ func _do(cmd: Dictionary) -> Dictionary:
 			_kept.push_back(q)
 			el.add_event_listener(cmd.get("type", "click"), Callable(q, "quiet"), bool(cmd.get("capture", false)))
 			return {"ok": true}
+		"set_settings":
+			var all_settings := EditorInterface.get_editor_settings()
+			for key in cmd["settings"]:
+				all_settings.set_setting(key, cmd["settings"][key])
+			await _frames(5)
+			return {"ok": true}
 		"setting":
 			var settings := EditorInterface.get_editor_settings()
 			if cmd.has("port"):
@@ -277,3 +349,10 @@ func _do(cmd: Dictionary) -> Dictionary:
 			await _frames(5)
 			return {"state": screen.get_preview_state()}
 	return {"error": "unknown command"}
+
+
+# Source is a tab of the bottom panel (task 733): the tests that type in it show it first.
+func _show_source_dock() -> void:
+	var a: Array = _find_all(EditorInterface.get_base_control(), "HtmlUIEditor", [])
+	if not a.is_empty():
+		a[0].show_source(true)

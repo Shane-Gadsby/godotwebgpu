@@ -3,6 +3,8 @@
 
 mode_default =
 mode_copy = #define MODE_DIRECT_WRITE
+mode_octahedral = #define MODE_OCTAHEDRAL
+mode_octahedral_copy = #define MODE_OCTAHEDRAL \n#define MODE_DIRECT_WRITE
 
 #[specializations]
 
@@ -28,7 +30,12 @@ uniform samplerCube source_cube; //texunit:0
 
 /* clang-format on */
 
+#ifdef MODE_OCTAHEDRAL
+// As a fraction of the side.
+uniform float border;
+#else
 uniform int face_id;
+#endif
 
 #ifndef MODE_DIRECT_WRITE
 uniform uint sample_count;
@@ -42,16 +49,7 @@ layout(location = 0) out vec4 frag_color;
 
 #define M_PI 3.14159265359
 
-// Don't include tonemap_inc.glsl because all we want is these functions, we don't want the uniforms
-// This approximation expects non-negative input; negative input is undefined behavior.
-vec3 linear_to_srgb(vec3 color) {
-	return max(vec3(1.055) * pow(color, vec3(0.416666667)) - vec3(0.055), vec3(0.0));
-}
-
-// This approximation expects non-negative input; negative input behaves poorly.
-vec3 srgb_to_linear(vec3 color) {
-	return color * (color * (color * 0.305306011 + 0.682171111) + 0.012522878);
-}
+#include "../radiance_inc.glsl"
 
 vec3 texelCoordToVec(vec2 uv, int faceID) {
 	mat3 faceUvVectors[6];
@@ -91,10 +89,28 @@ vec3 texelCoordToVec(vec2 uv, int faceID) {
 	return normalize(result);
 }
 
+#ifdef MODE_OCTAHEDRAL
+// The direction of a texel of an octahedral map with a border, as oct_inc.glsl's oct_to_vec3_with_border().
+vec3 oct_texel_to_vec(vec2 uv) {
+	uv = uv / (1.0 - border * 2.0);
+	// The border repeats what lies across the fold.
+	vec2 mask = step(vec2(1.0), abs(uv));
+	uv = 2.0 * clamp(uv, -1.0, 1.0) - uv;
+	uv = mix(uv, -uv, mask.yx);
+	vec3 v = vec3(uv, 1.0 - abs(uv.x) - abs(uv.y));
+	float t = max(-v.z, 0.0);
+	v.xy += t * -sign(v.xy);
+	return normalize(v);
+}
+#endif
+
 void main() {
 	vec3 color = vec3(0.0);
-	vec2 uv = uv_interp;
-	vec3 N = texelCoordToVec(uv, face_id);
+#ifdef MODE_OCTAHEDRAL
+	vec3 N = oct_texel_to_vec(uv_interp);
+#else
+	vec3 N = texelCoordToVec(uv_interp, face_id);
+#endif
 
 #ifdef MODE_DIRECT_WRITE
 	frag_color = vec4(textureLod(source_cube, N, 0.0).rgb, 1.0);
@@ -111,14 +127,11 @@ void main() {
 		vec4 sample_direction_mip = sample_directions_mip[sample_num];
 		vec3 L = T * sample_direction_mip.xyz;
 		vec3 val = textureLod(source_cube, L, sample_direction_mip.w).rgb;
-		// Mix using linear
-		val = srgb_to_linear(val);
-		sum.rgb += val * sample_direction_mip.z;
+		sum.rgb += radiance_decode(val) * sample_direction_mip.z;
 	}
 
 	sum /= weight;
 
-	sum.rgb = linear_to_srgb(sum.rgb);
-	frag_color = vec4(sum.rgb, 1.0);
+	frag_color = vec4(radiance_encode(sum.rgb), 1.0);
 #endif
 }

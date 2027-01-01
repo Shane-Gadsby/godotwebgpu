@@ -1,0 +1,207 @@
+/*
+ * The parts every dialogue template shares, and the variables that style them.
+ *
+ * A template page (screens/talk*.html) links this sheet first, then its own (box.css, bubbles.css ...). This sheet gives every part a
+ * look; the template's sheet only places the parts. Every look is a custom property named --dlg-*: set it on :root in a theme or your own
+ * sheet (themes/*.css are examples), or on one element for that element's subtree. Nothing here names a colour: each variable falls back
+ * to a token of the UI kit (--ui-*), so with no theme a dialogue follows the kit's style (clean, scifi, fantasy, neutral).
+ *
+ * Do not set a --dlg-* variable on :root in a sheet that a page <link>s: a page's own sheets win over the view's stylesheets, so the
+ * theme the screen adds would lose. Put them in a theme, or in a rule for the element (.dlg { --dlg-accent: gold; }).
+ *
+ * The variables (the list is checked against ../dialogue/CUSTOMISING.md by the kit's tests):
+ *   colour    --dlg-bg --dlg-fg --dlg-muted --dlg-accent --dlg-border --dlg-scrim --dlg-name-fg --dlg-focus --dlg-focus-ring --dlg-focus-ring-inset
+ *   choices   --dlg-choice-bg --dlg-choice-fg --dlg-choice-hover-bg --dlg-choice-border --dlg-choice-radius --dlg-choice-gap --dlg-locked-opacity
+ *   shape     --dlg-radius --dlg-border-width --dlg-shadow --dlg-clip --dlg-pad --dlg-gap --dlg-max-width --dlg-margin
+ *   type      --dlg-font --dlg-name-font --dlg-text-size --dlg-name-size --dlg-name-transform --dlg-line-height
+ *   portrait  --dlg-portrait-size --dlg-portrait-shape
+ *   motion    --dlg-cps --dlg-speed
+ */
+
+/* ---- The root: a page-sized flex column. Clicks pass through wherever no part is, so the game under it keeps its mouse. ---- */
+.dlg {
+	box-sizing: border-box;
+	display: flex;
+	flex-direction: column;
+	min-height: 100vh;
+	padding: var(--dlg-margin, 2rem 4rem);
+	font-family: var(--dlg-font, var(--ui-font));
+	color: var(--dlg-fg, var(--ui-text));
+	pointer-events: none;
+}
+.dlg :is(.dlg-panel, .dlg-choices, .dlg-replies, .dlg-window, .dlg-stack, .dlg-wheel-ring, .dlg-bubble, .dlg-toolbar, .dlg-band, .dlg-caption, .dlg-window, .dlg-stage, dialog, button) { pointer-events: auto; }
+.dlg [hidden] { display: none !important; }
+
+/* ---- Parts ---- */
+.dlg-panel {
+	position: relative;
+	box-sizing: border-box;
+	padding: var(--dlg-pad, 1.1rem 1.4rem);
+	background: var(--dlg-bg, var(--ui-panel-background));
+	border: var(--dlg-border-width, var(--ui-panel-border-width)) solid var(--dlg-border, var(--ui-border-strong));
+	border-radius: var(--dlg-radius, var(--ui-radius-large));
+	box-shadow: var(--dlg-shadow, var(--ui-shadow));
+	clip-path: var(--dlg-clip, var(--ui-panel-clip));
+}
+
+.dlg-name {
+	display: block;
+	margin: 0 0 0.3rem;
+	font-family: var(--dlg-name-font, var(--ui-font-display));
+	font-size: var(--dlg-name-size, 1.1rem);
+	font-weight: var(--ui-weight-bold);
+	color: var(--dlg-name-fg, var(--ui-accent));
+	text-transform: var(--dlg-name-transform, var(--ui-title-transform));
+	letter-spacing: var(--ui-title-spacing);
+}
+.dlg-name:empty { display: none; }
+
+.dlg-text {
+	margin: 0;
+	min-height: 3.2rem;
+	font-size: var(--dlg-text-size, 1.15rem);
+	line-height: var(--dlg-line-height, 1.5);
+	-godot-typewriter: var(--dlg-cps, 45cps);
+	cursor: pointer;
+}
+.dlg-text b { font-weight: var(--ui-weight-bold); }
+
+.dlg-portrait {
+	display: flex;
+	flex: 0 0 var(--dlg-portrait-size, 5.5rem);
+	align-items: center;
+	justify-content: center;
+	width: var(--dlg-portrait-size, 5.5rem);
+	height: var(--dlg-portrait-size, 5.5rem);
+	overflow: hidden;
+	border: var(--dlg-border-width, 2px) solid var(--dlg-accent, var(--ui-accent));
+	border-radius: var(--dlg-portrait-shape, var(--ui-radius-large));
+	background: var(--ui-surface-sunken);
+	color: var(--dlg-accent, var(--ui-accent));
+	font-family: var(--dlg-name-font, var(--ui-font-display));
+	font-size: calc(var(--dlg-portrait-size, 5.5rem) * 0.45);
+	font-weight: var(--ui-weight-bold);
+	box-sizing: border-box;
+}
+.dlg-portrait img { width: 100%; height: 100%; object-fit: cover; border-radius: inherit; }
+
+.dlg-advance {
+	display: flex;
+	align-items: center;
+	justify-content: flex-end;
+	gap: 0.5rem;
+	margin: 0.5rem 0 0 auto;
+	padding: 0.25rem 0.6rem;
+	border: 0;
+	border-radius: var(--dlg-choice-radius, var(--ui-radius));
+	background: transparent;
+	color: var(--dlg-muted, var(--ui-text-muted));
+	font: inherit;
+	font-size: 0.9rem;
+	text-transform: none;
+	letter-spacing: 0;
+	clip-path: none;
+	cursor: pointer;
+}
+.dlg .dlg-advance:hover { background: transparent; color: var(--dlg-fg, var(--ui-text)); }
+.dlg .dlg-advance:focus { background: transparent; }
+:where(.dlg) .dlg-advance:focus { box-shadow: var(--dlg-focus-ring, 0 0 0 3px color-mix(in srgb, var(--dlg-focus, var(--ui-focus)) 45%, transparent)); }
+
+/* ---- Replies: a list of buttons. Each holds .dlg-n (its number), .dlg-choice-text and, when locked, .dlg-reason. ---- */
+.dlg-choices {
+	display: flex;
+	flex-direction: column;
+	gap: var(--dlg-choice-gap, 0.5rem);
+	margin: 0;
+	padding: 0;
+	list-style: none;
+	-godot-focus-wrap: wrap;
+}
+.dlg-choice {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: baseline;
+	gap: 0.1rem 0.7rem;
+	box-sizing: border-box;
+	width: 100%;
+	min-height: var(--ui-touch-min, 2.75rem);
+	padding: 0.5rem 1rem;
+	border: var(--dlg-border-width, 1px) solid var(--dlg-choice-border, var(--ui-border));
+	border-radius: var(--dlg-choice-radius, var(--ui-radius));
+	background: var(--dlg-choice-bg, var(--ui-button-background));
+	color: var(--dlg-choice-fg, var(--ui-text));
+	font: inherit;
+	font-size: calc(var(--dlg-text-size, 1.15rem) * 0.92);
+	font-weight: 400;
+	text-align: left;
+	text-transform: none;
+	letter-spacing: 0;
+	clip-path: var(--ui-btn-clip);
+	cursor: pointer;
+	transition: background-color var(--dlg-speed, 0.14s), border-color var(--dlg-speed, 0.14s), box-shadow var(--dlg-speed, 0.14s), transform var(--dlg-speed, 0.14s);
+}
+/* The focus ring of the dialogue (the box-shadow) weighs a class and the state, and the outline the user agent would draw is removed by a rule
+   that weighs nothing: a rule of yours for `.dlg-choice:focus`, with a box-shadow or an outline, wins when your sheet comes after. The border
+   and the fill a reply takes in focus are the heavier `.dlg .dlg-choice:focus`: write that selector to change them. */
+:where(.dlg .dlg-advance, .dlg .dlg-choice, .dlg .dlg-tool, .dlg .dlg-log):focus { outline: none; }
+.dlg .dlg-choice:hover { background: var(--dlg-choice-hover-bg, var(--ui-surface-hover)); border-color: var(--dlg-accent, var(--ui-accent)); }
+.dlg .dlg-choice:focus {
+	background: var(--dlg-choice-hover-bg, var(--ui-surface-hover));
+	border-color: var(--dlg-focus, var(--ui-focus));
+}
+:where(.dlg) .dlg-choice:focus { box-shadow: var(--dlg-focus-ring, 0 0 0 3px color-mix(in srgb, var(--dlg-focus, var(--ui-focus)) 45%, transparent)); }
+.dlg .dlg-choice:active { transform: translateY(1px); }
+.dlg-n { min-width: 1.2rem; color: var(--dlg-accent, var(--ui-accent)); font-weight: var(--ui-weight-bold); }
+.dlg-choice-text { flex: 1 1 auto; }
+.dlg-reason { flex: 1 0 100%; margin-left: 1.9rem; color: var(--dlg-muted, var(--ui-text-muted)); font-size: 0.85em; }
+/* A locked reply stays focusable (aria-disabled, not disabled) so a pad or a screen reader can reach it and read why it is locked. A button
+   with the real disabled attribute (the advance prompt, a tool, a reply a game switches off itself) is dimmed the same way. */
+.dlg .dlg-choice.locked,
+.dlg .dlg-choice:disabled,
+.dlg .dlg-advance:disabled,
+.dlg .dlg-tool:disabled { opacity: var(--dlg-locked-opacity, 0.55); cursor: not-allowed; }
+.dlg .dlg-choice.locked:hover,
+.dlg .dlg-choice:disabled:hover { background: var(--dlg-choice-bg, var(--ui-button-background)); border-color: var(--dlg-choice-border, var(--ui-border)); }
+
+/* ---- The time left to answer (a template with a timed choice shows it: the script sets data-timed on the root) ---- */
+.dlg-timer { display: none; height: 0.3rem; margin-top: 0.5rem; overflow: hidden; border-radius: 0.15rem; background: color-mix(in srgb, var(--dlg-muted, var(--ui-text-muted)) 35%, transparent); }
+.dlg[data-timed] .dlg-timer { display: block; }
+.dlg-timer-fill { height: 100%; background: var(--dlg-accent, var(--ui-accent)); transform-origin: 0 50%; }
+
+/* ---- Said aloud, not seen: the whole line for a screen reader, which would otherwise hear the typewriter's half-typed text ---- */
+.dlg-sr { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+/* ---- Small buttons (Auto, Skip, Log, Close) ---- */
+.dlg-tool {
+	box-sizing: border-box;
+	min-height: 2.2rem;
+	padding: 0.2rem 0.9rem;
+	border: var(--dlg-border-width, 1px) solid var(--dlg-choice-border, var(--ui-border));
+	border-radius: 999px;
+	background: var(--dlg-choice-bg, var(--ui-button-background));
+	color: var(--dlg-choice-fg, var(--ui-text));
+	font: inherit;
+	font-size: 0.85rem;
+	text-transform: none;
+	letter-spacing: 0;
+	clip-path: none;
+	cursor: pointer;
+}
+.dlg .dlg-tool:hover { border-color: var(--dlg-accent, var(--ui-accent)); background: var(--dlg-choice-hover-bg, var(--ui-surface-hover)); }
+.dlg .dlg-tool:focus { border-color: var(--dlg-focus, var(--ui-focus)); }
+:where(.dlg) .dlg-tool:focus { box-shadow: var(--dlg-focus-ring, 0 0 0 3px color-mix(in srgb, var(--dlg-focus, var(--ui-focus)) 45%, transparent)); }
+/* The log is a scroll region that takes the tab stop (a reader steps through the history with the arrows): the ring sits inside its edge, as the window clips an outer one. */
+:where(.dlg) .dlg-log:focus-visible { box-shadow: var(--dlg-focus-ring-inset, inset 0 0 0 3px color-mix(in srgb, var(--dlg-focus, var(--ui-focus)) 45%, transparent)); }
+.dlg .dlg-tool[aria-pressed="true"] { background: var(--dlg-accent, var(--ui-accent)); border-color: var(--dlg-accent, var(--ui-accent)); color: var(--ui-text-on-accent); }
+
+/* ---- Reduced motion (the player's setting or the system's): the whole line at once, nothing that slides or fades ---- */
+@media (prefers-reduced-motion: reduce) {
+	.dlg .dlg-text { -godot-typewriter: none; }
+	.dlg * { transition: none !important; animation: none !important; }
+}
+
+/* ---- A phone, a narrow window or portrait: tighter margins, a smaller portrait ---- */
+@media (max-width: 820px), (orientation: portrait) {
+	.dlg { padding: var(--dlg-margin-narrow, 0.8rem); }
+	.dlg-portrait { --dlg-portrait-size: 3.6rem; }
+}

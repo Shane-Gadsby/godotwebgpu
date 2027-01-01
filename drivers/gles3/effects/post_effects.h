@@ -55,8 +55,20 @@ private:
 	// Light shafts for the next post_copy() only (GLES3::LightShafts).
 	GLuint light_shafts_texture = 0;
 	Color light_shafts_scale;
+	// Auto exposure for the next post_copy() only (GLES3::AutoExposure).
+	GLuint auto_exposure_texture = 0;
+	float auto_exposure_scale = 1.0;
 
 public:
+	// The glow the post pass composites: one fetch of color (GLES3::Glow::Result), blended as the Environment says.
+	struct GlowSettings {
+		Glow::Result glow;
+		float intensity = 1.0; // The mix amount in GLOW_BLEND_MODE_MIX.
+		RSE::EnvironmentGlowBlendMode blend_mode = RSE::ENV_GLOW_BLEND_MODE_SCREEN;
+		GLuint map = 0; // 0 for none.
+		float map_strength = 0.0;
+	};
+
 	static PostEffects *get_singleton();
 
 	PostEffects();
@@ -68,10 +80,16 @@ public:
 		light_shafts_scale = p_scale;
 	}
 
+	// The next post_copy() scales the frame by p_scale over the luminance in p_luminance; 0 for no auto exposure.
+	void set_auto_exposure(GLuint p_luminance, float p_scale) {
+		auto_exposure_texture = p_luminance;
+		auto_exposure_scale = p_scale;
+	}
+
+	// p_upscale_sharpness: fsr_sharpness, to sharpen the upscale with; negative for none.
 	void post_copy(GLuint p_dest_framebuffer, Size2i p_dest_size, GLuint p_source_color,
-			GLuint p_source_depth, bool p_ssao_enabled, int p_ssao_quality_level, float p_ssao_strength, float p_ssao_radius,
-			Size2i p_source_size, float p_luminance_multiplier, const Glow::Level *p_glow_buffers, float p_glow_intensity,
-			float p_srgb_white, uint32_t p_view = 0, bool p_use_multiview = false, uint64_t p_spec_constants = 0, bool p_bilinear_filtering = true);
+			Size2i p_source_size, float p_luminance_multiplier, const GlowSettings *p_glow,
+			float p_glow_white, uint32_t p_view = 0, bool p_use_multiview = false, uint64_t p_spec_constants = 0, bool p_bilinear_filtering = true, float p_upscale_sharpness = -1.0, const Point2i &p_dest_origin = Point2i(), bool p_flip_y = false);
 };
 
 } //namespace GLES3

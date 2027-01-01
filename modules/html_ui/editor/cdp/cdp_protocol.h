@@ -59,6 +59,9 @@ struct CdpResponse {
 	Dictionary result;
 	int error_code = 0;
 	String error_message;
+	// The command answers later (an `await` in the console): nothing is sent when the handler returns, and CdpSession::send_response()
+	// sends the answer to the message with CdpSession::get_current_id() when it is there.
+	bool deferred = false;
 
 	bool is_error() const { return error_code != 0; }
 	void fail(int p_code, const String &p_message) {
@@ -82,5 +85,7 @@ bool cdp_get_number(const Dictionary &p_params, const String &p_key, double &r_v
 bool cdp_get_int(const Dictionary &p_params, const String &p_key, int64_t &r_value);
 bool cdp_get_bool(const Dictionary &p_params, const String &p_key, bool p_default = false);
 String cdp_get_string(const Dictionary &p_params, const String &p_key);
+// Whether a message nests arrays and objects deeper than the limit (checked before it is parsed).
+bool cdp_nests_too_deep(const String &p_text, int p_limit);
 
 } // namespace HtmlUI

@@ -115,6 +115,7 @@ private:
 
 	void _initialize_version(Version *p_version);
 	void _clear_version(Version *p_version);
+	static bool _must_compile_on_this_thread();
 	void _compile_version_start(Version *p_version, int p_group);
 	void _compile_version_end(Version *p_version, int p_group);
 	void _compile_version_finish(Version *p_version, int p_group);
@@ -178,6 +179,22 @@ private:
 	static Mutex shader_cache_extras_mutex;
 	static bool shader_cache_extras_indexed;
 	static HashMap<String, ExtrasEntry> shader_cache_extras_index;
+	// What the extras hold, known before they arrive: the export writes the extras archive's header and index
+	// (build_shader_cache_extras() with p_index_only) into the startup shaders as extras_index.bin, so a cache
+	// miss can tell "this shader is in the extras" from "this shader is nowhere" without the extras. Read on the
+	// first miss.
+	static HashMap<String, ExtrasEntry> shader_cache_extras_listing;
+	static bool shader_cache_extras_listing_read;
+	static bool shader_cache_extras_listing_present;
+	static bool shader_cache_extras_requested;
+	// How long a shader group whose shaders are in the extras waits for them before it compiles from source, and when
+	// the first such wait began (0: none yet). See enable_group_when_available().
+	static uint64_t shader_cache_extras_wait_msec;
+	static uint64_t shader_cache_extras_wait_start;
+	// Reads the listing the export wrote, once. Call with shader_cache_extras_mutex held.
+	static void _read_extras_listing();
+	static void (*shader_cache_extras_request_callback)();
+	static void _read_extras_index(Ref<FileAccess> p_file, HashMap<String, ExtrasEntry> &r_index);
 	// Opens the cache file at p_relative_path from the extras, positioned at its
 	// first byte, or returns null when the extras have not arrived or lack it.
 	static Ref<FileAccess> _open_from_extras(const String &p_relative_path);
@@ -291,6 +308,12 @@ public:
 
 	// Enable/disable groups for things that might be enabled at run time.
 	void enable_group(int p_group);
+	// enable_group(), but while the extras that hold this group's baked shaders are still on their way it does nothing
+	// and returns false (it asks for them if nothing has yet), so that the caller can draw without what needs the group
+	// and ask again next frame, instead of compiling every version from source. Returns true once the group is enabled:
+	// at once when there is nothing to wait for (no extras, an export without a listing, a group the listing does not
+	// have), when the extras have arrived, and after set_shader_cache_extras_wait_msec() without them.
+	bool enable_group_when_available(int p_group);
 	bool is_group_enabled(int p_group) const;
 	int64_t get_group_count() const;
 	const LocalVector<int> &get_group_to_variants(int p_group) const;
@@ -383,17 +406,35 @@ public:
 	// up again on every cache miss until the file exists.
 	static void set_shader_cache_extras_path(const String &p_path);
 	static bool are_shader_cache_extras_loaded();
+	// Called once, the first time a cache miss names a file the extras hold (or, for an export without a
+	// listing, the first miss at all) while the extras have not arrived: the platform starts fetching them then
+	// and writes them to the extras path. Never called with the mutex held. It must not block.
+	static void set_shader_cache_extras_request_callback(void (*p_callback)());
+	static void set_shader_cache_extras_wait_msec(uint64_t p_msec);
+	// The cache file at p_relative_path from the extras, or null (not arrived, or not in them); asks the platform
+	// for the extras when this is the first miss that needs them. Public for the tests.
+	static Ref<FileAccess> open_shader_cache_extras_file(const String &p_relative_path) { return _open_from_extras(p_relative_path); }
+	// The listing file's name in the shader cache folder, and where it is written.
+	static String get_shader_cache_extras_index_name() { return "extras_index.bin"; }
 	// The extras archive: "GDSX", a version, an entry count, then per entry the
 	// relative cache path and its offset and size in the file, then the data.
 	// p_files maps relative cache paths (as version_get_cache_file_relative_path()
 	// returns them) to cache file bytes.
-	static PackedByteArray build_shader_cache_extras(const Vector<Pair<String, Vector<uint8_t>>> &p_files);
+	// With p_index_only only the header and index come back (the offsets are those of the full archive): the
+	// listing the startup shaders carry.
+	static PackedByteArray build_shader_cache_extras(const Vector<Pair<String, Vector<uint8_t>>> &p_files, bool p_index_only = false);
 	static void set_shader_cache_save_compressed(bool p_enable);
 	static void set_shader_cache_save_compressed_zstd(bool p_enable);
 	static void set_shader_cache_save_debug(bool p_enable);
 
 	static Vector<RD::ShaderStageSPIRVData> compile_stages(const Vector<String> &p_stage_sources, const Vector<uint64_t> &p_dynamic_buffers, const String &p_shader_name = String());
 	static PackedByteArray save_shader_cache_bytes(const LocalVector<int> &p_variants, const Vector<Vector<uint8_t>> &p_variant_data);
+	// Wraps the bytes of a cache file in one Zstandard frame; _load_from_cache() reads either form. For containers that
+	// are not compressed themselves (WebGPU's WGSL), whose variants repeat nearly all of each other's text. Returns the
+	// input when compressing does not make it smaller.
+	static PackedByteArray compress_shader_cache_bytes(const PackedByteArray &p_bytes);
+	// Reads a compressed cache file from right after its magic. Empty when it is damaged.
+	static PackedByteArray decompress_shader_cache_file(const Ref<FileAccess> &p_file);
 
 	Vector<String> version_build_variant_stage_sources(RID p_version, int p_variant);
 	RenderingServerTypes::ShaderNativeSourceCode version_get_native_source_code(RID p_version);

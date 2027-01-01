@@ -98,7 +98,7 @@ SnapFlow snap_flow(uint8_t p_frame, bool p_rtl) {
 
 // Whether scroll-snap-type snaps the physical axis (0 x, 1 y) of a container laid out in p_flow.
 bool snaps_axis(const ComputedStyle &p_style, const SnapFlow &p_flow, int p_axis) {
-	switch (p_style.scroll_snap_axis) {
+	switch (p_style.scroll_anchor().scroll_snap_axis) {
 		case 1:
 			return p_axis == 0;
 		case 2:
@@ -127,7 +127,7 @@ BoxId ScrollController::_box_of(HtmlView &p_view, NodeId p_node) {
 	if (p_node == INVALID_NODE) {
 		return p_view.layout_tree.boxes.is_empty() ? INVALID_BOX : 0;
 	}
-	HashMap<NodeId, BoxId>::ConstIterator it = p_view.layout_tree.node_to_box.find(p_node);
+	NodeBoxMap::ConstIterator it = p_view.layout_tree.node_to_box.find(p_node);
 	return it ? it->value : INVALID_BOX;
 }
 
@@ -187,11 +187,14 @@ void ScrollController::cancel(HtmlView &p_view, BoxId p_box) {
 }
 
 bool ScrollController::_listens(HtmlView &p_view, NodeId p_node, const char *p_type) const {
+	// (only `scrollsnapchanging` is asked about: its names are made once, not from text on each call)
+	static const StringName snap_type("scrollsnapchanging"), snap_attribute("on:scrollsnapchanging");
+	const bool snap = strcmp(p_type, "scrollsnapchanging") == 0;
 	const NodeId n = p_node == INVALID_NODE ? p_view._root_element() : p_node;
 	if (n == INVALID_NODE || !p_view.dom.is_alive(n)) {
 		return false;
 	}
-	const StringName type(p_type);
+	const StringName type = snap ? snap_type : StringName(p_type);
 	if (const Vector<HtmlView::Listener> *l = p_view.listeners.getptr(n)) {
 		for (const HtmlView::Listener &li : *l) {
 			if (li.type == type) {
@@ -199,7 +202,7 @@ bool ScrollController::_listens(HtmlView &p_view, NodeId p_node, const char *p_t
 			}
 		}
 	}
-	return p_view.dom.has_attribute(n, StringName(String("on:") + p_type));
+	return p_view.dom.has_attribute(n, snap ? snap_attribute : StringName(String("on:") + p_type));
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -212,7 +215,7 @@ const ComputedStyle *ScrollController::snap_style(HtmlView &p_view, BoxId p_box)
 	const ComputedStyle *st = nullptr;
 	if (p_box == 0) {
 		st = p_view._style_of(p_view._root_element());
-		if (!st || st->scroll_snap_axis == 0) {
+		if (!st || st->scroll_anchor().scroll_snap_axis == 0) {
 			st = p_view._style_of(p_view.dom.get_body()); // the root's overflow is visible: the body stands for the viewport
 		}
 	} else {
@@ -222,7 +225,7 @@ const ComputedStyle *ScrollController::snap_style(HtmlView &p_view, BoxId p_box)
 		}
 		st = b.style;
 	}
-	return st && st->scroll_snap_axis != 0 ? st : nullptr;
+	return st && st->scroll_anchor().scroll_snap_axis != 0 ? st : nullptr;
 }
 
 void ScrollController::_collect(HtmlView &p_view, BoxId p_box, LocalVector<Candidate> r_candidates[2], Vector2 &r_port, Vector2 &r_max) {
@@ -233,7 +236,7 @@ void ScrollController::_collect(HtmlView &p_view, BoxId p_box, LocalVector<Candi
 	r_max = p_view._max_scroll(p_box);
 	float pad[4]; // top, right, bottom, left
 	for (int i = 0; i < 4; i++) {
-		const Length &l = st->scroll_padding[i];
+		const Length &l = st->scroll_anchor().scroll_padding.v[i];
 		pad[i] = l.kind == Length::AUTO ? 0.0f : l.resolve(i % 2 == 0 ? r_port.y : r_port.x);
 	}
 	const Vector2 origin = p_box == 0 ? Vector2() : tree.boxes[p_box].scrollport_rect().position;
@@ -257,15 +260,15 @@ void ScrollController::_collect(HtmlView &p_view, BoxId p_box, LocalVector<Candi
 			for (int axis = 0; axis < 2; axis++) {
 				// [0] is the block axis, [1] the inline axis; start and end are the container's: where its start is at the far side (an
 				// inline axis in right-to-left text, a block axis in vertical-rl), an area's start edge is the one at its right or bottom.
-				int align = bx.style->scroll_snap_align[(axis == 0) == flow.inline_on_x ? 1 : 0];
+				int align = bx.style->scroll_anchor().scroll_snap_align[(axis == 0) == flow.inline_on_x ? 1 : 0];
 				if (align == 0) {
 					continue;
 				}
 				if (flow.start_far[axis] && align != 3) {
 					align = 3 - align;
 				}
-				const float lead = bx.style->scroll_margin[axis == 0 ? 3 : 0];
-				const float trail = bx.style->scroll_margin[axis == 0 ? 1 : 2];
+				const float lead = bx.style->scroll_anchor().scroll_margin[axis == 0 ? 3 : 0];
+				const float trail = bx.style->scroll_anchor().scroll_margin[axis == 0 ? 1 : 2];
 				const float a0 = bx.border_rect.position[axis] - origin[axis] - lead;
 				const float a1 = bx.border_rect.position[axis] + bx.border_rect.size[axis] - origin[axis] + trail;
 				const float pad_start = axis == 0 ? pad[3] : pad[0];
@@ -285,7 +288,7 @@ void ScrollController::_collect(HtmlView &p_view, BoxId p_box, LocalVector<Candi
 				Candidate c;
 				c.position = CLAMP(pos - window_origin[axis], 0.0f, r_max[axis]);
 				c.node = bx.node;
-				c.stop_always = bx.style->scroll_snap_stop == 1;
+				c.stop_always = bx.style->scroll_anchor().scroll_snap_stop == 1;
 				r_candidates[axis].push_back(c);
 			}
 		}
@@ -360,7 +363,7 @@ bool ScrollController::compute_snap(HtmlView &p_view, BoxId p_box, const Vector2
 		if (!snaps_axis(*st, snap_flow(p_view.layout_tree.boxes[p_box].frame, st->direction == DIRECTION_RTL), axis)) {
 			continue;
 		}
-		const int pick = pick_candidate(cands[axis], p_start[axis], r_result.position[axis], sign_of(p_dir[axis]), st->scroll_snap_strict == 1, port[axis]);
+		const int pick = pick_candidate(cands[axis], p_start[axis], r_result.position[axis], sign_of(p_dir[axis]), st->scroll_anchor().scroll_snap_strict == 1, port[axis]);
 		if (pick >= 0) {
 			r_result.position[axis] = cands[axis][pick].position;
 			r_result.target[axis] = cands[axis][pick].node;
@@ -400,6 +403,7 @@ void ScrollController::_start_anim(HtmlView &p_view, BoxId p_box, const Vector2 
 	}
 	a->target = p_target;
 	a->snap = p_snap;
+	p_view._rouse();
 	Activity *act = _activity(node);
 	act->last_moved = clock;
 	if (p_snap && p_result && _listens(p_view, node, "scrollsnapchanging")) {
@@ -432,7 +436,7 @@ bool ScrollController::scroll_to(HtmlView &p_view, BoxId p_box, const Vector2 &p
 	bool smooth = p_behavior == BEHAVIOR_SMOOTH;
 	if (p_behavior == BEHAVIOR_AUTO && p_source != SOURCE_WHEEL && p_source != SOURCE_STICK && p_source != SOURCE_TOUCH && p_source != SOURCE_BAR) {
 		const ComputedStyle *cs = p_box == 0 ? p_view._style_of(p_view._root_element()) : p_view.layout_tree.boxes[p_box].style;
-		smooth = cs && cs->scroll_behavior == 1;
+		smooth = cs && cs->scroll_anchor().scroll_behavior == 1;
 	}
 	bool snapped = false;
 	SnapResult sr;
@@ -497,6 +501,7 @@ void ScrollController::pan_step(HtmlView &p_view, BoxId p_box, const Vector2 &p_
 }
 
 void ScrollController::moved(HtmlView &p_view, BoxId p_box) {
+	p_view._rouse();
 	const NodeId node = _node_of(p_view, p_box);
 	Activity *a = _activity(node);
 	a->last_moved = clock;
@@ -526,7 +531,7 @@ bool ScrollController::_busy(HtmlView &p_view, NodeId p_node, BoxId p_box) const
 	if (animating(p_node)) {
 		return true;
 	}
-	if (p_view.touch.box == p_box && (p_view.touch.active || p_view.touch.inertia)) {
+	if (p_view.rare.is_made() && p_view.rare->touch.box == p_box && (p_view.rare->touch.active || p_view.rare->touch.inertia)) {
 		return true;
 	}
 	return (drag.active || drag.repeating) && drag.box == p_box;
@@ -599,7 +604,7 @@ void ScrollController::tick(HtmlView &p_view, double p_delta) {
 			pan.idle += p_delta;
 			if (pan.idle >= 0.06) {
 				pan.active = false;
-				const bool momentum = ProjectSettings::get_singleton() && (bool)GLOBAL_GET("html_ui/scrolling/trackpad_momentum");
+				const bool momentum = ProjectSettings::get_singleton() && (interaction_setting_int("html_ui/scrolling/trackpad_momentum", 0) != 0);
 				if (momentum && pan.velocity.length() > FLING_MIN_SPEED && pan.box < p_view.layout_tree.boxes.size()) {
 					if (!fling(p_view, pan.box, -pan.velocity)) { // a snapping container picks where to land; the rest coasts
 						pan.coasting = true;
@@ -712,7 +717,7 @@ void ScrollController::after_layout(HtmlView &p_view) {
 					have_goal = true;
 				}
 			}
-		} else if (st->scroll_snap_strict == 1) {
+		} else if (st->scroll_anchor().scroll_snap_strict == 1) {
 			SnapResult sr;
 			if (compute_snap(p_view, box, cur, cur, Vector2(), sr)) {
 				goal = sr.position;
@@ -761,7 +766,7 @@ bool ViewScrollbars::classic() const {
 	if (view->scrollbar_style != HtmlView::SCROLLBAR_STYLE_AUTO) {
 		return view->scrollbar_style == HtmlView::SCROLLBAR_STYLE_CLASSIC;
 	}
-	return ProjectSettings::get_singleton() && (int)GLOBAL_GET("html_ui/scrollbars/style") == 1;
+	return interaction_setting_int("html_ui/scrollbars/style", 0) == 1;
 }
 
 bool ViewScrollbars::has_custom_rules() const {
@@ -793,7 +798,7 @@ const ComputedStyle *ViewScrollbars::part_style(NodeId p_node, PseudoElement p_p
 
 void ViewScrollbars::thickness(NodeId p_node, const ComputedStyle &p_style, float &r_vertical, float &r_horizontal) {
 	r_vertical = r_horizontal = 0.0f;
-	if (p_style.scrollbar_width == 2) {
+	if (p_style.scroll_anchor().scrollbar_width == 2) {
 		return; // scrollbar-width: none
 	}
 	if (uses_custom(p_style) && has_custom_rules()) {
@@ -806,7 +811,7 @@ void ViewScrollbars::thickness(NodeId p_node, const ComputedStyle &p_style, floa
 		}
 	}
 	if (classic()) {
-		r_vertical = r_horizontal = p_style.scrollbar_width == 1 ? THICKNESS_THIN : THICKNESS_AUTO;
+		r_vertical = r_horizontal = p_style.scroll_anchor().scrollbar_width == 1 ? THICKNESS_THIN : THICKNESS_AUTO;
 	}
 }
 
@@ -860,7 +865,7 @@ bool ViewScrollbars::geometry(BoxId p_box, Geometry &r_geometry) {
 		size = b.scroll_size;
 		offset = b.scroll_offset;
 	}
-	if (st->scrollbar_width == 2) {
+	if (st->scroll_anchor().scrollbar_width == 2) {
 		return false;
 	}
 	const bool ys = st->specified_overflow_y() == OVERFLOW_SCROLL, ya = st->specified_overflow_y() == OVERFLOW_AUTO;
@@ -941,7 +946,7 @@ bool ViewScrollbars::geometry(BoxId p_box, Geometry &r_geometry) {
 			if (!r_geometry.custom) {
 				// Chrome's thumb sits inset in the track (3 px, 2 px thin), is that much shorter at each end, rounds its length and floors
 				// its position; what the pointer hits is the thumb's length across the whole bar.
-				const bool thin = st->scrollbar_width == 1;
+				const bool thin = st->scroll_anchor().scrollbar_width == 1;
 				const float thickness = vertical ? tv : th;
 				const float inset = thin ? 2.0f : 3.0f;
 				const float inner = g.track_length - 2.0f * inset;
@@ -1008,7 +1013,7 @@ bool ViewScrollbars::geometry(BoxId p_box, Geometry &r_geometry) {
 		return v.present || h.present || r_geometry.corner.size.x > 0.0f;
 	}
 	// Overlay: a thin thumb beside the edge, over the content, no track.
-	const float w = st->scrollbar_width == 1 ? 4.0f : 6.0f;
+	const float w = st->scroll_anchor().scrollbar_width == 1 ? 4.0f : 6.0f;
 	v.overlay = h.overlay = true;
 	v.present = (ys || ya) && over_y && pr.size.y > 0.0f;
 	h.present = (xs || xa) && over_x && pr.size.x > 0.0f;
@@ -1108,9 +1113,9 @@ Color scrollbar_hover_color(const Color &p_thumb, const Color &p_track) {
 
 ViewScrollbars::ScrollbarPalette ViewScrollbars::palette(const ComputedStyle &p_style) const {
 	ScrollbarPalette p;
-	if (!p_style.scrollbar_color_auto) {
-		p.track = p_style.scrollbar_track_color;
-		p.thumb = p_style.scrollbar_thumb_color;
+	if (!p_style.inherited_ui().scrollbar_color_auto) {
+		p.track = p_style.inherited_ui().scrollbar_track_color;
+		p.thumb = p_style.inherited_ui().scrollbar_thumb_color;
 		p.hover = scrollbar_hover_color(p.thumb, p.track);
 	} else if (p_style.scheme_dark) {
 		p.track = Color::from_rgba8(44, 44, 44);
@@ -1274,10 +1279,10 @@ bool ViewScrollbars::describe(BoxId p_box, ScrollbarVisual &r_visual) {
 			continue;
 		}
 		if (bg.overlay) {
-			if (!st.scrollbar_color_auto) {
+			if (!st.inherited_ui().scrollbar_color_auto) {
 				// With a scrollbar-color pair the thumb takes the same hover colour as Chrome's own bar (the contrast blend of the pair).
-				out.thumb_color = (hot || active) ? palette(st).hover : st.scrollbar_thumb_color;
-				out.track_color = st.scrollbar_track_color;
+				out.thumb_color = (hot || active) ? palette(st).hover : st.inherited_ui().scrollbar_thumb_color;
+				out.track_color = st.inherited_ui().scrollbar_track_color;
 			} else {
 				out.thumb_color = Color(0, 0, 0, active ? 0.6f : (hot ? 0.5f : 0.38f));
 			}
@@ -1550,13 +1555,26 @@ bool ScrollController::bar_motion(HtmlView &p_view, const Ref<InputEventMouseMot
 // ---------------------------------------------------------------------------------------------------------------------
 // Scroll-driven animations
 
+namespace HtmlUI {
+static TimelineCounts timeline_counts;
+
+TimelineCounts html_ui_timeline_counts() {
+	return timeline_counts;
+}
+
+void html_ui_reset_timeline_counts() {
+	timeline_counts = TimelineCounts();
+}
+} // namespace HtmlUI
+
 // The scroll container whose scrolling moves p_node: the nearest ancestor that scrolls, else the document.
 BoxId ViewTimelines::nearest_scroller(NodeId p_node) const {
 	const Dom &dom = view->dom;
 	for (NodeId n = p_node == INVALID_NODE ? INVALID_NODE : dom.get(p_node).parent; n != INVALID_NODE && dom.is_alive(n) && dom.get(n).type == NODE_ELEMENT; n = dom.get(n).parent) {
+		timeline_counts.ancestor_steps++;
 		const ComputedStyle *st = view->_style_of(n);
 		if (st && st->is_scroll_container() && n != view->_root_element()) {
-			HashMap<NodeId, BoxId>::ConstIterator it = view->layout_tree.node_to_box.find(n);
+			NodeBoxMap::ConstIterator it = view->layout_tree.node_to_box.find(n);
 			if (it) {
 				return it->value;
 			}
@@ -1570,8 +1588,8 @@ BoxId ViewTimelines::nearest_scroller(NodeId p_node) const {
 bool ViewTimelines::find_named(NodeId p_from, const StringName &p_name, Source &r_source) const {
 	const Dom &dom = view->dom;
 	auto define = [&](NodeId n, const ComputedStyle &st) -> bool {
-		if (st.scroll_timeline_name == p_name) {
-			HashMap<NodeId, BoxId>::ConstIterator it = view->layout_tree.node_to_box.find(n);
+		if (st.scroll_anchor().scroll_timeline_name == p_name) {
+			NodeBoxMap::ConstIterator it = view->layout_tree.node_to_box.find(n);
 			if (n == view->_root_element()) {
 				r_source.scroller = 0;
 			} else if (it) {
@@ -1579,23 +1597,24 @@ bool ViewTimelines::find_named(NodeId p_from, const StringName &p_name, Source &
 			} else {
 				return false;
 			}
-			const int a = st.scroll_timeline_axis;
+			const int a = st.scroll_anchor().scroll_timeline_axis;
 			r_source.axis = a == 1 || a == 2 ? 0 : 1;
 			return true;
 		}
-		if (st.view_timeline_name == p_name) {
+		if (st.scroll_anchor().view_timeline_name == p_name) {
 			r_source.view = true;
 			r_source.subject = n;
 			r_source.scroller = nearest_scroller(n);
-			const int a = st.view_timeline_axis;
+			const int a = st.scroll_anchor().view_timeline_axis;
 			r_source.axis = a == 1 || a == 2 ? 0 : 1;
-			r_source.inset[0] = st.view_timeline_inset[0];
-			r_source.inset[1] = st.view_timeline_inset[1];
+			r_source.inset[0] = st.scroll_anchor().view_timeline_inset.v[0];
+			r_source.inset[1] = st.scroll_anchor().view_timeline_inset.v[1];
 			return r_source.scroller != INVALID_BOX;
 		}
 		return false;
 	};
 	for (NodeId n = p_from; n != INVALID_NODE && dom.is_alive(n) && dom.get(n).type == NODE_ELEMENT; n = dom.get(n).parent) {
+		timeline_counts.ancestor_steps++;
 		if (const ComputedStyle *st = view->_style_of(n)) {
 			if (define(n, *st)) {
 				return true;
@@ -1603,8 +1622,9 @@ bool ViewTimelines::find_named(NodeId p_from, const StringName &p_name, Source &
 		}
 	}
 	for (NodeId scope = p_from; scope != INVALID_NODE && dom.is_alive(scope) && dom.get(scope).type == NODE_ELEMENT; scope = dom.get(scope).parent) {
+		timeline_counts.ancestor_steps++;
 		const ComputedStyle *ss = view->_style_of(scope);
-		if (!ss || ss->timeline_scope.is_empty() || !(ss->timeline_scope.has(p_name) || ss->timeline_scope.has(SNAME("all")))) {
+		if (!ss || ss->scroll_anchor().timeline_scope.is_empty() || !(ss->scroll_anchor().timeline_scope.has(p_name) || ss->scroll_anchor().timeline_scope.has(SNAME("all")))) {
 			continue;
 		}
 		for (NodeId d = dom.next_in_tree_order(scope, scope); d != INVALID_NODE && !UpdateBudget::exceeded(); d = dom.next_in_tree_order(d, scope)) {
@@ -1622,13 +1642,40 @@ bool ViewTimelines::find_named(NodeId p_from, const StringName &p_name, Source &
 }
 
 bool ViewTimelines::resolve(NodeId p_subject, const TimelineRef &p_ref, Source &r_source) const {
+	timeline_counts.resolves++;
+	if (html_ui_animation_legacy_for_test()) {
+		return resolve_uncached(p_subject, p_ref, r_source);
+	}
+	const uint32_t layout_stamp = view->layout_tree.layout_stamp;
+	const uint32_t style_serial = view->style_engine.get_style_serial();
+	if (layout_stamp != kept_layout_stamp || style_serial != kept_style_serial) {
+		kept_sources.clear();
+		kept_layout_stamp = layout_stamp;
+		kept_style_serial = style_serial;
+	}
+	LocalVector<KeptSource> &mine = kept_sources[p_subject];
+	for (const KeptSource &k : mine) {
+		if (k.ref == p_ref) {
+			r_source = k.source;
+			timeline_counts.cache_hits++;
+			return true;
+		}
+	}
+	if (!resolve_uncached(p_subject, p_ref, r_source)) {
+		return false; // (a timeline that is not there yet is looked up again: it may come with the next frame's boxes)
+	}
+	mine.push_back({ p_ref, r_source });
+	return true;
+}
+
+bool ViewTimelines::resolve_uncached(NodeId p_subject, const TimelineRef &p_ref, Source &r_source) const {
 	r_source = Source();
 	switch (p_ref.kind) {
 		case TimelineRef::SCROLL: {
 			if (p_ref.scroller == 1) {
 				r_source.scroller = 0;
 			} else if (p_ref.scroller == 2) {
-				HashMap<NodeId, BoxId>::ConstIterator it = view->layout_tree.node_to_box.find(p_subject);
+				NodeBoxMap::ConstIterator it = view->layout_tree.node_to_box.find(p_subject);
 				const ComputedStyle *st = view->_style_of(p_subject);
 				if (!it || !st || !st->is_scroll_container()) {
 					return false;
@@ -1668,7 +1715,7 @@ bool ViewTimelines::timeline_progress(NodeId p_subject, const AnimationDef &p_de
 	float whole[2] = { 0.0f, max };
 	float cover[2], contain[2], entry[2], exit_range[2], entry_crossing[2], exit_crossing[2];
 	if (src.view) {
-		HashMap<NodeId, BoxId>::ConstIterator it = t.node_to_box.find(src.subject);
+		NodeBoxMap::ConstIterator it = t.node_to_box.find(src.subject);
 		if (!it) {
 			return false;
 		}

@@ -1,0 +1,2 @@
+GDTEST_PARSER_ERROR
+"@observable" cannot be applied to variable "has_setter": it is static, or it has a setter or getter of its own (call notify_property() there).

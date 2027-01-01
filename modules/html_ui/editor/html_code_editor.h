@@ -170,6 +170,8 @@ public:
 	// Which line of get_document() a line of the text shows, -1 for none (a line typed since).
 	int get_document_line(int p_line) const;
 	void request_analysis();
+	// Takes back the unsaved text this editor handed the project index, for an editor that goes out of view (its file is saved first).
+	void release_buffer();
 
 	// The commands the keys run (also for menus): toggle comment, jump to the matching bracket, quote or tag, and the folding of
 	// lines. The CodeEdit carries the first two as the metas "toggle_comment" and "jump_to_match" (Callables, no arguments), which is

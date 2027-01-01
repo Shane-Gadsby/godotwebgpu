@@ -36,6 +36,10 @@
 #include "core/io/image.h"
 #include "core/object/ref_counted.h"
 
+#include "modules/html_ui/view/html_deprecation.h"
+
+class HtmlScreenStack;
+
 // Drives an HtmlView the way a player does, for the game's own tests (GUT, GdUnit, a plain script): finds elements by CSS
 // selector, clicks, types, presses actions, drags, waits on a clock the test owns, asserts on the page, and compares pictures
 // with goldens. The calls return true or false and keep a list of failures with what was looked for and what the page held, so
@@ -44,6 +48,7 @@ class HtmlUITester : public RefCounted {
 	GDCLASS(HtmlUITester, RefCounted);
 
 	ObjectID view_id;
+	ObjectID stack_id; // create_for_stack(): the tester drives whichever screen is on top
 	bool owns_view = false; // from_html() made the view: freed with the tester
 	double frame_time = 1.0 / 60.0;
 	double clock = 0.0; // virtual seconds the tester has advanced the view by
@@ -66,6 +71,11 @@ class HtmlUITester : public RefCounted {
 	HtmlView *_view() const;
 	bool _fail(const String &p_message);
 	HtmlUI::NodeId _resolve(const Variant &p_target, const char *p_what, bool p_report = true);
+	// {"role": "button", "name": "Buy"}: the first element the accessibility tree gives that role and that name (the name as a whole, or just
+	// a part of it when "contains" is true); INVALID_NODE when none.
+	HtmlUI::NodeId _find_by_role(const Dictionary &p_target) const;
+	// A tester made for a stack follows its top screen: called before anything that reads the view.
+	void _sync_stack();
 	bool _center_of(HtmlUI::NodeId p_node, Vector2 &r_point, const char *p_what);
 	void _send_motion(const Vector2 &p_pos, MouseButtonMask p_mask);
 	void _send_button(const Vector2 &p_pos, MouseButton p_button, bool p_pressed, bool p_double = false);
@@ -83,7 +93,11 @@ public:
 	static Ref<HtmlUITester> create(HtmlView *p_view);
 	// A view of its own (not in a scene tree, so no pixels) holding p_html: for layout, style and DOM tests that need no window.
 	static Ref<HtmlUITester> from_html(const String &p_html, const Vector2 &p_size = Vector2(800, 600), const String &p_base_path = "");
+	// A tester for a whole HtmlScreenStack: it drives whichever screen is on top, and a script that opens and closes screens goes on
+	// with the next one (wait_for_screen() waits for it).
+	static Ref<HtmlUITester> create_for_stack(HtmlScreenStack *p_stack);
 	void set_view(HtmlView *p_view);
+	HtmlScreenStack *get_stack() const;
 	HtmlView *get_view() const { return _view(); }
 
 	// ---- Finding ----
@@ -102,7 +116,7 @@ public:
 	bool blur();
 	bool type_text(const String &p_text, const Variant &p_target = Variant());
 	bool press_key(Key p_key, bool p_shift = false, bool p_ctrl = false, bool p_alt = false);
-	bool press_action(const StringName &p_action, double p_hold_seconds = 0.0);
+	bool press_action(const StringName &p_action, double p_hold_seconds = 0.0, int p_player = 0);
 	bool drag(const Variant &p_from, const Variant &p_to, int p_steps = 8);
 	bool drag_by(const Variant &p_from, const Vector2 &p_offset, int p_steps = 8);
 	bool scroll(const Variant &p_target, const Vector2 &p_delta);
@@ -121,6 +135,23 @@ public:
 	bool wait_for(const Variant &p_condition, double p_timeout = 5.0);
 	bool wait_until_gone(const String &p_selector, double p_timeout = 5.0);
 	bool wait_for_text(const String &p_selector, const String &p_text, double p_timeout = 5.0);
+	// A stack's top screen is p_document (the end of its document path, or its node name when it has no document) and has finished entering.
+	bool wait_for_screen(const String &p_document, double p_timeout = 5.0);
+	// Script times are milliseconds (the calls above stay in seconds, for C++).
+	bool press_action_msec(const StringName &p_action, double p_hold_msec, int p_player) { return press_action(p_action, p_hold_msec / 1000.0, p_player); }
+	void set_frame_time_msec(double p_msec) { set_frame_time(p_msec / 1000.0); }
+	double get_frame_time_msec() const { return get_frame_time() * 1000.0; }
+	double get_time_msec() const { return get_time() * 1000.0; }
+	void step_msec(double p_delta_msec) { step(p_delta_msec / 1000.0); }
+	void advance_msec(double p_msec) { advance(p_msec / 1000.0); }
+	bool settle_msec(double p_max_msec) { return settle(p_max_msec / 1000.0); }
+	bool wait_for_msec(const Variant &p_condition, double p_timeout_msec) { return wait_for(p_condition, p_timeout_msec / 1000.0); }
+	bool wait_until_gone_msec(const String &p_selector, double p_timeout_msec) { return wait_until_gone(p_selector, p_timeout_msec / 1000.0); }
+	bool wait_for_text_msec(const String &p_selector, const String &p_text, double p_timeout_msec) { return wait_for_text(p_selector, p_text, p_timeout_msec / 1000.0); }
+	bool wait_for_screen_msec(const String &p_document, double p_timeout_msec) { return wait_for_screen(p_document, p_timeout_msec / 1000.0); }
+	// What a screen is called to wait_for_screen(): its document path, or its node name when it has none.
+	static String screen_name_of(HtmlView *p_view);
+	String get_screen() const; // the document path (or name) of the top screen of a stack tester, else of the view
 
 	// ---- Asserting ----
 	bool assert_exists(const String &p_selector, int p_count = -1);
@@ -133,6 +164,7 @@ public:
 	bool assert_attribute(const Variant &p_target, const String &p_name, const String &p_expected);
 	bool assert_value(const Variant &p_target, const String &p_expected);
 	bool assert_focused(const Variant &p_target);
+	bool assert_screen(const String &p_document);
 	bool assert_rect(const Variant &p_target, const Rect2 &p_expected, float p_tolerance = 0.5f);
 
 	// ---- Failures ----
@@ -172,4 +204,19 @@ public:
 
 	HtmlUITester() {}
 	~HtmlUITester();
+
+public:
+	// Deprecated names (html_deprecation.h).
+	bool click_button(const Variant &p_target, MouseButton p_button) { return click(p_target, (int)p_button); }
+
+public:
+	// Deprecated names (html_deprecation.h).
+	Ref<HtmlElement> _deprecated_query(const String &p_selector) {
+		HtmlUI::warn_deprecated("HtmlUITester.query()", "query_selector()");
+		return query(p_selector);
+	}
+	TypedArray<HtmlElement> _deprecated_query_all(const String &p_selector) {
+		HtmlUI::warn_deprecated("HtmlUITester.query_all()", "query_selector_all()");
+		return query_all(p_selector);
+	}
 };

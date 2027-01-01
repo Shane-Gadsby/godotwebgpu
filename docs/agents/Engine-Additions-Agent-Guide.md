@@ -27,7 +27,9 @@ instead of writing the same thing by hand: each one replaces a few dozen lines o
    They go on by themselves. `await handle.finished` ends with `true` when it completed and `false` when it was cancelled,
    replaced or its node went away. `finished` never fires in the frame it starts, so awaiting at once is safe. Check
    `is_running()` before awaiting a handle you kept: the signal fires once.
-3. **Times are seconds, or a string** such as `"500ms"`. Easing names are CSS ones (`"ease-in-out"`, `"cubic-bezier(0.2, 0, 0, 1)"`)
+3. **Every time here takes milliseconds**, as the HTML UI does: `translate_to()`, `play_effect()` and `burst()` (`duration`,
+   `delay`, `stagger`), `FloatingText`, `transition_to_scene`, camera `shake` and `hit_stop`. A string with a unit, such as
+   `"500ms"` or `"0.5s"`, works for all of them. Passing seconds as a bare number (`0.8`) makes the motion all but instant. Easing names are CSS ones (`"ease-in-out"`, `"cubic-bezier(0.2, 0, 0, 1)"`)
    or Tween transitions (`"ease-out-back"`, `"ease-in-quad"`), a `Curve` or a `Callable`.
 4. **Less motion is honoured for you.** If the player asked the OS for less motion, things arrive in the next frame without
    flying, `FloatingText` shows nothing, `burst()` returns `null`, camera `shake()` does nothing, and `transition_to_scene`
@@ -92,12 +94,12 @@ func run() -> void:
 	# CanvasItemMotion: translate_to returns a handle you can await.
 	var coin := Node2D.new()
 	root.add_child(coin)
-	var motion: CanvasItemMotion = coin.translate_to(Vector2(200, 100), { "duration": 0.1 })
+	var motion: CanvasItemMotion = coin.translate_to(Vector2(200, 100), { "duration": 100 })
 	var completed: bool = await motion.finished
 	check(completed and coin.global_position.is_equal_approx(Vector2(200, 100)), "translate_to arrives and finished(true) is emitted (%s)" % coin.global_position)
 	CanvasItemMotion.register_effect("wobble", func(t, strength, _direction): return { "rotation": sin(t * TAU * 3) * 0.2 * strength * (1 - t) })
 	check("wobble" in CanvasItemMotion.get_effect_names() and "bounce" in CanvasItemMotion.get_effect_names(), "register_effect adds to get_effect_names()")
-	var effect := coin.play_effect("wobble", { "duration": 0.1 })
+	var effect := coin.play_effect("wobble", { "duration": 100 })
 	check(await effect.finished and coin.rotation == 0.0, "an effect only changes the drawing and leaves the node undisplaced")
 
 	# Walk2D: a straight line at a speed (a grid or the navigation map when there is one).
@@ -176,7 +178,7 @@ func run() -> void:
 	first.name = "First"
 	root.add_child(first)
 	current_scene = first
-	var transition: SceneTransition = transition_to_scene(make_scene("Second"), { "effect": "fade", "duration": 0.05 })
+	var transition: SceneTransition = transition_to_scene(make_scene("Second"), { "effect": "fade", "duration": 50 })
 	var changed: bool = await transition.finished
 	check(changed and current_scene != null and current_scene.name == "Second", "transition_to_scene swaps the scene behind a cover")
 	check(transition.get_phase() == SceneTransition.PHASE_DONE and not transition.is_running(), "the transition is over")
@@ -257,7 +259,7 @@ func _ready() -> void:
 	await $Apple.translate_to($HUD/Bag, { "clone": true, "arc": 60, "scale": 0.5 }).finished
 	$HUD/Bag.play_effect("bounce")
 	# Ten coins to the counter, one per 50 ms, each straying up to 40 px.
-	$Chest.translate_to($HUD/Coins, { "count": 10, "stagger": 0.05, "spread": 40, "on_land": func(i): print("coin ", i) })
+	$Chest.translate_to($HUD/Coins, { "count": 10, "stagger": 50, "spread": 40, "on_land": func(i): print("coin ", i) })
 	$Chest.burst("coins", { "count": 40 })
 	# Impact weight.
 	get_tree().hit_stop()
@@ -266,7 +268,7 @@ func _ready() -> void:
 ```
 
 - `translate_to(target, options)`: `target` is a `CanvasItem` (middle of a `Control`, origin of a `Node2D`), a `Node3D` as the
-  camera sees it, an `HtmlElement` or a `Vector2`. Options: `duration` (0.5), `delay`, `easing` (`"ease-in-out"`), `arc` (pixels,
+  camera sees it, an `HtmlElement` or a `Vector2`. Options: `duration` (500 ms), `delay`, `easing` (`"ease-in-out"`), `arc` (pixels,
   positive bends up), `scale`, `rotation`, `opacity` (what it changed to on arrival, relative), `from`, `clone` (a picture
   flies above everything and takes no input), `count` (up to 256), `stagger`, `spread`, `on_land` (called with each copy's number).
   A moving target is followed; a freed one is where it last was. A `Control` in a `Container` moves by its offset transform.
@@ -280,9 +282,10 @@ func _ready() -> void:
 - `HtmlElement.follow(target, options)` keeps a page element on a node (name tags, health bars): `offset`, `anchor`
   (default `"bottom"`), `edge` (`"hide"` or `"stay"`), `margin` (8), and in 3D `full_size_distance` and `hidden_by`. CSS can read
   `data-follow` (`shown`, `edge`, `hidden`) and `--follow-angle`. Details are in the HTML UI guide.
-- `Camera2D.shake(strength = 8.0, duration = 0.4)` pixels; `Camera3D.shake(strength = 1.0, duration = 0.4)` degrees. Knocks add up
+- `Camera2D.shake(strength = 8.0, duration = 400)` pixels; `Camera3D.shake(strength = 1.0, duration = 400)` degrees, the duration in
+  milliseconds (or `"0.4s"`). Knocks add up
   to at most twice the strongest, and no camera property changes. The player scales it with `PlayerSettings` `video/camera_shake`.
-- `get_tree().hit_stop(duration = 0.08, time_scale = 0.05)`: real seconds. `Engine.time_scale` is untouched; sound, HTML pages
+- `get_tree().hit_stop(duration = 80, time_scale = 0.05)`: real milliseconds (or `"0.08s"`). `Engine.time_scale` is untouched; sound, HTML pages
   and timers or tweens that ignore the time scale go on.
 - A motion stands still while its node cannot process (a paused game). Control it with `pause()`, `resume()`, `finish()`
   (jumps to the end, `finished(true)`), `cancel()` (puts it back, `finished(false)`), `get_progress()`.
@@ -317,13 +320,13 @@ func serve(customer: Node2D, register: Node2D, grid: AStarGrid2D) -> void:
 
 `FloatingText.pop(text, at, options)`: `at` is a `Vector2` or `Vector3` in the world, a `CanvasItem`, a `Node3D` or an
 `HtmlElement`. Options: `style`, `color`, `font`, `font_size` (24), `outline_color`, `outline_size` (6), `motion`
-(`"rise"` default, `"pop"`, `"fall"`, `"still"`), `duration` (0.9 s), `distance` (48 px), `offset`. `set_style(name, options)` keeps a set
+(`"rise"` default, `"pop"`, `"fall"`, `"still"`), `duration` (900 ms), `distance` (48 px), `offset`. `set_style(name, options)` keeps a set
 under a name; `clear()` removes everything showing. Words at the same place stack. One node above the UI draws all of them.
 
 ## Scene transitions
 
 `get_tree().transition_to_scene(scene, options)`: `scene` is a path or a `PackedScene`. Options: `effect` (`"fade"`, `"wipe"`,
-`"circle"`), `duration` (0.3), `uncover_duration`, `easing`, `color` (black), `direction` (wipe), `center` (a window position or a
+`"circle"`), `duration` (300 ms), `uncover_duration`, `easing`, `color` (black), `direction` (wipe), `center` (a window position or a
 node, for the circle), `shader` (a `Shader` or `ShaderMaterial` with a `progress` uniform from 0 to 1), `show_progress`,
 `unpause`. A path loads in the background while the screen is covered; input is blocked until uncovered; it runs in real time
 while paused. If loading fails the old scene is uncovered and `finished(false)`. The handle has `covered`, `uncovering`,
@@ -459,7 +462,10 @@ func _get_drag_data(_at_position: Vector2) -> Variant:
 
 Opt in per project or per run; all of it is off by default and free while off. Settings `audio/general/3d_hrtf` (false),
 `3d_hrtf_quality` (1), `3d_occlusion` (false), `3d_occlusion_quality` (1), `3d_reverb` (false), `3d_reverb_quality` (1),
-`3d_reverb_bus` (`Master`), `3d_reverb_level_db` (0.0), `3d_reverb_per_room` (true). At run time the same names are properties of
+`3d_reverb_bus` (`Master`), `3d_reverb_level_db` (0.0), `3d_reverb_per_room` (true), `3d_early_reflections` (false; first
+echoes, one bounce, nearest `audio/acoustics/early_reflections_max_sounds` sounds: 16, web 8; `early_reflections_enabled`,
+`use_early_reflections` per player). `AcousticMaterial` has three bands: `low_frequency_transmission` and
+`mid_frequency_absorption`, -1 by default for "same as the other". At run time the same names are properties of
 `AudioServer`: `hrtf_enabled`, `hrtf_quality`, `occlusion_enabled`, `occlusion_quality` (`OCCLUSION_QUALITY_LOW` one ray 15 times a
 second, `MEDIUM` five rays 30 times a second, `HIGH` nine rays 60 times a second), `occlusion_default_material`,
 `reverb_enabled`, `reverb_quality`, `reverb_bus`, `reverb_level_db`, `reverb_per_room`. Ask `is_hrtf_supported()`,
@@ -512,6 +518,31 @@ month, day, hour, north_angle)` returns `sun_direction`, `moon_direction`, `sun_
 `moon_illumination`, `stars_basis`, `local_sidereal_time`. `AtmospherePreset` (`load_preset(PRESET_EARTH | PRESET_MARS_DUST |
 PRESET_ALIEN_GREEN)`, `apply_to(environment)`) holds a planet's air; only Forward+ draws the atmosphere (see the rendering guide).
 
+## Knowing when a scene's pipelines are ready
+
+On Forward+ with Vulkan, Metal or Direct3D 12, loading a mesh starts its pipelines compiling on worker threads, which takes
+seconds on a machine that has never run the game. A frame that draws something whose pipeline is not ready waits for it. Keep
+the loading screen up until the count of compilations still running is zero:
+
+```gdscript
+# Under the loading screen: add the scene, let it draw twice, then wait.
+add_child(level)
+var quiet := 0
+var frames := 0
+while quiet < 3:
+	await get_tree().process_frame
+	frames += 1
+	var pending := RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_PIPELINE_COMPILATIONS_PENDING)
+	quiet = quiet + 1 if frames > 2 and pending == 0 else 0
+```
+
+- Loading the scene does not draw it: what the camera has not seen yet may still need a pipeline the first time it does.
+- The count covers material and canvas pipelines only. Effects switched on by a setting, particle shaders and shaders that
+  were not baked into the export are not in it. For features a setting turns on later, call
+  `RenderingServer.precompile_pipelines(features)` (`is_pipeline_precompile_supported()` says whether it does anything).
+- Time the machine (an automatic quality choice, a benchmark) only after the count is zero.
+- On the web and on the Compatibility renderer the count stays at zero.
+
 ## Smaller additions
 
 - `Geometry2D.is_point_in_polygon(point, polygon)`.
@@ -551,6 +582,7 @@ PRESET_ALIEN_GREEN)`, `apply_to(environment)`) holds a planet's air; only Forwar
 `Control` `align_in_parent` `get_aligned_position` `layout_aspect` `layout_aspect_ratio` `layout_aspect_alignment`
 `Sprite2D` `pointer_pixel_perfect`
 `AnimatedSprite2D` `pointer_pixel_perfect`
+`RenderingServer` `get_rendering_info` `RENDERING_INFO_PIPELINE_COMPILATIONS_PENDING` `precompile_pipelines` `is_pipeline_precompile_supported`
 `AudioServer` `hrtf_enabled` `hrtf_quality` `occlusion_enabled` `occlusion_quality` `occlusion_default_material` `reverb_enabled` `reverb_quality` `reverb_bus` `reverb_level_db` `reverb_per_room` `is_hrtf_supported` `is_hrtf_active` `is_occlusion_supported` `is_occlusion_active` `is_reverb_supported` `is_reverb_active` `get_occlusion_stats` `get_reverb_stats` `set_occlusion_layer_material` `get_occlusion_layer_material` `OCCLUSION_QUALITY_LOW` `OCCLUSION_QUALITY_MEDIUM` `OCCLUSION_QUALITY_HIGH` `REVERB_QUALITY_LOW` `REVERB_QUALITY_MEDIUM` `REVERB_QUALITY_HIGH`
 `AudioStreamPlayer3D` `use_hrtf`
 `AcousticMaterial` `transmission` `cutoff_frequency` `absorption` `high_frequency_absorption`

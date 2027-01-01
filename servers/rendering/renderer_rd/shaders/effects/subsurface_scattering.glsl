@@ -98,27 +98,79 @@ layout(push_constant, std430) uniform Params {
 	float scale;
 
 	float depth_scale;
-	uint pad[3];
+	// Height of the projection over its width (P11 / P00): what makes the kernel round on screen.
+	float aspect;
+	// Set when source_albedo holds the frame's base colour, which sss_world_radius pixels keep out of the blur.
+	bool use_albedo;
+	// Skin with a radius in metres takes its taps from burley_kernel instead of skin_kernel.
+	bool use_burley;
 }
 params;
 
 layout(set = 0, binding = 0) uniform sampler2D source_image;
 layout(rgba16f, set = 1, binding = 0) uniform restrict writeonly image2D dest_image;
 layout(set = 2, binding = 0) uniform sampler2D source_depth;
+layout(set = 2, binding = 1) uniform sampler2D source_albedo;
 
-void do_filter(inout vec3 color_accum, inout vec3 divisor, vec2 uv, vec2 step, bool p_skin) {
+// Burley's profile (SSEffects::sss_update_burley_kernel()): rgb is the weight of a tap, a its distance as a share
+// of the material's radius. Its width shows a grid with fewer taps, so it has 13 at every quality.
+#define BURLEY_TAPS 13
+layout(set = 2, binding = 2, std140) uniform BurleyKernel {
+	vec4 tap[BURLEY_TAPS];
+}
+burley_kernel;
+
+// A material with render_mode sss_world_radius stores its radius in micrometres, so any alpha above this is one.
+// Strengths of other materials stay within it.
+#define WORLD_RADIUS_THRESHOLD 2.0
+
+float linear_depth(vec2 p_uv) {
+	float depth = texture(source_depth, p_uv).r * 2.0 - 1.0;
+	if (params.orthogonal) {
+		return -(depth * (params.camera_z_far - params.camera_z_near) - (params.camera_z_far + params.camera_z_near)) / 2.0;
+	}
+	return 2.0 * params.camera_z_near * params.camera_z_far / (params.camera_z_far + params.camera_z_near + depth * (params.camera_z_far - params.camera_z_near));
+}
+
+// The base colour of a sss_world_radius pixel: what the blur divides out, and multiplies back afterwards, so only the
+// light scatters and freckles stay sharp. The floor keeps a near black pixel's fog or emission from being blown up.
+vec3 albedo_at(vec2 p_uv) {
+	return params.use_albedo ? max(textureLod(source_albedo, p_uv, 0.0).rgb, vec3(0.02)) : vec3(1.0);
+}
+
+// p_world_radius is the radius in metres of a sss_world_radius pixel, 0 for any other.
+void do_filter(inout vec3 color_accum, inout vec3 divisor, vec2 uv, vec2 step, bool p_skin, float p_world_radius, float p_depth) {
+	bool burley = params.use_burley && p_skin && p_world_radius > 0.0;
+	int taps = burley ? BURLEY_TAPS : kernel_size;
 	// Accumulate the other samples:
-	for (int i = 1; i < kernel_size; i++) {
+	for (int i = 1; i < taps; i++) {
+		// A step is a third of the radius. Not a ?: here: kernel may have fewer taps, and both sides of one can be read.
+		float reach;
+		if (burley) {
+			reach = burley_kernel.tap[i].a * 3.0;
+		} else {
+			reach = kernel[i].y;
+		}
 		// Fetch color and depth for current sample:
-		vec2 offset = uv + kernel[i].y * step;
+		vec2 offset = uv + reach * step;
 		vec4 color = texture(source_image, offset);
 
-		if (abs(color.a) < 0.001) {
+		if (p_world_radius > 0.0) {
+			// Skin only takes light from skin near it in depth: not the background, or a hand in front of a face.
+			// Nor from sss_world_radius pixels of the other mode (negative alpha is skin): teeth scattering
+			// behind a lip would otherwise brighten the lip's edge.
+			if (abs(color.a) <= WORLD_RADIUS_THRESHOLD || (color.a < 0.0) != p_skin || abs(linear_depth(offset) - p_depth) > 2.0 * p_world_radius) {
+				continue;
+			}
+			color.rgb /= albedo_at(offset);
+		} else if (abs(color.a) < 0.00001) {
 			break; //mix no more
 		}
 
 		vec3 w;
-		if (p_skin) {
+		if (burley) {
+			w = burley_kernel.tap[i].rgb;
+		} else if (p_skin) {
 			//skin
 			w = skin_kernel[i].rgb;
 		} else {
@@ -147,42 +199,49 @@ void main() {
 	if (strength > 0.0) {
 		vec2 dir = params.vertical ? vec2(0.0, 1.0) : vec2(1.0, 0.0);
 
-		// Fetch linear depth of current pixel:
-		float depth = texture(source_depth, uv).r * 2.0 - 1.0;
-		float depth_scale;
+		float depth = linear_depth(uv);
+		// UV across the screen covered by one metre at this depth.
+		float uv_per_metre = params.orthogonal ? params.unit_size * 0.5 : params.unit_size * 0.5 / depth;
 
-		if (params.orthogonal) {
-			depth = -(depth * (params.camera_z_far - params.camera_z_near) - (params.camera_z_far + params.camera_z_near)) / 2.0;
-			depth_scale = params.unit_size; //remember depth is negative by default in OpenGL
-		} else {
-			depth = 2.0 * params.camera_z_near * params.camera_z_far / (params.camera_z_far + params.camera_z_near + depth * (params.camera_z_far - params.camera_z_near));
-			depth_scale = params.unit_size / depth; //remember depth is negative by default in OpenGL
-		}
-
-		float scale = mix(params.scale, depth_scale, params.depth_scale);
+		float world_radius = strength > WORLD_RADIUS_THRESHOLD ? strength * 1e-6 : 0.0;
 
 		// Calculate the final step to fetch the surrounding pixels:
-		vec2 step = scale * dir;
-		step *= strength;
-		step /= 3.0;
+		vec2 step = dir;
+		if (world_radius > 0.0) {
+			// The widest kernel ends 3 steps out: that is the radius.
+			step *= world_radius * uv_per_metre / 3.0;
+		} else {
+			float depth_scale = params.orthogonal ? params.unit_size : params.unit_size / depth;
+			step *= mix(params.scale, depth_scale, params.depth_scale) * strength / 3.0;
+		}
+		// The same length on screen downwards as across.
+		step.y *= params.aspect;
+
 		// Accumulate the center sample:
 
 		vec3 divisor;
 		bool skin = bool(base_color.a < 0.0);
 
-		if (skin) {
+		if (skin && params.use_burley && world_radius > 0.0) {
+			divisor = burley_kernel.tap[0].rgb;
+		} else if (skin) {
 			//skin
 			divisor = skin_kernel[0].rgb;
 		} else {
 			divisor = vec3(kernel[0].x);
 		}
 
-		vec3 color = base_color.rgb * divisor;
+		vec3 albedo = world_radius > 0.0 ? albedo_at(uv) : vec3(1.0);
+		vec3 color = base_color.rgb / albedo * divisor;
 
-		do_filter(color, divisor, uv, step, skin);
-		do_filter(color, divisor, uv, -step, skin);
+		do_filter(color, divisor, uv, step, skin, world_radius, depth);
+		do_filter(color, divisor, uv, -step, skin, world_radius, depth);
 
-		base_color.rgb = color / divisor;
+		base_color.rgb = color / divisor * albedo;
+		if (world_radius > 0.0 && params.vertical) {
+			// The radius has done its work: leave an alpha of ordinary size in the colour buffer.
+			base_color.a = sign(base_color.a) * world_radius;
+		}
 	}
 
 	imageStore(dest_image, ssC, base_color);

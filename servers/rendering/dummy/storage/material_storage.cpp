@@ -39,6 +39,11 @@ MaterialStorage *MaterialStorage::singleton = nullptr;
 MaterialStorage::MaterialStorage() {
 	singleton = this;
 	ShaderCompiler::DefaultIdentifierActions actions;
+	// The compiler looks up a sampler for every built-in texture a shader hands to a function (see the canvas renderers). Nothing is
+	// built from the code here, so the names are never used, but a missing one logs an error.
+	for (const char *texture : { "TEXTURE", "NORMAL_TEXTURE", "SPECULAR_SHININESS_TEXTURE", "EMISSION_TEXTURE" }) {
+		actions.custom_samplers[texture] = "texture_sampler";
+	}
 	dummy_compiler.initialize(actions);
 }
 
@@ -161,6 +166,8 @@ void MaterialStorage::shader_free(RID p_rid) {
 void MaterialStorage::shader_set_code(RID p_shader, const String &p_code) {
 	DummyShader *shader = shader_owner.get_or_null(p_shader);
 	ERR_FAIL_NULL(shader);
+	// Kept so that headless tests and tools can read what a material generated.
+	shader->code = p_code;
 	if (p_code.is_empty()) {
 		return;
 	}
@@ -190,6 +197,12 @@ void MaterialStorage::shader_set_code(RID p_shader, const String &p_code) {
 
 	Error err = MaterialStorage::get_singleton()->dummy_compiler.compile(new_mode, p_code, &actions, "", gen_code);
 	ERR_FAIL_COND_MSG(err != OK, "Shader compilation failed.");
+}
+
+String MaterialStorage::shader_get_code(RID p_shader) const {
+	DummyShader *shader = shader_owner.get_or_null(p_shader);
+	ERR_FAIL_NULL_V(shader, String());
+	return shader->code;
 }
 
 void MaterialStorage::get_shader_parameter_list(RID p_shader, List<PropertyInfo> *p_param_list) const {

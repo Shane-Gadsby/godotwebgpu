@@ -1,0 +1,16 @@
+; The project of run.sh: a transparent HtmlView3D over a plain sky, with and without its mipmapped copy (task 770).
+
+config_version=5
+
+[application]
+
+config/name="html_ui view3d pixels"
+
+[display]
+
+window/size/viewport_width=800
+window/size/viewport_height=300
+
+[rendering]
+
+renderer/rendering_method="forward_plus"

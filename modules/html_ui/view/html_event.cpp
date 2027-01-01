@@ -233,7 +233,7 @@ void HtmlEvent::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_detail"), &HtmlEvent::get_detail);
 	ClassDB::bind_method(D_METHOD("get_key"), &HtmlEvent::get_key);
 	ClassDB::bind_method(D_METHOD("get_code"), &HtmlEvent::get_code);
-	ClassDB::bind_method(D_METHOD("get_keycode"), &HtmlEvent::get_keycode);
+	ClassDB::bind_method(D_METHOD("get_keycode"), &HtmlEvent::get_keycode_typed);
 	ClassDB::bind_method(D_METHOD("get_repeat"), &HtmlEvent::get_repeat);
 	ClassDB::bind_method(D_METHOD("get_shift_key"), &HtmlEvent::get_shift_key);
 	ClassDB::bind_method(D_METHOD("get_ctrl_key"), &HtmlEvent::get_ctrl_key);
@@ -255,6 +255,7 @@ void HtmlEvent::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_touch_count"), &HtmlEvent::get_touch_count);
 	ClassDB::bind_method(D_METHOD("get_action"), &HtmlEvent::get_action);
 	ClassDB::bind_method(D_METHOD("get_strength"), &HtmlEvent::get_strength);
+	ClassDB::bind_method(D_METHOD("get_player"), &HtmlEvent::get_player);
 	ClassDB::bind_method(D_METHOD("get_progress"), &HtmlEvent::get_progress);
 	ClassDB::bind_method(D_METHOD("get_return_value"), &HtmlEvent::get_return_value);
 	ClassDB::bind_method(D_METHOD("get_old_state"), &HtmlEvent::get_old_state);
@@ -304,6 +305,7 @@ void HtmlEvent::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "touch_count"), "", "get_touch_count");
 	ADD_PROPERTY(PropertyInfo(Variant::STRING, "action"), "", "get_action");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "strength"), "", "get_strength");
+	ADD_PROPERTY(PropertyInfo(Variant::INT, "player"), "", "get_player");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "progress"), "", "get_progress");
 	ADD_PROPERTY(PropertyInfo(Variant::STRING, "return_value"), "", "get_return_value");
 	ADD_PROPERTY(PropertyInfo(Variant::STRING, "old_state"), "", "get_old_state");

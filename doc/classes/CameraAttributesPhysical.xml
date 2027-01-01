@@ -7,7 +7,6 @@
 		[CameraAttributesPhysical] is used to set rendering settings based on a physically-based camera's settings. It is responsible for exposure, auto-exposure, and depth of field.
 		When used in a [WorldEnvironment], it provides default settings for exposure, auto-exposure, and depth of field that will be used by all cameras without their own [CameraAttributes], including the editor camera. When used in a [Camera3D], it will override any [CameraAttributes] set in the [WorldEnvironment] and will override the [Camera3D]'s [member Camera3D.far], [member Camera3D.near], [member Camera3D.fov], and [member Camera3D.keep_aspect] properties. When used in [VoxelGI] or [LightmapGI], only the exposure settings will be used.
 		The default values are intended for use in an outdoor environment; tips for values to use in an indoor environment can be found in each setting's documentation.
-		[b]Note:[/b] Depth of field blur is only supported in the Forward+ and Mobile rendering methods, not Compatibility.
 		[b]Note:[/b] Auto-exposure is only supported in the Forward+ rendering method, not Mobile or Compatibility.
 	</description>
 	<tutorials>
@@ -56,7 +55,9 @@
 			If [code]true[/code], depth of field blurs as much as a real lens with these settings would: a point at distance [code]d[/code] blurs into a circle of diameter [code]f² / (N (u - f)) × |d - u| / d[/code] on the sensor (focal length [code]f[/code] = [member frustum_focal_length], f-number [code]N[/code] = [member exposure_aperture], focus distance [code]u[/code] = [member frustum_focus_distance]), which takes the same share of the image as it takes of the sensor. A smaller [member sensor_size] blurs more of the frame with the same lens, and a higher render resolution blurs more pixels, so the image looks the same at every resolution. The blur is measured against the sensor's height, or for an anamorphic lens ([member lens_anamorphic_squeeze]) its desqueezed width, as the field of view is.
 			If [code]false[/code], the blur is a fixed number of pixels, about a fifth of the thin-lens blur in millimeters scaled to a 64-pixel radius, whatever the sensor or resolution. This matches upstream Godot.
 			The gather reaches at most [member ProjectSettings.rendering/camera/depth_of_field/depth_of_field_physical_max_blur_size] of the image's height; a larger blur (a long lens wide open, or something very close to the camera) is clamped there. The Circle shape and custom apertures ([member CameraAttributes.aperture_enabled]) reach at most 3% of the image's height, since their cost grows with the square of the reach (see the project setting); use Box or Hexagon for a larger blur. Box and Hexagon cost about the same at any reach. To keep the look of upstream's gather with this size, enable [member dof_legacy_gather].
-			[b]Note:[/b] Works with Forward+ and Mobile. Compatibility has no depth of field.
+			In Forward+, with the project's bokeh shape and quality at their defaults, the bokeh is round, as a lens's is, and is not held to 3%: see [member ProjectSettings.rendering/camera/depth_of_field/depth_of_field_physical_round_bokeh].
+			With the Circle shape, custom apertures and the round default, a small bright point keeps its light behind the focus, also where what is behind it blurs more (the sky, a far wall). The Hexagon shape still loses about a quarter of a point's light.
+			[b]Note:[/b] Works with every rendering method.
 		</member>
 		<member name="exposure_aperture" type="float" setter="set_aperture" getter="get_aperture" default="16.0">
 			Size of the aperture of the camera, measured in f-stops. An f-stop is a unitless ratio between the focal length of the camera and the diameter of the aperture. A high aperture setting will result in a smaller aperture which leads to a dimmer image and sharper focus. A low aperture results in a wide aperture which lets in more light resulting in a brighter, less-focused image. Default is appropriate for outdoors at daytime (i.e. for use with a default [DirectionalLight3D]), for indoor lighting, a value between 2 and 4 is more appropriate.
@@ -112,7 +113,7 @@
 		</member>
 		<member name="tilt_shift_enabled" type="bool" setter="set_tilt_shift_enabled" getter="is_tilt_shift_enabled" default="false">
 			If [code]true[/code], the lens is tilted against the sensor ([member tilt_shift_tilt]), so the plane of sharp focus tilts with it (the Scheimpflug principle). Depth of field then measures every pixel's defocus from that plane: a forward tilt brings a whole receding ground plane into focus, a reverse tilt ([member tilt_shift_tilt] negative) leaves a thin band sharp and makes a real scene look like a miniature. The plane's angle follows from the tilt, the focal length and [member frustum_focus_distance] (the hinge rule), as on a tilt-shift lens. Depth of field runs even where the untilted lens would be sharp everywhere.
-			[b]Note:[/b] Only supported in the Forward+ and Mobile rendering methods. Compatibility has no depth of field. An orthogonal [Camera3D] ignores it.
+			[b]Note:[/b] An orthogonal [Camera3D] ignores it.
 		</member>
 		<member name="tilt_shift_tilt" type="float" setter="set_tilt_shift_tilt" getter="get_tilt_shift_tilt" default="0.0">
 			The lens's tilt in degrees. Positive tilts the plane of focus so that the bottom of the frame is focused nearer than the top (along a ground plane); negative does the opposite. Tilt-shift lenses tilt up to about 8 to 15 degrees; small tilts already tilt the plane of focus steeply, more so with longer focus distances.

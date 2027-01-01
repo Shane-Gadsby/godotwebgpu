@@ -31,18 +31,24 @@
 #include "html_ui_editor_plugin.h"
 
 #include "../style/css_lint.h"
+#include "../view/html_element.h"
 #include "cdp/html_ui_cdp.h"
 #include "css_source_patcher.h"
 #include "designer_patch.h"
 #include "editor_html_language.h"
 #include "html_code_editor.h"
 #include "html_preview_map.h"
+#include "html_source_editor.h"
 #include "html_source_patcher.h"
+#include "html_ui_bottom_docks.h"
 #include "html_ui_changes_pane.h"
 #include "html_ui_computed_pane.h"
 #include "html_ui_designer.h"
+#include "html_ui_elements_dock.h"
 #include "html_ui_layout_pane.h"
+#include "html_ui_matrix.h"
 #include "html_ui_styles_pane.h"
+#include "html_ui_tokens_pane.h"
 #include "html_ui_tools.h"
 #include "html_view_3d_gizmo_plugin.h"
 #include "layout_model.h"
@@ -53,21 +59,29 @@
 #include "stylesheet_link_editor.h"
 #include "text_merge.h"
 #include "theme_variant_preview.h"
+#include "tokens_import_dialog.h"
 #include "ui_kit_installer.h"
 
 #include "core/io/file_access.h"
 #include "core/io/resource.h"
+#include "core/io/resource_loader.h"
 #include "core/object/callable_mp.h"
 #include "core/object/class_db.h"
 #include "core/object/script_language.h"
 #include "core/os/os.h"
 #include "core/string/translation_server.h"
+#include "core/templates/hash_set.h"
 #include "editor/docks/editor_dock_manager.h"
+#include "editor/docks/inspector_dock.h"
+#include "editor/editor_interface.h"
 #include "editor/editor_node.h"
 #include "editor/editor_string_names.h"
 #include "editor/editor_undo_redo_manager.h"
 #include "editor/file_system/editor_file_system.h"
+#include "editor/gui/code_editor.h"
+#include "editor/gui/editor_file_dialog.h"
 #include "editor/gui/editor_toaster.h"
+#include "editor/script/script_editor_base.h"
 #include "editor/settings/editor_settings.h"
 #include "editor/themes/editor_scale.h"
 #include "scene/gui/box_container.h"
@@ -79,14 +93,18 @@
 #include "scene/gui/item_list.h"
 #include "scene/gui/label.h"
 #include "scene/gui/line_edit.h"
+#include "scene/gui/menu_button.h"
 #include "scene/gui/option_button.h"
 #include "scene/gui/scroll_container.h"
+#include "scene/gui/separator.h"
 #include "scene/gui/spin_box.h"
 #include "scene/gui/split_container.h"
 #include "scene/gui/tab_container.h"
 #include "scene/gui/text_edit.h"
 #include "scene/gui/tree.h"
 #include "scene/main/timer.h"
+#include "servers/display/display_server.h"
+#include "servers/rendering/rendering_server.h"
 
 using HtmlUI::CssDeclaration;
 using HtmlUI::CssSourcePatcher;
@@ -682,9 +700,34 @@ const PaletteEntry PALETTE[] = {
 	{ "h3", "<h3>Heading</h3>" },
 	{ "ul > li", "<ul>\n\t<li>Item</li>\n</ul>" },
 	{ "li", "<li>Item</li>" },
+	// The form controls and the rest of what a settings screen or a confirm box is made of (task 648). The dialog comes open, so it can be
+	// designed: take `open` off for one a script shows with show_modal(). The template repeats once per row of the list its bind:for names.
+	{ "check box", "<label><input type=\"checkbox\"> Check box</label>" },
+	{ "slider", "<input type=\"range\" min=\"0\" max=\"100\" value=\"50\">" },
+	{ "select", "<select>\n\t<option>One</option>\n\t<option>Two</option>\n</select>" },
+	{ "textarea", "<textarea rows=\"3\"></textarea>" },
+	{ "label", "<label>Label</label>" },
+	{ "link", "<a href=\"#\">Link</a>" },
+	{ "dialog", "<dialog open aria-label=\"Dialog\">\n\t<p>Message</p>\n\t<button>OK</button>\n</dialog>" },
+	{ "template", "<template bind:for=\"item in items\" bind:key=\"item.id\">\n\t<div>{{ item.name }}</div>\n</template>" },
 	{ "godot-slot", "<godot-slot name=\"slot\"></godot-slot>" },
 };
-const int PALETTE_COUNT = 12;
+const int PALETTE_COUNT = sizeof(PALETTE) / sizeof(PALETTE[0]);
+
+// The pieces of the UI kit (kits/game_ui/ui_kit) the designer's palette adds once the project has the kit. They sit here with the elements
+// so every snippet the palettes drag into a page is in one table (task 743); the designer reads them through get_kit_palette_*().
+const PaletteEntry KIT_PALETTE[] = {
+	{ "Panel", "<div class=\"ui-panel\">\n\t<h2 class=\"ui-title\">Panel</h2>\n\t<p>Text</p>\n</div>" },
+	{ "Menu", "<nav class=\"ui-menu\">\n\t<button class=\"primary\">Play</button>\n\t<button>Options</button>\n\t<button class=\"danger\">Quit</button>\n</nav>" },
+	{ "Button", "<button class=\"primary\">Button</button>" },
+	{ "Danger button", "<button class=\"danger\">Delete</button>" },
+	{ "Setting row", "<label class=\"ui-row\"><span class=\"ui-row-label\">Setting</span><span class=\"ui-row-control\"><input type=\"checkbox\"></span></label>" },
+	{ "Badge", "<span class=\"ui-badge\">New</span>" },
+	{ "Title", "<h1 class=\"ui-title\">Title</h1>" },
+	{ "Subtitle", "<p class=\"ui-subtitle\">Subtitle</p>" },
+	{ "Meter", "<ui-meter label=\"Health\" kind=\"health\" value=\"80\" max=\"100\"></ui-meter>" },
+};
+const int KIT_PALETTE_COUNT = sizeof(KIT_PALETTE) / sizeof(KIT_PALETTE[0]);
 
 String _identifier_part(const String &p_text) {
 	String out;
@@ -718,7 +761,17 @@ String _simplify_whitespace(const String &p_text) {
 void HtmlUIEditor::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_file_text", "path", "text"), &HtmlUIEditor::set_file_text);
 	ClassDB::bind_method(D_METHOD("set_files_text", "texts"), &HtmlUIEditor::set_files_text);
+	ClassDB::bind_method(D_METHOD("set_matrix_active", "active"), &HtmlUIEditor::set_matrix_active);
+	ClassDB::bind_method(D_METHOD("is_matrix_active"), &HtmlUIEditor::is_matrix_active);
+	ClassDB::bind_method(D_METHOD("get_matrix_report"), &HtmlUIEditor::get_matrix_report);
+	ClassDB::bind_method(D_METHOD("reload_matrix"), &HtmlUIEditor::reload_matrix);
+	ClassDB::bind_method(D_METHOD("apply_matrix_preset", "name"), &HtmlUIEditor::apply_matrix_preset);
 	ClassDB::bind_method(D_METHOD("apply_step", "targets", "bases"), &HtmlUIEditor::apply_step);
+	ClassDB::bind_method(D_METHOD("create_files", "files"), &HtmlUIEditor::create_files);
+	ClassDB::bind_method(D_METHOD("delete_files", "paths"), &HtmlUIEditor::delete_files);
+	ClassDB::bind_method(D_METHOD("extract_component", "tag"), &HtmlUIEditor::extract_component);
+	ClassDB::bind_method(D_METHOD("get_extract_suggestion"), &HtmlUIEditor::get_extract_suggestion);
+	ClassDB::bind_method(D_METHOD("get_tokens_pane"), &HtmlUIEditor::get_tokens_pane);
 	ClassDB::bind_method(D_METHOD("has_unsaved_source"), &HtmlUIEditor::has_unsaved_source);
 	ClassDB::bind_method(D_METHOD("has_external_clash"), &HtmlUIEditor::has_external_clash);
 	ClassDB::bind_method(D_METHOD("resolve_external_clash", "keep_mine"), &HtmlUIEditor::resolve_external_clash);
@@ -729,6 +782,23 @@ void HtmlUIEditor::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("test_style_edit", "op", "selector", "property", "value"), &HtmlUIEditor::test_style_edit);
 	ClassDB::bind_method(D_METHOD("test_describe_styles"), &HtmlUIEditor::test_describe_styles);
 	ClassDB::bind_method(D_METHOD("get_designer_state"), &HtmlUIEditor::get_designer_state);
+	ClassDB::bind_method(D_METHOD("get_command_report"), &HtmlUIEditor::get_command_report);
+	ClassDB::bind_method(D_METHOD("run_command", "id"), &HtmlUIEditor::run_command);
+	ClassDB::bind_method(D_METHOD("get_command_unavailable", "id"), &HtmlUIEditor::get_command_unavailable);
+	ClassDB::bind_method(D_METHOD("get_context_menu"), &HtmlUIEditor::get_context_menu);
+	ClassDB::bind_method(D_METHOD("get_elements_dock"), &HtmlUIEditor::get_elements_dock);
+	ClassDB::bind_method(D_METHOD("get_element_properties"), &HtmlUIEditor::get_element_properties);
+	ClassDB::bind_method(D_METHOD("get_source_dock"), &HtmlUIEditor::get_source_dock);
+	ClassDB::bind_method(D_METHOD("get_styles_dock"), &HtmlUIEditor::get_styles_dock);
+	ClassDB::bind_method(D_METHOD("get_tabs"), &HtmlUIEditor::get_tabs);
+	ClassDB::bind_method(D_METHOD("is_source_shown"), &HtmlUIEditor::is_source_shown);
+	ClassDB::bind_method(D_METHOD("is_styles_shown"), &HtmlUIEditor::is_styles_shown);
+	ClassDB::bind_method(D_METHOD("show_source", "show"), &HtmlUIEditor::show_source, DEFVAL(true));
+	ClassDB::bind_method(D_METHOD("show_styles", "show"), &HtmlUIEditor::show_styles, DEFVAL(true));
+	ClassDB::bind_method(D_METHOD("is_source_floating"), &HtmlUIEditor::is_source_floating);
+	ClassDB::bind_method(D_METHOD("get_source_position"), &HtmlUIEditor::get_source_position);
+	ClassDB::bind_method(D_METHOD("get_dom_tree"), &HtmlUIEditor::get_dom_tree);
+	ClassDB::bind_method(D_METHOD("get_dom_filter"), &HtmlUIEditor::get_dom_filter);
 	ClassDB::bind_method(D_METHOD("get_layout_state"), &HtmlUIEditor::get_layout_state);
 	ClassDB::bind_method(D_METHOD("test_layout_toggle", "node", "on"), &HtmlUIEditor::test_layout_toggle);
 	ClassDB::bind_method(D_METHOD("test_refresh_layout"), &HtmlUIEditor::test_refresh_layout);
@@ -740,7 +810,30 @@ HtmlUIEditor::HtmlUIEditor() {
 	set_available_layouts(EditorDock::DOCK_LAYOUT_MAIN_SCREEN | EditorDock::DOCK_LAYOUT_FLOATING);
 	set_default_slot(EditorDock::DOCK_SLOT_MAIN_SCREEN);
 	cdp = memnew(HtmlUICdp(this));
+	elements_dock = memnew(HtmlUIElementsDock);
+	source_dock = memnew(HtmlUISourceDock);
+	styles_dock = memnew(HtmlUIStylesDock);
+	elements_dock_id = elements_dock->get_instance_id();
+	source_dock_id = source_dock->get_instance_id();
+	styles_dock_id = styles_dock->get_instance_id();
+	element_properties = memnew(HtmlUIElementProperties);
+	element_properties->set_host(this);
 	_build_ui();
+	set_process_shortcut_input(true);
+	if (!active_editor) {
+		active_editor = this;
+	}
+}
+
+HtmlUIEditor::~HtmlUIEditor() {
+	if (element_properties) {
+		// The Inspector must not be left holding what is about to go.
+		if (InspectorDock::get_singleton() && InspectorDock::get_inspector_singleton()->get_edited_object() == element_properties) {
+			InspectorDock::get_inspector_singleton()->edit(nullptr);
+		}
+		memdelete(element_properties);
+		element_properties = nullptr;
+	}
 }
 
 void HtmlUIEditor::_build_ui() {
@@ -758,6 +851,11 @@ void HtmlUIEditor::_build_ui() {
 	file_label->set_custom_minimum_size(Size2(160, 0) * EDSCALE);
 	file_label->set_text_overrun_behavior(TextServer::OVERRUN_TRIM_ELLIPSIS);
 	bar->add_child(file_label);
+	create_button = memnew(Button);
+	create_button->set_text(TTR("Create HTML Page..."));
+	create_button->set_tooltip_text(TTR("Make a new .html page and its style sheet for the HtmlView selected in the Scene dock (or a page of its own when none is selected), and open it here."));
+	create_button->connect(SceneStringName(pressed), callable_mp(this, &HtmlUIEditor::_create_pressed));
+	bar->add_child(create_button);
 	unsaved_label = memnew(Label);
 	unsaved_label->set_text(TTR("Unsaved"));
 	unsaved_label->set_tooltip_text(TTR("The Source view holds typing that is not saved yet. It saves a moment after you stop typing, and at once when you save the project, run it or open another file."));
@@ -771,6 +869,22 @@ void HtmlUIEditor::_build_ui() {
 	clash_button->hide();
 	clash_button->connect(SceneStringName(pressed), callable_mp(this, &HtmlUIEditor::_reopen_external_clash));
 	bar->add_child(clash_button);
+
+	// The tools come first, as icons with their keys in the tooltips (the 2D screen's way): pick an element, design on the canvas, move and resize,
+	// snap. Source and the cascade are not here: they are tabs of the bottom panel (task 733), one key or one click away.
+	pick_button = memnew(Button);
+	pick_button->set_name("PickTool");
+	pick_button->set_toggle_mode(true);
+	pick_button->set_theme_type_variation("FlatButton");
+	pick_button->set_accessibility_name(TTRC("Pick Element"));
+	pick_button->set_tooltip_text(TTR("Pick Element: point at an element of the preview to see its box model and name, click it to select it here and in the source. Esc cancels."));
+	pick_button->connect(SceneStringName(toggled), callable_mp(this, &HtmlUIEditor::_pick_toggled));
+	bar->add_child(pick_button);
+	tools = memnew(HtmlUIEditorTools(this));
+	designer = memnew(HtmlUIDesigner(this));
+	designer->build_toolbar(bar);
+	tools->build_toolbar(bar);
+	bar->add_child(memnew(VSeparator));
 
 	device_option = memnew(OptionButton);
 	for (int i = 0; i < DEVICE_COUNT; i++) {
@@ -803,6 +917,15 @@ void HtmlUIEditor::_build_ui() {
 	bar->add_child(zoom_option);
 	device_option->select(1);
 
+	matrix_button = memnew(Button);
+	matrix_button->set_name("MatrixTool");
+	matrix_button->set_text(TTR("Matrix"));
+	matrix_button->set_toggle_mode(true);
+	matrix_button->set_tooltip_text(TTR("Preview Matrix: the page at several sizes, themes, languages, text sizes and states at once. Click in any cell to select the element in all of them."));
+	matrix_button->set_theme_type_variation("FlatButton");
+	matrix_button->connect(SceneStringName(toggled), callable_mp(this, &HtmlUIEditor::set_matrix_active));
+	bar->add_child(matrix_button);
+
 	page_option = memnew(OptionButton);
 	page_option->set_tooltip_text(TTR("The page the preview shows while a style sheet is edited. Pages that link the sheet come first."));
 	page_option->set_fit_to_longest_item(false);
@@ -811,54 +934,38 @@ void HtmlUIEditor::_build_ui() {
 	page_option->connect(SceneStringName(item_selected), callable_mp(this, &HtmlUIEditor::_page_selected));
 	bar->add_child(page_option);
 
-	file_option = memnew(OptionButton);
-	file_option->set_tooltip_text(TTR("The file the source shows: this page, or a style sheet it links. The preview stays on the page."));
-	file_option->set_fit_to_longest_item(false);
-	file_option->set_auto_translate_mode(Node::AUTO_TRANSLATE_MODE_DISABLED);
-	file_option->hide();
-	file_option->connect(SceneStringName(item_selected), callable_mp(this, &HtmlUIEditor::_file_selected));
-	bar->add_child(file_option);
-
-	source_toggle = memnew(CheckButton);
-	source_toggle->set_text(TTR("Source"));
-	source_toggle->set_pressed_no_signal(true);
-	source_toggle->connect(SceneStringName(toggled), callable_mp(this, &HtmlUIEditor::_source_toggled));
-	bar->add_child(source_toggle);
-	beside_button = memnew(Button);
-	beside_button->set_toggle_mode(true);
-	beside_button->set_pressed_no_signal(true);
-	beside_button->set_text(TTR("Side by side"));
-	beside_button->set_tooltip_text(TTR("Show the source beside the preview. Under it when the window is too narrow to keep the preview a usable size."));
-	beside_button->connect(SceneStringName(toggled), callable_mp(this, &HtmlUIEditor::_beside_toggled));
-	bar->add_child(beside_button);
-	pick_button = memnew(Button);
-	pick_button->set_toggle_mode(true);
-	pick_button->set_text(TTR("Pick element"));
-	pick_button->set_tooltip_text(TTR("Point at an element of the preview to see its box model and name, click it to select it here and in the source. Esc cancels."));
-	pick_button->connect(SceneStringName(toggled), callable_mp(this, &HtmlUIEditor::_pick_toggled));
-	bar->add_child(pick_button);
-	tools = memnew(HtmlUIEditorTools(this));
-	tools->build_toolbar(bar);
-	designer = memnew(HtmlUIDesigner(this));
-	designer->build_toolbar(bar);
-
-	main_split = memnew(HSplitContainer);
-	main_split->set_v_size_flags(Control::SIZE_EXPAND_FILL);
-	main_split->connect(SceneStringName(resized), callable_mp(this, &HtmlUIEditor::_update_layout));
-	root->add_child(main_split);
-
-	// Left: DOM tree and palette.
+	// The page is the whole screen under the bar. The element tree is the HTML dock below Scene (html_ui_elements_dock.h), the properties are in
+	// the Inspector, Source and the cascade are the bottom panel's tabs (html_ui_bottom_docks.h).
+	// The element tree and the Elements list are not on this screen: they are in the HTML dock below Scene (html_ui_elements_dock.h), so the
+	// page gets the whole width. Built here because the tree is the screen's: its selection, drops and menus.
 	VSplitContainer *left = memnew(VSplitContainer);
-	left->set_custom_minimum_size(Size2(HtmlUI::PreviewLayout::MIN_DOM, 0) * EDSCALE);
-	main_split->add_child(left);
-	left_column = left;
+	left->set_custom_minimum_size(Size2(160, 0) * EDSCALE);
+	elements_dock->add_child(left);
 
 	VBoxContainer *dom_box = memnew(VBoxContainer);
 	dom_box->set_v_size_flags(Control::SIZE_EXPAND_FILL);
+	dom_box->set_stretch_ratio(3); // The tree is what the dock is for; the Elements list under it takes the smaller part.
 	left->add_child(dom_box);
-	Label *dom_title = memnew(Label);
-	dom_title->set_text(TTR("DOM"));
-	dom_box->add_child(dom_title);
+	HBoxContainer *dom_top = memnew(HBoxContainer);
+	dom_box->add_child(dom_top);
+	dom_add_button = memnew(Button);
+	dom_add_button->set_theme_type_variation("FlatButton");
+	dom_add_button->set_accessibility_name(TTRC("Add Element"));
+	dom_add_button->connect(SceneStringName(pressed), callable_mp(this, &HtmlUIEditor::_cmd_ask_element));
+	dom_top->add_child(dom_add_button);
+	dom_filter = memnew(LineEdit);
+	dom_filter->set_h_size_flags(Control::SIZE_EXPAND_FILL);
+	dom_filter->set_placeholder(TTR("Filter Elements"));
+	dom_filter->set_accessibility_name(TTRC("Filter Elements"));
+	dom_filter->set_tooltip_text(TTR("Shows the elements whose tag, id or class contains this text, and the elements around them."));
+	dom_filter->set_clear_button_enabled(true);
+	dom_filter->connect(SceneStringName(text_changed), callable_mp(this, &HtmlUIEditor::_dom_filter_changed));
+	dom_top->add_child(dom_filter);
+	dom_empty = memnew(Label);
+	dom_empty->set_autowrap_mode(TextServer::AUTOWRAP_WORD_SMART);
+	dom_empty->set_custom_minimum_size(Size2(100, 0) * EDSCALE);
+	dom_empty->set_text(TTR("Open an HTML page, or select an HtmlView in the Scene dock, to see its elements here."));
+	dom_box->add_child(dom_empty);
 	dom_tree = memnew(Tree);
 	dom_tree->set_hide_root(true);
 	dom_tree->set_v_size_flags(Control::SIZE_EXPAND_FILL);
@@ -887,6 +994,7 @@ void HtmlUIEditor::_build_ui() {
 
 	VBoxContainer *palette_box = memnew(VBoxContainer);
 	palette_box->set_v_size_flags(Control::SIZE_EXPAND_FILL);
+	palette_box->set_stretch_ratio(1);
 	left->add_child(palette_box);
 	Label *palette_title = memnew(Label);
 	palette_title->set_text(TTR("Elements"));
@@ -910,26 +1018,17 @@ void HtmlUIEditor::_build_ui() {
 	after->connect(SceneStringName(pressed), callable_mp(this, &HtmlUIEditor::_palette_insert).bind(false));
 	palette_buttons->add_child(after);
 
-	// Centre: preview over the source.
-	SplitContainer *right_split = memnew(SplitContainer);
-	right_split->set_h_size_flags(Control::SIZE_EXPAND_FILL);
-	main_split->add_child(right_split);
-	panels_split = right_split;
-
-	// The preview and the source: side by side, or one over the other when the window is too narrow to keep the preview usable.
-	centre = memnew(SplitContainer);
-	centre->set_h_size_flags(Control::SIZE_EXPAND_FILL);
-	centre->set_vertical(false);
-	centre->set_stretch_ratio(2.2); // Under the preview the Styles pane gets the smaller share.
-	right_split->add_child(centre);
-
+	// The page: the whole of the screen under the bar. The scroll bars only show when the page at its zoom is bigger than the room.
 	preview_scroll = memnew(ScrollContainer);
 	preview_scroll->set_v_size_flags(Control::SIZE_EXPAND_FILL);
 	preview_scroll->set_h_size_flags(Control::SIZE_EXPAND_FILL);
-	preview_scroll->set_stretch_ratio(1.7); // The preview gets more of the room than the source.
-	preview_scroll->set_custom_minimum_size(Size2(200, 160) * EDSCALE); // The layout (PreviewLayout) keeps it larger.
+	preview_scroll->set_custom_minimum_size(Size2(200, 160) * EDSCALE);
 	preview_scroll->connect(SceneStringName(resized), callable_mp(this, &HtmlUIEditor::_preview_resized));
-	centre->add_child(preview_scroll);
+	root->add_child(preview_scroll);
+	matrix = memnew(HtmlUIMatrix(this));
+	matrix->set_v_size_flags(Control::SIZE_EXPAND_FILL);
+	matrix->hide();
+	root->add_child(matrix);
 
 	holder = memnew(Control);
 	holder->set_clip_contents(true);
@@ -952,6 +1051,7 @@ void HtmlUIEditor::_build_ui() {
 		view->set("bind_preview", true);
 		stage->add_child(view);
 		view->connect("html_event", callable_mp(this, &HtmlUIEditor::_on_html_event));
+		view->connect(SceneStringName(gui_input), callable_mp(this, &HtmlUIEditor::_page_gui_input));
 	} else {
 		if (view_object) {
 			memdelete(view_object);
@@ -970,24 +1070,36 @@ void HtmlUIEditor::_build_ui() {
 	tools->build_overlay(stage);
 	designer->build_overlay(stage);
 
-	code_edit = memnew(CodeEdit);
-	code_edit->set_v_size_flags(Control::SIZE_EXPAND_FILL);
-	code_edit->set_draw_line_numbers(true);
-	code_edit->set_indent_size(4);
-	code_edit->set_auto_indent_enabled(true);
-	// A line longer than the column wraps: the source is never scrolled sideways to read the end of a tag.
-	code_edit->set_line_wrapping_mode(TextEdit::LINE_WRAPPING_BOUNDARY);
-	code_edit->set_h_size_flags(Control::SIZE_EXPAND_FILL);
-	code_edit->set_custom_minimum_size(Size2(160, 100) * EDSCALE);
-	code_edit->connect(SceneStringName(text_changed), callable_mp(this, &HtmlUIEditor::_code_text_changed));
-	code_edit->connect("caret_changed", callable_mp(this, &HtmlUIEditor::_caret_moved));
-	centre->add_child(code_edit);
-	// The same editor behaviour as the script editor's text tab: colours, folding, matching, comment toggle, smart typing.
-	html_code_editor = HtmlCodeEditor::attach(code_edit, "res://source.html");
-	// The Source view has no menus of its own: its context menu gets the comment, match, folding and reformat commands.
-	html_code_editor->add_context_menu_entries();
-	// The preview follows the code editor's own analysis: it never analyses the text again.
-	html_code_editor->connect("document_changed", callable_mp(this, &HtmlUIEditor::_code_document_changed));
+	// The Source dock: a header (which file the view holds and the editor's menus) over the code editor and its find bar. The file menu is
+	// hidden until the page links a style sheet.
+	VBoxContainer *source_box = memnew(VBoxContainer);
+	source_dock->add_child(source_box);
+	source_header = memnew(HBoxContainer);
+	source_box->add_child(source_header);
+	file_option = memnew(OptionButton);
+	file_option->set_tooltip_text(TTR("The file the source shows: this page, or a style sheet it links. The preview stays on the page."));
+	file_option->set_fit_to_longest_item(false);
+	file_option->set_auto_translate_mode(Node::AUTO_TRANSLATE_MODE_DISABLED);
+	file_option->hide();
+	file_option->connect(SceneStringName(item_selected), callable_mp(this, &HtmlUIEditor::_file_selected));
+	source_header->add_child(file_option);
+	source_position = memnew(Label);
+	source_position->set_h_size_flags(Control::SIZE_EXPAND_FILL);
+	source_position->set_horizontal_alignment(HORIZONTAL_ALIGNMENT_RIGHT);
+	source_position->add_theme_color_override(SceneStringName(font_color), Color(0.7, 0.7, 0.7));
+	source_header->add_child(source_position);
+	source_pages = memnew(VBoxContainer);
+	source_pages->set_v_size_flags(Control::SIZE_EXPAND_FILL);
+	source_pages->set_h_size_flags(Control::SIZE_EXPAND_FILL);
+	source_box->add_child(source_pages);
+	if (HtmlSourceEditor::is_available()) {
+		// The code editor's status bar says where the caret is: one place for it.
+		source_position->set_modulate(Color(1, 1, 1, 0));
+		find_bar = memnew(FindReplaceBar);
+		find_bar->hide();
+		source_box->add_child(find_bar);
+	}
+	_show_code_buffer("res://source.html", "res://source.html", String());
 
 	source_timer = memnew(Timer);
 	source_timer->set_one_shot(true);
@@ -1005,12 +1117,14 @@ void HtmlUIEditor::_build_ui() {
 	caret_timer->connect("timeout", callable_mp(this, &HtmlUIEditor::_sync_from_caret));
 	add_child(caret_timer);
 
-	// Right: panels.
+	// The cascade: the Styles dock of the bottom panel holds these tabs. What a page of them needs scrolls (every page sits in a scroll
+	// container, _wrap_tab_pages), so a tab never makes the dock, the bottom panel or the editor taller or wider than its room.
 	tabs = memnew(TabContainer);
-	tabs->set_custom_minimum_size(Size2(300, 0) * EDSCALE);
-	right_split->add_child(tabs);
+	tabs->set_custom_minimum_size(Size2(0, 0));
+	styles_dock->add_child(tabs);
 
-	VBoxContainer *styles_box = memnew(VBoxContainer);
+	// Styles: the rules on the left (they are wide and short, the shape of the bottom panel), the box model on the right.
+	HSplitContainer *styles_box = memnew(HSplitContainer);
 	styles_box->set_name(TTR("Styles"));
 	tabs->add_child(styles_box);
 	styles_pane = memnew(HtmlUIStylesPane);
@@ -1018,6 +1132,7 @@ void HtmlUIEditor::_build_ui() {
 	styles_pane->connect("style_op", callable_mp(this, &HtmlUIEditor::_style_op));
 	styles_pane->connect("source_requested", callable_mp(this, &HtmlUIEditor::_source_requested));
 	styles_pane->connect("forced_state_changed", callable_mp(this, &HtmlUIEditor::_forced_state_changed));
+	styles_pane->set_h_size_flags(Control::SIZE_EXPAND_FILL);
 	styles_box->add_child(styles_pane);
 	box_model = memnew(HtmlUIBoxModel);
 	box_model->set_editable(true);
@@ -1111,6 +1226,21 @@ void HtmlUIEditor::_build_ui() {
 	audit_list->connect("item_selected", callable_mp(this, &HtmlUIEditor::_audit_selected));
 	audit_box->add_child(audit_list);
 
+	tokens_pane = memnew(HtmlUITokensPane);
+	tokens_pane->connect("token_edited", callable_mp(this, &HtmlUIEditor::_token_edited));
+	tokens_pane->connect("import_requested", callable_mp_static(&HtmlUITokensImportDialog::show_dialog));
+	tabs->add_child(tokens_pane);
+
+	_wrap_tab_pages();
+	// The Attributes tab is what the Inspector shows now (task 731: the selected element's id, classes, text, styles and every raw
+	// attribute, with the same undo steps). The controls stay, hidden, so nothing that reaches them is lost, but the tab is not offered.
+	{
+		const int attributes_tab = tabs->get_tab_idx_from_control(Object::cast_to<Control>(attributes_tree->get_parent()->get_parent()));
+		if (attributes_tab >= 0) {
+			tabs->set_tab_hidden(attributes_tab, true);
+		}
+	}
+
 	status_label = memnew(Label);
 	status_label->set_text_overrun_behavior(TextServer::OVERRUN_TRIM_ELLIPSIS);
 	root->add_child(status_label);
@@ -1121,6 +1251,9 @@ void HtmlUIEditor::_build_ui() {
 void HtmlUIEditor::_notification(int p_what) {
 	switch (p_what) {
 		case NOTIFICATION_PREDELETE: {
+			if (active_editor == this) {
+				active_editor = nullptr;
+			}
 			if (cdp) {
 				memdelete(cdp);
 				cdp = nullptr;
@@ -1133,6 +1266,40 @@ void HtmlUIEditor::_notification(int p_what) {
 				memdelete(tools);
 				tools = nullptr;
 			}
+			// A dock belongs to the dock manager once it has one (open or closed, it has a parent); one it never had (a screen made
+			// without an editor, in the tests) is ours to free. The editor can have freed them already.
+			const auto free_unowned = [](ObjectID p_id) {
+				Node *dock = Object::cast_to<Node>(ObjectDB::get_instance(p_id));
+				if (dock && !dock->get_parent()) {
+					memdelete(dock);
+				}
+			};
+			free_unowned(elements_dock_id);
+			free_unowned(source_dock_id);
+			free_unowned(styles_dock_id);
+			elements_dock = nullptr;
+			source_dock = nullptr;
+			styles_dock = nullptr;
+		} break;
+		case NOTIFICATION_THEME_CHANGED: {
+			if (dom_add_button) {
+				dom_add_button->set_button_icon(get_editor_theme_icon(SNAME("Add")));
+			}
+			// The tools of the bar are icons (the 2D screen's way), each with its key in the tooltip.
+			const auto icon = [this](Control *p_tool, const StringName &p_icon) {
+				Button *b = Object::cast_to<Button>(p_tool);
+				if (b) {
+					b->set_button_icon(get_editor_theme_icon(p_icon));
+				}
+			};
+			icon(pick_button, SNAME("ColorPick"));
+			if (designer) {
+				icon(designer->get_toggle(), SNAME("ToolSelect"));
+			}
+			if (tools) {
+				icon(tools->get_edit_toggle(), SNAME("ToolMove"));
+				icon(tools->get_snap_check(), SNAME("Snap"));
+			}
 		} break;
 		case NOTIFICATION_READY: {
 			if (EditorFileSystem::get_singleton()) {
@@ -1141,6 +1308,7 @@ void HtmlUIEditor::_notification(int p_what) {
 			// A script's set_setting() does not send NOTIFICATION_EDITOR_SETTINGS_CHANGED (only the settings dialog does): the signal is on every change.
 			if (EditorSettings::get_singleton()) {
 				EditorSettings::get_singleton()->connect("settings_changed", callable_mp(this, &HtmlUIEditor::_devtools_settings_changed));
+				EditorSettings::get_singleton()->connect("settings_changed", callable_mp(this, &HtmlUIEditor::_source_settings_changed));
 			}
 			cdp->settings_changed();
 		} break;
@@ -1148,6 +1316,158 @@ void HtmlUIEditor::_notification(int p_what) {
 			// Only while the DevTools listener is on: the setting off means no process at all.
 			cdp->poll();
 		} break;
+		case NOTIFICATION_VISIBILITY_CHANGED: {
+			if (is_visible_in_tree()) {
+				_update_command_tooltips();
+				// The tree is a tab with FileSystem, which is the tab that is showing: when this screen comes up, bring the tree's tab up
+				// with it (an open dock only; one the user closed or floated stays as it is).
+				if (elements_dock && elements_dock->is_dock_open() && EditorDockManager::get_singleton()) {
+					elements_dock->make_visible();
+				}
+			}
+		} break;
+	}
+}
+
+// ---- The Source view's editors (task 404) ----
+
+String HtmlUIEditor::_code_key(const String &p_path) const {
+	// Text of a resource has a made up path that two resources can share: each keeps its own editor and undo history.
+	HashMap<String, Ref<Resource>>::ConstIterator it = inline_files.find(p_path);
+	return it && it->value.is_valid() ? vformat("%s#%d", p_path, it->value->get_instance_id()) : p_path;
+}
+
+void HtmlUIEditor::_connect_code_edit() {
+	code_edit->set_h_size_flags(Control::SIZE_EXPAND_FILL);
+	code_edit->set_custom_minimum_size(Size2(160, 100) * EDSCALE);
+	code_edit->connect(SceneStringName(text_changed), callable_mp(this, &HtmlUIEditor::_code_text_changed));
+	code_edit->connect("caret_changed", callable_mp(this, &HtmlUIEditor::_caret_moved));
+	code_edit->connect(SceneStringName(focus_entered), callable_mp(this, &HtmlUIEditor::_source_focused));
+	// The preview follows the code editor's own analysis: it never analyses the text again.
+	html_code_editor->connect("document_changed", callable_mp(this, &HtmlUIEditor::_code_document_changed));
+}
+
+void HtmlUIEditor::_show_code_buffer(const String &p_key, const String &p_path, const String &p_text) {
+	bool fresh = false;
+	if (HtmlSourceEditor::is_available()) {
+		HtmlSourceEditor **found = source_editors.getptr(p_key);
+		HtmlSourceEditor *page = found ? *found : nullptr;
+		if (!page) {
+			fresh = true;
+			page = memnew(HtmlSourceEditor);
+			page->set_v_size_flags(Control::SIZE_EXPAND_FILL);
+			source_pages->add_child(page);
+			page->setup(p_path);
+			source_editors[p_key] = page;
+			code_edit = page->get_code_edit();
+			html_code_editor = page->get_html_code_editor();
+			_connect_code_edit();
+			// After the HTML and CSS editor's own key handling, which was connected first.
+			code_edit->connect(SceneStringName(gui_input), callable_mp(this, &HtmlUIEditor::_source_gui_input));
+			page->get_code_editor()->connect("zoomed", callable_mp(this, &HtmlUIEditor::_source_zoomed));
+		}
+		if (source_editor && source_editor != page) {
+			source_editor->hide();
+			source_editor->get_html_code_editor()->release_buffer();
+		}
+		source_editor = page;
+		page->show();
+		code_edit = page->get_code_edit();
+		html_code_editor = page->get_html_code_editor();
+		page->set_find_replace_bar(find_bar);
+		// The menus are made with the first file: the HTML commands' shortcuts are not registered yet while the screen is built.
+		if (!source_menus && p_key != "res://source.html") {
+			source_menus = page->create_edit_menu(nullptr);
+			source_header->add_child(source_menus);
+			source_header->move_child(source_menus, file_option->get_index() + 1);
+			for (int i = 0; i < source_menus->get_child_count(); i++) {
+				MenuButton *button = Object::cast_to<MenuButton>(source_menus->get_child(i));
+				if (button) {
+					button->get_popup()->connect("about_to_popup", callable_mp(this, &HtmlUIEditor::_source_menu_popup).bind(button));
+				}
+			}
+		}
+		if (source_menus) {
+			page->take_menus(Object::cast_to<ScriptEditorBase::EditMenusBase>(source_menus));
+		}
+		page->get_code_editor()->set_zoom_factor(source_zoom);
+	} else if (!code_edit) {
+		fresh = true;
+		code_edit = memnew(CodeEdit);
+		code_edit->set_v_size_flags(Control::SIZE_EXPAND_FILL);
+		code_edit->set_draw_line_numbers(true);
+		code_edit->set_indent_size(4);
+		code_edit->set_auto_indent_enabled(true);
+		source_pages->add_child(code_edit);
+		html_code_editor = HtmlCodeEditor::attach(code_edit, p_path);
+		// A bare CodeEdit has no menus: its context menu gets the comment, match, folding and reformat commands.
+		html_code_editor->add_context_menu_entries();
+		_connect_code_edit();
+	}
+	const bool other_file = p_key != source_key;
+	source_key = p_key;
+	html_code_editor->set_path(p_path);
+	if (code_edit->get_text() != p_text) {
+		code_edit->set_text(p_text);
+	}
+	// Undo must not reach back to nothing, or (with the one plain CodeEdit) into another file's text.
+	if (fresh || (other_file && !source_editor)) {
+		code_edit->clear_undo_history();
+	}
+}
+
+void HtmlUIEditor::_source_gui_input(const Ref<InputEvent> &p_event) {
+	if (!source_editor || code_edit->get_viewport()->is_input_handled()) {
+		return;
+	}
+	if (source_editor->handle_shortcut(p_event, Object::cast_to<ScriptEditorBase::EditMenusBase>(source_menus))) {
+		code_edit->accept_event();
+	}
+}
+
+void HtmlUIEditor::_source_focused() {
+	// Deferred: writing a file can hand the focus back while the write is still under way.
+	callable_mp(this, &HtmlUIEditor::_refresh_from_outside).call_deferred();
+}
+
+// The script editor's tab of the same file holds the one unsaved copy: what was typed there is here when the Source view is used again.
+void HtmlUIEditor::_refresh_from_outside() {
+	if (updating_ui || code_path.is_empty() || !external_file.is_empty() || !(inline_files.has(code_path) || FileAccess::exists(code_path))) {
+		return;
+	}
+	PackedStringArray files;
+	files.push_back(code_path);
+	_file_changed_on_disk(files);
+}
+
+// The dock is at the foot of the window: a menu opened under its button would be a short strip that scrolls. It opens upwards there.
+void HtmlUIEditor::_source_menu_popup(MenuButton *p_button) {
+	PopupMenu *popup = p_button->get_popup();
+	const Rect2 button = p_button->get_screen_rect();
+	const Rect2i screen = DisplayServer::get_singleton()->screen_get_usable_rect(p_button->get_window()->get_current_screen());
+	const int height = popup->get_contents_minimum_size().y;
+	const int below = screen.get_end().y - button.get_end().y;
+	const int above = button.position.y - screen.position.y;
+	if (!screen.has_area() || height <= below || above <= below) {
+		return;
+	}
+	const int fits = MIN(height, above);
+	popup->set_max_size(Size2i(RS::get_singleton()->get_maximum_viewport_size().width, fits));
+	popup->set_position(Point2i(popup->get_position().x, button.position.y - fits));
+	popup->set_size(Size2i(popup->get_size().x, fits));
+}
+
+void HtmlUIEditor::_source_zoomed(float p_zoom) {
+	source_zoom = p_zoom;
+}
+
+void HtmlUIEditor::_source_settings_changed() {
+	const EditorSettings *settings = EditorSettings::get_singleton();
+	if (!settings->check_changed_settings_in_group("text_editor") && !settings->check_changed_settings_in_group("interface/editor/fonts")) {
+		return;
+	}
+	for (const KeyValue<String, HtmlSourceEditor *> &kv : source_editors) {
+		kv.value->update_settings();
 	}
 }
 
@@ -1186,6 +1506,9 @@ void HtmlUIEditor::edit_document(const Ref<Resource> &p_document) {
 	inline_path = String();
 	inline_css_path = String();
 	inline_files.clear();
+	if (dom_filter && document != p_document && !dom_filter->get_text().is_empty()) {
+		dom_filter->clear(); // A filter is about the page it was typed for.
+	}
 	document = p_document;
 	if (document.is_null()) {
 		clear_document();
@@ -1260,8 +1583,8 @@ void HtmlUIEditor::edit_document(const Ref<Resource> &p_document) {
 																																											   : (valid_file ? (code_role == CODE_PAGE ? path : vformat(TTR("%s on %s"), code_path, path.is_empty() ? TTR("(no page)") : path)) : String()));
 	_rescan();
 	updating_ui = true;
-	html_code_editor->set_path(has_text ? code_path : String("res://source.html"));
-	code_edit->set_text(code_text);
+	const String shown_path = has_text ? code_path : String("res://source.html");
+	_show_code_buffer(_code_key(shown_path), shown_path, code_text);
 	updating_ui = false;
 	loaded_path = String();
 	_set_preview_sheets();
@@ -1857,6 +2180,21 @@ void HtmlUIEditor::_commit_file_text(const String &p_action, const String &p_fil
 	_commit_step(p_action, now, old);
 }
 
+String HtmlUIEditor::get_sheet_text(const String &p_file) const {
+	String text;
+	return FileAccess::exists(p_file) && _current_text(p_file, text) ? text : String();
+}
+
+void HtmlUIEditor::write_sheet_text(const String &p_action, const String &p_file, const String &p_text) {
+	if (FileAccess::exists(p_file)) {
+		_commit_file_text(p_action, p_file, get_sheet_text(p_file), p_text);
+		return;
+	}
+	Dictionary created;
+	created[p_file] = p_text;
+	_commit_step(p_action, Dictionary(), Dictionary(), created);
+}
+
 void HtmlUIEditor::_commit_files_text(const String &p_action, const Vector<HtmlUI::DesignerWrite> &p_writes) {
 	Dictionary now, old;
 	for (const HtmlUI::DesignerWrite &w : p_writes) {
@@ -1875,22 +2213,33 @@ void HtmlUIEditor::_commit_files_text(const String &p_action, const Vector<HtmlU
 	_commit_step(p_action, now, old);
 }
 
-void HtmlUIEditor::_commit_step(const String &p_action, const Dictionary &p_now, const Dictionary &p_old) {
+void HtmlUIEditor::_commit_step(const String &p_action, const Dictionary &p_now, const Dictionary &p_old, const Dictionary &p_new_files) {
 	Dictionary merged;
 	String clash;
 	if (!_merge_step(p_now, p_old, merged, clash)) {
 		_show_status(vformat(TTR("%s was not done: %s changed in the same place since the editor read it. Reload it, or save the Source view, and try again."), p_action, clash.get_file()), true);
 		return;
 	}
+	PackedStringArray new_paths;
+	for (const KeyValue<Variant, Variant> &kv : p_new_files) {
+		new_paths.push_back(kv.key);
+	}
 	EditorUndoRedoManager *ur = EditorUndoRedoManager::get_singleton();
 	if (!ur) {
+		create_files(p_new_files);
 		apply_step(p_now, p_old); // No undo history (unit tests): the text is written.
 		return;
 	}
 	// The history keeps the step's own texts, not whole files as they are now: undo and redo merge them into what the file holds then.
 	ur->create_action(p_action, UndoRedo::MERGE_DISABLE, this, false, false);
+	if (!p_new_files.is_empty()) {
+		ur->add_do_method(this, "create_files", p_new_files);
+	}
 	ur->add_do_method(this, "apply_step", p_now, p_old);
 	ur->add_undo_method(this, "apply_step", p_old, p_now);
+	if (!p_new_files.is_empty()) {
+		ur->add_undo_method(this, "delete_files", new_paths);
+	}
 	ur->commit_action();
 }
 
@@ -1974,6 +2323,7 @@ void HtmlUIEditor::_apply_html_edits(const String &p_action, const Vector<Source
 // ---- Refresh ----
 
 void HtmlUIEditor::_refresh_all() {
+	_update_create_button();
 	_refresh_dom_tree();
 	_reload_preview();
 	_refresh_selection_panels();
@@ -2015,6 +2365,7 @@ void HtmlUIEditor::_refresh_dom_tree() {
 			dom_tree->deselect_all();
 		}
 		updating_ui = false;
+		_update_dom_empty();
 		return;
 	}
 	dom_signature = signature;
@@ -2053,6 +2404,79 @@ void HtmlUIEditor::_refresh_dom_tree() {
 		dom_items[selected_node]->select(0);
 	}
 	updating_ui = false;
+	_apply_dom_filter();
+}
+
+// The filter box of the element tree: an element stays when its tag, id or class has the text, and so do the elements around it.
+void HtmlUIEditor::_dom_filter_changed(const String &p_text) {
+	_apply_dom_filter();
+}
+
+void HtmlUIEditor::_apply_dom_filter() {
+	const String needle = dom_filter ? dom_filter->get_text().strip_edges().to_lower() : String();
+	Vector<int> elements;
+	tree.get_elements(elements);
+	HashSet<int> keep; // The elements that match, and every element above one that does.
+	if (!needle.is_empty()) {
+		// Children come after their parents: backwards, a parent is decided once its children are.
+		for (int i = elements.size() - 1; i >= 0; i--) {
+			const int node = elements[i];
+			if (keep.has(node) || _node_label(node).to_lower().contains(needle)) {
+				keep.insert(node);
+				if (tree.is_valid_node(tree.get(node).parent)) {
+					keep.insert(tree.get(node).parent);
+				}
+			}
+		}
+	}
+	for (const KeyValue<int, TreeItem *> &E : dom_items) {
+		const bool shown = needle.is_empty() || keep.has(E.key);
+		E.value->set_visible(shown);
+		if (!needle.is_empty() && shown) {
+			E.value->set_collapsed(false); // A match is not left inside a closed branch.
+		}
+	}
+	if (!needle.is_empty()) {
+		// The first match, so the result is not left scrolled out of sight.
+		for (int node : elements) {
+			if (keep.has(node) && dom_items.has(node)) {
+				dom_tree->scroll_to_item(dom_items[node]);
+				break;
+			}
+		}
+	} else if (dom_items.has(selected_node)) {
+		dom_tree->scroll_to_item(dom_items[selected_node]); // The filter was cleared: back to the element being edited.
+	}
+	_update_dom_empty();
+}
+
+void HtmlUIEditor::_update_dom_empty() {
+	if (!dom_empty || !dom_tree) {
+		return;
+	}
+	const bool has_elements = !dom_items.is_empty();
+	bool any_visible = false;
+	for (const KeyValue<int, TreeItem *> &E : dom_items) {
+		if (E.value->is_visible()) {
+			any_visible = true;
+			break;
+		}
+	}
+	if (!has_elements) {
+		dom_empty->set_text(document.is_null() ? TTR("Open an HTML page, or select an HtmlView in the Scene dock, to see its elements here.") : TTR("This page has no elements yet. Add one with the + button."));
+	} else if (!any_visible) {
+		dom_empty->set_text(TTR("No element matches the filter."));
+	}
+	dom_empty->set_visible(!any_visible);
+}
+
+bool HtmlUIEditor::is_dom_shown() const {
+	return elements_dock && elements_dock->is_visible_in_tree();
+}
+
+TreeItem *HtmlUIEditor::get_dom_item(int p_node) const {
+	HashMap<int, TreeItem *>::ConstIterator found = dom_items.find(p_node);
+	return found ? found->value : nullptr;
 }
 
 void HtmlUIEditor::_reload_preview() {
@@ -2061,6 +2485,8 @@ void HtmlUIEditor::_reload_preview() {
 	}
 	if (path.is_empty()) {
 		view->call("load_html_string", String(), String());
+		marked_source = String();
+		matrix->mark_stale();
 		cdp->document_reloaded();
 		return;
 	}
@@ -2085,6 +2511,8 @@ void HtmlUIEditor::_reload_preview() {
 		view->call("set_scroll_offset", scroll);
 	}
 	loaded_path = path;
+	marked_source = marked;
+	matrix->mark_stale();
 	stats.reloads++;
 	stats.last_reload_ms = (OS::get_singleton()->get_ticks_usec() - started) / 1000.0;
 	stats.worst_reload_ms = MAX(stats.worst_reload_ms, stats.last_reload_ms);
@@ -2093,6 +2521,7 @@ void HtmlUIEditor::_reload_preview() {
 	tools->document_reloaded();
 	designer->document_reloaded();
 	_refresh_changes();
+	_refresh_tokens();
 	cdp->document_reloaded();
 }
 
@@ -2174,6 +2603,56 @@ void HtmlUIEditor::_size_changed(double p_value) {
 	_refresh_overlay();
 }
 
+// ---- The preview matrix ----
+
+void HtmlUIEditor::set_matrix_active(bool p_active) {
+	if (!matrix || !view || p_active == matrix->is_visible()) {
+		if (matrix_button) {
+			matrix_button->set_pressed_no_signal(matrix && matrix->is_visible());
+		}
+		return;
+	}
+	if (p_active) {
+		// Design and Pick work on the single preview.
+		designer->set_active(false);
+		pick_button->set_pressed(false);
+	}
+	matrix_button->set_pressed_no_signal(p_active);
+	preview_scroll->set_visible(!p_active);
+	matrix->set_visible(p_active);
+	matrix->set_active(p_active);
+	// The size and zoom of the toolbar are the single preview's; they stay, greyed, so that nothing jumps about.
+	const String why = p_active ? TTR("The single preview's size and zoom. Each cell of the matrix has its own, in its menu.") : String();
+	device_option->set_disabled(p_active || size_emulated);
+	width_spin->set_editable(!p_active && !size_emulated);
+	height_spin->set_editable(!p_active && !size_emulated);
+	zoom_option->set_disabled(p_active);
+	device_option->set_tooltip_text(why);
+	zoom_option->set_tooltip_text(why);
+	if (!p_active) {
+		_apply_zoom();
+		_refresh_overlay();
+	}
+}
+
+bool HtmlUIEditor::is_matrix_active() const {
+	return matrix && matrix->is_visible();
+}
+
+Array HtmlUIEditor::get_matrix_report() const {
+	return matrix ? matrix->get_report() : Array();
+}
+
+void HtmlUIEditor::reload_matrix() {
+	if (matrix) {
+		matrix->reload_all();
+	}
+}
+
+bool HtmlUIEditor::apply_matrix_preset(const String &p_name) {
+	return matrix && matrix->apply_preset(p_name);
+}
+
 void HtmlUIEditor::_zoom_selected(int p_index) {
 	zoom_fit = p_index == 0;
 	if (!zoom_fit) {
@@ -2188,18 +2667,14 @@ void HtmlUIEditor::_preview_resized() {
 	}
 }
 
-void HtmlUIEditor::_source_toggled(bool p_on) {
-	code_edit->set_visible(p_on);
-	_update_layout();
-}
-
 // ---- Selection ----
 
 String HtmlUIEditor::_computed(const Variant &p_element, const String &p_property) const {
-	if (!view) {
+	const Ref<HtmlElement> element = p_element;
+	if (!view || element.is_null()) {
 		return String();
 	}
-	return view->call("get_computed_style", p_element, p_property);
+	return element->get_computed_style(p_property);
 }
 
 bool HtmlUIEditor::_read_box(const Variant &p_element, HtmlUIOverlay::Box &r_box) const {
@@ -2275,7 +2750,7 @@ int HtmlUIEditor::test_node_at(const Point2 &p_point) {
 	if (!view) {
 		return -1;
 	}
-	return _node_for_element(view->call("get_element_at", p_point));
+	return _node_for_element(view->call("get_element_at_point", p_point));
 }
 
 void HtmlUIEditor::test_click_node(int p_node) {
@@ -2285,8 +2760,8 @@ void HtmlUIEditor::test_click_node(int p_node) {
 	_select_node(p_node);
 	if (was_picking) {
 		pick_button->set_pressed(false);
-		if (p_node >= 0 && !source_toggle->is_pressed()) {
-			source_toggle->set_pressed(true);
+		if (p_node >= 0 && !is_source_shown()) {
+			show_source(true);
 		}
 	}
 }
@@ -2310,6 +2785,26 @@ void HtmlUIEditor::_show_hover(int p_node) {
 }
 
 void HtmlUIEditor::_dom_tree_gui_input(const Ref<InputEvent> &p_event) {
+	// The command list's keys of the element tree (Delete, Duplicate, Move) and its right-click menu.
+	if (HtmlUI::HtmlUICommands::dispatch(this, p_event, HtmlUI::EditorCommand::TREE)) {
+		dom_tree->accept_event();
+		return;
+	}
+	Ref<InputEventMouseButton> mb = p_event;
+	if (mb.is_valid() && mb->is_pressed() && mb->get_button_index() == MouseButton::RIGHT) {
+		TreeItem *clicked = dom_tree->get_item_at_position(mb->get_position());
+		if (clicked && !document.is_null()) {
+			const int node = clicked->get_metadata(0);
+			if (!selection.has(node)) {
+				_select_node(node);
+			}
+		}
+		if (!document.is_null()) {
+			open_context_menu(HtmlUI::EditorCommand::TREE_MENU, dom_tree->get_screen_transform().xform(mb->get_position()));
+			dom_tree->accept_event();
+		}
+		return;
+	}
 	Ref<InputEventMouseMotion> mm = p_event;
 	if (mm.is_null()) {
 		return;
@@ -2364,6 +2859,9 @@ void HtmlUIEditor::_select_source_location(int p_node) {
 void HtmlUIEditor::_forced_state_changed(bool p_hover, bool p_active, bool p_focus) {
 	if (view && selected_node >= 0) {
 		view->call("set_forced_state", _element_for_node(selected_node), p_hover, p_active, p_focus);
+		if (matrix->is_visible()) {
+			matrix->selection_changed();
+		}
 	}
 }
 
@@ -2392,6 +2890,9 @@ void HtmlUIEditor::_select_node(int p_node, bool p_update_tree, bool p_reveal) {
 		updating_ui = false;
 	}
 	_refresh_selection_panels();
+	if (selected_node >= 0) {
+		_show_element_in_inspector(false);
+	}
 	if (p_reveal) {
 		_clear_rule_tint();
 		if (selected_node >= 0) {
@@ -2427,6 +2928,10 @@ void HtmlUIEditor::_dom_item_selected() {
 	}
 	TreeItem *item = dom_tree->get_selected();
 	_select_node(item ? (int)item->get_metadata(0) : -1, false);
+	// Choosing an element in the dock is about the page: show the screen that has it, unless it is already there.
+	if (item && !is_visible_in_tree() && EditorNode::get_singleton() && EditorInterface::get_singleton()) {
+		EditorInterface::get_singleton()->set_main_screen_editor("UI");
+	}
 }
 
 void HtmlUIEditor::_refresh_selection_panels() {
@@ -2434,6 +2939,7 @@ void HtmlUIEditor::_refresh_selection_panels() {
 	_refresh_styles(); // And the Computed pane, which lists the declarations the Styles pane has.
 	_refresh_attributes();
 	_refresh_events();
+	_refresh_element_inspector();
 	tools->selection_changed();
 	designer->selection_changed();
 }
@@ -2444,6 +2950,9 @@ void HtmlUIEditor::_refresh_overlay() {
 }
 
 void HtmlUIEditor::_refresh_selection_overlay() {
+	if (matrix && matrix->is_visible()) {
+		matrix->selection_changed();
+	}
 	overlay->clear_hover();
 	overlay->clear_selection();
 	box_model->clear();
@@ -2475,8 +2984,8 @@ void HtmlUIEditor::_refresh_styles() {
 	Variant el = _element_for_node(selected_node);
 	Array inherited;
 	if (el.get_type() == Variant::OBJECT) {
-		matched_entries = view->call("get_matched_declarations", el);
-		inherited = view->call("get_inherited_declarations", el);
+		matched_entries = Ref<HtmlElement>(el)->get_matched_declarations();
+		inherited = Ref<HtmlElement>(el)->get_inherited_declarations();
 	}
 	HtmlUIStyleFiles::TextSource text;
 	text.set_own(path, source);
@@ -2604,8 +3113,8 @@ void HtmlUIEditor::_refresh_computed() {
 	if (selected_node >= 0 && view) {
 		Variant el = _element_for_node(selected_node);
 		if (el.get_type() == Variant::OBJECT) {
-			computed = view->call("get_computed_styles", el);
-			const PackedStringArray names = view->call("get_default_computed_properties", el);
+			computed = Ref<HtmlElement>(el)->get_computed_styles();
+			const PackedStringArray names = Ref<HtmlElement>(el)->get_default_computed_properties();
 			for (const String &n : names) {
 				defaults.push_back(n);
 			}
@@ -2616,6 +3125,7 @@ void HtmlUIEditor::_refresh_computed() {
 
 // A declaration under a computed property was chosen: the Styles pane shows its rule, and the file view where it is.
 void HtmlUIEditor::_computed_rule_requested(const String &p_rule_key, const String &p_file, int p_line) {
+	show_styles();
 	tabs->set_current_tab(0);
 	styles_pane->reveal_rule(p_rule_key);
 	_source_requested(p_file, p_line);
@@ -2639,18 +3149,10 @@ void HtmlUIEditor::_refresh_attributes() {
 			item->set_metadata(0, n.attributes[i].name);
 			item->add_button(1, get_editor_theme_icon(SNAME("Remove")), 0, false, TTR("Remove attribute"));
 		}
-		bool only_text = !HtmlSourceTree::is_void_tag(n.tag) && n.span.is_valid();
 		String text;
-		for (int i = 0; i < n.children.size(); i++) {
-			const HtmlSourceNode &c = tree.get(n.children[i]);
-			if (c.type == HtmlSourceNode::ELEMENT) {
-				only_text = false;
-			} else if (c.type == HtmlSourceNode::TEXT) {
-				text += source.substr(c.span.begin, c.span.end - c.span.begin);
-			}
-		}
+		const bool only_text = _selected_text(text);
 		element_text->set_editable(only_text);
-		element_text->set_text(only_text ? text.strip_edges().xml_unescape() : String());
+		element_text->set_text(only_text ? text : String());
 	}
 	updating_ui = false;
 }
@@ -2862,6 +3364,10 @@ Variant HtmlUIEditor::_dom_get_drag_data(const Point2 &p_point, Control *p_from)
 bool HtmlUIEditor::_dom_can_drop_data(const Point2 &p_point, const Variant &p_data, Control *p_from) const {
 	Dictionary d = p_data;
 	const String type = d.get("type", "");
+	if (type == "files" || type == "files_and_dirs") {
+		// A file from the FileSystem dock: an image, a component or a style sheet the page can use (task 648).
+		return designer && designer->has_file_drops(p_data) && dom_tree->get_item_at_position(p_point);
+	}
 	if (type != "html_ui_node" && type != "html_ui_insert") {
 		return false;
 	}
@@ -2905,6 +3411,13 @@ void HtmlUIEditor::_dom_drop_data(const Point2 &p_point, const Variant &p_data, 
 		}
 	}
 	String err;
+	const String drop_type = d.get("type", "");
+	if (drop_type == "files" || drop_type == "files_and_dirs") {
+		if (designer) {
+			designer->drop_files_at(parent, before, p_data);
+		}
+		return;
+	}
 	if (String(d.get("type", "")) == "html_ui_insert") {
 		const String markup = String(d.get("html", String())).replace("\t", SourceText::detect_indent_unit(source));
 		int offset = -1;
@@ -2955,6 +3468,18 @@ String HtmlUIEditor::get_palette_label(int p_index) {
 
 String HtmlUIEditor::get_palette_html(int p_index) {
 	return p_index >= 0 && p_index < PALETTE_COUNT ? String(PALETTE[p_index].html) : String();
+}
+
+int HtmlUIEditor::get_kit_palette_size() {
+	return KIT_PALETTE_COUNT;
+}
+
+String HtmlUIEditor::get_kit_palette_label(int p_index) {
+	return p_index >= 0 && p_index < KIT_PALETTE_COUNT ? String(KIT_PALETTE[p_index].label) : String();
+}
+
+String HtmlUIEditor::get_kit_palette_html(int p_index) {
+	return p_index >= 0 && p_index < KIT_PALETTE_COUNT ? String(KIT_PALETTE[p_index].html) : String();
 }
 
 void HtmlUIEditor::_delete_selected() {
@@ -3056,6 +3581,216 @@ void HtmlUIEditor::_palette_insert(bool p_inside) {
 void HtmlUIEditor::_palette_activated(int p_index) {
 	palette->select(p_index);
 	_palette_insert(true);
+}
+
+// ---- The Create button of the empty screen (task 648) ----
+
+bool HtmlUIEditor::is_create_button_visible() const {
+	return create_button && create_button->is_visible();
+}
+
+void HtmlUIEditor::_update_create_button() {
+	if (create_button) {
+		create_button->set_visible(document.is_null());
+	}
+}
+
+::Node *HtmlUIEditor::_selected_html_view() const {
+	if (test_scene_root) {
+		return test_scene_root->is_class("HtmlView") ? test_scene_root : nullptr;
+	}
+	if (!EditorNode::get_singleton() || !EditorNode::get_singleton()->get_editor_selection()) {
+		return nullptr;
+	}
+	const TypedArray<Node> nodes = EditorNode::get_singleton()->get_editor_selection()->get_selected_nodes();
+	if (nodes.size() != 1) {
+		return nullptr;
+	}
+	::Node *node = Object::cast_to<::Node>(nodes[0]);
+	return node && node->is_class("HtmlView") ? node : nullptr;
+}
+
+String HtmlUIEditor::_default_page_path(const ::Node *p_view) const {
+	::Node *root = test_scene_root ? nullptr : (EditorNode::get_singleton() ? EditorNode::get_singleton()->get_edited_scene() : nullptr);
+	String dir = "res://";
+	if (root && !root->get_scene_file_path().is_empty()) {
+		dir = root->get_scene_file_path().get_base_dir().path_join("");
+	}
+	String base_name = p_view ? String(p_view->get_name()).to_snake_case() : String("page");
+	if (base_name.is_empty()) {
+		base_name = "page";
+	}
+	String candidate = dir + base_name + ".html";
+	for (int i = 2; FileAccess::exists(candidate) || FileAccess::exists(candidate.get_basename() + ".css"); i++) {
+		candidate = dir + vformat("%s_%d.html", base_name, i);
+	}
+	return candidate;
+}
+
+void HtmlUIEditor::_create_pressed() {
+	::Node *html_view = _selected_html_view();
+	create_view_id = html_view ? html_view->get_instance_id() : ObjectID();
+	if (create_dialog) {
+		create_dialog->queue_free();
+		create_dialog = nullptr;
+	}
+	{
+		// One for each press, gone when it closes: the screen holds no file dialog of its own between presses.
+		create_dialog = memnew(EditorFileDialog);
+		create_dialog->set_file_mode(EditorFileDialog::FILE_MODE_SAVE_FILE);
+		create_dialog->set_access(EditorFileDialog::ACCESS_RESOURCES);
+		create_dialog->set_title(TTR("Create HTML Page"));
+		create_dialog->clear_filters();
+		create_dialog->add_filter("*.html", TTR("HTML page"));
+		create_dialog->connect("file_selected", callable_mp(this, &HtmlUIEditor::_create_path_chosen));
+		create_dialog->connect(SceneStringName(visibility_changed), callable_mp(this, &HtmlUIEditor::_create_dialog_visibility));
+		add_child(create_dialog);
+	}
+	create_dialog->set_current_path(_default_page_path(html_view));
+	create_dialog->popup_file_dialog();
+}
+
+void HtmlUIEditor::_create_dialog_visibility() {
+	if (create_dialog && !create_dialog->is_visible()) {
+		create_dialog->queue_free();
+		create_dialog = nullptr;
+	}
+}
+
+void HtmlUIEditor::_create_path_chosen(const String &p_path) {
+	::Node *html_view = create_view_id.is_valid() ? Object::cast_to<::Node>(ObjectDB::get_instance(create_view_id)) : nullptr;
+	String file = p_path;
+	if (!file.has_extension("html")) {
+		file += ".html";
+	}
+	create_page(html_view, file);
+}
+
+Error HtmlUIEditor::create_page(::Node *p_view, const String &p_path) {
+	if (!p_path.begins_with("res://") && !p_path.begins_with("user://")) {
+		_show_status(TTR("A page can only be made inside the project."), true);
+		return ERR_INVALID_PARAMETER;
+	}
+	if (!p_path.has_extension("html")) {
+		_show_status(TTR("The page's name must end in .html."), true);
+		return ERR_INVALID_PARAMETER;
+	}
+	if (FileAccess::exists(p_path)) {
+		_show_status(vformat(TTR("%s is already there. Choose another name, or open it."), p_path.get_file()), true);
+		return ERR_ALREADY_EXISTS;
+	}
+	const String css_path = p_path.get_basename() + ".css";
+	const String page_title = p_view ? String(p_view->get_name()) : p_path.get_file().get_basename().capitalize();
+	const String page = vformat("<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n\t<meta charset=\"utf-8\">\n\t<title>%s</title>\n\t<link rel=\"stylesheet\" href=\"%s\">\n</head>\n<body>\n\t<h1>%s</h1>\n\t<p>Drag elements here from the Design tab, or type in the Source view.</p>\n</body>\n</html>\n", page_title.xml_escape(), css_path.get_file(), page_title.xml_escape());
+	const String sheet = "body {\n\tmargin: 0;\n\tpadding: 16px;\n\tfont: 16px/1.4 sans-serif;\n\tcolor: #eaf0ff;\n}\n";
+	Error err = OK;
+	{
+		Ref<FileAccess> f = FileAccess::open(p_path, FileAccess::WRITE, &err);
+		if (f.is_null()) {
+			_show_status(vformat(TTR("%s could not be written."), p_path), true);
+			return err == OK ? ERR_CANT_CREATE : err;
+		}
+		f->store_string(page);
+	}
+	if (!FileAccess::exists(css_path)) {
+		Ref<FileAccess> f = FileAccess::open(css_path, FileAccess::WRITE, &err);
+		if (f.is_valid()) {
+			f->store_string(sheet);
+		}
+	}
+	if (EditorFileSystem::get_singleton()) {
+		EditorFileSystem::get_singleton()->update_file(p_path);
+		EditorFileSystem::get_singleton()->update_file(css_path);
+	}
+	Ref<Resource> doc = ResourceLoader::load(p_path, "", ResourceLoader::CACHE_MODE_REPLACE);
+	if (doc.is_null()) {
+		_show_status(vformat(TTR("%s was written but could not be opened."), p_path), true);
+		return ERR_CANT_OPEN;
+	}
+	if (p_view) {
+		const Ref<Resource> before = p_view->get("document");
+		EditorUndoRedoManager *ur = EditorUndoRedoManager::get_singleton();
+		if (ur) {
+			ur->create_action(TTR("Create HTML Page"), UndoRedo::MERGE_DISABLE, p_view);
+			ur->add_do_property(p_view, "document", doc);
+			ur->add_undo_property(p_view, "document", before);
+			ur->commit_action();
+		} else {
+			p_view->set("document", doc);
+		}
+		set_node_sheets(p_view->get("stylesheets"));
+	}
+	edit_document(doc);
+	_show_status(vformat(TTR("Created %s and %s."), p_path.get_file(), css_path.get_file()));
+	return OK;
+}
+
+// ---- Copy, Cut and Paste of elements (task 648) ----
+
+// The headless display server has no clipboard (it prints an error when asked); the others do.
+static bool _has_system_clipboard() {
+	return DisplayServer::get_singleton() && DisplayServer::get_singleton()->get_name() != "headless";
+}
+
+void HtmlUIEditor::_copy_selected(bool p_cut) {
+	if (selected_node < 0) {
+		return;
+	}
+	Vector<int> nodes = selection;
+	if (!nodes.has(selected_node)) {
+		nodes.push_back(selected_node);
+	}
+	String err;
+	const Vector<String> markups = HtmlUI::DesignerPatch::extract(source, tree, nodes, &err);
+	if (markups.is_empty()) {
+		_show_status(err.is_empty() ? TTR("Nothing was copied.") : err, true);
+		return;
+	}
+	element_clipboard = markups;
+	if (_has_system_clipboard()) {
+		DisplayServer::get_singleton()->clipboard_set(String("\n").join(markups));
+	}
+	if (!p_cut) {
+		_show_status(markups.size() > 1 ? vformat(TTR("Copied %d elements."), markups.size()) : TTR("Copied the element."));
+		return;
+	}
+	const Vector<SourceEdit> edits = HtmlUI::DesignerPatch::remove(source, tree, nodes, &err);
+	_apply_html_edits(markups.size() > 1 ? vformat(TTR("Cut %d elements"), markups.size()) : TTR("Cut element"), edits, err);
+}
+
+// What a paste would put in: the elements Copy kept, unless the system clipboard has been changed since (then its text, when it is HTML).
+String HtmlUIEditor::_why_nothing_to_paste(const HtmlUIEditor *p_editor) {
+	const String page = _why_no_page(p_editor);
+	if (!page.is_empty()) {
+		return page;
+	}
+	String clip;
+	if (_has_system_clipboard()) {
+		clip = DisplayServer::get_singleton()->clipboard_get().strip_edges();
+	}
+	if (!clip.is_empty()) {
+		return clip.begins_with("<") ? String() : TTR("The clipboard holds text that is not HTML. Copy an element first.");
+	}
+	return p_editor->element_clipboard.is_empty() ? TTR("Nothing to paste. Copy or cut an element first.") : String();
+}
+
+void HtmlUIEditor::_paste_elements() {
+	const String why = _why_nothing_to_paste(this);
+	if (!why.is_empty()) {
+		_show_status(why, true);
+		return;
+	}
+	Vector<String> markups = element_clipboard;
+	if (_has_system_clipboard()) {
+		const String clip = DisplayServer::get_singleton()->clipboard_get().strip_edges();
+		if (!clip.is_empty() && clip != String("\n").join(element_clipboard).strip_edges()) {
+			markups.clear();
+			markups.push_back(clip.replace("\r\n", "\n"));
+		}
+	}
+	if (designer) {
+		designer->paste_near_selection(markups, markups.size() > 1 ? vformat(TTR("Paste %d elements"), markups.size()) : TTR("Paste element"));
+	}
 }
 
 // ---- Plugin ----
@@ -3190,7 +3925,15 @@ void HtmlUIEditor::_audit_selected(int p_index) {
 
 HtmlUIEditorPlugin::HtmlUIEditorPlugin() {
 	editor = memnew(HtmlUIEditor);
+	// The selected element's rows in the Inspector (html_ui_element_inspector.h).
+	element_inspector_plugin.instantiate();
+	add_inspector_plugin(element_inspector_plugin);
 	EditorDockManager::get_singleton()->add_dock(editor);
+	// The element tree: a dock below Scene, with FileSystem (Editor > Editor Layout keeps where the user put it).
+	EditorDockManager::get_singleton()->add_dock(editor->get_elements_dock());
+	// Source and the cascade: two tabs of the bottom panel, beside Output and Debugger, closed until chosen so the page has the screen.
+	EditorDockManager::get_singleton()->add_dock(editor->get_source_dock());
+	EditorDockManager::get_singleton()->add_dock(editor->get_styles_dock());
 	// The colour variables of the project's style sheets in every colour picker (stylesheet_colors.h); after the editor has finished
 	// starting, since it reads EditorFileSystem.
 	callable_mp_static(&EditorStylesheetColors::create).call_deferred();
@@ -3200,6 +3943,7 @@ HtmlUIEditorPlugin::HtmlUIEditorPlugin() {
 	callable_mp_static(&EditorHtmlLanguage::create).call_deferred();
 	// Project > Tools > Add UI Kit...
 	EditorNode::get_singleton()->add_tool_menu_item(TTR("Add UI Kit..."), callable_mp_static(&HtmlUI::UiKitInstaller::show_dialog));
+	EditorNode::get_singleton()->add_tool_menu_item(TTR("Import Design Tokens..."), callable_mp_static(&HtmlUITokensImportDialog::show_dialog));
 	// Project > Tools > Preview Theme Variant: the project as dark, high-contrast or at a larger rem, in the editor only.
 	HtmlUI::ThemeVariantPreview::install();
 	// The outline, size handles and pointer reach of an HtmlView3D panel in the 3D viewport.
@@ -3216,12 +3960,16 @@ void HtmlUIEditorPlugin::_add_panel_gizmo() {
 }
 
 HtmlUIEditorPlugin::~HtmlUIEditorPlugin() {
+	if (element_inspector_plugin.is_valid()) {
+		remove_inspector_plugin(element_inspector_plugin);
+	}
 	if (panel_gizmo.is_valid()) {
 		remove_node_3d_gizmo_plugin(panel_gizmo);
 	}
 	StylesheetLinkEditor::uninstall();
 	HtmlUI::ThemeVariantPreview::uninstall();
 	EditorNode::get_singleton()->remove_tool_menu_item(TTR("Add UI Kit..."));
+	EditorNode::get_singleton()->remove_tool_menu_item(TTR("Import Design Tokens..."));
 	EditorStylesheetColors::destroy();
 	EditorHtmlLanguage::destroy();
 }

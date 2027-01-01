@@ -36,6 +36,9 @@ try {
 	if (!verdict.ok) {
 		throw new Error(`not the real GPU: ${verdict.why}`);
 	}
+	// A WebGL 2 export draws through another path than the adapter above: ask it too, on a page of the same browser.
+	const webgl = await evaluate(chrome.page, `(() => { const gl = document.createElement('canvas').getContext('webgl2'); if (!gl) return 'none'; const info = gl.getExtension('WEBGL_debug_renderer_info'); return String(gl.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER)); })()`);
+	console.error('webgl renderer:', webgl);
 	navigate(chrome.page, url, 0); // Not awaited: the page measures while it loads and we poll for the result.
 	let result = null;
 	for (let i = 0; i < 1800; i++) {
@@ -49,7 +52,14 @@ try {
 	if (!result) {
 		throw new Error('no BENCH_RESULT within 30 minutes');
 	}
-	result.meta.browser = { version: chrome.version, adapter };
+	if (result.failed) {
+		throw new Error(`the bench failed: ${result.failed}`);
+	}
+	const method = result.meta?.renderer ?? result.method;
+	if (method === 'gl_compatibility' && /llvmpipe|swiftshader|software|^none$/i.test(webgl)) {
+		throw new Error(`software WebGL 2: ${webgl}`);
+	}
+	result.meta = { ...result.meta, browser: { version: chrome.version, adapter, webgl } };
 	fs.writeFileSync(outFile, JSON.stringify(result));
 	code = 0;
 } catch (e) {

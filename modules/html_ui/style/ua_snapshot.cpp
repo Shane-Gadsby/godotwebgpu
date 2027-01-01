@@ -392,41 +392,23 @@ bool tokens_equal(const CssTokenList &p_a, const CssTokenList &p_b) {
 template <bool W>
 void ser_selector_list(Ar<W> &ar, SelectorList &l);
 
-// Four hashes of which the last ones are often not used: how many are written, then those.
-template <bool W>
-void ser_hashes(Ar<W> &ar, uint32_t (&h)[4]) {
-	uint8_t n = 0;
-	if constexpr (W) {
-		for (int i = 0; i < 4; i++) {
-			n = h[i] ? i + 1 : n;
-		}
-	}
-	ar.u8(n);
-	if (n > 4) {
-		ar.ok = false;
-		return;
-	}
-	for (int i = 0; i < 4; i++) {
-		if (i < n) {
-			ar.fixed32(h[i]);
-		} else if constexpr (!W) {
-			h[i] = 0;
-		}
-	}
-}
-
 template <bool W>
 void ser_simple(Ar<W> &ar, SimpleSelector &s) {
 	ar.en(s.type);
 	ar.en(s.attr_op);
-	ar.flag(s.case_insensitive);
+	bool case_insensitive = s.case_insensitive;
+	ar.flag(case_insensitive);
+	s.case_insensitive = case_insensitive;
 	ar.en(s.pseudo);
 	ar.en(s.pseudo_element);
 	ar.name(s.name);
-	ar.str(s.value);
-	ar.i32(s.nth_a);
-	ar.i32(s.nth_b);
-	bool has_argument = W && s.argument;
+	String value = W ? s.value() : String();
+	ar.str(value);
+	int32_t nth_a = W ? s.nth_a() : 0;
+	int32_t nth_b = W ? s.nth_b() : 0;
+	ar.i32(nth_a);
+	ar.i32(nth_b);
+	bool has_argument = W && s.argument();
 	ar.flag(has_argument);
 	if (has_argument) {
 		if (ar.depth >= 16) {
@@ -439,25 +421,69 @@ void ser_simple(Ar<W> &ar, SimpleSelector &s) {
 			~Leave() { depth--; }
 		} leave{ ar.depth };
 		if constexpr (W) {
-			ser_selector_list(ar, const_cast<SelectorList &>(*s.argument));
+			ser_selector_list(ar, const_cast<SelectorList &>(*s.argument()));
 		} else {
 			SelectorList *list = nullptr;
-			s.argument_holder = css_new_selector_list_holder(list);
-			s.argument = list;
+			s.set_extra(css_new_selector_list_holder(list));
 			ser_selector_list(ar, *list);
 		}
+	}
+	if constexpr (!W) {
+		if (!value.is_empty()) {
+			if (s.has_extra) {
+				ar.ok = false; // a value and a selector list in one simple selector: the parser makes none
+				return;
+			}
+			s.set_value(value);
+		}
+		s.set_nth(nth_a, nth_b);
 	}
 }
 
 template <bool W>
 void ser_selector(Ar<W> &ar, Selector &s) {
-	vec(ar, s.compounds, [&](CompoundSelector &c) {
-		ar.en(c.combinator);
-		vec(ar, c.simple, [&](SimpleSelector &ss) { ser_simple(ar, ss); });
-	});
+	// The compounds of a selector are flat in memory (task 775); the bytes are as they were: the number of compounds, then for each its
+	// combinator and its simple selectors.
+	uint32_t n = W ? (uint32_t)s.compounds.size() : 0;
+	ar.uvar(n);
+	if constexpr (W) {
+		int start = 0;
+		for (uint32_t i = 0; i < n && ar.ok; i++) {
+			const CompoundSelector c = s.compounds.at_start(start);
+			ar.en(c.combinator);
+			uint32_t len = (uint32_t)c.simple.size();
+			ar.uvar(len);
+			for (int k = 0; k < c.simple.size() && ar.ok; k++) {
+				ser_simple(ar, const_cast<SimpleSelector &>(c.simple[k]));
+			}
+			start = s.compounds.next_start(start);
+		}
+	} else {
+		if (!ar.ok || n > ar.remaining()) {
+			ar.ok = false;
+			return;
+		}
+		s.compounds.clear();
+		for (uint32_t i = 0; i < n && ar.ok; i++) {
+			CompoundBuild c;
+			ar.en(c.combinator);
+			uint32_t len = 0;
+			ar.uvar(len);
+			if (!ar.ok || len > ar.remaining()) {
+				ar.ok = false;
+				return;
+			}
+			c.simple.resize(len);
+			for (uint32_t k = 0; k < len && ar.ok; k++) {
+				ser_simple(ar, c.simple[k]);
+			}
+			if (ar.ok && !s.compounds.take(c)) {
+				ar.ok = false;
+			}
+		}
+	}
 	ar.u32(s.specificity);
 	ar.en(s.pseudo_element);
-	ser_hashes(ar, s.ancestor_hashes);
 }
 
 template <bool W>
@@ -481,7 +507,8 @@ template <bool W>
 void ser_rule(Ar<W> &ar, CssRule &r) {
 	bool plain = false;
 	if constexpr (W) {
-		plain = r.type == CSS_RULE_STYLE && r.nested_rules.is_empty() && r.at_name == StringName() && r.prelude.is_empty() && r.child_rules.is_empty() && r.layer_names.is_empty() && r.scope_start.selectors.is_empty() && r.scope_end.selectors.is_empty() && !r.scope_start.scope_root && !r.scope_end.scope_root && !r.has_scope_end && !r.import_has_layer && r.import_layer.is_empty() && r.keyframes.is_empty() && r.name.is_empty();
+		const CssAtRuleFields &c = r.at();
+		plain = r.type == CSS_RULE_STYLE && r.nested_rules.is_empty() && c.at_name == StringName() && c.prelude.is_empty() && c.child_rules.is_empty() && c.layer_names.is_empty() && c.scope_start.selectors.is_empty() && c.scope_end.selectors.is_empty() && !c.scope_start.scope_root && !c.scope_end.scope_root && !c.has_scope_end && !c.import_has_layer && c.import_layer.is_empty() && c.keyframes.is_empty() && c.name.is_empty();
 	}
 	ar.flag(plain);
 	ar.en(r.type);
@@ -494,16 +521,17 @@ void ser_rule(Ar<W> &ar, CssRule &r) {
 		return;
 	}
 	int_vec(ar, r.nested_rules);
-	ar.name(r.at_name);
-	ser_tokens(ar, r.prelude);
-	int_vec(ar, r.child_rules);
-	vec(ar, r.layer_names, [&](String &s) { ar.str(s); });
-	ser_selector_list(ar, r.scope_start);
-	ser_selector_list(ar, r.scope_end);
-	ar.flag(r.has_scope_end);
-	ar.flag(r.import_has_layer);
-	ar.str(r.import_layer);
-	vec(ar, r.keyframes, [&](CssKeyframe &k) {
+	CssAtRuleFields &a = r.at_mut();
+	ar.name(a.at_name);
+	ser_tokens(ar, a.prelude);
+	int_vec(ar, a.child_rules);
+	vec(ar, a.layer_names, [&](String &s) { ar.str(s); });
+	ser_selector_list(ar, a.scope_start);
+	ser_selector_list(ar, a.scope_end);
+	ar.flag(a.has_scope_end);
+	ar.flag(a.import_has_layer);
+	ar.str(a.import_layer);
+	vec(ar, a.keyframes, [&](CssKeyframe &k) {
 		vec(ar, k.offsets, [&](float &f) {
 			uint32_t bits = 0;
 			if constexpr (W) {
@@ -517,7 +545,7 @@ void ser_rule(Ar<W> &ar, CssRule &r) {
 		vec(ar, k.declarations, [&](CssDeclaration &d) { ser_declaration(ar, d); });
 		ar.span(k.span);
 	});
-	ar.str(r.name);
+	ar.str(a.name);
 }
 
 template <bool W>
@@ -558,8 +586,8 @@ struct Pointers {
 					simple_ids[&ss] = simples.size();
 				}
 				simples.push_back(&ss);
-				if (ss.argument) {
-					add(*ss.argument);
+				if (ss.argument()) {
+					add(*ss.argument());
 				}
 			}
 		}
@@ -572,8 +600,8 @@ struct Pointers {
 	void add(const CssStyleSheetData &p_sheet) {
 		for (const CssRule &r : p_sheet.rules) {
 			add(r.selectors);
-			add(r.scope_start);
-			add(r.scope_end);
+			add(r.at().scope_start);
+			add(r.at().scope_end);
 		}
 	}
 };
@@ -934,7 +962,7 @@ void ser_index(Ar<W> &ar, Index &u, const IndexContext &c, const Index *p_base) 
 void schema(uint32_t (&r_words)[3]) {
 	r_words[0] = CSS_PROP_COUNT;
 	r_words[1] = PSEUDO_ELEMENT_COUNT;
-	r_words[2] = Impl::FP_MAX_LEAVES;
+	r_words[2] = 256; // (the cap on fingerprint leaves there was: kept so a snapshot made with it still reads)
 }
 
 void put32(LocalVector<uint8_t> &r_out, uint32_t v) {

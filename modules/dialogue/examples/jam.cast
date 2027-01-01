@@ -1,0 +1,5 @@
+// res://dialogue/jam.cast
+// Speakers the Wild Jam conversations share. A cast file holds speaker declarations and nothing else.
+speaker narrator "" color:#cfd6e6
+speaker tell "" color:#9aa7c4
+speaker captain "Captain" color:#e6b450

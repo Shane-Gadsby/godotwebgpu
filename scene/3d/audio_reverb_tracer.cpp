@@ -75,7 +75,7 @@ AudioReverbTracer::AudioReverbTracer() {
 }
 
 AudioReverbTracer::~AudioReverbTracer() {
-	if (connected && SceneTree::get_singleton()) {
+	if (SceneTree::get_singleton() && SceneTree::get_singleton()->is_connected(SNAME("physics_frame"), callable_mp(this, &AudioReverbTracer::_update))) {
 		SceneTree::get_singleton()->disconnect(SNAME("physics_frame"), callable_mp(this, &AudioReverbTracer::_update));
 	}
 	singleton = nullptr;
@@ -87,9 +87,9 @@ void AudioReverbTracer::register_player(AudioStreamPlayer3D *p_player) {
 	}
 	players.push_back(p_player);
 	SceneTree *tree = SceneTree::get_singleton();
-	if (!connected && tree) {
+	// Asked of the tree, not remembered: the unit tests make a new SceneTree for every case.
+	if (tree && !tree->is_connected(SNAME("physics_frame"), callable_mp(this, &AudioReverbTracer::_update))) {
 		tree->connect(SNAME("physics_frame"), callable_mp(this, &AudioReverbTracer::_update));
-		connected = true;
 	}
 }
 
@@ -112,8 +112,9 @@ bool AudioReverbTracer::PhysicsScene::cast(const Vector3 &p_from, const Vector3 
 	r_hit.position = result.position;
 	r_hit.normal = result.normal;
 	const AudioOcclusionTracer::Material material = materials->get_material_for(result.collider_id);
-	r_hit.absorption[0] = material.absorption[0];
-	r_hit.absorption[1] = material.absorption[1];
+	for (int b = 0; b < AudioReverb::BANDS; b++) {
+		r_hit.absorption[b] = material.absorption[b];
+	}
 	return true;
 }
 

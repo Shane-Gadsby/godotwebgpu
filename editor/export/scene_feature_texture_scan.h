@@ -37,3 +37,7 @@
 // turn on. Used by the web export (which writes it into the exported project's settings) and by the shader baker's
 // WebGPU target (which bakes the scene shader with the same answer). webgpu_notes/TASKS.md 4.122.
 int64_t scene_feature_textures_for_export(const Ref<EditorExportPreset> &p_preset);
+
+// The project's scenes, resources and scripts (and what its importers produced) that hold p_text: the same files and
+// the same reading as above. For what else an export only needs for a project that uses it.
+Vector<String> project_files_naming(const char *p_text);

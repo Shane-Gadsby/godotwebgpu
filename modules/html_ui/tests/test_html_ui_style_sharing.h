@@ -90,6 +90,9 @@ static Vector<StringName> compared_properties() {
 // A description of the first difference between what the two rigs computed, or an empty string. The DOMs are the same
 // document, node for node.
 static String compare_rigs(Rig &p_on, Rig &p_off) {
+	// (an update leaves the elements below a subtree no element of which read a changed custom property on the old map: settled, the styles are compared slot by slot)
+	p_on.engine.settle_custom_maps(p_on.dom, p_on.result);
+	p_off.engine.settle_custom_maps(p_off.dom, p_off.result);
 	const Vector<StringName> props = compared_properties();
 	for (uint32_t i = 0; i < p_on.dom.size(); i++) {
 		if (p_on.dom.is_alive(i) != p_off.dom.is_alive(i)) {
@@ -292,8 +295,8 @@ TEST_CASE("[HtmlUI][StyleSharing] style attributes that are nearly the same text
 	const StringName p("--p");
 	auto style = [&](int p_i) -> const ComputedStyle & { return rig.result.styles[rig.dom.get(rig.dom.get_element_by_id("p" + itos(p_i))).style_index]; };
 	for (int i = 18; i < 90; i++) {
-		CHECK(style(i).orphans == style(i % 9).orphans);
-		CHECK(style(i).widows == style(i % 9).widows);
+		CHECK(style(i).inherited_text().orphans == style(i % 9).inherited_text().orphans);
+		CHECK(style(i).inherited_text().widows == style(i % 9).inherited_text().widows);
 		CHECK(style(i).flex_grow == style(i % 9).flex_grow);
 		CHECK(StyleEngine::get_property_value_text(style(i), p) == StyleEngine::get_property_value_text(style(i % 9), p));
 	}

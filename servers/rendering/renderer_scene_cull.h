@@ -294,6 +294,8 @@ public:
 			FLAG_VISIBILITY_DEPENDENCY_FADE_CHILDREN = (1 << 22),
 			FLAG_GEOM_PROJECTOR_SOFTSHADOW_DIRTY = (1 << 23),
 			FLAG_IGNORE_ALL_CULLING = (1 << 24),
+			// Left out of the directional light's cascades: its shadow there is drawn otherwise.
+			FLAG_NO_DIRECTIONAL_SHADOW = (1 << 25),
 		};
 
 		uint32_t flags = 0;
@@ -489,6 +491,8 @@ public:
 		HashSet<Instance *> visibility_dependencies;
 		uint32_t visibility_dependencies_depth = 0;
 		float transparency = 0.0f;
+		float dither_fade = 1.0f;
+		bool skip_directional_shadow = false;
 		Scenario *scenario = nullptr;
 		SelfList<Instance> scenario_item;
 
@@ -749,7 +753,19 @@ public:
 
 	public:
 		bool is_shadow_dirty() const { return shadow_dirty_count != 0; }
-		void make_shadow_dirty() { shadow_dirty_count = light_intersects_multiple_cameras ? 1 : 2; }
+		// What each face of an omni light's cube shadow holds: a face is drawn again when its number changed.
+		uint64_t shadow_face_versions[6] = { 1, 1, 1, 1, 1, 1 };
+		uint8_t shadow_animated_faces = 0; // Faces with a caster that changes on its own, drawn every frame.
+
+		void make_shadow_dirty_faces(uint8_t p_faces) {
+			shadow_dirty_count = light_intersects_multiple_cameras ? 1 : 2;
+			for (int i = 0; i < 6; i++) {
+				if (p_faces & (1 << i)) {
+					shadow_face_versions[i]++;
+				}
+			}
+		}
+		void make_shadow_dirty() { make_shadow_dirty_faces(0x3f); }
 		void detect_light_intersects_multiple_cameras(uint32_t p_frame_id) {
 			// We need to detect the case where shadow updates are occurring
 			// more than once per frame. In this case, we need to turn off
@@ -1085,6 +1101,8 @@ public:
 	virtual void instance_set_surface_override_material(RID p_instance, int p_surface, RID p_material);
 	virtual void instance_set_visible(RID p_instance, bool p_visible);
 	virtual void instance_geometry_set_transparency(RID p_instance, float p_transparency);
+	virtual void instance_geometry_set_dither_fade(RID p_instance, float p_fade);
+	virtual void instance_geometry_set_skip_directional_shadow(RID p_instance, bool p_skip);
 
 	virtual void instance_teleport(RID p_instance);
 
@@ -1204,13 +1222,14 @@ public:
 	void _scene_cull_threaded(uint32_t p_thread, CullData *cull_data);
 	void _scene_cull(CullData &cull_data, InstanceCullResult &cull_result, uint64_t p_from, uint64_t p_to);
 	static void _scene_particles_set_view_axis(RID p_particles, const Vector3 &p_axis, const Vector3 &p_up_axis);
-	_FORCE_INLINE_ bool _visibility_parent_check(const CullData &p_cull_data, const InstanceData &p_instance_data);
+	_FORCE_INLINE_ bool _visibility_parent_check(const Scenario *p_scenario, const InstanceData &p_instance_data);
 
 	bool _render_reflection_probe_step(Instance *p_instance, int p_step);
 
 	LocalVector<RendererSceneRender::RaytracingInstance> raytracing_instances_scratch;
 	LocalVector<RID> raytracing_lights_scratch;
-	void _gather_raytracing_instances(Scenario *p_scenario);
+	bool _raytracing_hidden_by_visibility_range(Scenario *p_scenario, const Instance *p_instance, const Vector3 &p_camera_position, uint64_t p_viewport_mask);
+	void _gather_raytracing_instances(Scenario *p_scenario, const Vector3 &p_camera_position, uint64_t p_viewport_mask);
 	virtual bool is_pipeline_precompile_supported() const { return scene_render != nullptr && scene_render->is_pipeline_precompile_supported(); }
 	virtual void precompile_pipelines(BitField<RSE::PipelineFeature> p_features) {
 		if (scene_render != nullptr) {
@@ -1236,6 +1255,7 @@ public:
 	virtual void render_probes();
 
 	TypedArray<Image> bake_render_uv2(RID p_base, const TypedArray<RID> &p_material_overrides, const Size2i &p_image_size);
+	void bake_render_uv2_async(RID p_base, const TypedArray<RID> &p_material_overrides, const Size2i &p_image_size, const Callable &p_callback);
 	PackedByteArray bake_render_area_light_atlas(const TypedArray<RID> &p_area_light_textures, const TypedArray<Rect2> &p_area_light_atlas_texture_rects, const Size2i &p_size, int p_mipmaps);
 
 	//pass to scene render
@@ -1316,6 +1336,9 @@ public:
 	PASS4(environment_set_tonemap, RID, RSE::EnvironmentToneMapper, float, float)
 	PASS2(environment_set_tonemap_agx_contrast, RID, float)
 	PASS6(environment_set_tonemap_custom, RID, float, float, float, float, float)
+	PASS7(environment_set_tonemap_custom_grade, RID, RSE::EnvironmentTonemapWorkingSpace, float, float, float, bool, bool)
+	PASS4(environment_set_scene_grading, RID, bool, float, float)
+	PASS7(environment_set_scene_grading_range, RID, RSE::EnvironmentSceneGradingRange, const Color &, const Color &, const Color &, const Color &, const Vector3 &)
 	PASS1RC(RSE::EnvironmentToneMapper, environment_get_tone_mapper, RID)
 	PASS1RC(float, environment_get_exposure, RID)
 	PASS3RC(float, environment_get_white, RID, bool, float)
@@ -1378,6 +1401,7 @@ public:
 	PASS8(environment_set_atmosphere_scattering, RID, const Color &, float, float, float, float, float, float)
 	PASS4(environment_set_atmosphere_look, RID, bool, const Color &, float)
 	PASS6(environment_set_atmosphere_sun, RID, float, float, float, float, float)
+	PASS3(environment_set_atmosphere_overcast, RID, float, float)
 	PASS6(environment_set_atmosphere_night, RID, bool, float, float, float, const Basis &)
 	PASS5(environment_set_atmosphere_medium, RID, const Color &, const Color &, float, float)
 

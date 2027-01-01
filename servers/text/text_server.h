@@ -392,6 +392,20 @@ public:
 	virtual void font_set_scale(const RID &p_font_rid, int64_t p_size, double p_scale) = 0;
 	virtual double font_get_scale(const RID &p_font_rid, int64_t p_size) const = 0;
 
+	// A caller that draws glyphs itself (HtmlView) can keep what font_draw_glyph() would look up, for plain bitmap glyphs, until
+	// the generation changes. A text server that does not track that returns a generation of 0, and nothing may be kept.
+	struct GlyphQuad {
+		RID texture; // Invalid: there is nothing to draw for this glyph.
+		Rect2 uv;
+		Point2 offset;
+		Size2 size;
+	};
+	virtual uint64_t font_get_glyph_quads_generation() const { return 0; } // Changes when a kept quad may have gone stale.
+	// The number of horizontal subpixel positions of the font at this size (1, 2 or 4), or 0 if its glyphs are not plain quads.
+	virtual int font_get_glyph_quad_shifts(const RID &p_font_rid, int64_t p_size) const { return 0; }
+	// p_glyph carries the subpixel shift in bits 27 and 28. False: draw this glyph with font_draw_glyph().
+	virtual bool font_get_glyph_quad(const RID &p_font_rid, int64_t p_size, int64_t p_glyph, GlyphQuad &r_quad) const { return false; }
+
 	virtual int64_t font_get_texture_count(const RID &p_font_rid, const Vector2i &p_size) const = 0;
 	virtual void font_clear_textures(const RID &p_font_rid, const Vector2i &p_size) = 0;
 	virtual void font_remove_texture(const RID &p_font_rid, const Vector2i &p_size, int64_t p_texture_index) = 0;
@@ -483,6 +497,9 @@ public:
 	// are as wide as each other and shaping does no more to the ones that changed than draw them, so every advance stays what it is. An empty RID when that is not so, or
 	// the server cannot tell (the caller then shapes the text as usual). Not part of the extension API.
 	virtual RID shaped_text_duplicate_with_digits(const RID &p_shaped, const String &p_text) { return RID(); }
+	// The same change made in p_shaped itself, with no copy: true when it was made (the text and the glyphs are then those of p_text), false when
+	// it could not be (nothing has changed then). Only for a shaped text nobody else reads: the caller owns it. Not part of the extension API.
+	virtual bool shaped_text_set_digits(const RID &p_shaped, const String &p_text) { return false; }
 
 	virtual void shaped_text_set_direction(const RID &p_shaped, Direction p_direction = DIRECTION_AUTO) = 0;
 	virtual Direction shaped_text_get_direction(const RID &p_shaped) const = 0;

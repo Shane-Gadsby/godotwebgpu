@@ -22,7 +22,7 @@ var results := {}
 var stage: Node2D
 var items: Array[RID] = []
 var shaders: Array[RID] = []
-var rd: RenderingDevice
+var rd: Object  # RenderingDevice, untyped: a WebGL 2 template has no such class.
 var view := Vector2(640, 360)
 var readbacks := {}
 
@@ -42,7 +42,7 @@ func _ready() -> void:
 		JavaScriptBridge.eval("window.__gi_done = false; window.__gi_result = '';")
 	else:
 		DirAccess.make_dir_recursive_absolute(out_dir)
-	rd = RenderingServer.get_rendering_device()
+	rd = RenderingServer.call("get_rendering_device") if RenderingServer.has_method("get_rendering_device") else null
 	view = get_viewport().get_visible_rect().size
 	stage = Node2D.new()
 	add_child(stage)
@@ -76,6 +76,9 @@ func _all() -> void:
 	# A run that must differ from the one above by one visible box, for the check to be shown to see a changed pixel.
 	await _run("off_changed", {"gi": false}, func(): _look(true); _rect(Rect2(40, 300, 10, 10), RenderingServer.CANVAS_ITEM_GI_MODE_NONE, Color(1, 1, 0, 1)))
 	await _consume_runs(c)
+	await _color_runs(c)
+	await _light_runs(c)
+	await _occluder_runs(c)
 	await _leak_runs()
 	var json := JSON.stringify(results)
 	if is_web:
@@ -97,6 +100,7 @@ func _apply(cfg: Dictionary) -> void:
 	ProjectSettings.set_setting("rendering/2d/gi/occluder_bounce", cfg.get("bounce", 0.1))
 	# LightingEnvironment2D's keys (gi_bounce_strength, gi_item_mask): what the node sends.
 	RenderingServer.viewport_set_canvas_lighting(get_viewport().get_viewport_rid(), cfg.get("env", {}))
+	get_viewport().use_hdr_2d = cfg.get("hdr", false)
 
 
 func _clear() -> void:
@@ -109,6 +113,7 @@ func _clear() -> void:
 	for sh in shaders:
 		RenderingServer.free_rid(sh)
 	shaders.clear()
+	get_viewport().canvas_transform = Transform2D()
 
 
 # samples: [[x, y]] in screen pixels, read from cascade 0. texels: [[x, y]] in screen pixels, read from the capture.
@@ -117,12 +122,14 @@ func _run(run_name: String, cfg: Dictionary, build: Callable, samples: Array = [
 		return
 	_clear()
 	_apply(cfg)
+	# The occluder uploads count for the life of the viewport's GI targets: a run's own are those past this.
+	var uploads: int = RenderingServer.viewport_get_canvas_gi_info(get_viewport().get_viewport_rid()).get("occluder_uploads", 0)
 	build.call()
 	for f in FRAMES:
 		await get_tree().process_frame
 	var vp := get_viewport().get_viewport_rid()
 	var info: Dictionary = RenderingServer.viewport_get_canvas_gi_info(vp)
-	var res := {"gi_off": not cfg.get("gi", false), "info": {}}
+	var res := {"gi_off": not cfg.get("gi", false), "info": {}, "uploads": info.get("occluder_uploads", 0) - uploads}
 	for key in info:
 		var v = info[key]
 		if v is RID:
@@ -132,7 +139,7 @@ func _run(run_name: String, cfg: Dictionary, build: Callable, samples: Array = [
 		else:
 			res["info"][key] = v
 	var data := {}
-	if rd != null and info.get("ran", false):
+	if info.get("ran", false):
 		var want: Array = []
 		if samples.size() > 0 or pixels.size() > 0:
 			want.append(["texture", info["texture"]])
@@ -184,6 +191,14 @@ func _run(run_name: String, cfg: Dictionary, build: Callable, samples: Array = [
 # Reads textures of the renderer's device back, waiting for the asynchronous readbacks (the web returns them some frames late).
 func _read(want: Array) -> Dictionary:
 	var out := {}
+	if rd == null:
+		# The Compatibility renderer: its textures are read through the rendering server, as half floats like Forward+'s.
+		for w in want:
+			var img := RenderingServer.texture_2d_get(w[1])
+			if img != null:
+				img.convert(Image.FORMAT_RGBAH)
+			out[w[0]] = img.get_data() if img != null else PackedByteArray()
+		return out
 	readbacks.clear()
 	var done := func(bytes: PackedByteArray, key: String) -> void:
 		readbacks[key] = bytes
@@ -403,6 +418,31 @@ func _ring_points(c: Vector2, radii: Array, angles: Array) -> Array:
 	return pts
 
 
+# Emitters of a colour that is neither black nor white, with and without HDR 2D (the canvas blends in linear light there, board
+# task 920): one takes its colour from the item, one from its texture, and both send the same light whatever the viewport. A
+# colour decoded twice, or not at all, shows against Forward+ (parity.py): 0.6 decodes to 0.32, twice to 0.08.
+func _color_runs(c: Vector2) -> void:
+	var color := Color(0.6, 0.35, 0.15)
+	var image := Image.create(16, 16, false, Image.FORMAT_RGBA8)
+	image.fill(color)
+	var texture := ImageTexture.create_from_image(image)
+	var ring := _ring_points(c, [40, 64, 96], [20, 110, 200, 290])
+	var build := func(receivers: bool):
+		var tinted := _rect(Rect2(c + Vector2(-24, -8), Vector2(16, 16)), RenderingServer.CANVAS_ITEM_GI_MODE_EMITTER, color)
+		RenderingServer.canvas_item_set_gi_emission(tinted, 1.0, true)  # _item() turns the item's own colour off
+		var ci := _item()
+		RenderingServer.canvas_item_add_texture_rect(ci, Rect2(c + Vector2(8, -8), Vector2(16, 16)), texture.get_rid())
+		RenderingServer.canvas_item_set_gi_mode(ci, RenderingServer.CANVAS_ITEM_GI_MODE_EMITTER)
+		RenderingServer.canvas_item_set_gi_emission(ci, 1.0, true)
+		if receivers:
+			for p in ring:
+				_receiver(p)
+	for hdr in [false, true]:
+		var suffix := "hdr_color" if hdr else "color"
+		await _run(suffix, {"gi": true, "hdr": hdr}, build.bind(false), _rings(c, [32, 48, 72, 96]))
+		await _run("consume_" + suffix, {"gi": true, "hdr": hdr}, build.bind(true), [], [], false, ring)
+
+
 func _consume_runs(c: Vector2) -> void:
 	var emit_scale := 0.25
 	var ring := _ring_points(c, [40, 64, 96], [20, 110, 200, 290])
@@ -489,6 +529,133 @@ func _consume_runs(c: Vector2) -> void:
 		for p in ring:
 			_receiver(p)
 	await _run("consume_plain", {"gi": false}, build_plain, [], [], false, ring)
+
+
+# ---------------------------------------------------------------- lights that bounce (Light2D.gi_contribute, board task 592)
+
+const LIGHT_COLOR := Color(1.0, 0.6, 0.3)
+
+
+# A radial light made from code (its texture is the shape's), with nothing marked for GI under it.
+func _light(at: Vector2, radius: float, contribute: bool, energy := 1.0, shadow := false) -> PointLight2D:
+	var l := PointLight2D.new()
+	l.shape = PointLight2D.SHAPE_RADIAL
+	l.radius = radius
+	l.color = LIGHT_COLOR
+	l.energy = energy
+	l.shadow_enabled = shadow
+	l.position = at
+	l.set("gi_contribute", contribute)
+	stage.add_child(l)
+	return l
+
+
+# A floor that takes the lights (not part of the capture), so the pictures show them.
+func _floor() -> void:
+	var ci := _item()
+	RenderingServer.canvas_item_add_rect(ci, Rect2(Vector2.ZERO, view), Color(0.3, 0.3, 0.3, 1.0))
+
+
+# A LightOccluder2D: a closed polygon (a thin wall) or an open polyline along x = 200.
+func _occluder(closed: bool, gi_color := Color(0.25, 0.25, 0.25, 1.0), mask := 1, sdf := true) -> LightOccluder2D:
+	var poly := OccluderPolygon2D.new()
+	poly.closed = closed
+	if closed:
+		poly.polygon = PackedVector2Array([Vector2(199, 40), Vector2(201, 40), Vector2(201, 320), Vector2(199, 320)])
+	else:
+		poly.polygon = PackedVector2Array([Vector2(200, 40), Vector2(200, 180), Vector2(200, 320)])
+	var o := LightOccluder2D.new()
+	o.occluder = poly
+	o.occluder_light_mask = mask
+	o.sdf_collision = sdf
+	o.set("gi_color", gi_color)
+	stage.add_child(o)
+	return o
+
+
+func _light_runs(c: Vector2) -> void:
+	var cases := {"light_gi": [40.0, true, 1.0], "light_gi_half": [40.0, true, 0.5], "light_gi_big": [80.0, true, 1.0], "light_plain": [40.0, false, 1.0]}
+	for run_name in cases:
+		var p: Array = cases[run_name]
+		# Probes on both sides at twice the radius, outside the light's own texture.
+		var r: float = p[0]
+		var probes := []
+		for side in [-1.0, 1.0]:
+			for dy in [-6.0, 6.0]:
+				probes.append([c.x + side * r * 2.0, c.y + dy])
+		await _run(run_name, {"gi": true}, func(): _floor(); _light(c, p[0], p[1], p[2]), probes, [[c.x, c.y]], true)
+	await _run("light_sub", {"gi": true}, func(): _floor(); _light(c, 40.0, true).blend_mode = Light2D.BLEND_MODE_SUB, [], [], true)
+	await _run("light_gi_off", {"gi": false}, func(): _floor(); _light(c, 40.0, true), [], [], true)
+	await _run("light_plain_off", {"gi": false}, func(): _floor(); _light(c, 40.0, false), [], [], true)
+	# A light whose source is inside a wall's footprint: the light's own shadow keeps the far side of the source dark, without
+	# shadows it is lit. The capture is read at points of the source on both sides of the occluder.
+	var far_side := [[203.0, c.y], [205.0, c.y - 4.0]]
+	for shadow in [true, false]:
+		await _run("light_shadow" if shadow else "light_noshadow", {"gi": true}, func(): _light(Vector2(190, c.y), 100.0, true, 1.0, shadow); _occluder(true, Color(0, 0, 0, 0.001)), [], far_side)
+
+
+func _occluder_runs(c: Vector2) -> void:
+	var texel := [[199.0, c.y]] # the GI pixel inside the wall (199 to 201 covers its centre at 199)
+	var walls := {
+		"occ_open": func(): _emitter(Vector2(120, c.y), 1.0),
+		"occ_wall": func(): _emitter(Vector2(120, c.y), 1.0); _occluder(true),
+		"occ_line": func(): _emitter(Vector2(120, c.y), 1.0); _occluder(false),
+		"occ_alpha0": func(): _emitter(Vector2(120, c.y), 1.0); _occluder(true, Color(1, 1, 1, 0)),
+		"occ_mask0": func(): _emitter(Vector2(120, c.y), 1.0); _occluder(true, Color(1, 1, 1, 1), 0),
+		"occ_white": func(): _emitter(Vector2(120, c.y), 1.0); _occluder(true, Color(1, 1, 1, 1), 1, false),
+	}
+	for run_name in walls:
+		await _run(run_name, {"gi": true}, walls[run_name], _wall_samples(), texel)
+	await _occluder_batch_runs(c, texel)
+	# A light that bounces, blocked by an occluder with nothing else in the capture.
+	var light_probes := [[240.0, c.y], [280.0, c.y], [320.0, c.y]]
+	await _run("light_wall", {"gi": true}, func(): _light(Vector2(150, c.y), 30.0, true); _occluder(true), light_probes)
+	await _run("light_wall_open", {"gi": true}, func(): _light(Vector2(150, c.y), 30.0, true), light_probes)
+
+
+# The occluders are merged into one buffer drawn with one call, uploaded again only when one changes (board task 928): the counts,
+# and that each kind of change mid run reaches the capture and the light.
+func _occluder_batch_runs(c: Vector2, texel: Array) -> void:
+	var runs := {
+		# Twenty boxes and a line out of the way of the samples: one draw, one upload.
+		"occ_many": func():
+			_emitter(Vector2(120, c.y), 1.0)
+			_occluder(true)
+			_occluder(false).position.x = 250.0
+			for k in 20:
+				_occluder(true).position = Vector2(-150.0 + 4.0 * k, 0.0),
+		"occ_moved": func():
+			_emitter(Vector2(120, c.y), 1.0)
+			var o := _occluder(true)
+			o.position.x = 300.0
+			_later(func(): o.position.x = 0.0),
+		"occ_reshaped": func():
+			_emitter(Vector2(120, c.y), 1.0)
+			var o := _occluder(true)
+			var wall := o.occluder.polygon
+			o.occluder.polygon = PackedVector2Array([Vector2(199, 0), Vector2(201, 0), Vector2(201, 8), Vector2(199, 8)])
+			_later(func(): o.occluder.polygon = wall),
+		# The later of two overlapping occluders covers the earlier one, and takes its color when that changes.
+		"occ_recolor": func():
+			_emitter(Vector2(120, c.y), 1.0)
+			_occluder(true)
+			var o := _occluder(true)
+			_later(func(): o.set("gi_color", Color.WHITE)),
+		# The camera moves through the push constant: the occluders follow it without an upload.
+		"occ_camera": func():
+			get_viewport().canvas_transform = Transform2D(0.0, Vector2(100, 0))
+			_emitter(Vector2(120, c.y), 1.0)
+			_occluder(true)
+			_later(func(): get_viewport().canvas_transform = Transform2D()),
+	}
+	for run_name in runs:
+		await _run(run_name, {"gi": true}, runs[run_name], _wall_samples(), texel)
+
+
+func _later(change: Callable) -> void:
+	for f in 4:
+		await get_tree().process_frame
+	change.call()
 
 
 # The targets of a viewport that is freed while it has GI go with it: the texture memory the viewport's GI took comes back. The same

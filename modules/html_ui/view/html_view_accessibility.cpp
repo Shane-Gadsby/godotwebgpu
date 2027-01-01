@@ -297,11 +297,14 @@ void HtmlView::_refresh_accessibility_settings() {
 	_update_color_vision();
 }
 
-void HtmlView::_apply_accessibility_environment(MediaEnvironment &r_env) const {
+void HtmlView::_apply_accessibility_environment(MediaEnvironment &r_env, const String &p_theme_variant) const {
 	// Colour scheme: the view's own choice, else the project's, else the operating system's (already in r_env).
 	// The theme variant the project is in (ThemeDB.theme_variant) comes between the view's choice and the project setting: `dark`
 	// and `light` say the colour scheme, `high-contrast` and `low-contrast` the contrast.
-	ThemeDB::ThemeVariantInfo variant = ThemeDB::parse_theme_variant(_get_effective_theme_variant());
+	ThemeDB::ThemeVariantInfo variant;
+	if (!p_theme_variant.is_empty()) {
+		variant = ThemeDB::parse_theme_variant(p_theme_variant);
+	}
 	if (!variant.name.is_empty() && variant.color_scheme < 0) {
 		variant.color_scheme = 0; // a variant that says no colour scheme is light, as for the Controls
 	}
@@ -382,6 +385,10 @@ void HtmlView::set_color_vision(ColorVision p_mode) {
 	}
 }
 
+void HtmlView::get_color_vision_shader_codes(Vector<Pair<String, String>> &r_codes) {
+	r_codes.push_back(Pair<String, String>("html_ui_color_vision", COLOR_VISION_SHADER));
+}
+
 void HtmlView::set_color_vision_correction(bool p_correct) {
 	if (color_vision_correction != p_correct) {
 		color_vision_correction = p_correct;
@@ -456,6 +463,7 @@ void HtmlView::_a11y_frame() {
 	if (!is_inside_tree() || !get_tree()->is_accessibility_enabled() || !is_visible_in_tree()) {
 		return;
 	}
+	HtmlUI::Accessibility &a11y = a11y_made();
 	{
 		ServerSink sink(this);
 		a11y.release_speech(sink);
@@ -485,6 +493,7 @@ void HtmlView::_a11y_frame() {
 void HtmlView::_a11y_notification_update() {
 	RID ae = get_accessibility_element();
 	ERR_FAIL_COND(ae.is_null());
+	HtmlUI::Accessibility &a11y = a11y_made();
 	ServerSink sink(this);
 	const A11yTree &t = a11y.peek_tree();
 	if (!t.nodes.is_empty()) {
@@ -495,25 +504,25 @@ void HtmlView::_a11y_notification_update() {
 }
 
 void HtmlView::_accessibility_action(const Variant &p_data, int64_t p_node, int64_t p_generation, int p_action) {
-	a11y.perform_action((NodeId)p_node, (uint32_t)p_generation, p_action, p_data);
+	a11y_made().perform_action((NodeId)p_node, (uint32_t)p_generation, p_action, p_data);
 	update_now();
 }
 
 RID HtmlView::get_focused_accessibility_element() const {
-	const RID r = a11y.focus_rid();
+	const RID r = a11y_box.is_made() ? a11y_box->focus_rid() : RID();
 	return r.is_valid() ? r : Control::get_focused_accessibility_element();
 }
 
 Dictionary HtmlView::get_accessibility_tree() {
-	return a11y.get_tree(true).to_dictionary();
+	return a11y_made().get_tree(true).to_dictionary();
 }
 
 String HtmlView::get_accessibility_tree_text() {
-	return a11y.get_tree(true).to_text();
+	return a11y_made().get_tree(true).to_text();
 }
 
 Array HtmlView::audit_accessibility() {
-	return a11y.audit();
+	return a11y_made().audit();
 }
 
 void HtmlView::announce(const String &p_text, bool p_assertive) {
@@ -524,7 +533,7 @@ void HtmlView::announce(const String &p_text, bool p_assertive) {
 	if (is_inside_tree() && get_tree()->is_accessibility_enabled()) {
 		// A live element of the view's own, made for this text and freed once it was heard: the window's single announcement element
 		// says nothing when the same text comes twice and, being a Label, was given a name the AT-SPI adapter does not read (task 218).
-		a11y.queue_speech(p_text, p_assertive);
+		a11y_made().queue_speech(p_text, p_assertive);
 		queue_accessibility_update();
 	}
 }
@@ -548,8 +557,8 @@ void HtmlView::_bind_accessibility_methods() {
 	ClassDB::bind_method(D_METHOD("set_color_vision", "mode"), &HtmlView::set_color_vision);
 	ClassDB::bind_method(D_METHOD("get_color_vision"), &HtmlView::get_color_vision);
 	ClassDB::bind_method(D_METHOD("set_color_vision_correction", "correct"), &HtmlView::set_color_vision_correction);
-	ClassDB::bind_method(D_METHOD("get_color_vision_correction"), &HtmlView::get_color_vision_correction);
-	ClassDB::bind_method(D_METHOD("audit_accessibility"), &HtmlView::audit_accessibility);
+	ClassDB::bind_method(D_METHOD("is_color_vision_correction"), &HtmlView::get_color_vision_correction);
+	ClassDB::bind_method(D_METHOD("audit_accessibility"), &HtmlView::_audit_accessibility_typed);
 	ClassDB::bind_method(D_METHOD("get_accessibility_tree"), &HtmlView::get_accessibility_tree);
 	ClassDB::bind_method(D_METHOD("get_accessibility_tree_text"), &HtmlView::get_accessibility_tree_text);
 	ClassDB::bind_method(D_METHOD("announce", "text", "assertive"), &HtmlView::announce, DEFVAL(false));
@@ -563,7 +572,7 @@ void HtmlView::_bind_accessibility_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "text_scale", PROPERTY_HINT_RANGE, "0.25,4,0.05"), "set_text_scale", "get_text_scale");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "min_font_size", PROPERTY_HINT_RANGE, "0,64,0.5,suffix:px"), "set_min_font_size", "get_min_font_size");
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "color_vision", PROPERTY_HINT_ENUM, "None,Protanopia,Deuteranopia,Tritanopia,Achromatopsia"), "set_color_vision", "get_color_vision");
-	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "color_vision_correction"), "set_color_vision_correction", "get_color_vision_correction");
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "color_vision_correction"), "set_color_vision_correction", "is_color_vision_correction");
 
 	ADD_SIGNAL(MethodInfo("accessibility_announced", PropertyInfo(Variant::STRING, "text"), PropertyInfo(Variant::BOOL, "assertive")));
 

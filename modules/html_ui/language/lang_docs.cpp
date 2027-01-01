@@ -177,8 +177,17 @@ LangDocEntry LangDocs::get_property(const String &p_name) {
 		if (name != canonical) {
 			e.alias_of = canonical;
 		}
+		// The engine's table says whether the property exists: a row cannot call a property it has "not supported".
+		if (e.support == LANG_SUPPORT_UNSUPPORTED) {
+			e.support = LANG_SUPPORT_SUPPORTED;
+			e.support_note = String();
+		}
 	} else {
-		e.support = row && row->support != LANG_SUPPORT_UNSUPPORTED ? (LangSupport)row->support : LANG_SUPPORT_UNSUPPORTED;
+		// Not in the table, so the cascade ignores it whatever its row says (a row that says otherwise is a test failure, task 743).
+		e.support = LANG_SUPPORT_UNSUPPORTED;
+		if (e.support_note.is_empty()) {
+			e.support_note = "Not supported: the declaration is ignored.";
+		}
 	}
 	return e;
 }
@@ -453,6 +462,14 @@ Vector<String> LangDocs::get_documented_at_rules() {
 
 Vector<String> LangDocs::get_documented_elements() {
 	return names_of(LangDocsData::element_rows);
+}
+
+Vector<String> LangDocs::get_documented_property_rows() {
+	return names_of(LangDocsData::property_rows);
+}
+
+Vector<String> LangDocs::get_documented_media_features() {
+	return names_of(media_feature_rows);
 }
 
 } // namespace HtmlUI

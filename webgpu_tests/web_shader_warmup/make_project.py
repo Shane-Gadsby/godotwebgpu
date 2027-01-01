@@ -5,6 +5,17 @@ A Compatibility project whose first frames hitch: its main scene declares many t
 (StandardMaterial3D feature sets, custom spatial, canvas item and particle shaders, shadowed lights, 2D light), all hidden.
 main.gd shows one stage every few frames and times every frame. Stage "fog" changes the Environment from code, which no
 scene file declares: only a recording of the run (--gl-shader-record) knows it.
+STATE_VARIANTS=1 in the environment adds a stage of materials that differ only in render state (texture filter, depth
+draw mode), which have their own Shader resources and the same GLSL (board task 857). Off by default: the benchmark's
+program list stays as it was.
+MENU_FRAMES=<n> waits n frames before the first stage, as a game that shows its menu first (board task 854).
+LATE_SHADER=1 adds a material whose shader is written by the script and whose mesh shows LATE_WAIT frames later (board
+task 853): its programs can be started from the frame the code is set.
+SSAO=1 switches ambient occlusion on, so that the last stage turns it off as it turns fog on (board task 954: the frame
+waited for a compile). SSAO=pixels does the same, but the last stage only turns it off, with the picture stood still and
+the readout hidden: the frame drawn with the stand-in program is compared with one drawn seconds later with its own
+(printed as SSAOPIXELS, checked by run_browser.mjs --expect-same-pixels).
+MOVING_LIGHT=1 adds a stage where a light moves in and out of the range of objects (board task 847). Off by default.
 usage: make_project.py <dir>
 """
 
@@ -13,6 +24,7 @@ import sys
 
 out = sys.argv[1]
 os.makedirs(out + "/shaders", exist_ok=True)
+SSAO = os.environ.get("SSAO", "")
 
 NOISE = """
 float hash(vec3 p) { p = fract(p * 0.3183099 + 0.1); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
@@ -26,6 +38,8 @@ float fbm(vec3 p) { float a = 0.5; float v = 0.0; for (int i = 0; i < %d; i++) {
 
 
 def spatial(n):
+    # A material occlusion of its own, which the SSAO affects would change if a stand-in were given them.
+    ao = "AO = 0.5; AO_LIGHT_AFFECT = 0.0;" if SSAO and n == 1 else ""
     return (
         "shader_type spatial;\n"
         + NOISE % (6 + n % 3, n)
@@ -38,6 +52,7 @@ void fragment() {{
 	ROUGHNESS = 0.3 + 0.5 * f; METALLIC = f > 0.5 ? 0.8 : 0.1;
 	{"EMISSION = vec3(f * 0.3);" if n % 2 else ""}
 	{"ALPHA = 0.7 + 0.3 * f;" if n % 3 == 0 else ""}
+	{ao}
 }}
 """
     )
@@ -112,7 +127,12 @@ sky_mat = sub_res("ProceduralSkyMaterial", "")
 sky = sub_res("Sky", f'sky_material = SubResource("{sky_mat}")')
 env = sub_res(
     "Environment",
-    f'background_mode = 2\nsky = SubResource("{sky}")\nglow_enabled = true\ntonemap_mode = 3\nadjustment_enabled = true\nadjustment_contrast = 1.05',
+    f'background_mode = 2\nsky = SubResource("{sky}")\nglow_enabled = true\ntonemap_mode = 3\nadjustment_enabled = true\nadjustment_contrast = 1.05'
+    + (
+        "\nssao_enabled = true\nssao_light_affect = 1.0\nssao_ao_channel_affect = 1.0\nssao_radius = 2.0\nssao_intensity = 8.0"
+        if SSAO
+        else ""
+    ),
 )
 node("WorldEnvironment", "WorldEnvironment", props=f'environment = SubResource("{env}")')
 node("Floor", "MeshInstance3D", props=f'mesh = SubResource("{plane}")')
@@ -238,6 +258,74 @@ stages.append("Lit2D")
 node("L", "PointLight2D", "Lit2D", "position = Vector2(300, 300)\nshadow_enabled = true\nenergy = 1.0")
 node("R", "ColorRect", "Lit2D", "offset_left = 250\noffset_top = 320\noffset_right = 350\noffset_bottom = 400")
 
+if os.environ.get("STATE_VARIANTS") == "1":
+    stage3d("StateVariants")
+    states = [
+        "texture_filter = 0",
+        "texture_filter = 1",
+        "texture_filter = 2",
+        "texture_filter = 4",
+        "depth_draw_mode = 1",
+    ]
+    for i, body in enumerate(states):
+        m = sub_res("StandardMaterial3D", body + "\nalbedo_color = Color(0.4, 0.9, 0.5, 1)")
+        node(
+            f"M{i}",
+            "MeshInstance3D",
+            "StateVariants",
+            f'transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, {-4 + 1.4 * i}, 3.4, 0)\nmesh = SubResource("{sphere}")\nmaterial_override = SubResource("{m}")',
+        )
+
+if SSAO:
+    # Both draw in the transparent pass, after the opaque one that took the stand-in: a surface reading the depth texture,
+    # whose unit the SSAO texture shares, and a faded copy of an opaque material, whose shader has an SSAO program.
+    open(f"{out}/shaders/depth_read.gdshader", "w").write(
+        "shader_type spatial;\nrender_mode unshaded;\nuniform sampler2D depth_tex : hint_depth_texture, filter_nearest;\n"
+        "void fragment() { ALBEDO = vec3(fract(texture(depth_tex, SCREEN_UV).r * 200.0), 0.3, 0.6); ALPHA = 0.8; }\n"
+    )
+    depth_shader = ext_res("Shader", "shaders/depth_read.gdshader")
+    depth_mat = sub_res("ShaderMaterial", f'shader = ExtResource("{depth_shader}")')
+    node(
+        "DepthRead",
+        "MeshInstance3D",
+        props=f'transform = Transform3D(2, 0, 0, 0, 2, 0, 0, 0, 2, -5, 1.2, 3)\nmesh = SubResource("{quad}")\nmaterial_override = SubResource("{depth_mat}")',
+    )
+    faded = sub_res("StandardMaterial3D", "albedo_color = Color(0.8, 0.3, 0.2, 1)")
+    for name, x_pos, extra in [("Solid", 4.0, ""), ("Faded", 5.4, "\ntransparency = 0.5")]:
+        node(
+            name,
+            "MeshInstance3D",
+            props=f'transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, {x_pos}, 0.5, 3)\nmesh = SubResource("{sphere}")\nmaterial_override = SubResource("{faded}"){extra}',
+        )
+if os.environ.get("MOVING_LIGHT") == "1":
+    # An omni light without a shadow sweeps along a row of objects that share three materials: each object goes in and
+    # out of its range (board task 847).
+    stage3d("MovingLight")
+    mats = [
+        sub_res(
+            "StandardMaterial3D", f"albedo_color = Color(0.5, {0.3 + 0.2 * i}, 0.9, 1)\nroughness = {0.3 + 0.2 * i}"
+        )
+        for i in range(3)
+    ]
+    for i in range(9):
+        mesh = sub_res("SphereMesh", "radius = 0.35\nheight = 0.7")
+        node(
+            f"M{i}",
+            "MeshInstance3D",
+            "MovingLight",
+            f'transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, {-4 + i}, 0.5, 3)\nmesh = SubResource("{mesh}")\nmaterial_override = SubResource("{mats[i % 3]}")',
+        )
+    sweep = sub_res(
+        "GDScript",
+        'script/source = "extends OmniLight3D\\nvar t := 0\\nfunc _process(_delta):\\n\\tif is_visible_in_tree():\\n\\t\\tt += 1\\n\\t\\tposition.x = -5.0 + fmod(t * 0.1, 10.0)\\n"',
+    )
+    node(
+        "L",
+        "OmniLight3D",
+        "MovingLight",
+        f'transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -5, 1.0, 3)\nomni_range = 1.2\nlight_energy = 3.0\nscript = SubResource("{sweep}")',
+    )
+
 tscn = f"[gd_scene load_steps={len(ext) + len(sub) + 1} format=3]\n\n"
 tscn += "\n".join(ext) + "\n\n" + "\n\n".join(sub) + "\n\n" + "\n\n".join(nodes) + "\n"
 open(out + "/main.tscn", "w").write(tscn)
@@ -263,7 +351,8 @@ textures/vram_compression/import_s3tc_bptc=true
 textures/vram_compression/import_etc2_astc=true
 """)
 
-main_gd = """extends Node3D
+main_gd = (
+    """extends Node3D
 ## Shows one stage every STEP frames and times every frame. The last stage changes the Environment from code, which no
 ## scene file declares.
 
@@ -271,7 +360,12 @@ const STEP := 8
 const STAGES := __STAGES__
 const TAIL := 40
 const STEADY := 300
+const MENU := __MENU__
 
+const LATE_SHADER := __LATE_SHADER__
+const LATE_WAIT := 12
+const SSAO_PIXELS := __SSAO_PIXELS__
+var _late: MeshInstance3D
 var _frame := 0
 var _last := 0
 var _times: Array[float] = []
@@ -296,27 +390,85 @@ func _process(_delta: float) -> void:
 		_times.append(now - _last)
 	_last = now
 	_hud(now)
-	var step_index := _frame / STEP
-	if _frame % STEP == 0 and step_index < STAGES.size():
+	var played := _frame - MENU
+	var step_index := played / STEP
+	if played == 0:
+		print("STAGES")
+	if played >= 0 and played % STEP == 0 and step_index < STAGES.size():
 		var s: Node = get_node_or_null(STAGES[step_index])
 		if s:
 			s.visible = true
 		_stage_frames[step_index] = _frame
-	elif _frame == STAGES.size() * STEP:
+	elif played == STAGES.size() * STEP:
 		# Not in any scene file: only a recording of the run knows these programs.
 		var env: Environment = $WorldEnvironment.environment
-		env.fog_enabled = true
-		env.fog_density = 0.02
-		env.ssao_enabled = false
+		if SSAO_PIXELS:
+			env.ssao_enabled = false
+			_compare_ssao_off()
+		else:
+			env.fog_enabled = true
+			env.fog_density = 0.02
+			env.ssao_enabled = false
 		_stage_frames[STAGES.size()] = _frame
+	if SSAO_PIXELS and played == STAGES.size() * STEP - 6:
+		# Nothing moves from here on, so that two frames can be compared.
+		Engine.time_scale = 0.0
+		$Hud.visible = false
+	elif SSAO_PIXELS and played == STAGES.size() * STEP - 1:
+		_capture_ssao_on()
+	if LATE_SHADER and played == STAGES.size() * STEP + 4:
+		var shader := Shader.new()
+		shader.code = "shader_type spatial;\\nuniform float late_shader_mark = 0.5;\\nvoid fragment() { ALBEDO = vec3(late_shader_mark, fract(UV.x * 7.0), 0.2); }"
+		var material := ShaderMaterial.new()
+		material.shader = shader
+		_late = MeshInstance3D.new()
+		_late.mesh = SphereMesh.new()
+		_late.material_override = material
+		_late.position = Vector3(0, 3, 2)
+		_late.visible = false
+		add_child(_late)
+	elif LATE_SHADER and played == STAGES.size() * STEP + 4 + LATE_WAIT:
+		_late.visible = true
 	_frame += 1
-	if _frame > STAGES.size() * STEP + TAIL and not _reported:
+	if played > STAGES.size() * STEP + TAIL and not _reported and not (SSAO_PIXELS and not _compared):
 		_reported = true
 		_report()
 	elif _reported and _times.size() > 0:
 		_steady.append(_times[_times.size() - 1])
 		if _steady.size() >= STEADY:
 			_steady_report()
+
+var _picture_on: Image
+var _compared := false
+
+func _picture() -> Image:
+	await RenderingServer.frame_post_draw
+	return get_viewport().get_texture().get_image()
+
+func _capture_ssao_on() -> void:
+	_picture_on = await _picture()
+
+func _compare_ssao_off() -> void:
+	var first := await _picture() # The frame that turned it off: drawn with the stand-in.
+	var first_frame := _frame
+	await get_tree().create_timer(5.0, true, false, true).timeout
+	var late := await _picture()
+	print("SSAOPIXELS ", JSON.stringify({
+		"on_vs_late": _differing(_picture_on, late), "off_vs_late": _differing(first, late),
+		"size": [late.get_width(), late.get_height()], "frames_between": _frame - first_frame,
+	}))
+	_compared = true
+
+# Pixels with a channel more than 2/255 apart.
+func _differing(a: Image, b: Image) -> int:
+	var x := a.get_data()
+	var y := b.get_data()
+	var channels := x.size() / (a.get_width() * a.get_height())
+	var count := 0
+	for i in range(0, x.size(), channels):
+		if absi(x[i] - y[i]) > 2 or absi(x[i + 1] - y[i + 1]) > 2 or absi(x[i + 2] - y[i + 2]) > 2:
+			count += 1
+	return count
 
 var _hud_worst := 0.0
 func _hud(now: float) -> void:
@@ -362,6 +514,11 @@ func _report() -> void:
 		"frames": _times.size(), "median_ms": median, "worst_ms": worst, "hitches": hitches, "hitch_excess_ms": first_hitch,
 		"times": _times, "stage_frames": _stage_frames, "stages": STAGES,
 	}))
-""".replace("__STAGES__", "[" + ", ".join(f'"{s}"' for s in stages) + "]")
+"""
+    .replace("__MENU__", str(int(os.environ.get("MENU_FRAMES", "0"))))
+    .replace("__SSAO_PIXELS__", "true" if SSAO == "pixels" else "false")
+    .replace("__LATE_SHADER__", "true" if os.environ.get("LATE_SHADER") == "1" else "false")
+    .replace("__STAGES__", "[" + ", ".join(f'"{s}"' for s in stages) + "]")
+)
 open(out + "/main.gd", "w").write(main_gd)
 print("wrote", out, "with", len(stages), "stages")

@@ -37,7 +37,9 @@
 #include "editor_html_language.h"
 #include "html_code_editor.h"
 #include "html_preview_map.h"
+#include "html_ui_bottom_docks.h"
 #include "html_ui_editor_plugin.h"
+#include "html_ui_elements_dock.h"
 #include "html_ui_styles_pane.h"
 #include "style_files.h"
 #include "text_merge.h"
@@ -45,6 +47,10 @@
 #include "core/io/file_access.h"
 #include "core/object/callable_mp.h"
 #include "core/os/os.h"
+#include "editor/docks/editor_dock_manager.h"
+#include "editor/editor_node.h"
+#include "editor/gui/editor_bottom_panel.h"
+#include "editor/settings/editor_settings.h"
 #include "editor/themes/editor_scale.h"
 #include "scene/gui/button.h"
 #include "scene/gui/check_button.h"
@@ -58,7 +64,6 @@
 #include "scene/main/timer.h"
 
 using HtmlUI::LangDocument;
-using HtmlUI::PreviewLayout;
 using HtmlUI::PreviewMap;
 using HtmlUI::PreviewPoint;
 using HtmlUI::PreviewRule;
@@ -206,6 +211,7 @@ void HtmlUIEditor::_show_in_code() {
 // ---- The caret shows its place in the page ----
 
 void HtmlUIEditor::_caret_moved() {
+	_update_caret_label();
 	if (updating_ui) {
 		return;
 	}
@@ -213,6 +219,7 @@ void HtmlUIEditor::_caret_moved() {
 }
 
 void HtmlUIEditor::_sync_from_caret() {
+	_update_caret_label();
 	if (!view || code_path.is_empty() || preview_pending || !html_code_editor->is_document_current() || code_edit->get_caret_count() != 1) {
 		return;
 	}
@@ -318,46 +325,138 @@ void HtmlUIEditor::_reveal_rule() {
 
 // ---- Layout ----
 
-void HtmlUIEditor::_beside_toggled(bool p_on) {
-	prefer_beside = p_on;
-	_update_layout();
+// Source and the cascade are docks of Godot's bottom panel (html_ui_bottom_docks.h); the page has the rest of the screen, so there is no
+// layout to work out here any more (the splitters, the beside and under choice and the panel width are Godot's: its layout memory keeps where
+// the user put each dock, and how tall the bottom panel is).
+
+namespace {
+
+bool _dock_shown(const EditorDock *p_dock) {
+	return p_dock && p_dock->is_visible();
 }
 
-// The preview keeps a usable size with the Styles pane open: the source goes under it, then the element list goes, before
-// the preview shrinks below PreviewLayout::MIN_PREVIEW.
-void HtmlUIEditor::_update_layout() {
-	if (!main_split || !centre || !left_column) {
+// Shows a dock: through the dock system once the dock belongs to it, and as a plain control when the screen has no editor around it (the doctests).
+void _show_dock(EditorDock *p_dock, bool p_show) {
+	if (!p_dock || _dock_shown(p_dock) == p_show) {
 		return;
 	}
-	const float width = main_split->get_size().x / EDSCALE;
-	if (width <= 0) {
-		return;
-	}
-	const float min_source = get_source_min_width() / EDSCALE;
-	const PreviewLayout layout = PreviewLayout::compute(width, prefer_beside, source_toggle->is_pressed(), true, true, min_source);
-	layout_beside = layout.source_beside;
-	layout_dom = layout.show_dom;
-	layout_panels_beside = layout.panels_beside;
-	left_column->set_visible(layout_dom);
-	if (panels_split->is_vertical() == layout_panels_beside) {
-		panels_split->set_vertical(!layout_panels_beside);
-	}
-	tabs->set_custom_minimum_size(Size2(layout.panels_width, layout_panels_beside ? 0 : 140) * EDSCALE);
-	// The split keeps what the layout counted on: the source its columns beside the preview, the preview its width.
-	preview_scroll->set_custom_minimum_size(Size2(layout_beside ? PreviewLayout::MIN_PREVIEW_BESIDE : PreviewLayout::MIN_PREVIEW, layout_panels_beside ? 160 : 240) * EDSCALE);
-	code_edit->set_custom_minimum_size(Size2(layout_beside ? min_source : 160, 120) * EDSCALE);
-	code_edit->set_visible(source_toggle->is_pressed());
-	if (centre->is_vertical() == layout_beside) {
-		centre->set_vertical(!layout_beside);
+	if (EditorDockManager::get_singleton() && p_dock->is_dock_open() && p_dock->get_parent()) {
+		if (p_show) {
+			p_dock->make_visible();
+		} else if (p_dock->get_current_layout() == EditorDock::DOCK_LAYOUT_HORIZONTAL && p_dock->get_current_slot() == EditorDock::DOCK_SLOT_BOTTOM && EditorNode::get_singleton()) {
+			EditorNode::get_bottom_panel()->hide_bottom_panel();
+		} else {
+			p_dock->close(); // A side slot or a window: closed, and opened again where it was.
+		}
+	} else if (EditorDockManager::get_singleton() && !p_dock->is_dock_open() && p_show) {
+		p_dock->make_visible();
+	} else {
+		p_dock->set_visible(p_show);
 	}
 }
 
-// The least width the Source view is given beside the preview: SOURCE_COLUMNS characters of its font, its gutters and a scroll bar.
-float HtmlUIEditor::get_source_min_width() const {
-	const Ref<Font> font = code_edit->get_theme_font(SNAME("font"));
-	const int font_size = code_edit->get_theme_font_size(SNAME("font_size"));
-	const float character = font.is_valid() ? font->get_char_size('0', font_size).x : 8.0f * EDSCALE;
-	return SOURCE_COLUMNS * character + code_edit->get_total_gutter_width() + 16 * EDSCALE;
+} // namespace
+
+void HtmlUIEditor::test_attach_docks() {
+	SceneTree *scene_tree = SceneTree::get_singleton();
+	ERR_FAIL_NULL(scene_tree);
+	for (EditorDock *dock : { (EditorDock *)source_dock, (EditorDock *)styles_dock }) {
+		if (dock && !dock->get_parent()) {
+			scene_tree->get_root()->add_child(dock);
+		}
+	}
+}
+
+void HtmlUIEditor::test_detach_docks() {
+	for (EditorDock *dock : { (EditorDock *)source_dock, (EditorDock *)styles_dock }) {
+		if (dock && dock->get_parent()) {
+			dock->get_parent()->remove_child(dock);
+		}
+	}
+}
+
+bool HtmlUIEditor::is_source_shown() const {
+	return _dock_shown(source_dock);
+}
+
+bool HtmlUIEditor::is_styles_shown() const {
+	return _dock_shown(styles_dock);
+}
+
+void HtmlUIEditor::show_source(bool p_show) {
+	_show_dock(source_dock, p_show);
+}
+
+void HtmlUIEditor::show_styles(bool p_show) {
+	_show_dock(styles_dock, p_show);
+}
+
+bool HtmlUIEditor::is_source_floating() const {
+	return source_dock && source_dock->get_current_layout() == EditorDock::DOCK_LAYOUT_FLOATING;
+}
+
+void HtmlUIEditor::toggle_source_floating() {
+	if (!source_dock || !EditorDockManager::get_singleton() || !source_dock->get_parent()) {
+		return;
+	}
+	if (is_source_floating()) {
+		// Back to the slot it came from: closed, then opened where it was.
+		source_dock->close();
+		source_dock->make_visible();
+	} else {
+		source_dock->make_floating();
+	}
+}
+
+String HtmlUIEditor::get_source_position() const {
+	return source_position ? source_position->get_text() : String();
+}
+
+// "Ln 23, Col 4" over the Source, as the script editor says where its caret is.
+void HtmlUIEditor::_update_caret_label() {
+	if (source_position && code_edit) {
+		source_position->set_text(vformat(TTR("Ln %d, Col %d"), code_edit->get_caret_line() + 1, code_edit->get_caret_column() + 1));
+	}
+}
+
+// Every page of the right panel sits in a scroll container, so what a page needs (a wide rule in the Styles pane, a table) scrolls
+// there and never widens the panel, the screen or the editor.
+void HtmlUIEditor::_wrap_tab_pages() {
+	Vector<Control *> pages;
+	for (int i = 0; i < tabs->get_child_count(false); i++) {
+		Control *page = Object::cast_to<Control>(tabs->get_child(i, false));
+		if (page) {
+			pages.push_back(page);
+		}
+	}
+	for (Control *page : pages) {
+		const int index = page->get_index(false);
+		const StringName name = page->get_name();
+		tabs->remove_child(page);
+		ScrollContainer *scroll = memnew(ScrollContainer);
+		scroll->set_name(name);
+		scroll->set_horizontal_scroll_mode(ScrollContainer::SCROLL_MODE_AUTO);
+		scroll->set_vertical_scroll_mode(ScrollContainer::SCROLL_MODE_AUTO);
+		tabs->add_child(scroll);
+		tabs->move_child(scroll, index);
+		page->set_h_size_flags(Control::SIZE_EXPAND_FILL);
+		page->set_v_size_flags(Control::SIZE_EXPAND_FILL);
+		scroll->add_child(page);
+		page->show(); // The tab container hid the page when it was not the current tab; the container around it is what it hides now.
+	}
+	tabs->set_current_tab(0);
+}
+
+void HtmlUIEditor::show_tab_of(Control *p_pane) {
+	Node *node = p_pane;
+	while (node && node->get_parent() != tabs) {
+		node = node->get_parent();
+	}
+	Control *page = Object::cast_to<Control>(node);
+	if (page) {
+		tabs->set_current_tab(tabs->get_tab_idx_from_control(page));
+		show_styles();
+	}
 }
 
 // ---- Which page a style sheet is shown on ----
@@ -530,8 +629,7 @@ void HtmlUIEditor::_open_code_file(const String &p_file) {
 	_clear_rule_tint();
 	overlay->clear_matches();
 	updating_ui = true;
-	html_code_editor->set_path(code_path);
-	code_edit->set_text(code_text);
+	_show_code_buffer(_code_key(code_path), code_path, code_text);
 	updating_ui = false;
 	const int at = file_paths.find(code_path);
 	if (at >= 0) {
@@ -580,17 +678,20 @@ Dictionary HtmlUIEditor::get_preview_state() const {
 	}
 	d["match_rects"] = rects;
 	d["match_count"] = rects.size();
-	d["source_beside"] = layout_beside;
-	d["dom_shown"] = layout_dom;
-	d["panels_beside"] = layout_panels_beside;
+	// Source and the cascade are docks of the bottom panel: shown, where they are (a DockSlot, -1 none) and whether one floats.
+	d["source_shown"] = is_source_shown();
+	d["styles_shown"] = is_styles_shown();
+	d["source_slot"] = source_dock ? (int)source_dock->get_current_slot() : -1;
+	d["styles_slot"] = styles_dock ? (int)styles_dock->get_current_slot() : -1;
+	d["source_floating"] = is_source_floating();
+	d["dom_shown"] = is_dom_shown();
 	d["preview_rect"] = preview_scroll->get_global_rect();
-	d["screen_rect"] = main_split->get_global_rect();
-	d["source_min_width"] = get_source_min_width();
+	d["screen_rect"] = get_global_rect();
 	d["source_h_overflow"] = code_edit->get_h_scroll_bar()->get_max() > code_edit->get_h_scroll_bar()->get_page() + 1;
 	d["source_h_scroll"] = code_edit->get_h_scroll();
 	d["source_rect"] = code_edit->is_visible_in_tree() ? code_edit->get_global_rect() : Rect2();
-	d["panels_rect"] = tabs->get_global_rect();
-	d["dom_rect"] = left_column->is_visible_in_tree() ? left_column->get_global_rect() : Rect2();
+	d["panels_rect"] = tabs->is_visible_in_tree() ? tabs->get_global_rect() : Rect2();
+	d["dom_rect"] = elements_dock && elements_dock->is_visible_in_tree() ? elements_dock->get_global_rect() : Rect2();
 	d["reloads"] = stats.reloads;
 	d["scans"] = stats.scans;
 	d["writes"] = stats.writes;

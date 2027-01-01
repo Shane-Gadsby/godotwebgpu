@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+	<meta charset="utf-8">
+	<title>Leaderboard</title>
+	<link rel="stylesheet" href="../tokens.css">
+	<link rel="stylesheet" href="../kit.css">
+</head>
+<body>
+	<main class="ui-screen" aria-labelledby="title">
+		<header class="ui-header">
+			<h1 id="title" class="ui-title">{{ heading }}</h1>
+		</header>
+
+		<div id="scopes" class="ui-tabs" role="tablist" aria-label="Which scores" on:change="_on_scope_changed">
+			<template bind:for="scope in scopes" bind:key="scope.id">
+				<button role="tab" bind:attr.data-scope="scope.id" bind:attr.aria-selected="'true' if scope.id == active_scope else 'false'">{{ scope.label }}</button>
+			</template>
+		</div>
+
+		<section class="ui-panel ui-board" aria-label="Scores" bind:attr.aria-busy="state == 'loading'">
+			<div class="ui-board-head" aria-hidden="true"><span>Rank</span><span>Player</span><span class="score">Score</span></div>
+			<div id="board" class="ui-board-list" role="list" aria-label="Scores" tabindex="0">
+				<template bind:for="row in rows" bind:key="row.key" bind:virtual="48px">
+					<div class="ui-board-row" role="listitem" bind:class.-me="row.me" bind:class.-odd="index % 2 == 1" bind:attr.aria-label="row.label"><span class="rank">{{ row.rank }}</span><span class="player">{{ row.name }}</span><span class="score">{{ row.score }}</span></div>
+				</template>
+			</div>
+			<p id="board-note" class="ui-note" role="status" bind:attr.hidden="state == 'ready'" bind:text="note"></p>
+		</section>
+
+		<footer class="ui-actionbar">
+			<span class="item"><godot-input action="ui_up"></godot-input><godot-input action="ui_down"></godot-input> Scroll</span>
+			<span class="item"><godot-input action="ui_cancel"></godot-input> Back</span>
+			<span class="spacer"></span>
+			<button id="jump" bind:attr.disabled="not can_jump" on:click="jump_to_me">Find me</button>
+			<button id="back" class="primary" on:click="_on_back">Back</button>
+		</footer>
+	</main>
+	<!-- What the editor's preview and the gallery show: the bindings above filled with a sample. The game ignores it. -->
+	<script type="application/json" id="html-sample-model">{"heading":"Leaderboard","scopes":[{"id":"world","label":"World"},{"id":"friends","label":"Friends"}],"active_scope":"world","state":"ready","note":"","can_jump":true,"rows":[{"key":"r0","me":false,"label":"1. Ada Marsh, 12400","rank":1,"name":"Ada Marsh","score":12400},{"key":"r1","me":false,"label":"2. Joss Reed, 11950","rank":2,"name":"Joss Reed","score":11950},{"key":"r2","me":true,"label":"3. You, 9800","rank":3,"name":"You","score":9800},{"key":"r3","me":false,"label":"4. Mika Tran, 9100","rank":4,"name":"Mika Tran","score":9100},{"key":"r4","me":false,"label":"5. Orrin, 7300","rank":5,"name":"Orrin","score":7300}]}</script>
+</body>
+</html>

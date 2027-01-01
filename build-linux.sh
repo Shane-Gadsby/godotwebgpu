@@ -161,9 +161,12 @@ GDSCRIPT_BRACES="yes"
 WEB_RAYCAST="yes"
 RELEASE_LTO="yes"
 USE_DLSS="auto"
+DLSS_TEMPLATES=0
+DLSS_WINDOWS_TEMPLATES=0
 USE_CCACHE="${USE_CCACHE:-yes}"
 LINKER="${LINKER:-auto}"
-JOBS="$(nproc 2>/dev/null || echo 4)"
+# Leaves one core for the OS.
+JOBS="$(( $(nproc 2>/dev/null || echo 5) - 1 ))"
 EMSDK_DIR="${EMSDK_DIR:-$HOME/emsdk}"
 EMSDK_VERSION="${EMSDK_VERSION:-6.0.12}"
 SCONS_VERSION="4.10.1"
@@ -200,6 +203,22 @@ once, "Ready to export"), then the Linux templates and the rest of the web matri
                             skipped automatically when already up to date).
   --skip-web                Editor + native templates only.
   --skip-native-templates   Skip the Linux export templates (editor + web only).
+  --no-dlss                 Build the editor without NVIDIA DLSS even when its
+                            SDK was fetched.
+  --dlss-templates          Also build Linux x86_64 export templates with DLSS
+                            (linux_{debug,release}.x86_64.dlss, beside the
+                            ordinary ones) for your own games: an export preset
+                            uses them when "dlss/enabled" is on. Needs the SDK
+                            (misc/scripts/install_dlss.py). Never in the .tpz or
+                            a release.
+  --dlss-windows-templates  Cross-build Windows x86_64 export templates with
+                            DLSS (windows_{debug,release}_x86_64.dlss.exe and
+                            the godot_dlss_ngx.dll they load), for your own
+                            games exported from here. Needs the Windows SDK
+                            (install_dlss.py --platform windows), MinGW-w64,
+                            LLVM's lld-link and an `xwin splat` of the MSVC
+                            CRT and Windows SDK (DLSS_MSVC_SYSROOT). Without
+                            d3d12, ANGLE or LTO. Never in the .tpz or a release.
   --skip-wgsl-cli           Don't rebuild bin/wgsl_convert_cli (--skip-tint-cli,
                             its name before the Tint removal, still works).
   --no-gdscript-braces      Build the standard editor and templates, without
@@ -239,7 +258,7 @@ once, "Ready to export"), then the Linux templates and the rest of the web matri
                             templates serve the Web export's "WebGL 2 (Compatibility)" and
                             "WebGPU with WebGL 2 fallback" renderers.
   --skip-webgl              Same as --web-renderers webgpu.
-  --jobs N                  Parallel jobs (default: nproc).
+  --jobs N                  Parallel jobs (default: nproc - 1, one core left for the OS).
 
 Env overrides: EMSDK_DIR, EMSDK_VERSION, CCACHE_MAXSIZE, LINKER, USE_CCACHE,
 GDB_RIDER_DIR, GDB_VSCODE_DIR, EDITORS_DIR, TPZ_COPY_DIR, APP_DIR, BUILDS_DIR.
@@ -254,6 +273,14 @@ while [[ $# -gt 0 ]]; do
 			;;
 		--no-dlss)
 			USE_DLSS="no"
+			shift
+			;;
+		--dlss-templates)
+			DLSS_TEMPLATES=1
+			shift
+			;;
+		--dlss-windows-templates)
+			DLSS_WINDOWS_TEMPLATES=1
 			shift
 			;;
 		--skip-web)
@@ -347,6 +374,35 @@ while [[ $# -gt 0 ]]; do
 			;;
 	esac
 done
+
+if [[ "$DLSS_TEMPLATES" -eq 1 ]]; then
+	dlss_refusal=""
+	[[ ! -f bin/build_deps/dlss/version ]] && dlss_refusal="needs NVIDIA's SDK: read its licence, then run 'python3 misc/scripts/install_dlss.py --accept-nvidia-license'"
+	[[ "$USE_DLSS" == "no" ]] && dlss_refusal="cannot be used with --no-dlss"
+	[[ "$SKIP_NATIVE_TEMPLATES" -eq 1 || "$PLUGINS_ONLY" -eq 1 ]] && dlss_refusal="builds Linux templates, which this run skips"
+	[[ "$(uname -m)" != "x86_64" ]] && dlss_refusal="is for x86_64 only"
+	if [[ -n "$dlss_refusal" ]]; then
+		echo "--dlss-templates $dlss_refusal." >&2
+		exit 1
+	fi
+fi
+
+if [[ "$DLSS_WINDOWS_TEMPLATES" -eq 1 ]]; then
+	if [[ -z "${DLSS_MSVC_SYSROOT:-}" && -d /mnt/109313D2109313D2/applications/xwin-msvc/sdk ]]; then
+		DLSS_MSVC_SYSROOT="/mnt/109313D2109313D2/applications/xwin-msvc/sdk"
+	fi
+	dlss_refusal=""
+	[[ ! -f bin/build_deps/dlss/version_windows ]] && dlss_refusal="needs NVIDIA's SDK for Windows: read its licence, then run 'python3 misc/scripts/install_dlss.py --accept-nvidia-license --platform windows'"
+	command -v x86_64-w64-mingw32-g++ > /dev/null 2>&1 || dlss_refusal="needs MinGW-w64 (x86_64-w64-mingw32-g++)"
+	compgen -c lld-link > /dev/null || dlss_refusal="needs LLVM's lld-link"
+	[[ ! -d "${DLSS_MSVC_SYSROOT:-}/crt/lib" ]] && dlss_refusal="needs DLSS_MSVC_SYSROOT: the MSVC CRT and Windows SDK laid out by 'xwin splat'"
+	[[ "$USE_DLSS" == "no" ]] && dlss_refusal="cannot be used with --no-dlss"
+	[[ "$PLUGINS_ONLY" -eq 1 ]] && dlss_refusal="builds templates, which --plugins-only skips"
+	if [[ -n "$dlss_refusal" ]]; then
+		echo "--dlss-windows-templates $dlss_refusal." >&2
+		exit 1
+	fi
+fi
 
 if [[ "$PLUGINS_ONLY" -eq 1 && ( "$SKIP_EDITOR_PLUGINS" -eq 1 || "$GDSCRIPT_BRACES" == "no" ) ]]; then
 	echo "--plugins-only builds nothing together with --skip-editor-plugins or --no-gdscript-braces." >&2
@@ -599,6 +655,9 @@ package_tpz() {
 		[[ -d "$d" ]] || continue
 		for f in "$d"/*; do
 			[[ -f "$f" ]] || continue
+			# DLSS templates are this machine's only (--dlss-templates, --dlss-windows-templates): the package is
+			# something that gets handed on.
+			[[ "$f" == *.dlss || "$f" == *.dlss.exe || "$f" == *.dlss_console.exe || "${f##*/}" == godot_dlss_ngx.dll ]] && continue
 			cp "$f" "$staging/templates/"
 			found=1
 		done
@@ -615,6 +674,10 @@ package_tpz() {
 	rm -f "$tpz"
 	(cd "$staging" && zip -rq "$tpz" templates)
 	rm -rf "$staging"
+	if ! python3 misc/scripts/check_no_nvidia.py "$tpz"; then
+		rm -f "$tpz"
+		die "The export template package held something of NVIDIA's, so it was deleted."
+	fi
 	ok "Export template package -> $tpz"
 
 	local templates_out_dir="$TPZ_COPY_DIR"
@@ -1112,11 +1175,11 @@ fi
 
 if [[ "$SKIP_NATIVE_TEMPLATES" -eq 0 ]]; then
 	step "Building Linux export template (debug)..."
-	env PATH="$NATIVE_PATH" scons platform=linuxbsd target=template_debug accesskit="$ACCESSKIT_ENABLED" \
+	env PATH="$NATIVE_PATH" scons platform=linuxbsd target=template_debug accesskit="$ACCESSKIT_ENABLED" dlss=no \
 		gdscript_braces="$GDSCRIPT_BRACES" "${NATIVE_LINKER_ARGS[@]}" "${NATIVE_CCACHE_ARGS[@]}" -j"$JOBS"
 
 	step "Building Linux export template (release${RELEASE_LTO_ARGS:+, LTO})..."
-	env PATH="$NATIVE_PATH" scons platform=linuxbsd target=template_release accesskit="$ACCESSKIT_ENABLED" \
+	env PATH="$NATIVE_PATH" scons platform=linuxbsd target=template_release accesskit="$ACCESSKIT_ENABLED" dlss=no \
 		gdscript_braces="$GDSCRIPT_BRACES" "${RELEASE_LTO_ARGS[@]}" "${NATIVE_LINKER_ARGS[@]}" "${NATIVE_CCACHE_ARGS[@]}" -j"$JOBS"
 
 	dest="$OUT_DIR/templates"
@@ -1130,8 +1193,58 @@ if [[ "$SKIP_NATIVE_TEMPLATES" -eq 0 ]]; then
 	cp --reflink=auto "$dbg" "$dest/linux_debug.$EDITOR_ARCH"
 	cp --reflink=auto "$rel" "$dest/linux_release.$EDITOR_ARCH"
 	ok "Linux templates -> $dest"
+
+	if [[ "$DLSS_TEMPLATES" -eq 1 ]]; then
+		# Built beside the ordinary ones under a suffix of their own (objects and binaries), so neither build undoes
+		# the other and an ordinary template can never pick up a DLSS object.
+		for target in template_debug template_release; do
+			lto_args=()
+			[[ "$target" == "template_release" ]] && lto_args=("${RELEASE_LTO_ARGS[@]}")
+			step "Building Linux DLSS export template (${target#template_})..."
+			env PATH="$NATIVE_PATH" scons platform=linuxbsd target="$target" accesskit="$ACCESSKIT_ENABLED" dlss=yes \
+				extra_suffix=dlss gdscript_braces="$GDSCRIPT_BRACES" "${lto_args[@]}" "${NATIVE_LINKER_ARGS[@]}" \
+				"${NATIVE_CCACHE_ARGS[@]}" -j"$JOBS"
+			bin_path="bin/godot.linuxbsd.$target.$EDITOR_ARCH.dlss"
+			[[ -f "$bin_path" ]] || die "DLSS template build succeeded but $bin_path wasn't found."
+			cp --reflink=auto "$bin_path" "$dest/linux_${target#template_}.$EDITOR_ARCH.dlss"
+		done
+		ok "Linux DLSS templates -> $dest (your own games only: never hand these on)"
+	elif compgen -G "$dest/linux_*.dlss" > /dev/null; then
+		# Left from an earlier --dlss-templates run, they would no longer match this editor's shader bake.
+		rm -f "$dest"/linux_debug."$EDITOR_ARCH".dlss "$dest"/linux_release."$EDITOR_ARCH".dlss
+		warn "Removed the DLSS export templates of an earlier build; --dlss-templates builds them again."
+	fi
 else
 	warn "Skipping the Linux export templates (--skip-native-templates)."
+fi
+
+if [[ "$DLSS_WINDOWS_TEMPLATES" -eq 1 ]]; then
+	# Cross-built with MinGW. NVIDIA's static library is MSVC's, so lld-link wraps it in godot_dlss_ngx.dll
+	# (platform/windows/SCsub), which the templates load and the Windows export ships beside the game.
+	win_accesskit="no"
+	[[ "$ACCESSKIT_ENABLED" == "yes" && -d bin/build_deps/accesskit/lib/windows/x86_64/mingw ]] && win_accesskit="yes"
+	dest="$OUT_DIR/templates"
+	mkdir -p "$dest"
+	for target in template_debug template_release; do
+		# No LTO: MinGW's is not proven for these.
+		production_args=()
+		[[ "$target" == "template_release" && "$RELEASE_LTO" == "yes" ]] && production_args=(production=yes lto=none)
+		step "Building Windows DLSS export template (${target#template_})..."
+		env PATH="$NATIVE_PATH" scons platform=windows target="$target" arch=x86_64 use_mingw=yes dlss=yes \
+			dlss_msvc_sysroot="$DLSS_MSVC_SYSROOT" extra_suffix=dlss d3d12=no angle=no accesskit="$win_accesskit" \
+			gdscript_braces="$GDSCRIPT_BRACES" "${production_args[@]}" "${NATIVE_CCACHE_ARGS[@]}" -j"$JOBS"
+		bin_path="bin/godot.windows.$target.x86_64.dlss.exe"
+		[[ -f "$bin_path" && -f bin/godot_dlss_ngx.dll ]] || die "DLSS template build succeeded but $bin_path wasn't found."
+		name="windows_${target#template_}_x86_64"
+		cp --reflink=auto "$bin_path" "$dest/$name.dlss.exe"
+		cp --reflink=auto "bin/godot.windows.$target.x86_64.dlss.console.exe" "$dest/$name.dlss_console.exe"
+		cp --reflink=auto bin/godot_dlss_ngx.dll "$dest/"
+	done
+	ok "Windows DLSS templates -> $dest (your own games only: never hand these on)"
+elif compgen -G "$OUT_DIR/templates/windows_*.dlss*.exe" > /dev/null; then
+	# As for the Linux ones: an earlier run's templates no longer match this editor's shader bake.
+	rm -f "$OUT_DIR"/templates/windows_{debug,release}_x86_64.dlss{,_console}.exe "$OUT_DIR/templates/godot_dlss_ngx.dll"
+	warn "Removed the Windows DLSS export templates of an earlier build; --dlss-windows-templates builds them again."
 fi
 
 if [[ "$SKIP_WEB" -eq 0 ]]; then
@@ -1192,7 +1305,16 @@ install_app() {
 	fi
 	# A DLSS editor looks for NVIDIA's runtime libraries beside its executable (SCons copies them into bin/); without
 	# them it reports DLSS unsupported. Old copies go first, so a removed library never lingers after a --no-dlss run.
-	rm -f "$APP_DIR"/libnvidia-ngx-dlss*.so.* "$APP_DIR"/dlss/rel/libnvidia-ngx-dlss*.so.*
+	rm -f "$APP_DIR"/libnvidia-ngx-dlss*.so.* "$APP_DIR"/dlss/rel/libnvidia-ngx-dlss*.so.* "$APP_DIR"/dlss/rel/nvngx_dlss*.dll
+	rm -f "$APP_DIR/dlss/NVIDIA-DLSS-LICENSE.txt"
+	# For exporting games with DLSS: NVIDIA's licence text, and the Windows libraries when those were fetched too.
+	if [[ "$USE_DLSS" != "no" && -f bin/build_deps/dlss/LICENSE.txt ]]; then
+		mkdir -p "$APP_DIR/dlss/rel"
+		cp bin/build_deps/dlss/LICENSE.txt "$APP_DIR/dlss/NVIDIA-DLSS-LICENSE.txt"
+		if [[ -f bin/build_deps/dlss/version_windows ]]; then
+			cp bin/build_deps/dlss/lib/windows/rel/nvngx_dlss*.dll "$APP_DIR/dlss/rel/"
+		fi
+	fi
 	if [[ "$DLSS_ARG" == "dlss=yes" ]]; then
 		# The app editor runs games, so it gets the "rel" library too: the "dev" one SCons copies into bin/ for editor
 		# builds stamps "DO NOT DISTRIBUTE" across every DLSS frame. bin/ is the fallback when no rel copy exists.

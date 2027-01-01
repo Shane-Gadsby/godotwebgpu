@@ -39,6 +39,7 @@
 #include "tests/test_macros.h"
 
 #include "modules/html_ui/editor/cdp/cdp_domains.h"
+#include "modules/html_ui/editor/cdp/cdp_output.h"
 #include "modules/html_ui/editor/cdp/cdp_page.h"
 #include "modules/html_ui/editor/cdp/cdp_server.h"
 #include "modules/html_ui/editor/cdp/cdp_session.h"
@@ -59,6 +60,9 @@ public:
 	Vector<CdpSheet> sheets;
 	HashMap<String, String> files;
 	uint32_t reloads = 1;
+	bool runs_expressions = false; // console_runs_expressions(): the page of a game
+	CdpOutputLog *output_log = nullptr; // get_output_log(): what the game printed
+	NodeId selected = INVALID_NODE;
 
 	virtual int64_t node_to_id(NodeId p_node) override { return view && view->get_dom().is_alive(p_node) ? (int64_t)p_node + 1 : 0; }
 	virtual bool id_to_node(int64_t p_id, NodeId &r_node) override {
@@ -74,8 +78,8 @@ public:
 	virtual String get_page_title() const override { return path.get_file(); }
 	virtual String get_source_outer_html(NodeId) override { return String(); }
 	virtual String get_file_text(const String &p_file) override { return files.has(p_file) ? files[p_file] : String(); }
-	virtual NodeId get_selected_node() override { return INVALID_NODE; }
-	virtual void select_node(NodeId) override {}
+	virtual NodeId get_selected_node() override { return selected; }
+	virtual void select_node(NodeId p_node) override { selected = p_node; }
 	virtual void highlight_node(NodeId, const CdpHighlightStyle &) override {}
 	virtual void hide_highlight() override {}
 	virtual void set_inspect_mode(bool) override {}
@@ -101,6 +105,8 @@ public:
 	virtual void set_emulation(uint32_t, const CdpEmulation &) override {}
 	virtual String get_console_notice() override { return String(); }
 	virtual uint32_t get_reload_count() const override { return reloads; }
+	virtual bool console_runs_expressions() const override { return runs_expressions; }
+	virtual CdpOutputLog *get_output_log() override { return output_log; }
 	virtual void session_closed(uint32_t, int) override {}
 };
 

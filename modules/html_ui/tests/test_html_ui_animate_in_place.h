@@ -314,7 +314,7 @@ TEST_CASE("[HtmlUI][AnimateInPlace] a filter coming and going changes the contai
 	p.run({ 1.2, 1.6, 2.0 });
 	p.set_attr("a", "class", "");
 	p.run({ 2.0, 2.3, 2.6, 3.0, 4.0 }); // and back to none: the containing block goes again
-	CHECK(p.fast.style("a").filter.is_empty());
+	CHECK(p.fast.style("a").effects().filter.is_empty());
 }
 
 TEST_CASE("[HtmlUI][AnimateInPlace] transform family, shadows, radii and borders animate the same either way") {
@@ -458,7 +458,7 @@ TEST_CASE("[HtmlUI][AnimateInPlace] css_diff_animated_property says what css_dif
 	CHECK_FALSE(css_property_animates_in_place(CSS_PROP_CUSTOM));
 }
 
-TEST_CASE("[HtmlUI][AnimateInPlace] script animations and custom property animations stay on the whole-style path") {
+TEST_CASE("[HtmlUI][AnimateInPlace] a custom property animation ticks in place (task 686: it was the whole-style path), and equals the whole-style tick") {
 	Pair p("<div id=a></div>",
 			"@property --k { syntax: '<number>'; inherits: false; initial-value: 0 }"
 			"#a { --k: 0; opacity: 1; transition: --k 1s linear, opacity 1s linear } #a.on { --k: 10; opacity: 0.5 }");
@@ -466,8 +466,9 @@ TEST_CASE("[HtmlUI][AnimateInPlace] script animations and custom property animat
 	p.set_attr("a", "class", "on");
 	p.fast.engine.reset_animation_tick_stats();
 	p.run({ 0.0, 0.3, 0.7, 1.2 });
-	CHECK(p.fast.engine.get_animation_tick_stats().ticks_in_place == 0);
-	CHECK(p.fast.engine.get_animation_tick_stats().ticks_whole_style > 0);
+	CHECK(p.fast.engine.get_animation_tick_stats().ticks_in_place > 0);
+	CHECK(p.fast.engine.get_animation_tick_stats().ticks_whole_style == 0);
+	CHECK(p.whole.engine.get_animation_tick_stats().ticks_whole_style > 0);
 }
 
 } // namespace TestHtmlUIAnimateInPlace

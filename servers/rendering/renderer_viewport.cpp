@@ -42,6 +42,7 @@
 #include "servers/rendering/renderer_scene_occlusion_cull.h"
 #include "servers/rendering/rendering_device.h"
 #include "servers/rendering/rendering_method.h"
+#include "servers/rendering/rendering_server.h"
 #include "servers/rendering/rendering_server_globals.h"
 #ifdef RD_ENABLED
 #include "servers/rendering/renderer_rd/effects/fsr3_frame_generation.h"
@@ -163,7 +164,6 @@ void RendererViewport::_configure_3d_render_buffers(Viewport *p_viewport) {
 			if (scaling_3d_mode != RSE::VIEWPORT_SCALING_3D_MODE_OFF && scaling_3d_mode != RSE::VIEWPORT_SCALING_3D_MODE_BILINEAR && scaling_3d_mode != RSE::VIEWPORT_SCALING_3D_MODE_NEAREST && OS::get_singleton()->get_current_rendering_method() == "gl_compatibility") {
 				scaling_3d_mode = RSE::VIEWPORT_SCALING_3D_MODE_BILINEAR;
 				scaling_type = RSE::scaling_3d_mode_type(scaling_3d_mode);
-				WARN_PRINT_ONCE("MetalFX and FSR upscaling are not supported in the Compatibility renderer. Falling back to bilinear scaling.");
 			}
 
 			if ((scaling_3d_mode == RSE::VIEWPORT_SCALING_3D_MODE_FSR || scaling_3d_mode == RSE::VIEWPORT_SCALING_3D_MODE_FSR2 || scaling_3d_mode == RSE::VIEWPORT_SCALING_3D_MODE_METALFX_TEMPORAL || scaling_3d_mode == RSE::VIEWPORT_SCALING_3D_MODE_DLSS || scaling_3d_mode == RSE::VIEWPORT_SCALING_3D_MODE_FSR3) && OS::get_singleton()->get_current_rendering_method() == "mobile") {
@@ -334,11 +334,20 @@ void RendererViewport::_configure_3d_render_buffers(Viewport *p_viewport) {
 					break;
 			}
 
+			// FSR 2 and FSR 3 can keep their history larger than the window (and it is filtered down before the post chain).
+			// To them it is their display: the jitter and the mip bias follow the render size to history size ratio.
+			float history_scale = 1.0;
+			Size2i history_size = Size2i(target_width, target_height);
+			if (scaling_3d_mode == RSE::VIEWPORT_SCALING_3D_MODE_FSR2 || scaling_3d_mode == RSE::VIEWPORT_SCALING_3D_MODE_FSR3) {
+				history_size = Size2i(Math::round(target_width * p_viewport->scaling_3d_history_scale), Math::round(target_height * p_viewport->scaling_3d_history_scale)).mini(16384).max(history_size);
+				history_scale = float(history_size.x) / MAX(target_width, 1);
+			}
+
 			uint32_t jitter_phase_count = 0;
 			if (scaling_type == RSE::VIEWPORT_SCALING_3D_TYPE_TEMPORAL) {
 				// Implementation has been copied from ffxFsr2GetJitterPhaseCount.
 				// Also used for MetalFX Temporal scaling.
-				jitter_phase_count = uint32_t(8.0f * std::pow(float(target_width) / render_width, 2.0f));
+				jitter_phase_count = uint32_t(8.0f * std::pow(float(history_size.x) / render_width, 2.0f));
 				if (scaling_3d_mode == RSE::VIEWPORT_SCALING_3D_MODE_DLSS && p_viewport->dlss_ray_reconstruction) {
 					// NVIDIA's Ray Reconstruction guide (3.6): no reason to limit the jitter positions, at least 32 is recommended.
 					jitter_phase_count = MAX(jitter_phase_count, 32u);
@@ -353,7 +362,7 @@ void RendererViewport::_configure_3d_render_buffers(Viewport *p_viewport) {
 
 			// At resolution scales lower than 1.0, use negative texture mipmap bias
 			// to compensate for the loss of sharpness.
-			float texture_mipmap_bias = std::log2(MIN(scaling_3d_scale, 1.0)) + p_viewport->texture_mipmap_bias;
+			float texture_mipmap_bias = std::log2(MIN(scaling_3d_scale, 1.0) / history_scale) + p_viewport->texture_mipmap_bias;
 			if (scaling_3d_mode == RSE::VIEWPORT_SCALING_3D_MODE_DLSS) {
 				// NVIDIA's rule (DLSS Programming Guide 3.5): log2(render / display) - 1 + epsilon, the bias the model was trained with.
 				texture_mipmap_bias += -1.0f + 0.001f;
@@ -366,11 +375,19 @@ void RendererViewport::_configure_3d_render_buffers(Viewport *p_viewport) {
 			rb_config.set_render_target(p_viewport->render_target);
 			rb_config.set_internal_size(Size2i(render_width, render_height));
 			rb_config.set_target_size(Size2(target_width, target_height));
+			rb_config.set_history_size(history_size);
 			rb_config.set_view_count(p_viewport->view_count);
 			rb_config.set_scaling_3d_mode(scaling_3d_mode);
 			rb_config.set_msaa_3d(msaa_3d);
 			rb_config.set_screen_space_aa(p_viewport->screen_space_aa);
-			rb_config.set_fsr_sharpness(p_viewport->fsr_sharpness);
+			// Compatibility runs no upscaler of its own: it sharpens its bilinear upscale when one of them was asked for,
+			// and a negative value says that none was.
+			float fsr_sharpness = p_viewport->fsr_sharpness;
+			if (OS::get_singleton()->get_current_rendering_method() == "gl_compatibility") {
+				const bool sharpen = p_viewport->scaling_3d_mode != RSE::VIEWPORT_SCALING_3D_MODE_BILINEAR && p_viewport->scaling_3d_mode != RSE::VIEWPORT_SCALING_3D_MODE_NEAREST;
+				fsr_sharpness = sharpen ? MAX(fsr_sharpness, 0.0f) : -1.0f;
+			}
+			rb_config.set_fsr_sharpness(fsr_sharpness);
 			rb_config.set_dlss_quality(p_viewport->dlss_quality);
 			rb_config.set_fsr3_quality(p_viewport->fsr3_quality);
 			rb_config.set_dlss_ray_reconstruction(scaling_3d_mode == RSE::VIEWPORT_SCALING_3D_MODE_DLSS && p_viewport->dlss_ray_reconstruction);
@@ -443,7 +460,7 @@ bool RendererViewport::_dynamic_scale_active(const Viewport *p_viewport) const {
 
 float RendererViewport::_dynamic_scale_max(const Viewport *p_viewport) const {
 	// Only bilinear may go above 1.0 (supersampling); everything else falls back to bilinear there.
-	const bool bilinear = p_viewport->scaling_3d_mode == RSE::VIEWPORT_SCALING_3D_MODE_BILINEAR;
+	const bool bilinear = p_viewport->scaling_3d_mode == RSE::VIEWPORT_SCALING_3D_MODE_BILINEAR || OS::get_singleton()->get_current_rendering_method() == "gl_compatibility";
 	return MAX(p_viewport->dynamic.min_scale, bilinear ? p_viewport->dynamic.max_scale : MIN(p_viewport->dynamic.max_scale, 1.0f));
 }
 
@@ -800,7 +817,53 @@ void RendererViewport::_draw_3d(Viewport *p_viewport) {
 #endif // _3D_DISABLED
 }
 
+// What rendering/gl_compatibility/direct_to_screen asks of a viewport before it may be drawn straight into its window. The
+// render target and the canvas renderer add their own conditions.
+bool RendererViewport::_viewport_can_draw_to_screen(Viewport *p_viewport, bool p_swap_buffers) const {
+	if (!GLOBAL_GET_CACHED(bool, "rendering/gl_compatibility/direct_to_screen")) {
+		return false;
+	}
+	const DisplayServerEnums::WindowID screen = p_viewport->viewport_to_screen;
+	if (screen == DisplayServerEnums::INVALID_WINDOW_ID || !p_swap_buffers || Engine::get_singleton()->is_editor_hint() || !Engine::get_singleton()->get_write_movie_path().is_empty()) {
+		return false;
+	}
+	// The window keeps nothing from one frame to the next.
+	if (p_viewport->clear_mode != RSE::VIEWPORT_CLEAR_ALWAYS || p_viewport->update_mode == RSE::VIEWPORT_UPDATE_ONCE) {
+		return false;
+	}
+	// Scaled or moved inside the window.
+	if (p_viewport->viewport_to_screen_rect != Rect2() && p_viewport->viewport_to_screen_rect != Rect2(Point2(), p_viewport->size)) {
+		return false;
+	}
+	// 3D is drawn in buffers of its own and copied anyway, and a canvas background draws 2D as a part of 3D.
+	if (!p_viewport->disable_3d && RSG::scene->is_camera(p_viewport->camera)) {
+		return false;
+	}
+	if (RSG::scene->is_scenario(p_viewport->scenario)) {
+		const RID environment = RSG::scene->scenario_get_environment(p_viewport->scenario);
+		if (RSG::scene->is_environment(environment) && RSG::scene->environment_get_background(environment) == RSE::ENV_BG_CANVAS) {
+			return false;
+		}
+	}
+	// Somebody is waiting to read the frame (`await RenderingServer.frame_post_draw`, a screenshot).
+	if (RenderingServer::get_singleton()->has_connections(SNAME("frame_post_draw"))) {
+		return false;
+	}
+	// Another viewport in the same window is copied over it.
+	for (const Viewport *other : active_viewports) {
+		if (other != p_viewport && other->viewport_to_screen == screen) {
+			return false;
+		}
+	}
+	return true;
+}
+
 void RendererViewport::_draw_viewport(Viewport *p_viewport) {
+	RSG::rasterizer->set_draws_repeat(p_viewport->clear_mode == RSE::VIEWPORT_CLEAR_ALWAYS && p_viewport->update_mode != RSE::VIEWPORT_UPDATE_ONCE);
+	struct DrawsRepeatEnd {
+		~DrawsRepeatEnd() { RSG::rasterizer->set_draws_repeat(false); }
+	} draws_repeat_end;
+
 	// The dynamic 3D resolution controller reads this viewport's GPU time from the same timestamps.
 	const bool measure_render_time = p_viewport->measure_render_time || _dynamic_scale_active(p_viewport);
 	if (measure_render_time) {
@@ -809,9 +872,12 @@ void RendererViewport::_draw_viewport(Viewport *p_viewport) {
 		timestamp_vp_map[rt_id] = p_viewport->self;
 	}
 
-	if (OS::get_singleton()->get_current_rendering_method() == "gl_compatibility") {
+	if (RSG::rasterizer->is_opengl()) {
 		// This is currently needed for GLES to keep the current window being rendered to up to date
 		DisplayServer::get_singleton()->gl_window_make_current(p_viewport->viewport_to_screen);
+		// For drawing straight to the screen and for the copy to it after. Zero (unknown) where there is no window.
+		const HashMap<DisplayServerEnums::WindowID, int>::ConstIterator height = window_heights.find(p_viewport->viewport_to_screen);
+		RSG::texture_storage->render_target_set_window_height(p_viewport->render_target, height ? height->value : 0);
 	}
 
 	/* Camera should always be BEFORE any other 3D */
@@ -896,7 +962,7 @@ void RendererViewport::_draw_viewport(Viewport *p_viewport) {
 	}
 
 	if (can_draw_2d) {
-		RBMap<Viewport::CanvasKey, Viewport::CanvasData *> canvas_map;
+		canvas_draw_list.clear(); // Sorted by layer once it is filled.
 
 		Rect2 clip_rect(0, 0, p_viewport->size.x, p_viewport->size.y);
 		RendererCanvasRender::Light *lights = nullptr;
@@ -1032,7 +1098,19 @@ void RendererViewport::_draw_viewport(Viewport *p_viewport) {
 				}
 			}
 
-			canvas_map[Viewport::CanvasKey(E.key, E.value.layer, E.value.sublayer)] = &E.value;
+			canvas_draw_list.push_back({ Viewport::CanvasKey(E.key, E.value.layer, E.value.sublayer), &E.value });
+		}
+		canvas_draw_list.sort();
+
+		int shadow_rows = 0;
+		for (RendererCanvasRender::Light *light = lights_with_shadow; light; light = light->shadows_next_ptr) {
+			shadow_rows++;
+		}
+		for (RendererCanvasRender::Light *light = directional_lights_with_shadow; light; light = light->shadows_next_ptr) {
+			shadow_rows++;
+		}
+		if (shadow_rows > 0) {
+			RSG::canvas_render->light_shadow_reserve(shadow_rows);
 		}
 
 		if (lights_with_shadow) {
@@ -1071,7 +1149,17 @@ void RendererViewport::_draw_viewport(Viewport *p_viewport) {
 			while (light) {
 				RENDER_TIMESTAMP("Render PointLight2D Shadow");
 
-				RSG::canvas_render->light_update_shadow(light->light_internal, shadow_count++, light->xform_cache.affine_inverse(), light->item_shadow_mask, light->radius_cache / 1000.0, light->radius_cache * 1.1, occluders, light->rect_cache);
+				// How far from a pixel, in shadow map texels, this light's filter reads: the contact-hardening search has no short bound.
+				float filter_reach = -1.0;
+				if (light->shadow_filter == RSE::CANVAS_LIGHT_FILTER_NONE) {
+					filter_reach = 1.0;
+				} else if (light->shadow_filter == RSE::CANVAS_LIGHT_FILTER_PCF5) {
+					filter_reach = 2.0 * Math::abs(1.0 + light->shadow_smooth) + 1.0;
+				} else if (light->shadow_filter == RSE::CANVAS_LIGHT_FILTER_PCF13) {
+					filter_reach = 6.0 * Math::abs(1.0 + light->shadow_smooth) + 1.0;
+				}
+
+				RSG::canvas_render->light_update_shadow(light->light_internal, shadow_count++, light->xform_cache.affine_inverse(), light->item_shadow_mask, light->radius_cache / 1000.0, light->radius_cache * 1.1, occluders, light->rect_cache, filter_reach);
 				light = light->shadows_next_ptr;
 			}
 
@@ -1165,7 +1253,7 @@ void RendererViewport::_draw_viewport(Viewport *p_viewport) {
 			RENDER_TIMESTAMP("< Render DirectionalLight2D Shadows");
 		}
 
-		if (scenario_draw_canvas_bg && canvas_map.begin() && canvas_map.begin()->key.get_layer() > scenario_canvas_max_layer) {
+		if (scenario_draw_canvas_bg && !canvas_draw_list.is_empty() && canvas_draw_list[0].key.get_layer() > scenario_canvas_max_layer) {
 			// There may be an outstanding clear request if a clear was requested, but no 2D elements were drawn.
 			// Clear now otherwise we copy over garbage from the render target.
 			RSG::texture_storage->render_target_do_clear_request(p_viewport->render_target);
@@ -1204,7 +1292,7 @@ void RendererViewport::_draw_viewport(Viewport *p_viewport) {
 			}
 #endif
 			int canvas_idx = 0;
-			for (const KeyValue<Viewport::CanvasKey, Viewport::CanvasData *> &E : canvas_map) {
+			for (const CanvasDraw &E : canvas_draw_list) {
 				RendererCanvasCull::Canvas *canvas = static_cast<RendererCanvasCull::Canvas *>(E.value->canvas);
 
 				Transform2D xform = _canvas_get_transform(p_viewport, canvas, E.value, clip_rect.size);
@@ -1341,6 +1429,7 @@ void RendererViewport::draw_viewports(bool p_swap_buffers) {
 
 	//determine what is visible
 	draw_viewports_pass++;
+	accumulating_viewports = false;
 
 	for (int i = sorted_active_viewports.size() - 1; i >= 0; i--) { //to compute parent dependency, must go in reverse draw order
 		Viewport *vp = sorted_active_viewports[i];
@@ -1433,6 +1522,9 @@ void RendererViewport::draw_viewports(bool p_swap_buffers) {
 		RENDER_TIMESTAMP("> Render Viewport " + itos(i));
 
 		RSG::texture_storage->render_target_set_as_unused(vp->render_target);
+		if (vp->clear_mode == RSE::VIEWPORT_CLEAR_NEVER && vp->update_mode != RSE::VIEWPORT_UPDATE_ONCE) {
+			accumulating_viewports = true;
+		}
 #ifndef XR_DISABLED
 		if (vp->use_xr && xr_interface.is_valid()) {
 			// Inform XR interface we're about to render its viewport,
@@ -1514,6 +1606,10 @@ void RendererViewport::draw_viewports(bool p_swap_buffers) {
 			RendererRD::FSR3FrameGeneration::set_requested(vp->render_target, vp->viewport_to_screen, fsr3_frame_generation);
 #endif
 
+			if (RSG::rasterizer->is_opengl() && !vp->viewport_render_direct_to_screen) {
+				RSG::texture_storage->render_target_set_screen_if_possible(vp->render_target, _viewport_can_draw_to_screen(vp, p_swap_buffers));
+			}
+
 			// render standard mono camera
 			_draw_viewport(vp);
 
@@ -1530,7 +1626,10 @@ void RendererViewport::draw_viewports(bool p_swap_buffers) {
 			}
 #endif
 
-			if (vp->viewport_to_screen != DisplayServerEnums::INVALID_WINDOW_ID && (!vp->viewport_render_direct_to_screen || !RSG::rasterizer->is_low_end())) {
+			// Asked after drawing: an item which needed the target's texture ends the automatic kind during the frame.
+			const bool drawn_to_screen = RSG::rasterizer->is_low_end() && (vp->viewport_render_direct_to_screen || (RSG::rasterizer->is_opengl() && RSG::texture_storage->render_target_get_direct_to_screen(vp->render_target)));
+
+			if (vp->viewport_to_screen != DisplayServerEnums::INVALID_WINDOW_ID && !drawn_to_screen) {
 				//copy to screen if set as such
 				RenderingServerTypes::BlitToScreen blit;
 				blit.render_target = vp->render_target;
@@ -1551,6 +1650,9 @@ void RendererViewport::draw_viewports(bool p_swap_buffers) {
 					}
 					blits->push_back(blit);
 				}
+			} else if (vp->viewport_to_screen != DisplayServerEnums::INVALID_WINDOW_ID && RSG::rasterizer->is_opengl()) {
+				// Direct to screen: already drawn into the window, which still has to be presented.
+				RSG::rasterizer->gl_end_frame(p_swap_buffers);
 			}
 		}
 
@@ -1628,7 +1730,8 @@ void RendererViewport::viewport_set_scaling_3d_mode(RID p_viewport, RSE::Viewpor
 	Viewport *viewport = viewport_owner.get_or_null(p_viewport);
 	ERR_FAIL_NULL(viewport);
 	const String rendering_method = OS::get_singleton()->get_current_rendering_method();
-	if (rendering_method != "forward_plus") {
+	// Compatibility stores every mode: it sharpens its bilinear upscale for them (see _configure_3d_render_buffers()).
+	if (rendering_method != "forward_plus" && rendering_method != "gl_compatibility") {
 		if (p_mode == RSE::VIEWPORT_SCALING_3D_MODE_FSR) {
 			WARN_PRINT_ONCE_ED("FSR1 3D scaling is only available when using the Forward+ renderer.");
 			return;
@@ -1646,9 +1749,8 @@ void RendererViewport::viewport_set_scaling_3d_mode(RID p_viewport, RSE::Viewpor
 			return;
 		}
 	}
-	if (rendering_method == "gl_compatibility" && p_mode == RSE::VIEWPORT_SCALING_3D_MODE_METALFX_SPATIAL) {
-		WARN_PRINT_ONCE_ED("MetalFX Spatial 3D scaling is only available when using the Forward+ or Mobile renderer.");
-		return;
+	if (rendering_method == "gl_compatibility" && p_mode != RSE::VIEWPORT_SCALING_3D_MODE_BILINEAR && p_mode != RSE::VIEWPORT_SCALING_3D_MODE_NEAREST && p_mode != RSE::VIEWPORT_SCALING_3D_MODE_FSR) {
+		WARN_PRINT_ONCE_ED("FSR 2, FSR 3, MetalFX and DLSS are not supported in the Compatibility renderer. Falling back to bilinear scaling with sharpening.");
 	}
 
 	if (viewport->scaling_3d_mode == p_mode) {
@@ -1793,6 +1895,10 @@ void RendererViewport::viewport_set_texture_mipmap_bias(RID p_viewport, float p_
 	Viewport *viewport = viewport_owner.get_or_null(p_viewport);
 	ERR_FAIL_NULL(viewport);
 
+	if (!Math::is_zero_approx(p_mipmap_bias) && OS::get_singleton()->get_current_rendering_method() == "gl_compatibility") {
+		WARN_PRINT_ONCE_ED("Texture mipmap bias has no effect in the Compatibility renderer.");
+	}
+
 	viewport->texture_mipmap_bias = p_mipmap_bias;
 	_configure_3d_render_buffers(viewport);
 }
@@ -1800,6 +1906,11 @@ void RendererViewport::viewport_set_texture_mipmap_bias(RID p_viewport, float p_
 void RendererViewport::viewport_set_anisotropic_filtering_level(RID p_viewport, RSE::ViewportAnisotropicFiltering p_anisotropic_filtering_level) {
 	Viewport *viewport = viewport_owner.get_or_null(p_viewport);
 	ERR_FAIL_NULL(viewport);
+
+	// Compatibility reads the project setting once at start-up; a viewport given that level (the default) loses nothing.
+	if (viewport->anisotropic_filtering_level != p_anisotropic_filtering_level && OS::get_singleton()->get_current_rendering_method() == "gl_compatibility" && int(p_anisotropic_filtering_level) != int(GLOBAL_GET("rendering/textures/default_filters/anisotropic_filtering_level"))) {
+		WARN_PRINT_ONCE_ED("The Compatibility renderer does not support a per-viewport or run-time anisotropic filtering level. It uses the rendering/textures/default_filters/anisotropic_filtering_level project setting as read at start-up.");
+	}
 
 	viewport->anisotropic_filtering_level = p_anisotropic_filtering_level;
 	_configure_3d_render_buffers(viewport);
@@ -1824,6 +1935,19 @@ void RendererViewport::viewport_set_scaling_3d_scale(RID p_viewport, float p_sca
 		_dynamic_scale_restart(viewport, false);
 	}
 	_dynamic_scale_publish(viewport);
+	_configure_3d_render_buffers(viewport);
+}
+
+void RendererViewport::viewport_set_scaling_3d_history_scale(RID p_viewport, float p_history_scale) {
+	Viewport *viewport = viewport_owner.get_or_null(p_viewport);
+	ERR_FAIL_NULL(viewport);
+
+	const float history_scale = CLAMP(p_history_scale, 1.0f, 2.0f);
+	if (viewport->scaling_3d_history_scale == history_scale) {
+		return;
+	}
+
+	viewport->scaling_3d_history_scale = history_scale;
 	_configure_3d_render_buffers(viewport);
 }
 
@@ -1943,8 +2067,9 @@ void RendererViewport::_viewport_set_size(Viewport *p_viewport, int p_width, int
 }
 
 bool RendererViewport::_viewport_requires_motion_vectors(Viewport *p_viewport) {
+	// Compatibility runs no temporal upscaler, so asking for one needs no motion vectors there.
 	return p_viewport->use_taa ||
-			RSE::scaling_3d_mode_type(p_viewport->scaling_3d_mode) == RSE::VIEWPORT_SCALING_3D_TYPE_TEMPORAL ||
+			(RSE::scaling_3d_mode_type(p_viewport->scaling_3d_mode) == RSE::VIEWPORT_SCALING_3D_TYPE_TEMPORAL && OS::get_singleton()->get_current_rendering_method() != "gl_compatibility") ||
 			p_viewport->debug_draw == RSE::VIEWPORT_DEBUG_DRAW_MOTION_VECTORS || p_viewport->force_motion_vectors;
 }
 
@@ -2001,6 +2126,10 @@ void RendererViewport::viewport_attach_to_screen(RID p_viewport, const Rect2 &p_
 		viewport->viewport_to_screen_rect = Rect2();
 		viewport->viewport_to_screen = DisplayServerEnums::INVALID_WINDOW_ID;
 	}
+}
+
+void RendererViewport::set_window_height(DisplayServerEnums::WindowID p_window, int p_height) {
+	window_heights[p_window] = p_height;
 }
 
 void RendererViewport::viewport_set_render_direct_to_screen(RID p_viewport, bool p_enable) {
@@ -2267,8 +2396,8 @@ bool RendererViewport::viewport_is_using_hdr_2d(RID p_viewport) const {
 void RendererViewport::viewport_set_screen_space_aa(RID p_viewport, RSE::ViewportScreenSpaceAA p_mode) {
 	Viewport *viewport = viewport_owner.get_or_null(p_viewport);
 	ERR_FAIL_NULL(viewport);
-	if (OS::get_singleton()->get_current_rendering_method() == "gl_compatibility" && p_mode != RSE::VIEWPORT_SCREEN_SPACE_AA_DISABLED) {
-		WARN_PRINT_ONCE_ED("Screen-space AA is only available when using the Forward+ or Mobile renderer.");
+	if (OS::get_singleton()->get_current_rendering_method() == "gl_compatibility" && p_mode == RSE::VIEWPORT_SCREEN_SPACE_AA_SMAA) {
+		WARN_PRINT_ONCE_ED("SMAA is only available when using the Forward+ or Mobile renderer. The Compatibility renderer has FXAA.");
 		return;
 	}
 
@@ -2543,6 +2672,10 @@ RID RendererViewport::viewport_find_from_screen_attachment(DisplayServerEnums::W
 void RendererViewport::viewport_set_vrs_mode(RID p_viewport, RSE::ViewportVRSMode p_mode) {
 	Viewport *viewport = viewport_owner.get_or_null(p_viewport);
 	ERR_FAIL_NULL(viewport);
+
+	if (p_mode != RSE::VIEWPORT_VRS_DISABLED && OS::get_singleton()->get_current_rendering_method() == "gl_compatibility") {
+		WARN_PRINT_ONCE_ED("Variable rate shading has no effect in the Compatibility renderer.");
+	}
 
 	RSG::texture_storage->render_target_set_vrs_mode(viewport->render_target, p_mode);
 	_configure_3d_render_buffers(viewport);

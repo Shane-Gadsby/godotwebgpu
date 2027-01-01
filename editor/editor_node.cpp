@@ -144,6 +144,7 @@
 #include "editor/script/find_in_files.h"
 #include "editor/script/script_text_editor.h"
 #include "editor/script/text_editor.h"
+#include "editor/settings/cinematic_preset_dialog.h"
 #include "editor/settings/editor_build_profile.h"
 #include "editor/settings/editor_command_palette.h"
 #include "editor/settings/editor_feature_profile.h"
@@ -196,7 +197,10 @@
 #include "servers/rendering/rendering_server.h"
 
 #ifdef RD_ENABLED
+#include "editor/export/scene_feature_texture_scan.h"
 #include "editor/export/shader_baker/shader_baker_export_plugin.h"
+#include "scene/2d/light_beam_2d.h"
+#include "servers/rendering/renderer_rd/renderer_scene_render_rd.h"
 
 #ifdef VULKAN_ENABLED
 #include "editor/shader/shader_baker/shader_baker_export_plugin_platform_vulkan.h"
@@ -241,6 +245,38 @@ extern void godot_js_os_download_buffer(const uint8_t *p_buf, int p_buf_size, co
 
 EditorNode *EditorNode::singleton = nullptr;
 bool EditorNode::cmdline_mode = false;
+
+#ifdef RD_ENABLED
+// Camera local exposure can be turned on by an Environment's camera at any time, and its shader is two small compute
+// variants: every export bakes it.
+static bool _bake_local_exposure_wanted(const Ref<EditorExportPreset> &p_preset) {
+	return true;
+}
+
+static void _bake_local_exposure_set_created(bool p_create) {
+	if (RendererSceneRenderRD::get_singleton()) {
+		RendererSceneRenderRD::get_singleton()->set_local_exposure_for_bake(p_create);
+	}
+}
+
+// A light's beam (PointLight2D.volumetric_intensity) makes its canvas shader with the first one, so a web game would
+// compile it in the frame that draws it. Baked for a project that names the property.
+static RID light_beam_bake_shader;
+
+static bool _bake_light_beam_wanted(const Ref<EditorExportPreset> &p_preset) {
+	return !project_files_naming("volumetric_intensity").is_empty();
+}
+
+static void _bake_light_beam_set_created(bool p_create) {
+	if (p_create) {
+		light_beam_bake_shader = RS::get_singleton()->shader_create_from_code(LightBeam2D::get_shader_code());
+		RS::get_singleton()->sync();
+	} else if (light_beam_bake_shader.is_valid()) {
+		RS::get_singleton()->free_rid(light_beam_bake_shader);
+		light_beam_bake_shader = RID();
+	}
+}
+#endif // RD_ENABLED
 
 static const String EDITOR_NODE_CONFIG_SECTION = "EditorNode";
 
@@ -3341,6 +3377,13 @@ void EditorNode::save_default_environment() {
 		_find_and_save_edited_subresources(fallback.ptr(), processed, 0);
 		save_resource_in_path(fallback, fallback->get_path());
 	}
+
+	Ref<CameraAttributes> attributes = get_tree()->get_root()->get_world_3d()->get_fallback_camera_attributes();
+	if (attributes.is_valid() && attributes->get_path().is_resource_file()) {
+		HashMap<Ref<Resource>, bool> processed;
+		_find_and_save_edited_subresources(attributes.ptr(), processed, 0);
+		save_resource_in_path(attributes, attributes->get_path());
+	}
 }
 
 void EditorNode::hide_unused_editors(const Object *p_editing_owner) {
@@ -4450,6 +4493,9 @@ void EditorNode::_tool_menu_option(int p_idx) {
 		} break;
 		case TOOLS_CLEAR_PROJECT_CACHE: {
 			clear_cache_dialog->popup_centered();
+		} break;
+		case TOOLS_CINEMATIC_PRESET: {
+			cinematic_preset_dialog->popup_dialog();
 		} break;
 		case TOOLS_CUSTOM: {
 			if (tool_menu->get_item_submenu(p_idx) == "") {
@@ -8516,6 +8562,7 @@ void EditorNode::_build_project_menu(bool p_dark_mode) {
 		tool_menu->add_shortcut(ED_GET_SHORTCUT("editor/engine_compilation_configuration_editor"), TOOLS_BUILD_PROFILE_MANAGER);
 		tool_menu->add_shortcut(ED_GET_SHORTCUT("editor/upgrade_project"), TOOLS_PROJECT_UPGRADE);
 		tool_menu->add_shortcut(ED_GET_SHORTCUT("editor/clear_project_cache"), TOOLS_CLEAR_PROJECT_CACHE);
+		tool_menu->add_shortcut(ED_GET_SHORTCUT("editor/apply_cinematic_preset"), TOOLS_CINEMATIC_PRESET);
 	}
 	project_menu->add_submenu_node_item(TTRC("Tools"), tool_menu);
 
@@ -8806,6 +8853,12 @@ HashMap<String, Variant> EditorNode::get_initial_settings() {
 EditorNode::EditorNode() {
 	DEV_ASSERT(!singleton);
 	singleton = this;
+
+	// Before the editor makes a shader version of its own (its 3D gizmos, grid and previews): the shader baker keeps
+	// what the engine has made by now apart from them.
+#ifdef RD_ENABLED
+	ShaderBakerExportPlugin::snapshot_engine_startup_versions();
+#endif
 
 	// Detecting headless mode, that means the editor is running in command line.
 	cmdline_mode = (DisplayServer::get_singleton()->get_name() == "headless");
@@ -9424,6 +9477,9 @@ EditorNode::EditorNode() {
 	warning->add_button(TTRC("Copy Text"), true, "copy");
 	warning->connect("custom_action", callable_mp(this, &EditorNode::_copy_warning));
 
+	cinematic_preset_dialog = memnew(CinematicPresetDialog);
+	gui_base->add_child(cinematic_preset_dialog);
+
 	clear_cache_dialog = memnew(ConfirmationDialog);
 	clear_cache_dialog->set_autowrap(true);
 	clear_cache_dialog->set_text(TTRC("Clear all caches for the current project, including the cache for imported assets, exported assets, shaders, UIDs, scripts, and scene groups. New caches will be built upon restarting or exporting the project.\n\nNote that clearing the cache is almost always a workaround for a bug. If you can consistently reproduce the invalid cache or unexpected behavior that is solved by clearing the cache, please report this bug (\"Help > Report a Bug\") with reproduction steps."));
@@ -9476,6 +9532,7 @@ EditorNode::EditorNode() {
 	ED_SHORTCUT_AND_COMMAND("editor/engine_compilation_configuration_editor", TTRC("Engine Compilation Configuration Editor..."));
 	ED_SHORTCUT_AND_COMMAND("editor/upgrade_project", TTRC("Upgrade Project Files..."));
 	ED_SHORTCUT_AND_COMMAND("editor/clear_project_cache", TTRC("Clear Project Cache..."));
+	ED_SHORTCUT_AND_COMMAND("editor/apply_cinematic_preset", TTRC("Apply Cinematic Preset..."));
 
 #ifdef WEB_ENABLED
 	ED_SHORTCUT_AND_COMMAND("editor/download_project_source", TTRC("Download Project"));
@@ -9975,12 +10032,10 @@ EditorNode::EditorNode() {
 
 	EditorExport::get_singleton()->add_export_plugin(texture_format_export_plugin);
 
-#ifdef DLSS_ENABLED
 	Ref<DLSSExportPlugin> dlss_export_plugin;
 	dlss_export_plugin.instantiate();
 
 	EditorExport::get_singleton()->add_export_plugin(dlss_export_plugin);
-#endif
 
 #ifdef RD_ENABLED
 	Ref<ShaderBakerExportPlugin> shader_baker_export_plugin;
@@ -10009,6 +10064,15 @@ EditorNode::EditorNode() {
 	shader_baker_export_plugin_platform_webgpu.instantiate();
 	shader_baker_export_plugin->add_platform(shader_baker_export_plugin_platform_webgpu);
 #endif
+
+	ShaderBakerExportPlugin::RunTimeShaders local_exposure;
+	local_exposure.is_wanted = _bake_local_exposure_wanted;
+	local_exposure.set_created = _bake_local_exposure_set_created;
+	ShaderBakerExportPlugin::add_run_time_shaders(local_exposure);
+	ShaderBakerExportPlugin::RunTimeShaders light_beam;
+	light_beam.is_wanted = _bake_light_beam_wanted;
+	light_beam.set_created = _bake_light_beam_set_created;
+	ShaderBakerExportPlugin::add_run_time_shaders(light_beam);
 
 	EditorExport::get_singleton()->add_export_plugin(shader_baker_export_plugin);
 #endif // RD_ENABLED

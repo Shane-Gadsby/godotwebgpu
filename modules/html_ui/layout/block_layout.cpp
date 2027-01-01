@@ -29,7 +29,10 @@
 /**************************************************************************/
 
 #include "layout_internal.h"
+#include "layout_work_stats.h"
 #include "native_check.h"
+
+#include "servers/text/text_server.h"
 
 // Block formatting context: CSS 2 sections 10.3.3 (block width), 10.6.3 (block height), 8.3.1 (margin collapsing),
 // and replaced elements (10.3.2 / 10.6.2) plus aspect-ratio (CSS Sizing 4).
@@ -454,10 +457,19 @@ BlockMargins FlowCtx::layout_block(BoxId p_box, const AvailableSpace &p_space, f
 			BlockMargins kept;
 			cache_apply(p_box, cached, &kept);
 			eng.block_hit = true;
+			if (b(p_box).style && b(p_box).style->display == DISPLAY_TABLE_CELL) {
+				layout_work().table_cells_kept++;
+			}
 			return kept;
 		}
 	}
 	tree.blocks_laid_out++;
+	if (b(p_box).style && b(p_box).style->display == DISPLAY_TABLE_CELL) {
+		layout_work().table_cells_laid_out++;
+		if (b(p_box).has_rare()) { // (what the table moved in the content last time is not in the content laid out now)
+			b(p_box).rare_mut().cell_dy = 0.0f;
+		}
+	}
 	{
 		Box &bx = b(p_box);
 		bx.lazy_origin = false;
@@ -567,6 +579,10 @@ BlockMargins FlowCtx::layout_block(BoxId p_box, const AvailableSpace &p_space, f
 				float ch = border_box_sizing ? MAX(0.0f, hv - bp_h) : hv;
 				border_w = ch * ratio + bp_w - bar_w;
 			}
+		}
+		if (w.kind != Length::FIXED && w.calc.is_valid()) {
+			// calc-size() on a keyword: the sum over the size that keyword gave.
+			border_w = floor_lu(LayoutEngine::apply_calc_size(w, border_w, bp_w, border_box_sizing, p_cb_width));
 		}
 		border_w = eng.clamp_width(p_box, border_w, p_cb_width);
 		if (is_table_box(p_box)) {
@@ -722,7 +738,11 @@ BlockMargins FlowCtx::layout_block(BoxId p_box, const AvailableSpace &p_space, f
 			// min-height: auto (the content) still applies to a box whose overflow is visible.
 			border_h = s.is_scroll_container() ? rh : MAX(rh, border_h);
 		}
-		border_h = eng.clamp_height(p_box, border_h, p_cb_height);
+		if (s.height.kind != Length::FIXED && s.height.calc.is_valid()) {
+			// calc-size() on a keyword: the sum over the height the content gave (an auto height is the content's).
+			border_h = floor_lu(LayoutEngine::apply_calc_size(s.height, border_h, bp_h, border_box_sizing, p_cb_height));
+		}
+		border_h = eng.clamp_height(p_box, border_h, p_cb_height, content_h + bp_h);
 		// In quirks mode the root element and the body fill the viewport (Blink's "quirky and fills viewport").
 		border_h = MAX(border_h, quirk_fill);
 	}
@@ -793,6 +813,24 @@ void LayoutEngine::layout_block_container(BoxId p_box, const AvailableSpace &p_s
 // ---------------------------------------------------------------------------------------------------------------------
 // Replaced boxes
 
+// field-sizing: content on a <textarea>: how many lines its text takes in a content box p_width wide (the lines of the text, and the ones a
+// long line is broken into the way the control breaks them when it draws them).
+static int field_sizing_line_count(const FontMetricsPx &p_fm, const String &p_text, float p_width) {
+	TextServer *ts = TextServerManager::get_singleton() ? TextServerManager::get_singleton()->get_primary_interface().ptr() : nullptr;
+	if (!ts || p_fm.font.is_null()) {
+		return 1;
+	}
+	RID shaped = ts->create_shaped_text();
+	ts->shaped_text_add_string(shaped, p_text, p_fm.font->get_rids(), p_fm.size, p_fm.font->get_opentype_features(), String());
+	const PackedInt32Array breaks = ts->shaped_text_get_line_breaks(shaped, MAX(1.0f, p_width), 0, TextServer::BREAK_MANDATORY | TextServer::BREAK_WORD_BOUND | TextServer::BREAK_ADAPTIVE);
+	ts->free_rid(shaped);
+	int lines = breaks.size() / 2;
+	if (lines == 0 || (!p_text.is_empty() && p_text[p_text.length() - 1] == '\n')) {
+		lines++;
+	}
+	return lines;
+}
+
 void FlowCtx::layout_replaced_impl(BoxId p_box, const AvailableSpace &p_space, float p_cb_width, float p_cb_height) {
 	{
 		Box &bx = b(p_box);
@@ -826,6 +864,24 @@ void FlowCtx::layout_replaced_impl(BoxId p_box, const AvailableSpace &p_space, f
 
 	float iw = bx.intrinsic_size.x;
 	float ih = bx.intrinsic_size.y;
+	if (s.field_sizing_content && sh < 0.0f && bx.node != INVALID_NODE && dom.is_alive(bx.node) && dom.get(bx.node).tag == SNAME("textarea")) {
+		// A textarea as big as its text, in a width it was given or that max-width cuts short: the lines wrap, and it is as tall as they are.
+		const String *wrap = dom.get_attribute(bx.node, SNAME("wrap"));
+		const bool nowrap = (wrap && wrap->to_lower() == "off") || s.text_wrap_mode == TEXT_NOWRAP;
+		const float natural_w = bx.intrinsic_size.x;
+		const float given_w = sw >= 0.0f ? sw : natural_w;
+		const float fit_w = MAX(0.0f, eng.clamp_width(p_box, given_w + bp_w, p_cb_width) - bp_w);
+		if (!nowrap && natural_w >= 0.0f && (sw >= 0.0f || fit_w < natural_w)) {
+			String shown = dom.get_text_content(bx.node);
+			if (shown.is_empty()) {
+				const String *placeholder = dom.get_attribute(bx.node, SNAME("placeholder"));
+				shown = placeholder ? *placeholder : String();
+			}
+			FontMetricsPx fm = font_metrics(s);
+			const float row_h = s.line_height.kind == LineHeight::NORMAL ? fm.ascent + fm.descent + fm.line_gap : s.computed_line_height();
+			ih = field_sizing_line_count(fm, shown.replace("\r\n", "\n"), fit_w) * row_h;
+		}
+	}
 	float ratio = used_aspect_ratio(p_box);
 	if (iw < 0.0f && ih >= 0.0f && ratio > 0.0f) {
 		iw = ih * ratio;

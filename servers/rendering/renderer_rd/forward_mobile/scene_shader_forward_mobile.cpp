@@ -143,6 +143,7 @@ void SceneShaderForwardMobile::ShaderData::set_code(const String &p_code) {
 	actions.usage_flag_pointers["BINORMAL"] = &uses_tangent;
 	actions.usage_flag_pointers["ANISOTROPY"] = &uses_tangent;
 	actions.usage_flag_pointers["ANISOTROPY_FLOW"] = &uses_tangent;
+	actions.usage_flag_pointers["CLEARCOAT_NORMAL_MAP"] = &uses_tangent;
 
 	actions.usage_flag_pointers["POINT_SIZE"] = &uses_point_size;
 	actions.usage_flag_pointers["POINT_COORD"] = &uses_point_size;
@@ -703,8 +704,20 @@ void SceneShaderForwardMobile::init(const String p_defines) {
 		actions.renames["RIM_TINT"] = "rim_tint_highp";
 		actions.renames["CLEARCOAT"] = "clearcoat_highp";
 		actions.renames["CLEARCOAT_ROUGHNESS"] = "clearcoat_roughness_highp";
+		actions.renames["CLEARCOAT_NORMAL"] = "clearcoat_normal_highp";
+		actions.renames["CLEARCOAT_NORMAL_MAP"] = "clearcoat_normal_map_highp";
+		actions.renames["CLEARCOAT_NORMAL_MAP_DEPTH"] = "clearcoat_normal_map_depth_highp";
+		actions.renames["CLEARCOAT_TINT"] = "clearcoat_tint_highp";
+		actions.renames["CLEARCOAT_THICKNESS"] = "clearcoat_thickness_highp";
+		actions.renames["SHEEN"] = "sheen_highp";
+		actions.renames["SHEEN_COLOR"] = "sheen_color_highp";
+		actions.renames["SHEEN_ROUGHNESS"] = "sheen_roughness_highp";
+		actions.renames["IRIDESCENCE"] = "iridescence_highp";
+		actions.renames["IRIDESCENCE_IOR"] = "iridescence_ior_highp";
+		actions.renames["IRIDESCENCE_THICKNESS"] = "iridescence_thickness_highp";
 		actions.renames["ANISOTROPY"] = "anisotropy_highp";
 		actions.renames["ANISOTROPY_FLOW"] = "anisotropy_flow_highp";
+		actions.renames["SPECULAR_LOBES"] = "specular_lobes";
 		actions.renames["SSS_STRENGTH"] = "sss_strength_highp";
 		actions.renames["SSS_TRANSMITTANCE_COLOR"] = "transmittance_color_highp";
 		actions.renames["SSS_TRANSMITTANCE_DEPTH"] = "transmittance_depth_highp";
@@ -727,6 +740,9 @@ void SceneShaderForwardMobile::init(const String p_defines) {
 		actions.renames["CUSTOM2"] = "custom2_attrib";
 		actions.renames["CUSTOM3"] = "custom3_attrib";
 		actions.renames["LIGHT_VERTEX"] = "light_vertex";
+		actions.renames["DECAL_VERTEX"] = "decal_vertex";
+		actions.renames["MAIN_LIGHT_DIRECTION"] = "main_light_direction";
+		actions.renames["MAIN_LIGHT_VISIBILITY"] = "main_light_visibility";
 
 		actions.renames["NODE_POSITION_WORLD"] = "read_model_matrix[3].xyz";
 		actions.renames["CAMERA_POSITION_WORLD"] = "inv_view_matrix[3].xyz";
@@ -746,8 +762,11 @@ void SceneShaderForwardMobile::init(const String p_defines) {
 		actions.renames["LIGHT_COLOR"] = "light_color_highp";
 		actions.renames["LIGHT_IS_DIRECTIONAL"] = "is_directional";
 		actions.renames["LIGHT_IS_AREA"] = "is_area";
+		actions.renames["LIGHT_SPECULAR_ALPHA_WIDENING"] = "specular_alpha_widening";
 		actions.renames["LIGHT_AREA_DIFFUSE_MULTIPLIER"] = "area_diffuse";
 		actions.renames["LIGHT_AREA_SPECULAR_MULTIPLIER"] = "area_specular";
+		actions.renames["LIGHT_AREA_VECTOR"] = "area_vector";
+		actions.renames["LIGHT_AREA_COLOR"] = "area_color";
 		actions.renames["LIGHT"] = "light_highp";
 		actions.renames["ATTENUATION"] = "attenuation_highp";
 		actions.renames["DIFFUSE_LIGHT"] = "diffuse_light_highp";
@@ -760,6 +779,17 @@ void SceneShaderForwardMobile::init(const String p_defines) {
 		actions.usage_defines["RIM_TINT"] = "@RIM";
 		actions.usage_defines["CLEARCOAT"] = "#define LIGHT_CLEARCOAT_USED\n";
 		actions.usage_defines["CLEARCOAT_ROUGHNESS"] = "@CLEARCOAT";
+		actions.usage_defines["CLEARCOAT_NORMAL"] = "#define LIGHT_CLEARCOAT_USED\n#define LIGHT_CLEARCOAT_NORMAL_USED\n";
+		actions.usage_defines["CLEARCOAT_NORMAL_MAP"] = "#define LIGHT_CLEARCOAT_USED\n#define LIGHT_CLEARCOAT_NORMAL_USED\n#define TANGENT_USED\n#define CLEARCOAT_NORMAL_MAP_USED\n";
+		actions.usage_defines["CLEARCOAT_NORMAL_MAP_DEPTH"] = "@CLEARCOAT_NORMAL_MAP";
+		actions.usage_defines["CLEARCOAT_TINT"] = "#define LIGHT_CLEARCOAT_USED\n#define LIGHT_CLEARCOAT_LAYER_USED\n";
+		actions.usage_defines["CLEARCOAT_THICKNESS"] = "@CLEARCOAT_TINT";
+		actions.usage_defines["SHEEN"] = "#define LIGHT_SHEEN_USED\n";
+		actions.usage_defines["SHEEN_COLOR"] = "@SHEEN";
+		actions.usage_defines["SHEEN_ROUGHNESS"] = "@SHEEN";
+		actions.usage_defines["IRIDESCENCE"] = "#define LIGHT_IRIDESCENCE_USED\n";
+		actions.usage_defines["IRIDESCENCE_IOR"] = "@IRIDESCENCE";
+		actions.usage_defines["IRIDESCENCE_THICKNESS"] = "@IRIDESCENCE";
 		actions.usage_defines["ANISOTROPY"] = "#define LIGHT_ANISOTROPY_USED\n";
 		actions.usage_defines["ANISOTROPY_FLOW"] = "@ANISOTROPY";
 		actions.usage_defines["AO"] = "#define AO_USED\n";
@@ -779,9 +809,14 @@ void SceneShaderForwardMobile::init(const String p_defines) {
 		actions.usage_defines["INSTANCE_CUSTOM"] = "#define ENABLE_INSTANCE_CUSTOM\n";
 		actions.usage_defines["POSITION"] = "#define OVERRIDE_POSITION\n";
 		actions.usage_defines["LIGHT_VERTEX"] = "#define LIGHT_VERTEX_USED\n";
+		actions.usage_defines["DECAL_VERTEX"] = "#define DECAL_VERTEX_USED\n";
+		actions.usage_defines["MAIN_LIGHT_DIRECTION"] = "#define MAIN_LIGHT_DIRECTION_USED\n";
+		actions.usage_defines["MAIN_LIGHT_VISIBILITY"] = "#define MAIN_LIGHT_VISIBILITY_USED\n";
 		actions.usage_defines["Z_CLIP_SCALE"] = "#define Z_CLIP_SCALE_USED\n";
 		actions.usage_defines["LIGHT_AREA_DIFFUSE_MULTIPLIER"] = "#define AREA_LIGHT_CODE_USED\n";
 		actions.usage_defines["LIGHT_AREA_SPECULAR_MULTIPLIER"] = "@LIGHT_AREA_DIFFUSE_MULTIPLIER";
+		actions.usage_defines["LIGHT_AREA_VECTOR"] = "@LIGHT_AREA_DIFFUSE_MULTIPLIER";
+		actions.usage_defines["LIGHT_AREA_COLOR"] = "@LIGHT_AREA_DIFFUSE_MULTIPLIER";
 		actions.usage_defines["LIGHT_IS_AREA"] = "@LIGHT_AREA_DIFFUSE_MULTIPLIER";
 
 		actions.usage_defines["ALPHA_SCISSOR_THRESHOLD"] = "#define ALPHA_SCISSOR_USED\n";
@@ -790,6 +825,7 @@ void SceneShaderForwardMobile::init(const String p_defines) {
 		actions.usage_defines["ALPHA_TEXTURE_COORDINATE"] = "@ALPHA_ANTIALIASING_EDGE";
 		actions.usage_defines["PREMUL_ALPHA_FACTOR"] = "#define PREMUL_ALPHA_USED";
 
+		actions.usage_defines["SPECULAR_LOBES"] = "#define SPECULAR_LOBES_USED\n";
 		actions.usage_defines["SSS_STRENGTH"] = "#define ENABLE_SSS\n";
 		actions.usage_defines["SSS_TRANSMITTANCE_DEPTH"] = "#define ENABLE_TRANSMITTANCE\n";
 		actions.usage_defines["BACKLIGHT"] = "#define LIGHT_BACKLIGHT_USED\n";
@@ -830,8 +866,10 @@ void SceneShaderForwardMobile::init(const String p_defines) {
 
 		actions.render_mode_defines["diffuse_lambert_wrap"] = "#define DIFFUSE_LAMBERT_WRAP\n";
 		actions.render_mode_defines["diffuse_toon"] = "#define DIFFUSE_TOON\n";
+		actions.render_mode_defines["diffuse_oren_nayar"] = "#define DIFFUSE_OREN_NAYAR\n";
 
 		actions.render_mode_defines["sss_mode_skin"] = "#define SSS_MODE_SKIN\n";
+		actions.render_mode_defines["sss_world_radius"] = "#define SSS_MODE_WORLD_RADIUS\n";
 
 		actions.render_mode_defines["specular_schlick_ggx"] = "#define SPECULAR_SCHLICK_GGX\n";
 
@@ -964,11 +1002,8 @@ void fragment() {
 }
 
 void SceneShaderForwardMobile::set_default_specialization(const ShaderSpecialization &p_specialization) {
+	// Pipelines are not thrown away: their keys carry the specialization constants (see SceneShaderForwardClustered).
 	default_specialization = p_specialization;
-
-	for (ShaderData &shader_data : shader_list) {
-		shader_data.pipeline_hash_map.clear_pipelines();
-	}
 }
 
 uint32_t SceneShaderForwardMobile::get_pipeline_compilations(RSE::PipelineSource p_source) {

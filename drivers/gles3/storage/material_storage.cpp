@@ -48,7 +48,8 @@ using namespace GLES3;
 ///////////////////////////////////////////////////////////////////////////
 // UBI helper functions
 
-static void _fill_std140_variant_ubo_value(ShaderLanguage::DataType type, int p_array_size, const Variant &value, uint8_t *data) {
+// p_linear_color: a Color is written as linear light, as Forward+ writes it for a 3D material.
+static void _fill_std140_variant_ubo_value(ShaderLanguage::DataType type, int p_array_size, const Variant &value, uint8_t *data, bool p_linear_color = false) {
 	switch (type) {
 		case ShaderLanguage::TYPE_BOOL: {
 			uint32_t *gui = (uint32_t *)data;
@@ -239,10 +240,10 @@ static void _fill_std140_variant_ubo_value(ShaderLanguage::DataType type, int p_
 			float *gui = (float *)data;
 
 			if (p_array_size > 0) {
-				const PackedFloat32Array &a = convert_array_std140<Vector3, float>(value);
+				const PackedFloat32Array &a = convert_array_std140<Vector3, float>(value, p_linear_color);
 				write_array_std140<Vector3>(a, gui, p_array_size, 4);
 			} else {
-				Vector3 v = convert_to_vector<Vector3>(value);
+				Vector3 v = convert_to_vector<Vector3>(value, p_linear_color);
 				gui[0] = v.x;
 				gui[1] = v.y;
 				gui[2] = v.z;
@@ -252,10 +253,10 @@ static void _fill_std140_variant_ubo_value(ShaderLanguage::DataType type, int p_
 			float *gui = (float *)data;
 
 			if (p_array_size > 0) {
-				const PackedFloat32Array &a = convert_array_std140<Vector4, float>(value);
+				const PackedFloat32Array &a = convert_array_std140<Vector4, float>(value, p_linear_color);
 				write_array_std140<Vector4>(a, gui, p_array_size, 4);
 			} else {
-				Vector4 v = convert_to_vector<Vector4>(value);
+				Vector4 v = convert_to_vector<Vector4>(value, p_linear_color);
 				gui[0] = v.x;
 				gui[1] = v.y;
 				gui[2] = v.z;
@@ -350,7 +351,7 @@ static void _fill_std140_variant_ubo_value(ShaderLanguage::DataType type, int p_
 	}
 }
 
-_FORCE_INLINE_ static void _fill_std140_ubo_value(ShaderLanguage::DataType type, const Vector<ShaderLanguage::Scalar> &value, uint8_t *data) {
+_FORCE_INLINE_ static void _fill_std140_ubo_value(ShaderLanguage::DataType type, const Vector<ShaderLanguage::Scalar> &value, uint8_t *data, bool p_linear_color = false) {
 	switch (type) {
 		case ShaderLanguage::TYPE_BOOL: {
 			uint32_t *gui = (uint32_t *)data;
@@ -447,18 +448,25 @@ _FORCE_INLINE_ static void _fill_std140_ubo_value(ShaderLanguage::DataType type,
 
 		} break;
 		case ShaderLanguage::TYPE_VEC3: {
-			float *gui = (float *)data;
+			Color c(value[0].real, value[1].real, value[2].real);
+			if (p_linear_color) {
+				c = c.srgb_to_linear();
+			}
+			float *gui = reinterpret_cast<float *>(data);
 
 			for (int i = 0; i < 3; i++) {
-				gui[i] = value[i].real;
+				gui[i] = c[i];
 			}
-
 		} break;
 		case ShaderLanguage::TYPE_VEC4: {
-			float *gui = (float *)data;
+			Color c(value[0].real, value[1].real, value[2].real, value[3].real);
+			if (p_linear_color) {
+				c = c.srgb_to_linear();
+			}
+			float *gui = reinterpret_cast<float *>(data);
 
 			for (int i = 0; i < 4; i++) {
-				gui[i] = value[i].real;
+				gui[i] = c[i];
 			}
 		} break;
 		case ShaderLanguage::TYPE_MAT2: {
@@ -713,6 +721,56 @@ static const RSE::CanvasItemTextureFilter filter_from_uniform_canvas[ShaderLangu
 	RSE::CanvasItemTextureFilter::CANVAS_ITEM_TEXTURE_FILTER_LINEAR, // ShaderLanguage::TextureFilter::FILTER_DEFAULT,
 };
 
+// Writes one value into a uniform block, or its default when p_value is null.
+static void _fill_material_uniform(const ShaderLanguage::ShaderNode::Uniform &p_uniform, const Variant *p_value, const uint32_t *p_uniform_offsets, uint8_t *p_buffer, uint32_t p_buffer_size, bool p_linear_color) {
+	uint32_t offset = p_uniform_offsets[p_uniform.order];
+#ifdef DEBUG_ENABLED
+	uint32_t size = 0U;
+	// The following code enforces a 16-byte alignment of uniform arrays.
+	if (p_uniform.array_size > 0) {
+		size = ShaderLanguage::get_datatype_size(p_uniform.type) * p_uniform.array_size;
+		int m = (16 * p_uniform.array_size);
+		if ((size % m) != 0U) {
+			size += m - (size % m);
+		}
+	} else {
+		size = ShaderLanguage::get_datatype_size(p_uniform.type);
+	}
+	ERR_FAIL_COND(offset + size > p_buffer_size);
+#endif
+	uint8_t *data = &p_buffer[offset];
+
+	if (p_value) {
+		//user provided
+		const bool linear = p_linear_color && p_uniform.hint != ShaderLanguage::ShaderNode::Uniform::HINT_COLOR_CONVERSION_DISABLED;
+		_fill_std140_variant_ubo_value(p_uniform.type, p_uniform.array_size, *p_value, data, linear);
+
+	} else if (p_uniform.default_value.size()) {
+		//default value
+		_fill_std140_ubo_value(p_uniform.type, p_uniform.default_value, data, p_linear_color && p_uniform.hint == ShaderLanguage::ShaderNode::Uniform::HINT_SOURCE_COLOR);
+		//value=p_uniform.default_value;
+	} else {
+		//zero because it was not provided
+		if ((p_uniform.type == ShaderLanguage::TYPE_VEC3 || p_uniform.type == ShaderLanguage::TYPE_VEC4) && p_uniform.hint == ShaderLanguage::ShaderNode::Uniform::HINT_SOURCE_COLOR) {
+			//colors must be set as black, with alpha as 1.0
+			_fill_std140_variant_ubo_value(p_uniform.type, p_uniform.array_size, Color(0, 0, 0, 1), data);
+		} else if ((p_uniform.type == ShaderLanguage::TYPE_VEC3 || p_uniform.type == ShaderLanguage::TYPE_VEC4) && p_uniform.hint == ShaderLanguage::ShaderNode::Uniform::HINT_COLOR_CONVERSION_DISABLED) {
+			//colors must be set as black, with alpha as 1.0
+			_fill_std140_variant_ubo_value(p_uniform.type, p_uniform.array_size, Color(0, 0, 0, 1), data);
+		} else if (p_uniform.type == ShaderLanguage::TYPE_MAT2) {
+			// mat uniforms are identity matrix by default.
+			_fill_std140_variant_ubo_value(p_uniform.type, p_uniform.array_size, Transform2D(), data);
+		} else if (p_uniform.type == ShaderLanguage::TYPE_MAT3) {
+			_fill_std140_variant_ubo_value(p_uniform.type, p_uniform.array_size, Basis(), data);
+		} else if (p_uniform.type == ShaderLanguage::TYPE_MAT4) {
+			_fill_std140_variant_ubo_value(p_uniform.type, p_uniform.array_size, Projection(), data);
+		} else {
+			//else just zero it out
+			_fill_std140_ubo_empty(p_uniform.type, p_uniform.array_size, data);
+		}
+	}
+}
+
 void MaterialData::update_uniform_buffer(const HashMap<StringName, ShaderLanguage::ShaderNode::Uniform> &p_uniforms, const uint32_t *p_uniform_offsets, const HashMap<StringName, Variant> &p_parameters, uint8_t *p_buffer, uint32_t p_buffer_size) {
 	MaterialStorage *material_storage = MaterialStorage::get_singleton();
 	bool uses_global_buffer = false;
@@ -744,52 +802,8 @@ void MaterialData::update_uniform_buffer(const HashMap<StringName, ShaderLanguag
 		}
 
 		//regular uniform
-		uint32_t offset = p_uniform_offsets[E.value.order];
-#ifdef DEBUG_ENABLED
-		uint32_t size = 0U;
-		// The following code enforces a 16-byte alignment of uniform arrays.
-		if (E.value.array_size > 0) {
-			size = ShaderLanguage::get_datatype_size(E.value.type) * E.value.array_size;
-			int m = (16 * E.value.array_size);
-			if ((size % m) != 0U) {
-				size += m - (size % m);
-			}
-		} else {
-			size = ShaderLanguage::get_datatype_size(E.value.type);
-		}
-		ERR_CONTINUE(offset + size > p_buffer_size);
-#endif
-		uint8_t *data = &p_buffer[offset];
 		HashMap<StringName, Variant>::ConstIterator V = p_parameters.find(E.key);
-
-		if (V) {
-			//user provided
-			_fill_std140_variant_ubo_value(E.value.type, E.value.array_size, V->value, data);
-
-		} else if (E.value.default_value.size()) {
-			//default value
-			_fill_std140_ubo_value(E.value.type, E.value.default_value, data);
-			//value=E.value.default_value;
-		} else {
-			//zero because it was not provided
-			if ((E.value.type == ShaderLanguage::TYPE_VEC3 || E.value.type == ShaderLanguage::TYPE_VEC4) && E.value.hint == ShaderLanguage::ShaderNode::Uniform::HINT_SOURCE_COLOR) {
-				//colors must be set as black, with alpha as 1.0
-				_fill_std140_variant_ubo_value(E.value.type, E.value.array_size, Color(0, 0, 0, 1), data);
-			} else if ((E.value.type == ShaderLanguage::TYPE_VEC3 || E.value.type == ShaderLanguage::TYPE_VEC4) && E.value.hint == ShaderLanguage::ShaderNode::Uniform::HINT_COLOR_CONVERSION_DISABLED) {
-				//colors must be set as black, with alpha as 1.0
-				_fill_std140_variant_ubo_value(E.value.type, E.value.array_size, Color(0, 0, 0, 1), data);
-			} else if (E.value.type == ShaderLanguage::TYPE_MAT2) {
-				// mat uniforms are identity matrix by default.
-				_fill_std140_variant_ubo_value(E.value.type, E.value.array_size, Transform2D(), data);
-			} else if (E.value.type == ShaderLanguage::TYPE_MAT3) {
-				_fill_std140_variant_ubo_value(E.value.type, E.value.array_size, Basis(), data);
-			} else if (E.value.type == ShaderLanguage::TYPE_MAT4) {
-				_fill_std140_variant_ubo_value(E.value.type, E.value.array_size, Projection(), data);
-			} else {
-				//else just zero it out
-				_fill_std140_ubo_empty(E.value.type, E.value.array_size, data);
-			}
-		}
+		_fill_material_uniform(E.value, V ? &V->value : nullptr, p_uniform_offsets, p_buffer, p_buffer_size, linear_color);
 	}
 
 	if (uses_global_buffer != (global_buffer_E != nullptr)) {
@@ -799,6 +813,37 @@ void MaterialData::update_uniform_buffer(const HashMap<StringName, ShaderLanguag
 			material_storage->global_shader_uniforms.materials_using_buffer.erase(global_buffer_E);
 			global_buffer_E = nullptr;
 		}
+	}
+}
+
+// Writes only the changed values over the block of the last full update and uploads the range they cover.
+void MaterialData::_update_changed_uniforms(const HashMap<StringName, ShaderLanguage::ShaderNode::Uniform> &p_uniforms, const uint32_t *p_uniform_offsets, const HashMap<StringName, Variant> &p_parameters) {
+	uint8_t *buffer = ubo_data.ptrw();
+	uint32_t begin = UINT32_MAX;
+	uint32_t end = 0;
+
+	for (const StringName &name : *changed_params) {
+		const ShaderLanguage::ShaderNode::Uniform *uniform = p_uniforms.getptr(name);
+		ERR_CONTINUE(!uniform);
+		uint32_t offset = p_uniform_offsets[uniform->order];
+		uint32_t size = ShaderLanguage::get_datatype_size(uniform->type);
+		uint8_t previous[64]; // The largest single value, a mat4.
+		ERR_CONTINUE(size > sizeof(previous) || offset + size > uint32_t(ubo_data.size()));
+		memcpy(previous, buffer + offset, size);
+
+		HashMap<StringName, Variant>::ConstIterator V = p_parameters.find(name);
+		_fill_material_uniform(*uniform, V ? &V->value : nullptr, p_uniform_offsets, buffer, ubo_data.size(), linear_color);
+
+		if (memcmp(previous, buffer + offset, size) != 0) {
+			begin = MIN(begin, offset);
+			end = MAX(end, offset + size);
+		}
+	}
+
+	if (begin < end) {
+		glBindBuffer(GL_UNIFORM_BUFFER, uniform_buffer);
+		glBufferSubData(GL_UNIFORM_BUFFER, begin, end - begin, buffer + begin);
+		glBindBuffer(GL_UNIFORM_BUFFER, 0);
 	}
 }
 
@@ -1101,6 +1146,7 @@ RID MaterialData::get_default_texture_id(ShaderLanguage::DataType p_type, Shader
 void MaterialData::update_parameters_internal(const HashMap<StringName, Variant> &p_parameters, bool p_uniform_dirty, bool p_textures_dirty, const HashMap<StringName, ShaderLanguage::ShaderNode::Uniform> &p_uniforms, const uint32_t *p_uniform_offsets, const Vector<ShaderCompiler::GeneratedCode::Texture> &p_texture_uniforms, const HashMap<StringName, HashMap<int, RID>> &p_default_texture_params, uint32_t p_ubo_size, bool p_is_3d_shader_type) {
 	if ((uint32_t)ubo_data.size() != p_ubo_size) {
 		p_uniform_dirty = true;
+		changed_params = nullptr;
 		if (!uniform_buffer) {
 			glGenBuffers(1, &uniform_buffer);
 		}
@@ -1113,7 +1159,9 @@ void MaterialData::update_parameters_internal(const HashMap<StringName, Variant>
 	}
 
 	//check whether buffer changed
-	if (p_uniform_dirty && ubo_data.size()) {
+	if (p_uniform_dirty && ubo_data.size() && changed_params) {
+		_update_changed_uniforms(p_uniforms, p_uniform_offsets, p_parameters);
+	} else if (p_uniform_dirty && ubo_data.size()) {
 		update_uniform_buffer(p_uniforms, p_uniform_offsets, p_parameters, ubo_data.ptrw(), ubo_data.size());
 		glBindBuffer(GL_UNIFORM_BUFFER, uniform_buffer);
 		glBufferData(GL_UNIFORM_BUFFER, ubo_data.size(), ubo_data.ptrw(), GL_DYNAMIC_DRAW);
@@ -1152,14 +1200,14 @@ MaterialStorage::MaterialStorage() {
 	shader_data_request_func[RSE::SHADER_PARTICLES] = _create_particles_shader_func;
 	shader_data_request_func[RSE::SHADER_SKY] = _create_sky_shader_func;
 	shader_data_request_func[RSE::SHADER_TEXTURE_BLIT] = _create_tex_blit_shader_func;
-	shader_data_request_func[RSE::SHADER_FOG] = nullptr;
+	shader_data_request_func[RSE::SHADER_FOG] = _create_fog_shader_func;
 
 	material_data_request_func[RSE::SHADER_SPATIAL] = _create_scene_material_func;
 	material_data_request_func[RSE::SHADER_CANVAS_ITEM] = _create_canvas_material_func;
 	material_data_request_func[RSE::SHADER_PARTICLES] = _create_particles_material_func;
 	material_data_request_func[RSE::SHADER_SKY] = _create_sky_material_func;
 	material_data_request_func[RSE::SHADER_TEXTURE_BLIT] = _create_tex_blit_material_func;
-	material_data_request_func[RSE::SHADER_FOG] = nullptr;
+	material_data_request_func[RSE::SHADER_FOG] = _create_fog_material_func;
 
 	static_assert(sizeof(GlobalShaderUniforms::Value) == 16);
 
@@ -1170,21 +1218,16 @@ MaterialStorage::MaterialStorage() {
 		global_shader_uniforms.buffer_size = max_buffer_size;
 	}
 
-	global_shader_uniforms.buffer_values = memnew_arr(GlobalShaderUniforms::Value, global_shader_uniforms.buffer_size);
-	memset(global_shader_uniforms.buffer_values, 0, sizeof(GlobalShaderUniforms::Value) * global_shader_uniforms.buffer_size);
-	global_shader_uniforms.buffer_usage = memnew_arr(GlobalShaderUniforms::ValueUsage, global_shader_uniforms.buffer_size);
-	global_shader_uniforms.buffer_dirty_regions = memnew_arr(bool, global_shader_uniforms.buffer_size / GlobalShaderUniforms::BUFFER_DIRTY_REGION_SIZE);
-	memset(global_shader_uniforms.buffer_dirty_regions, 0, sizeof(bool) * (global_shader_uniforms.buffer_size / GlobalShaderUniforms::BUFFER_DIRTY_REGION_SIZE));
-
+	// Only one block of slots is allocated until a game asks for more (global parameters and instance uniforms).
 	glGenTextures(1, &global_shader_uniforms.texture);
+	GLES3::Utilities::get_singleton()->texture_allocated_data(global_shader_uniforms.texture, 0, "Global shader uniform texture");
+	_global_shader_uniform_reserve(GlobalShaderUniforms::BUFFER_DIRTY_REGION_SIZE);
 	glBindTexture(GL_TEXTURE_2D, global_shader_uniforms.texture);
-	glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA32F, GlobalShaderUniforms::TEXTURE_WIDTH, global_shader_uniforms.buffer_size / GlobalShaderUniforms::TEXTURE_WIDTH, 0, GL_RGBA, GL_FLOAT, global_shader_uniforms.buffer_values);
 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
 	glBindTexture(GL_TEXTURE_2D, 0);
-	GLES3::Utilities::get_singleton()->texture_allocated_data(global_shader_uniforms.texture, sizeof(GlobalShaderUniforms::Value) * global_shader_uniforms.buffer_size, "Global shader uniform texture");
 
 	{
 		// Setup CanvasItem compiler
@@ -1220,7 +1263,7 @@ MaterialStorage::MaterialStorage() {
 		actions.renames["SCREEN_UV"] = "screen_uv";
 		actions.renames["REGION_RECT"] = "region_rect";
 		actions.renames["SCREEN_PIXEL_SIZE"] = "screen_pixel_size";
-		actions.renames["FRAGCOORD"] = "gl_FragCoord";
+		actions.renames["FRAGCOORD"] = "canvas_frag_coord";
 		actions.renames["POINT_COORD"] = "gl_PointCoord";
 		actions.renames["INSTANCE_ID"] = "gl_InstanceID";
 		actions.renames["VERTEX_ID"] = "gl_VertexID";
@@ -1258,6 +1301,13 @@ MaterialStorage::MaterialStorage() {
 		actions.global_buffer_array_variable = "global_shader_uniforms";
 		actions.global_buffer_array_is_texture = true;
 		actions.instance_uniform_index_variable = "read_draw_data_instance_offset";
+
+		// HDR 2D: what the other renderers read through an sRGB view is decoded in the shader.
+		actions.source_color_decode_function = "source_color_decode";
+		actions.source_color_builtins["TEXTURE"] = "COLOR_TEXTURE_IS_SRGB";
+
+		// In matrix_store_inc.glsl: NVIDIA loses writes through whole matrix copies (tasks 1023, 1030).
+		actions.matrix_store_function = "godot_matrix_store";
 
 		shaders.compiler_canvas.initialize(actions);
 	}
@@ -1324,8 +1374,20 @@ MaterialStorage::MaterialStorage() {
 		actions.renames["RIM_TINT"] = "rim_tint";
 		actions.renames["CLEARCOAT"] = "clearcoat";
 		actions.renames["CLEARCOAT_ROUGHNESS"] = "clearcoat_roughness";
+		actions.renames["CLEARCOAT_NORMAL"] = "clearcoat_normal";
+		actions.renames["CLEARCOAT_NORMAL_MAP"] = "clearcoat_normal_map";
+		actions.renames["CLEARCOAT_NORMAL_MAP_DEPTH"] = "clearcoat_normal_map_depth";
+		actions.renames["CLEARCOAT_TINT"] = "clearcoat_tint";
+		actions.renames["CLEARCOAT_THICKNESS"] = "clearcoat_thickness";
+		actions.renames["SHEEN"] = "sheen";
+		actions.renames["SHEEN_COLOR"] = "sheen_color";
+		actions.renames["SHEEN_ROUGHNESS"] = "sheen_roughness";
+		actions.renames["IRIDESCENCE"] = "iridescence";
+		actions.renames["IRIDESCENCE_IOR"] = "iridescence_ior";
+		actions.renames["IRIDESCENCE_THICKNESS"] = "iridescence_thickness";
 		actions.renames["ANISOTROPY"] = "anisotropy";
 		actions.renames["ANISOTROPY_FLOW"] = "anisotropy_flow";
+		actions.renames["SPECULAR_LOBES"] = "specular_lobes";
 		actions.renames["SSS_STRENGTH"] = "sss_strength";
 		actions.renames["SSS_TRANSMITTANCE_COLOR"] = "transmittance_color";
 		actions.renames["SSS_TRANSMITTANCE_DEPTH"] = "transmittance_depth";
@@ -1348,6 +1410,9 @@ MaterialStorage::MaterialStorage() {
 		actions.renames["CUSTOM2"] = "custom2_attrib";
 		actions.renames["CUSTOM3"] = "custom3_attrib";
 		actions.renames["LIGHT_VERTEX"] = "light_vertex";
+		actions.renames["DECAL_VERTEX"] = "decal_vertex";
+		actions.renames["MAIN_LIGHT_DIRECTION"] = "main_light_direction";
+		actions.renames["MAIN_LIGHT_VISIBILITY"] = "main_light_visibility";
 
 		actions.renames["NODE_POSITION_WORLD"] = "model_matrix[3].xyz";
 		actions.renames["CAMERA_POSITION_WORLD"] = "scene_data_block.data.inv_view_matrix[3].xyz";
@@ -1367,8 +1432,11 @@ MaterialStorage::MaterialStorage() {
 		actions.renames["LIGHT_COLOR"] = "light_color";
 		actions.renames["LIGHT_IS_DIRECTIONAL"] = "is_directional";
 		actions.renames["LIGHT_IS_AREA"] = "is_area";
+		actions.renames["LIGHT_SPECULAR_ALPHA_WIDENING"] = "specular_alpha_widening";
 		actions.renames["LIGHT_AREA_DIFFUSE_MULTIPLIER"] = "area_diffuse";
 		actions.renames["LIGHT_AREA_SPECULAR_MULTIPLIER"] = "area_specular";
+		actions.renames["LIGHT_AREA_VECTOR"] = "area_vector";
+		actions.renames["LIGHT_AREA_COLOR"] = "area_color";
 		actions.renames["LIGHT"] = "light";
 		actions.renames["ATTENUATION"] = "attenuation";
 		actions.renames["DIFFUSE_LIGHT"] = "diffuse_light";
@@ -1381,6 +1449,17 @@ MaterialStorage::MaterialStorage() {
 		actions.usage_defines["RIM_TINT"] = "@RIM";
 		actions.usage_defines["CLEARCOAT"] = "#define LIGHT_CLEARCOAT_USED\n";
 		actions.usage_defines["CLEARCOAT_ROUGHNESS"] = "@CLEARCOAT";
+		actions.usage_defines["CLEARCOAT_NORMAL"] = "#define LIGHT_CLEARCOAT_USED\n#define LIGHT_CLEARCOAT_NORMAL_USED\n";
+		actions.usage_defines["CLEARCOAT_NORMAL_MAP"] = "#define LIGHT_CLEARCOAT_USED\n#define LIGHT_CLEARCOAT_NORMAL_USED\n#define TANGENT_USED\n#define CLEARCOAT_NORMAL_MAP_USED\n";
+		actions.usage_defines["CLEARCOAT_NORMAL_MAP_DEPTH"] = "@CLEARCOAT_NORMAL_MAP";
+		actions.usage_defines["CLEARCOAT_TINT"] = "#define LIGHT_CLEARCOAT_USED\n#define LIGHT_CLEARCOAT_LAYER_USED\n";
+		actions.usage_defines["CLEARCOAT_THICKNESS"] = "@CLEARCOAT_TINT";
+		actions.usage_defines["SHEEN"] = "#define LIGHT_SHEEN_USED\n";
+		actions.usage_defines["SHEEN_COLOR"] = "@SHEEN";
+		actions.usage_defines["SHEEN_ROUGHNESS"] = "@SHEEN";
+		actions.usage_defines["IRIDESCENCE"] = "#define LIGHT_IRIDESCENCE_USED\n";
+		actions.usage_defines["IRIDESCENCE_IOR"] = "@IRIDESCENCE";
+		actions.usage_defines["IRIDESCENCE_THICKNESS"] = "@IRIDESCENCE";
 		actions.usage_defines["ANISOTROPY"] = "#define LIGHT_ANISOTROPY_USED\n";
 		actions.usage_defines["ANISOTROPY_FLOW"] = "@ANISOTROPY";
 		actions.usage_defines["AO"] = "#define AO_USED\n";
@@ -1401,17 +1480,24 @@ MaterialStorage::MaterialStorage() {
 		actions.usage_defines["INSTANCE_CUSTOM"] = "#define ENABLE_INSTANCE_CUSTOM\n";
 		actions.usage_defines["POSITION"] = "#define OVERRIDE_POSITION\n";
 		actions.usage_defines["LIGHT_VERTEX"] = "#define LIGHT_VERTEX_USED\n";
+		actions.usage_defines["DECAL_VERTEX"] = "#define DECAL_VERTEX_USED\n";
+		actions.usage_defines["DEPTH"] = "#define DEPTH_USED\n";
+		actions.usage_defines["MAIN_LIGHT_DIRECTION"] = "#define MAIN_LIGHT_DIRECTION_USED\n";
+		actions.usage_defines["MAIN_LIGHT_VISIBILITY"] = "#define MAIN_LIGHT_VISIBILITY_USED\n";
 		actions.usage_defines["Z_CLIP_SCALE"] = "#define Z_CLIP_SCALE_USED\n";
 		actions.usage_defines["LIGHT_AREA_DIFFUSE_MULTIPLIER"] = "#define AREA_LIGHT_CODE_USED\n";
 		actions.usage_defines["LIGHT_AREA_SPECULAR_MULTIPLIER"] = "@LIGHT_AREA_DIFFUSE_MULTIPLIER";
+		actions.usage_defines["LIGHT_AREA_VECTOR"] = "@LIGHT_AREA_DIFFUSE_MULTIPLIER";
+		actions.usage_defines["LIGHT_AREA_COLOR"] = "@LIGHT_AREA_DIFFUSE_MULTIPLIER";
 		actions.usage_defines["LIGHT_IS_AREA"] = "@LIGHT_AREA_DIFFUSE_MULTIPLIER";
 
 		actions.usage_defines["ALPHA_SCISSOR_THRESHOLD"] = "#define ALPHA_SCISSOR_USED\n";
 		actions.usage_defines["ALPHA_HASH_SCALE"] = "#define ALPHA_HASH_USED\n";
 		actions.usage_defines["ALPHA_ANTIALIASING_EDGE"] = "#define ALPHA_ANTIALIASING_EDGE_USED\n";
 		actions.usage_defines["ALPHA_TEXTURE_COORDINATE"] = "@ALPHA_ANTIALIASING_EDGE";
-		actions.usage_defines["PREMULT_ALPHA_FACTOR"] = "#define PREMULT_ALPHA_USED";
+		actions.usage_defines["PREMUL_ALPHA_FACTOR"] = "#define PREMUL_ALPHA_USED\n";
 
+		actions.usage_defines["SPECULAR_LOBES"] = "#define SPECULAR_LOBES_USED\n";
 		actions.usage_defines["SSS_STRENGTH"] = "#define ENABLE_SSS\n";
 		actions.usage_defines["SSS_TRANSMITTANCE_DEPTH"] = "#define ENABLE_TRANSMITTANCE\n";
 		actions.usage_defines["BACKLIGHT"] = "#define LIGHT_BACKLIGHT_USED\n";
@@ -1437,6 +1523,7 @@ MaterialStorage::MaterialStorage() {
 
 		actions.render_mode_defines["diffuse_lambert_wrap"] = "#define DIFFUSE_LAMBERT_WRAP\n";
 		actions.render_mode_defines["diffuse_toon"] = "#define DIFFUSE_TOON\n";
+		actions.render_mode_defines["diffuse_oren_nayar"] = "#define DIFFUSE_OREN_NAYAR\n";
 
 		actions.render_mode_defines["sss_mode_skin"] = "#define SSS_MODE_SKIN\n";
 
@@ -1453,8 +1540,10 @@ MaterialStorage::MaterialStorage() {
 			actions.render_mode_defines["vertex_lighting"] = "#define USE_VERTEX_LIGHTING\n";
 		}
 		actions.render_mode_defines["fog_disabled"] = "#define FOG_DISABLED\n";
+		actions.render_mode_defines["debug_shadow_splits"] = "#define DEBUG_DRAW_PSSM_SPLITS\n";
 
 		actions.render_mode_defines["specular_occlusion_disabled"] = "#define SPECULAR_OCCLUSION_DISABLED\n";
+		actions.render_mode_defines["emission_linear"] = "#define EMISSION_LINEAR\n";
 
 		actions.default_filter = ShaderLanguage::FILTER_LINEAR_MIPMAP;
 		actions.default_repeat = ShaderLanguage::REPEAT_ENABLE;
@@ -1464,6 +1553,10 @@ MaterialStorage::MaterialStorage() {
 		actions.global_buffer_array_variable = "global_shader_uniforms";
 		actions.global_buffer_array_is_texture = true;
 		actions.instance_uniform_index_variable = "instance_offset";
+		actions.source_color_decode_function = "source_color_decode";
+
+		// In matrix_store_inc.glsl: NVIDIA loses writes through whole matrix copies (tasks 1023, 1030).
+		actions.matrix_store_function = "godot_matrix_store";
 
 		shaders.compiler_scene.initialize(actions);
 	}
@@ -1509,14 +1602,13 @@ MaterialStorage::MaterialStorage() {
 		actions.renames["EMITTER_VELOCITY"] = "emitter_velocity";
 		actions.renames["INTERPOLATE_TO_END"] = "interp_to_end";
 
-		// These are unsupported, but may be used by users. To avoid compile time overhead, we add the stub only when used.
+		// `emit_subparticle()` is in particles.glsl.
 		actions.renames["FLAG_EMIT_POSITION"] = "uint(1)";
 		actions.renames["FLAG_EMIT_ROT_SCALE"] = "uint(2)";
 		actions.renames["FLAG_EMIT_VELOCITY"] = "uint(4)";
 		actions.renames["FLAG_EMIT_COLOR"] = "uint(8)";
 		actions.renames["FLAG_EMIT_CUSTOM"] = "uint(16)";
 		actions.renames["emit_subparticle"] = "emit_subparticle";
-		actions.usage_defines["emit_subparticle"] = "\nbool emit_subparticle(mat4 p_xform, vec3 p_velocity, vec4 p_color, vec4 p_custom, uint p_flags) {\n\treturn false;\n}\n";
 
 		actions.render_mode_defines["disable_force"] = "#define DISABLE_FORCE\n";
 		actions.render_mode_defines["disable_velocity"] = "#define DISABLE_VELOCITY\n";
@@ -1529,7 +1621,43 @@ MaterialStorage::MaterialStorage() {
 		actions.global_buffer_array_variable = "global_shader_uniforms";
 		actions.global_buffer_array_is_texture = true;
 
+		// In matrix_store_inc.glsl: NVIDIA loses writes through whole matrix copies (tasks 1000, 1023).
+		actions.matrix_store_function = "godot_matrix_store";
+
 		shaders.compiler_particles.initialize(actions);
+	}
+
+	{
+		// Setup the fog (FogVolume) compiler.
+		ShaderCompiler::DefaultIdentifierActions actions;
+
+		actions.renames["TIME"] = "scene_time";
+		actions.renames["PI"] = String::num(Math::PI);
+		actions.renames["TAU"] = String::num(Math::TAU);
+		actions.renames["E"] = String::num(Math::E);
+		actions.renames["WORLD_POSITION"] = "world_position";
+		actions.renames["OBJECT_POSITION"] = "volume_position";
+		actions.renames["UVW"] = "uvw";
+		actions.renames["SIZE"] = "volume_size";
+		actions.renames["ALBEDO"] = "albedo";
+		actions.renames["DENSITY"] = "density";
+		actions.renames["EMISSION"] = "emission";
+		actions.renames["SDF"] = "sdf";
+
+		actions.usage_defines["SDF"] = "#define SDF_USED\n";
+		actions.usage_defines["DENSITY"] = "#define DENSITY_USED\n";
+		actions.usage_defines["ALBEDO"] = "#define ALBEDO_USED\n";
+		actions.usage_defines["EMISSION"] = "#define EMISSION_USED\n";
+
+		actions.default_filter = ShaderLanguage::FILTER_LINEAR_MIPMAP;
+		actions.default_repeat = ShaderLanguage::REPEAT_DISABLE;
+		actions.global_buffer_array_variable = "global_shader_uniforms";
+		actions.global_buffer_array_is_texture = true;
+		actions.source_color_decode_function = "source_color_decode";
+		// In matrix_store_inc.glsl: NVIDIA loses writes through whole matrix copies (task 1033).
+		actions.matrix_store_function = "godot_matrix_store";
+
+		shaders.compiler_fog.initialize(actions);
 	}
 
 	{
@@ -1584,6 +1712,11 @@ MaterialStorage::MaterialStorage() {
 
 		actions.global_buffer_array_variable = "global_shader_uniforms";
 		actions.global_buffer_array_is_texture = true;
+		// As in Forward+, a sky shader works in linear light: its source_color uniforms are written linear and its
+		// source_color textures are decoded after sampling.
+		actions.source_color_decode_function = "source_color_decode";
+		// In matrix_store_inc.glsl: NVIDIA loses writes through whole matrix copies (task 1033).
+		actions.matrix_store_function = "godot_matrix_store";
 
 		shaders.compiler_sky.initialize(actions);
 	}
@@ -1628,9 +1761,53 @@ MaterialStorage::~MaterialStorage() {
 
 /* GLOBAL SHADER UNIFORM API */
 
+// Reallocates the global storage to p_capacity slots, a whole number of blocks, keeping what it holds.
+void MaterialStorage::_global_shader_uniform_reserve(uint32_t p_capacity) {
+	const uint32_t previous = global_shader_uniforms.buffer_capacity;
+	const uint32_t regions = p_capacity / GlobalShaderUniforms::BUFFER_DIRTY_REGION_SIZE;
+
+	GlobalShaderUniforms::Value *values = memnew_arr(GlobalShaderUniforms::Value, p_capacity);
+	GlobalShaderUniforms::ValueUsage *usage = memnew_arr(GlobalShaderUniforms::ValueUsage, p_capacity);
+	bool *dirty_regions = memnew_arr(bool, regions);
+	memset(values, 0, sizeof(GlobalShaderUniforms::Value) * p_capacity);
+	memset(dirty_regions, 0, sizeof(bool) * regions);
+
+	if (previous) {
+		memcpy(values, global_shader_uniforms.buffer_values, sizeof(GlobalShaderUniforms::Value) * previous);
+		for (uint32_t i = 0; i < previous; i++) {
+			usage[i] = global_shader_uniforms.buffer_usage[i];
+		}
+		memdelete_arr(global_shader_uniforms.buffer_values);
+		memdelete_arr(global_shader_uniforms.buffer_usage);
+		memdelete_arr(global_shader_uniforms.buffer_dirty_regions);
+	}
+
+	global_shader_uniforms.buffer_values = values;
+	global_shader_uniforms.buffer_usage = usage;
+	global_shader_uniforms.buffer_dirty_regions = dirty_regions;
+	global_shader_uniforms.buffer_dirty_region_count = 0; // The whole texture is uploaded below.
+	global_shader_uniforms.buffer_capacity = p_capacity;
+
+	// The same texture name, so every binding of it stays good.
+	glActiveTexture(GL_TEXTURE0);
+	glBindTexture(GL_TEXTURE_2D, global_shader_uniforms.texture);
+	glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA32F, GlobalShaderUniforms::TEXTURE_WIDTH, regions, 0, GL_RGBA, GL_FLOAT, values);
+	glBindTexture(GL_TEXTURE_2D, 0);
+	GLES3::Utilities::get_singleton()->texture_resize_data(global_shader_uniforms.texture, sizeof(GlobalShaderUniforms::Value) * p_capacity);
+}
+
 int32_t MaterialStorage::_global_shader_uniform_allocate(uint32_t p_elements) {
 	int32_t idx = 0;
-	while (idx + p_elements <= global_shader_uniforms.buffer_size) {
+	while (true) {
+		if (idx + p_elements > global_shader_uniforms.buffer_capacity) {
+			if (global_shader_uniforms.buffer_capacity >= global_shader_uniforms.buffer_size) {
+				return -1;
+			}
+			// Doubling ends on a whole block: the limit is one too.
+			_global_shader_uniform_reserve(MIN(global_shader_uniforms.buffer_capacity * 2, global_shader_uniforms.buffer_size));
+			continue;
+		}
+
 		if (global_shader_uniforms.buffer_usage[idx].elements == 0) {
 			bool valid = true;
 			for (uint32_t i = 1; i < p_elements; i++) {
@@ -1650,8 +1827,6 @@ int32_t MaterialStorage::_global_shader_uniform_allocate(uint32_t p_elements) {
 			idx += global_shader_uniforms.buffer_usage[idx].elements;
 		}
 	}
-
-	return -1;
 }
 
 void MaterialStorage::_global_shader_uniform_store_in_buffer(int32_t p_index, RSE::GlobalShaderParameterType p_type, const Variant &p_value) {
@@ -2199,12 +2374,12 @@ void MaterialStorage::global_shader_parameters_instance_update(RID p_instance, i
 void MaterialStorage::_update_global_shader_uniforms() {
 	MaterialStorage *material_storage = MaterialStorage::get_singleton();
 	if (global_shader_uniforms.buffer_dirty_region_count > 0) {
-		uint32_t total_regions = global_shader_uniforms.buffer_size / GlobalShaderUniforms::BUFFER_DIRTY_REGION_SIZE;
+		uint32_t total_regions = global_shader_uniforms.buffer_capacity / GlobalShaderUniforms::BUFFER_DIRTY_REGION_SIZE;
 
 		glBindTexture(GL_TEXTURE_2D, global_shader_uniforms.texture);
 		if (total_regions / global_shader_uniforms.buffer_dirty_region_count <= 4) {
 			// 25% of regions dirty, just update the whole texture.
-			glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, GlobalShaderUniforms::TEXTURE_WIDTH, global_shader_uniforms.buffer_size / GlobalShaderUniforms::TEXTURE_WIDTH, GL_RGBA, GL_FLOAT, global_shader_uniforms.buffer_values);
+			glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, GlobalShaderUniforms::TEXTURE_WIDTH, total_regions, GL_RGBA, GL_FLOAT, global_shader_uniforms.buffer_values);
 			memset(global_shader_uniforms.buffer_dirty_regions, 0, sizeof(bool) * total_regions);
 		} else {
 			for (uint32_t i = 0; i < total_regions; i++) {
@@ -2291,8 +2466,8 @@ void MaterialStorage::shader_set_code(RID p_shader, const String &p_code) {
 		new_mode = RSE::SHADER_SPATIAL;
 	} else if (mode_string == "sky") {
 		new_mode = RSE::SHADER_SKY;
-		//} else if (mode_string == "fog") {
-		//	new_mode = RSE::SHADER_FOG;
+	} else if (mode_string == "fog") {
+		new_mode = RSE::SHADER_FOG;
 	} else if (mode_string == "texture_blit") {
 		new_mode = RSE::SHADER_TEXTURE_BLIT;
 	} else {
@@ -2452,10 +2627,14 @@ void MaterialStorage::_update_queued_materials() {
 		Material *material = material_update_list.first()->self();
 
 		if (material->data) {
-			material->data->update_parameters(material->params, material->uniform_dirty, material->texture_dirty);
+			// A full rebuild covers any single values queued with it.
+			material->data->changed_params = material->uniform_dirty || material->dirty_params.is_empty() ? nullptr : &material->dirty_params;
+			material->data->update_parameters(material->params, material->uniform_dirty || !material->dirty_params.is_empty(), material->texture_dirty);
+			material->data->changed_params = nullptr;
 		}
 		material->texture_dirty = false;
 		material->uniform_dirty = false;
+		material->dirty_params.clear();
 
 		material_update_list.remove(&material->update_element);
 	}
@@ -2545,8 +2724,19 @@ void MaterialStorage::material_set_param(RID p_material, const StringName &p_par
 	}
 
 	if (material->shader && material->shader->data) { //shader is valid
+		const ShaderLanguage::ShaderNode::Uniform *uniform = material->shader->data->uniforms.getptr(p_param);
 		bool is_texture = material->shader->data->is_parameter_texture(p_param);
-		_material_queue_update(material, !is_texture, is_texture);
+		bool rebuild = false;
+		// Only a material's own values live in its block: a name the shader lacks, a global and an instance uniform change nothing there.
+		if (uniform && !is_texture && uniform->scope == ShaderLanguage::ShaderNode::Uniform::SCOPE_LOCAL) {
+			// Arrays, and many changes at once, rebuild the whole block.
+			if (uniform->array_size > 0 || material->dirty_params.size() >= 16) {
+				rebuild = true;
+			} else if (!material->uniform_dirty && !material->dirty_params.has(p_param)) {
+				material->dirty_params.push_back(p_param);
+			}
+		}
+		_material_queue_update(material, rebuild, is_texture);
 	} else {
 		_material_queue_update(material, true, true);
 	}
@@ -2663,13 +2853,59 @@ LocalVector<ShaderGLES3::TextureUniformData> get_texture_uniform_data(const Vect
 	return texture_uniform_data;
 }
 
+// How many texture units a material's textures take: units 1 and up in a canvas item, 0 and up in 3D.
+static int _texture_unit_count(const Vector<ShaderCompiler::GeneratedCode::Texture> &p_texture_uniforms) {
+	int count = 0;
+	for (const ShaderCompiler::GeneratedCode::Texture &texture : p_texture_uniforms) {
+		count += MAX(1, texture.array_size);
+	}
+	return count;
+}
+
+// The textures a material's code reads: its own, and the renderer's ones it asks for.
+static int _sampled_unit_count(const ShaderCompiler::GeneratedCode &p_code, int p_material_units) {
+	bool uses_globals = false;
+	for (const KeyValue<String, String> &code : p_code.code) {
+		uses_globals = uses_globals || code.value.contains("global_shader_uniforms");
+	}
+	return p_material_units + int(p_code.uses_screen_texture) + int(p_code.uses_depth_texture) + int(uses_globals);
+}
+
+// A material with so many textures that they and the renderer's may be more than a shader stage samples (16 in some
+// browsers) is told how many it has, and the shader leaves out what does not fit (see material_units_inc.glsl and
+// canvas_uniforms_inc.glsl). p_renderer_units is the most the renderer's can be.
+static void _add_texture_unit_defines(Vector<String> &r_defines, int p_material_units, int p_renderer_units) {
+	const int max_units = Config::get_singleton()->texture_sample_budget;
+	if (p_material_units > max_units - p_renderer_units) {
+		r_defines.push_back("#define MATERIAL_TEXTURE_UNITS " + itos(p_material_units) + "\n");
+		r_defines.push_back("#define MAX_TEXTURE_UNITS " + itos(max_units) + "\n");
+	}
+}
+
 /* Canvas Shader Data */
+
+// Which of the source_color textures bound, a bit for each of the first 32 by texture order, hold sRGB-encoded texels, or
+// with p_linear_viewports are HDR viewports holding linear light.
+static uint32_t _texture_mask(const Vector<ShaderCompiler::GeneratedCode::Texture> &p_uniforms, const Vector<RID> &p_textures, bool p_linear_viewports) {
+	uint32_t mask = 0;
+	for (int i = 0, first = 0; i < p_uniforms.size(); first += MAX(1, p_uniforms[i].array_size), i++) {
+		if (i >= 32 || !p_uniforms[i].use_color || first >= p_textures.size()) {
+			continue;
+		}
+		const Texture *texture = TextureStorage::get_singleton()->get_texture(p_textures[first]);
+		if (texture && (p_linear_viewports ? texture->render_target && texture->render_target->holds_linear : TextureStorage::texture_holds_srgb(*texture))) {
+			mask |= 1u << i;
+		}
+	}
+	return mask;
+}
 
 void CanvasShaderData::set_code(const String &p_code) {
 	// Initialize and compile the shader.
 
 	code = p_code;
 	valid = false;
+	link_failed = false;
 	ubo_size = 0;
 	uniforms.clear();
 
@@ -2679,6 +2915,8 @@ void CanvasShaderData::set_code(const String &p_code) {
 	uses_time = false;
 	uses_custom0 = false;
 	uses_custom1 = false;
+	uses_vertex_id = false;
+	unshaded = false;
 
 	if (code.is_empty()) {
 		return; // Just invalid, but no error.
@@ -2701,11 +2939,14 @@ void CanvasShaderData::set_code(const String &p_code) {
 	actions.render_mode_values["blend_premul_alpha"] = Pair<int *, int>(&blend_modei, BLEND_MODE_PMALPHA);
 	actions.render_mode_values["blend_disabled"] = Pair<int *, int>(&blend_modei, BLEND_MODE_DISABLED);
 
+	actions.render_mode_flags["unshaded"] = &unshaded;
+
 	actions.usage_flag_pointers["texture_sdf"] = &uses_sdf;
 	actions.usage_flag_pointers["texture_sdf_normal"] = &uses_sdf;
 	actions.usage_flag_pointers["TIME"] = &uses_time;
 	actions.usage_flag_pointers["CUSTOM0"] = &uses_custom0;
 	actions.usage_flag_pointers["CUSTOM1"] = &uses_custom1;
+	actions.usage_flag_pointers["VERTEX_ID"] = &uses_vertex_id;
 
 	actions.uniforms = &uniforms;
 	Error err = MaterialStorage::get_singleton()->shaders.compiler_canvas.compile(RSE::SHADER_CANVAS_ITEM, code, &actions, path, gen_code);
@@ -2739,6 +2980,10 @@ void CanvasShaderData::set_code(const String &p_code) {
 
 	LocalVector<ShaderGLES3::TextureUniformData> texture_uniform_data = get_texture_uniform_data(gen_code.texture_uniforms);
 
+	texture_units = _texture_unit_count(gen_code.texture_uniforms);
+	sampled_units = _sampled_unit_count(gen_code, texture_units) + int(uses_sdf);
+	_add_texture_unit_defines(gen_code.defines, sampled_units, 7); // Colour, both atlases, three maps, 2D global illumination.
+
 	MaterialStorage::get_singleton()->shaders.canvas_shader.version_set_code(version, gen_code.code, gen_code.uniforms, gen_code.stage_globals[ShaderCompiler::STAGE_VERTEX], gen_code.stage_globals[ShaderCompiler::STAGE_FRAGMENT], gen_code.defines, texture_uniform_data);
 	ERR_FAIL_COND(!MaterialStorage::get_singleton()->shaders.canvas_shader.version_is_valid(version));
 
@@ -2767,6 +3012,7 @@ RenderingServerTypes::ShaderNativeSourceCode CanvasShaderData::get_native_source
 
 CanvasShaderData::CanvasShaderData() {
 	valid = false;
+	link_failed = false;
 	uses_screen_texture = false;
 	uses_sdf = false;
 }
@@ -2783,6 +3029,8 @@ GLES3::ShaderData *GLES3::_create_canvas_shader_func() {
 }
 
 void CanvasMaterialData::update_parameters(const HashMap<StringName, Variant> &p_parameters, bool p_uniform_dirty, bool p_textures_dirty) {
+	parameters = &p_parameters;
+	linear_dirty = true;
 	update_parameters_internal(p_parameters, p_uniform_dirty, p_textures_dirty, shader_data->uniforms, shader_data->ubo_offsets.ptr(), shader_data->texture_uniforms, shader_data->default_texture_params, shader_data->ubo_size, false);
 }
 
@@ -2801,13 +3049,10 @@ static void bind_uniforms_generic(const Vector<RID> &p_textures, const Vector<Sh
 			if (target == _GL_TEXTURE_EXTERNAL_OES && !GLES3::Config::get_singleton()->external_texture_supported) {
 				target = GL_TEXTURE_2D;
 			}
-			glBindTexture(target, texture->tex_id);
+			texture->gl_bind(target, filter_mapping[int(texture_uniform.filter)], repeat_mapping[int(texture_uniform.repeat)]);
 			if (texture->render_target) {
 				texture->render_target->used_in_frame = true;
 			}
-
-			texture->gl_set_filter(filter_mapping[int(texture_uniform.filter)]);
-			texture->gl_set_repeat(repeat_mapping[int(texture_uniform.repeat)]);
 		}
 		texture_uniform_count++;
 		if (texture_uniform_count >= texture_uniform.array_size) {
@@ -2824,7 +3069,34 @@ void CanvasMaterialData::bind_uniforms() {
 	bind_uniforms_generic(texture_cache, shader_data->texture_uniforms, 1, filter_from_uniform_canvas, repeat_from_uniform_canvas); // Start at GL_TEXTURE1 because texture slot 0 is used by the base texture
 }
 
+void CanvasMaterialData::bind_linear_colors() {
+	source_color_mask = _texture_mask(shader_data->texture_uniforms, texture_cache, false);
+
+	if (ubo_data.is_empty() || parameters == nullptr) {
+		return;
+	}
+	if (linear_dirty) {
+		linear_dirty = false;
+		Vector<uint8_t> linear_data;
+		linear_data.resize(ubo_data.size());
+		memset(linear_data.ptrw(), 0, linear_data.size());
+		linear_color = true;
+		update_uniform_buffer(shader_data->uniforms, shader_data->ubo_offsets.ptr(), *parameters, linear_data.ptrw(), linear_data.size());
+		linear_color = false;
+		if (!linear_uniform_buffer) {
+			glGenBuffers(1, &linear_uniform_buffer);
+		}
+		glBindBuffer(GL_UNIFORM_BUFFER, linear_uniform_buffer);
+		glBufferData(GL_UNIFORM_BUFFER, linear_data.size(), linear_data.ptr(), GL_DYNAMIC_DRAW);
+		glBindBuffer(GL_UNIFORM_BUFFER, 0);
+	}
+	glBindBufferBase(GL_UNIFORM_BUFFER, RasterizerCanvasGLES3::MATERIAL_UNIFORM_LOCATION, linear_uniform_buffer);
+}
+
 CanvasMaterialData::~CanvasMaterialData() {
+	if (linear_uniform_buffer) {
+		glDeleteBuffers(1, &linear_uniform_buffer);
+	}
 }
 
 GLES3::MaterialData *GLES3::_create_canvas_material_func(ShaderData *p_shader) {
@@ -2849,6 +3121,8 @@ void SkyShaderData::set_code(const String &p_code) {
 	uses_position = false;
 	uses_half_res = false;
 	uses_quarter_res = false;
+	uses_half_res_color = false;
+	uses_quarter_res_color = false;
 	uses_light = false;
 
 	if (code.is_empty()) {
@@ -2864,6 +3138,8 @@ void SkyShaderData::set_code(const String &p_code) {
 	actions.render_mode_flags["use_quarter_res_pass"] = &uses_quarter_res;
 
 	actions.usage_flag_pointers["TIME"] = &uses_time;
+	actions.usage_flag_pointers["HALF_RES_COLOR"] = &uses_half_res_color;
+	actions.usage_flag_pointers["QUARTER_RES_COLOR"] = &uses_quarter_res_color;
 	actions.usage_flag_pointers["POSITION"] = &uses_position;
 	actions.usage_flag_pointers["LIGHT0_ENABLED"] = &uses_light;
 	actions.usage_flag_pointers["LIGHT0_ENERGY"] = &uses_light;
@@ -2974,6 +3250,89 @@ void SkyMaterialData::bind_uniforms() {
 	glBindBufferBase(GL_UNIFORM_BUFFER, SKY_MATERIAL_UNIFORM_LOCATION, uniform_buffer);
 
 	bind_uniforms_generic(texture_cache, shader_data->texture_uniforms);
+
+	// Which of the source_color textures bound hold sRGB-encoded texels. Looked at here and not with the parameters,
+	// because a texture can change under the material (a viewport switching to HDR, a replaced image).
+	source_color_mask = _texture_mask(shader_data->texture_uniforms, texture_cache, false);
+}
+
+////////////////////////////////////////////////////////////////////////////////
+// Fog (FogVolume) shader and material
+
+void FogShaderData::set_code(const String &p_code) {
+	code = p_code;
+	valid = false;
+	ubo_size = 0;
+	uniforms.clear();
+	uses_time = false;
+
+	if (code.is_empty()) {
+		return; // Just invalid, but no error.
+	}
+
+	ShaderCompiler::GeneratedCode gen_code;
+	ShaderCompiler::IdentifierActions actions;
+	actions.entry_point_stages["fog"] = ShaderCompiler::STAGE_FRAGMENT;
+	actions.usage_flag_pointers["TIME"] = &uses_time;
+	actions.uniforms = &uniforms;
+
+	Error err = MaterialStorage::get_singleton()->shaders.compiler_fog.compile(RSE::SHADER_FOG, code, &actions, path, gen_code);
+	ERR_FAIL_COND_MSG(err != OK, "Fog shader compilation failed.");
+
+	if (version.is_null()) {
+		version = MaterialStorage::get_singleton()->shaders.fog_volume_shader.version_create();
+	}
+
+	LocalVector<ShaderGLES3::TextureUniformData> texture_uniform_data = get_texture_uniform_data(gen_code.texture_uniforms);
+	MaterialStorage::get_singleton()->shaders.fog_volume_shader.version_set_code(version, gen_code.code, gen_code.uniforms, gen_code.stage_globals[ShaderCompiler::STAGE_VERTEX], gen_code.stage_globals[ShaderCompiler::STAGE_FRAGMENT], gen_code.defines, texture_uniform_data);
+	ERR_FAIL_COND(!MaterialStorage::get_singleton()->shaders.fog_volume_shader.version_is_valid(version));
+
+	ubo_size = gen_code.uniform_total_size;
+	ubo_offsets = gen_code.uniform_offsets;
+	texture_uniforms = gen_code.texture_uniforms;
+
+	valid = true;
+}
+
+bool FogShaderData::is_animated() const {
+	return false;
+}
+
+bool FogShaderData::casts_shadows() const {
+	return false;
+}
+
+RenderingServerTypes::ShaderNativeSourceCode FogShaderData::get_native_source_code() const {
+	return MaterialStorage::get_singleton()->shaders.fog_volume_shader.version_get_native_source_code(version);
+}
+
+FogShaderData::~FogShaderData() {
+	if (version.is_valid()) {
+		MaterialStorage::get_singleton()->shaders.fog_volume_shader.version_free(version);
+	}
+}
+
+GLES3::ShaderData *GLES3::_create_fog_shader_func() {
+	return memnew(FogShaderData);
+}
+
+void FogMaterialData::update_parameters(const HashMap<StringName, Variant> &p_parameters, bool p_uniform_dirty, bool p_textures_dirty) {
+	update_parameters_internal(p_parameters, p_uniform_dirty, p_textures_dirty, shader_data->uniforms, shader_data->ubo_offsets.ptr(), shader_data->texture_uniforms, shader_data->default_texture_params, shader_data->ubo_size, true);
+}
+
+void FogMaterialData::bind_uniforms() {
+	glBindBufferBase(GL_UNIFORM_BUFFER, SCENE_MATERIAL_UNIFORM_LOCATION, uniform_buffer);
+
+	bind_uniforms_generic(texture_cache, shader_data->texture_uniforms);
+
+	// Which of the source_color textures bound hold sRGB-encoded texels, as for sky materials.
+	source_color_mask = _texture_mask(shader_data->texture_uniforms, texture_cache, false);
+}
+
+GLES3::MaterialData *GLES3::_create_fog_material_func(ShaderData *p_shader) {
+	FogMaterialData *material_data = memnew(FogMaterialData);
+	material_data->shader_data = static_cast<FogShaderData *>(p_shader);
+	return material_data;
 }
 
 ////////////////////////////////////////////////////////////////////////////////
@@ -2990,6 +3349,7 @@ void SceneShaderData::set_code(const String &p_code) {
 	uses_point_size = false;
 	uses_alpha = false;
 	uses_alpha_clip = false;
+	uses_alpha_antialiasing = false;
 	uses_blend_alpha = false;
 	uses_depth_prepass_alpha = false;
 	uses_discard = false;
@@ -2999,8 +3359,14 @@ void SceneShaderData::set_code(const String &p_code) {
 	wireframe = false;
 
 	unshaded = false;
+	uses_vertex_lighting = false;
+	uses_shadow_to_opacity = false;
 	uses_vertex = false;
+	uses_per_draw_builtins = false;
 	uses_position = false;
+	writes_depth = false;
+	writes_z_clip_scale = false;
+	uses_skip_vertex_transform = false;
 	uses_sss = false;
 	uses_transmittance = false;
 	uses_screen_texture = false;
@@ -3074,12 +3440,15 @@ void SceneShaderData::set_code(const String &p_code) {
 	actions.render_mode_flags["wireframe"] = &wireframe;
 	actions.render_mode_flags["particle_trails"] = &uses_particle_trails;
 	actions.render_mode_flags["world_vertex_coords"] = &uses_world_coordinates;
+	actions.render_mode_flags["skip_vertex_transform"] = &uses_skip_vertex_transform;
 
 	actions.usage_flag_pointers["ALPHA"] = &uses_alpha;
 	actions.usage_flag_pointers["ALPHA_SCISSOR_THRESHOLD"] = &uses_alpha_clip;
 	// Use alpha clip pipeline for alpha hash/dither.
 	// This prevents sorting issues inherent to alpha blending and allows such materials to cast shadows.
 	actions.usage_flag_pointers["ALPHA_HASH_SCALE"] = &uses_alpha_clip;
+	actions.usage_flag_pointers["ALPHA_ANTIALIASING_EDGE"] = &uses_alpha_antialiasing;
+	actions.usage_flag_pointers["ALPHA_TEXTURE_COORDINATE"] = &uses_alpha_antialiasing;
 	actions.render_mode_flags["depth_prepass_alpha"] = &uses_depth_prepass_alpha;
 
 	actions.usage_flag_pointers["SSS_STRENGTH"] = &uses_sss;
@@ -3099,6 +3468,8 @@ void SceneShaderData::set_code(const String &p_code) {
 	actions.write_flag_pointers["PROJECTION_MATRIX"] = &writes_modelview_or_projection;
 	actions.write_flag_pointers["VERTEX"] = &uses_vertex;
 	actions.write_flag_pointers["POSITION"] = &uses_position;
+	actions.write_flag_pointers["DEPTH"] = &writes_depth;
+	actions.write_flag_pointers["Z_CLIP_SCALE"] = &writes_z_clip_scale;
 	actions.write_flag_pointers["TANGENT"] = &writes_tangent;
 	actions.write_flag_pointers["BINORMAL"] = &writes_tangent;
 
@@ -3106,6 +3477,7 @@ void SceneShaderData::set_code(const String &p_code) {
 	actions.usage_flag_pointers["BINORMAL"] = &uses_tangent;
 	actions.usage_flag_pointers["ANISOTROPY"] = &uses_tangent;
 	actions.usage_flag_pointers["ANISOTROPY_FLOW"] = &uses_tangent;
+	actions.usage_flag_pointers["CLEARCOAT_NORMAL_MAP"] = &uses_tangent;
 	actions.usage_flag_pointers["COLOR"] = &uses_color;
 	actions.usage_flag_pointers["UV"] = &uses_uv;
 	actions.usage_flag_pointers["UV2"] = &uses_uv2;
@@ -3139,6 +3511,17 @@ void SceneShaderData::set_code(const String &p_code) {
 		version = MaterialStorage::get_singleton()->shaders.scene_shader.version_create();
 	}
 
+	// Only the vertex stage of the instancing variant composes the instance transform into the model matrix:
+	// fragment and light code would read the identity that a merged draw leaves in `world_transform`.
+	uses_per_draw_builtins = false;
+	for (const KeyValue<String, String> &E : gen_code.code) {
+		uses_per_draw_builtins = uses_per_draw_builtins || E.value.contains("gl_InstanceID") || (E.key != "vertex" && (E.value.contains("model_matrix") || E.value.contains("model_normal_matrix")));
+	}
+	for (int i = 0; i < ShaderCompiler::STAGE_MAX; i++) {
+		const String &globals = gen_code.stage_globals[i];
+		uses_per_draw_builtins = uses_per_draw_builtins || globals.contains("gl_InstanceID") || (i != ShaderCompiler::STAGE_VERTEX && (globals.contains("model_matrix") || globals.contains("model_normal_matrix")));
+	}
+
 	blend_mode = BlendMode(blend_modei);
 	alpha_antialiasing_mode = AlphaAntiAliasing(alpha_antialiasing_modei);
 	depth_draw = DepthDraw(depth_drawi);
@@ -3160,11 +3543,13 @@ void SceneShaderData::set_code(const String &p_code) {
 	vertex_input_mask |= uses_custom1 << RSE::ARRAY_CUSTOM1;
 	vertex_input_mask |= uses_custom2 << RSE::ARRAY_CUSTOM2;
 	vertex_input_mask |= uses_custom3 << RSE::ARRAY_CUSTOM3;
-	vertex_input_mask |= uses_bones << RSE::ARRAY_BONES;
-	vertex_input_mask |= uses_weights << RSE::ARRAY_WEIGHTS;
+	vertex_input_mask |= (uses_bones || uses_particle_trails) << RSE::ARRAY_BONES;
+	vertex_input_mask |= (uses_weights || uses_particle_trails) << RSE::ARRAY_WEIGHTS;
 
 	uses_screen_texture = gen_code.uses_screen_texture;
 	uses_screen_texture_mipmaps = gen_code.uses_screen_texture_mipmaps;
+	screen_texture_filter = filter_from_uniform[gen_code.screen_texture_filter];
+	screen_texture_repeat = repeat_from_uniform[gen_code.screen_texture_repeat];
 	uses_depth_texture = gen_code.uses_depth_texture;
 	uses_normal_texture = gen_code.uses_normal_roughness_texture;
 	uses_vertex_time = gen_code.uses_vertex_time;
@@ -3176,9 +3561,6 @@ void SceneShaderData::set_code(const String &p_code) {
 	stencil_reference = stencil_referencei;
 
 #ifdef DEBUG_ENABLED
-	if (uses_particle_trails) {
-		WARN_PRINT_ONCE_ED("Particle trails are only available when using the Forward+ or Mobile renderer.");
-	}
 
 	if (uses_sss) {
 		WARN_PRINT_ONCE_ED("Subsurface scattering is only available when using the Forward+ renderer.");
@@ -3213,6 +3595,10 @@ void SceneShaderData::set_code(const String &p_code) {
 
 	LocalVector<ShaderGLES3::TextureUniformData> texture_uniform_data = get_texture_uniform_data(gen_code.texture_uniforms);
 
+	texture_units = _texture_unit_count(gen_code.texture_uniforms);
+	sampled_units = _sampled_unit_count(gen_code, texture_units);
+	_add_texture_unit_defines(gen_code.defines, sampled_units, 12);
+
 	MaterialStorage::get_singleton()->shaders.scene_shader.version_set_code(version, gen_code.code, gen_code.uniforms, gen_code.stage_globals[ShaderCompiler::STAGE_VERTEX], gen_code.stage_globals[ShaderCompiler::STAGE_FRAGMENT], gen_code.defines, texture_uniform_data);
 	ERR_FAIL_COND(!MaterialStorage::get_singleton()->shaders.scene_shader.version_is_valid(version));
 
@@ -3220,10 +3606,14 @@ void SceneShaderData::set_code(const String &p_code) {
 	ubo_offsets = gen_code.uniform_offsets;
 	texture_uniforms = gen_code.texture_uniforms;
 
-	// If any form of Alpha Antialiasing is enabled, set the blend mode to alpha to coverage.
+	// Alpha antialiasing blends like mix, with coverage from alpha on top, as in Forward+ and Mobile.
 	if (alpha_antialiasing_mode != ALPHA_ANTIALIASING_OFF) {
-		blend_mode = BLEND_MODE_ALPHA_TO_COVERAGE;
+		blend_mode = BLEND_MODE_MIX;
 	}
+	// The hash is taken in object space, so these read the object's transform in the fragment shader.
+	uses_per_draw_builtins = uses_per_draw_builtins || gen_code.defines.has("#define ALPHA_HASH_USED\n");
+	uses_vertex_lighting = gen_code.defines.has("#define USE_VERTEX_LIGHTING\n");
+	uses_shadow_to_opacity = gen_code.defines.has("#define USE_SHADOW_TO_OPACITY\n");
 
 	if (blend_mode == BLEND_MODE_ADD || blend_mode == BLEND_MODE_SUB || blend_mode == BLEND_MODE_MUL) {
 		uses_blend_alpha = true; // Force alpha used because of blend.
@@ -3238,7 +3628,7 @@ bool SceneShaderData::is_animated() const {
 
 bool SceneShaderData::casts_shadows() const {
 	bool has_read_screen_alpha = uses_screen_texture || uses_depth_texture || uses_normal_texture;
-	bool has_base_alpha = (uses_alpha && !uses_alpha_clip) || has_read_screen_alpha;
+	bool has_base_alpha = (uses_alpha && (!uses_alpha_clip || uses_alpha_antialiasing)) || has_read_screen_alpha;
 	bool has_alpha = has_base_alpha || uses_blend_alpha;
 
 	return !has_alpha || (uses_depth_prepass_alpha && !(depth_draw == DEPTH_DRAW_DISABLED || depth_test != DEPTH_TEST_ENABLED));
@@ -3291,6 +3681,12 @@ void SceneMaterialData::bind_uniforms() {
 	glBindBufferBase(GL_UNIFORM_BUFFER, SCENE_MATERIAL_UNIFORM_LOCATION, uniform_buffer);
 
 	bind_uniforms_generic(texture_cache, shader_data->texture_uniforms);
+
+	// A 3D shader takes a source_color texture as sRGB encoded, which a viewport holding linear light (HDR 2D) is not.
+	linear_texture_mask = 0;
+	if (TextureStorage::get_singleton()->linear_render_target_count > 0) {
+		linear_texture_mask = _texture_mask(shader_data->texture_uniforms, texture_cache, true);
+	}
 }
 
 /* Particles SHADER */

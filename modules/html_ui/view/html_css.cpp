@@ -130,6 +130,9 @@ void HtmlCss::set_value(const String &p_property, const Variant &p_value) {
 	ERR_FAIL_COND_MSG(element.is_null() || !element->is_valid(), "HtmlCss: the element is no longer valid.");
 	const StringName name = html_css_property_name(p_property);
 	ERR_FAIL_COND_MSG(!String(name).begins_with("--") && !css_is_supported_property(name), vformat("HtmlCss: '%s' is not a CSS property this view supports.", p_property));
+	if (element->set_style_typed(name, p_value)) {
+		return; // the value went into the style as it is: no text, no tokens
+	}
 	element->set_style(name, html_css_value_text(name, p_value));
 }
 
@@ -215,6 +218,13 @@ bool HtmlView::_css_target(const String &p_path, Ref<HtmlElement> &r_element, St
 }
 
 bool HtmlView::_get(const StringName &p_name, Variant &r_ret) const {
+#ifndef DISABLE_DEPRECATED
+	// Old property names, for scenes and scripts saved with them. Not properties, so doctool keeps their methods listed.
+	if (p_name == SNAME("content_minimum_size")) {
+		r_ret = _deprecated_get_content_minimum_size();
+		return true;
+	}
+#endif
 	const String n = p_name;
 	if (!n.begins_with("css/")) {
 		return false;
@@ -229,6 +239,12 @@ bool HtmlView::_get(const StringName &p_name, Variant &r_ret) const {
 }
 
 bool HtmlView::_set(const StringName &p_name, const Variant &p_value) {
+#ifndef DISABLE_DEPRECATED
+	if (p_name == SNAME("content_minimum_size")) {
+		_deprecated_set_content_minimum_size(p_value);
+		return true;
+	}
+#endif
 	const String n = p_name;
 	if (!n.begins_with("css/")) {
 		return false;

@@ -10,12 +10,45 @@ env:
     module_text_server_fb_enabled=yes
 
 jobs:
+  # The Mac on the developer's PC if it is up, GitHub's otherwise. GitHub never falls back from an offline self-hosted runner by itself
+  # (the job would wait a day), so the PC refreshes MAC_RUNNER_HEARTBEAT (Unix time) every minute while its runner is online. `vars` is
+  # captured when the run is created, so the heartbeat's age is measured at that moment. A fork's pull request always goes to GitHub.
+  pick-mac:
+    name: Pick a Mac
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      runner: ${{ steps.pick.outputs.runner }}
+    steps:
+      - id: pick
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MAC_RUNNER: ${{ vars.MAC_RUNNER }}
+          HEARTBEAT: ${{ vars.MAC_RUNNER_HEARTBEAT }}
+          FORK: ${{ github.event.pull_request.head.repo.fork || false }}
+          HOSTED: macos-15-intel
+        run: |
+          runner=$HOSTED
+          if [[ "$FORK" == true ]]; then
+            echo "A fork's pull request: GitHub's Mac."
+          elif [[ -z "$MAC_RUNNER" || ! "$HEARTBEAT" =~ ^[0-9]+$ ]]; then
+            echo "The Mac is not running: GitHub's."
+          else
+            started=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --jq .run_started_at) || started=now
+            started=$(date -d "$started" +%s)
+            age=$(( started - HEARTBEAT ))
+            if (( age <= 180 )); then runner=$MAC_RUNNER; echo "The Mac was online ${age}s before this run."
+            else echo "::warning::The Mac's last heartbeat was ${age}s before this run: GitHub's."; fi
+          fi
+          echo "runner=$runner" >> "$GITHUB_OUTPUT"
+
   build-macos:
+    needs: pick-mac
     # From https://docs.github.com/en/actions/how-tos/write-workflows/choose-where-workflows-run/choose-the-runner-for-a-job#choosing-github-hosted-runners
     # macos-26 (upstream's image) had no arm64 runners to give from 2026-12-14 22:28 UTC, and macos-15's arm64 pool refused
     # these jobs four times on 2026-12-23 ("not acquired by Runner of type hosted"), so they run on GitHub's Intel image.
     # Both architectures are cross-compiled either way. Switch back to an arm64 image (and the arm64 smoke test) once it has room.
-    runs-on: macos-15-intel
+    runs-on: ${{ needs.pick-mac.outputs.runner }}
     name: ${{ matrix.name }}
     # The Intel image builds both architectures in about three hours, so 180 minutes ran out during the unit tests
     # (run 51363143394). 330 leaves room under GitHub's 360-minute cap for a hosted job.
@@ -129,6 +162,7 @@ jobs:
 
       - name: Save Godot build cache
         uses: ./.github/actions/godot-cache-save
+        if: always()
         with:
           cache-name: ${{ matrix.cache-name }}
         continue-on-error: true

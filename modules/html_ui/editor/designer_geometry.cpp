@@ -889,4 +889,174 @@ Vector2i DesignerGeometry::container_cell(bool p_grid, bool p_column_flow, const
 	return p_column_flow ? Vector2i(cross, main) : Vector2i(main, cross);
 }
 
+// ---- Layout presets ----
+
+String DesignerGeometry::layout_preset_name(int p_preset) {
+	static const char *const NAMES[LP_COUNT] = {
+		"Top Left", "Top Centre", "Top Right", "Top Wide",
+		"Centre Left", "Centre", "Centre Right", "Middle Wide",
+		"Bottom Left", "Bottom Centre", "Bottom Right", "Bottom Wide",
+		"Left Tall", "Centre Tall", "Right Tall", "Fill Parent"
+	};
+	return p_preset >= 0 && p_preset < LP_COUNT ? String(NAMES[p_preset]) : String();
+}
+
+namespace {
+
+// One axis of a positioned element: the near and far offsets ("" for none). Centring is both at 0 with auto margins and, for a size
+// left auto, fit-content: `left: 50%` with a translate would cap a shrink-to-fit element at half its parent.
+struct PinnedAxis {
+	String near_side;
+	String far_side;
+};
+
+PinnedAxis pinned_axis(int p_axis) {
+	PinnedAxis a;
+	switch (p_axis) {
+		case LA_START: {
+			a.near_side = "0";
+		} break;
+		case LA_CENTER: {
+			a.near_side = "0";
+			a.far_side = "0";
+		} break;
+		case LA_END: {
+			a.far_side = "0";
+		} break;
+		default: {
+			a.near_side = "0";
+			a.far_side = "0";
+		} break;
+	}
+	return a;
+}
+
+String flex_align(int p_axis) {
+	static const char *const V[4] = { "flex-start", "center", "flex-end", "stretch" };
+	return V[CLAMP(p_axis, 0, 3)];
+}
+
+String grid_align(int p_axis) {
+	static const char *const V[4] = { "start", "center", "end", "stretch" };
+	return V[CLAMP(p_axis, 0, 3)];
+}
+
+} // namespace
+
+LayoutPresetResult DesignerGeometry::layout_preset(int p_preset, const LayoutPresetContext &p_context) {
+	LayoutPresetResult r;
+	const int h = CLAMP(p_preset, 0, LP_COUNT - 1) & 3;
+	const int v = CLAMP(p_preset, 0, LP_COUNT - 1) >> 2;
+	if (p_context.kind == LayoutPresetContext::GRID_ITEM) {
+		r.properties.push_back({ "justify-self", grid_align(h) });
+		r.properties.push_back({ "align-self", grid_align(v) });
+		return r;
+	}
+	if (p_context.kind == LayoutPresetContext::FLEX_ITEM) {
+		const int main_axis = p_context.column ? v : h;
+		const int cross_axis = p_context.column ? h : v;
+		const String start_margin = p_context.column ? "margin-top" : "margin-left";
+		const String end_margin = p_context.column ? "margin-bottom" : "margin-right";
+		// Auto margins take the free space along the main axis: the one after the item keeps it at the start.
+		r.properties.push_back({ start_margin, main_axis == LA_CENTER || main_axis == LA_END ? "auto" : "" });
+		r.properties.push_back({ end_margin, main_axis == LA_CENTER || main_axis == LA_START ? "auto" : "" });
+		r.properties.push_back({ "flex-grow", main_axis == LA_STRETCH ? "1" : "" });
+		r.properties.push_back({ "align-self", flex_align(cross_axis) });
+		return r;
+	}
+	// Positioned: absolutely placed inside the parent.
+	if (p_context.position != "absolute" && p_context.position != "fixed") {
+		r.properties.push_back({ "position", "absolute" });
+		r.needs_positioned_parent = true;
+	}
+	const PinnedAxis x = pinned_axis(h), y = pinned_axis(v);
+	const bool fill = h == LA_STRETCH && v == LA_STRETCH;
+	static const char *const SIDES[4] = { "top", "right", "bottom", "left" };
+	const String values[4] = { y.near_side, x.far_side, y.far_side, x.near_side };
+	if (fill) {
+		r.properties.push_back({ "inset", "0" });
+		for (const char *side : SIDES) {
+			r.properties.push_back({ side, "" });
+		}
+	} else if (p_context.inset_declared) {
+		String list;
+		for (int i = 0; i < 4; i++) {
+			list += (i ? " " : "") + (values[i].is_empty() ? String("auto") : values[i]);
+		}
+		r.properties.push_back({ "inset", list });
+		for (const char *side : SIDES) {
+			r.properties.push_back({ side, "" });
+		}
+	} else {
+		for (int i = 0; i < 4; i++) {
+			r.properties.push_back({ SIDES[i], values[i] });
+		}
+	}
+	r.properties.push_back({ "translate", "" }); // What an earlier centring wrote.
+	// Margins: auto ones centre on an axis; on any other a margin the cascade has as auto is taken away. Sizes: a stretch takes the
+	// size away, a centre gives an auto size fit-content (an explicit one stays), and any other pin takes a fit-content away.
+	const struct {
+		int axis;
+		const char *margin_near;
+		const char *margin_far;
+		int index_near;
+		int index_far;
+		const char *size;
+		const String &declared;
+	} axes[2] = {
+		{ h, "margin-left", "margin-right", 3, 1, "width", p_context.width },
+		{ v, "margin-top", "margin-bottom", 0, 2, "height", p_context.height },
+	};
+	for (int i = 0; i < 2; i++) {
+		const auto &a = axes[i];
+		const String declared = a.declared.strip_edges();
+		if (a.axis == LA_CENTER) {
+			r.properties.push_back({ a.margin_near, "auto" });
+			r.properties.push_back({ a.margin_far, "auto" });
+			if (declared.is_empty() || declared == "auto" || declared == "fit-content") {
+				r.properties.push_back({ a.size, "fit-content" });
+			}
+			continue;
+		}
+		if (p_context.margin_auto[a.index_near]) {
+			r.properties.push_back({ a.margin_near, "" });
+		}
+		if (p_context.margin_auto[a.index_far]) {
+			r.properties.push_back({ a.margin_far, "" });
+		}
+		if (a.axis == LA_STRETCH || declared == "fit-content") {
+			r.properties.push_back({ a.size, "" });
+		}
+	}
+	return r;
+}
+
+Vector<StyleProperty> DesignerGeometry::container_preset(ContainerPreset p_preset, int p_columns, bool p_was_grid, bool p_was_column) {
+	Vector<StyleProperty> out;
+	switch (p_preset) {
+		case CP_ROW: {
+			out.push_back({ "display", "flex" });
+			out.push_back({ "flex-direction", "" });
+			out.push_back({ "grid-template-columns", "" });
+		} break;
+		case CP_COLUMN: {
+			out.push_back({ "display", "flex" });
+			out.push_back({ "flex-direction", "column" });
+			out.push_back({ "grid-template-columns", "" });
+		} break;
+		case CP_CENTRED: {
+			out.push_back({ "display", p_was_grid ? "grid" : "flex" });
+			for (const StyleProperty &p : container_alignment(p_was_grid, !p_was_grid && p_was_column, 1, 1)) {
+				out.push_back(p);
+			}
+		} break;
+		case CP_GRID: {
+			out.push_back({ "display", "grid" });
+			out.push_back({ "flex-direction", "" });
+			out.push_back({ "grid-template-columns", vformat("repeat(%d, 1fr)", MAX(1, p_columns)) });
+		} break;
+	}
+	return out;
+}
+
 } // namespace HtmlUI

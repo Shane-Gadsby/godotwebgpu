@@ -22,21 +22,23 @@ const MIN_SLOTS := 24
 var items: Array[Dictionary] = []
 var capacity := 0
 var gold := 0
+# What the page shows, read by its bindings: the grid's slots (filled and empty), the selected item and the counter.
+var slot_rows: Array[Dictionary] = []
+var selected_id := ""
+var detail := {}
+var slots_used := ""
+var has_items := false
 var _category := ""
-var _selected := ""
 
 
 func _init() -> void:
 	super()
 	document = preload("inventory.html")
+	model = self
+	_show_details()
 
 
 func _ready() -> void:
-	for tab in query_selector_all("[role=tab]"):
-		tab.add_event_listener("click", _on_category.bind(tab.get_attribute("data-category")))
-	el("use").add_event_listener("click", func(_e): _act("use"))
-	el("equip").add_event_listener("click", func(_e): _act("equip"))
-	el("drop").add_event_listener("click", func(_e): _act("drop"))
 	_rebuild()
 
 
@@ -44,45 +46,41 @@ func set_items(list: Array) -> void:
 	items.clear()
 	for entry in list:
 		items.append(entry)
-	if not _selected.is_empty() and _find(_selected).is_empty():
-		_selected = ""
+	if not selected_id.is_empty() and _find(selected_id).is_empty():
+		selected_id = ""
 	_rebuild()
 
 
 func set_gold(amount: int) -> void:
 	gold = amount
-	el("gold").text_content = str(amount)
+	notify_changed("gold")
 
 
 func get_selected_id() -> String:
-	return _selected
+	return selected_id
 
 
 func select(id: String) -> void:
-	_selected = id
+	selected_id = id
 	_show_details()
-	for slot in query_selector_all(".ui-slot[data-id]"):
-		slot.toggle_class("-selected", not id.is_empty() and slot.get_attribute("data-id") == id)
+	notify_changed("selected_id")
 
 
-func _input(event: InputEvent) -> void:
-	if not is_visible_in_tree():
+## Right from the last item goes on to the item's actions (the tab list keeps the arrows for itself, so this is the way over to the details).
+func _on_slots_right(event: HtmlEvent) -> void:
+	var slots := query_selector_all(".ui-slot[data-id]")
+	if slots.is_empty() or event.target != slots.back():
 		return
-	if event.is_action_pressed("ui_kit_tab_next"):
-		_step_category(1)
-		get_viewport().set_input_as_handled()
-	elif event.is_action_pressed("ui_kit_tab_prev"):
-		_step_category(-1)
-		get_viewport().set_input_as_handled()
+	for id in ["use", "equip", "drop"]:
+		if not el(id).has_attribute("disabled"):
+			el(id).focus()
+			event.stop_propagation()
+			return
 
 
-func _step_category(delta: int) -> void:
-	_category = CATEGORIES[wrapi(CATEGORIES.find(_category) + delta, 0, CATEGORIES.size())]
-	_rebuild()
-
-
-func _on_category(_event: HtmlEvent, category: String) -> void:
-	_category = category
+# The tab list is the engine's (arrows, shoulder buttons, aria-selected); the screen only filters by the tab that is opening.
+func _on_category(event: HtmlEvent) -> void:
+	_category = event.related_target.get_attribute("data-category")
 	_rebuild()
 
 
@@ -95,38 +93,29 @@ func _visible_items() -> Array[Dictionary]:
 
 
 func _rebuild() -> void:
-	if not is_node_ready() and el("slots") == null:
-		return
-	for tab in query_selector_all("[role=tab]"):
-		tab.set_attribute("aria-selected", "true" if tab.get_attribute("data-category") == _category else "false")
 	var shown := _visible_items()
 	var total := maxi(MIN_SLOTS, int(ceil(shown.size() / 6.0)) * 6)
-	var html := ""
+	slot_rows = []
 	for i in total:
 		if i < shown.size():
 			var item: Dictionary = shown[i]
-			var rarity := String(item.get("rarity", "common"))
 			var count := int(item.get("count", 1))
 			var icon := String(item.get("icon", ""))
-			var glyph := "<img src=\"%s\" alt=\"\">" % icon.xml_escape(true) if icon.contains("/") else icon.xml_escape() if not icon.is_empty() else String(item.name).left(1).xml_escape()
-			html += "<li role=\"option\"><button class=\"ui-slot %s\" data-id=\"%s\" aria-label=\"%s\"><span class=\"icon\">%s</span>%s</button></li>" % [
-				rarity, String(item.id).xml_escape(true), ("%s x%d" % [item.name, count]).xml_escape(true), glyph,
-				"<span class=\"count\">%d</span>" % count if count > 1 else ""]
+			var is_image := icon.contains("/")
+			slot_rows.append({
+				"key": String(item.id), "empty": false, "id": String(item.id), "rarity": String(item.get("rarity", "common")), "count": count,
+				"label": "%s x%d" % [item.name, count], "is_image": is_image, "icon": icon if is_image else "",
+				"glyph": "" if is_image else (icon if not icon.is_empty() else String(item.name).left(1)),
+			})
 		else:
-			html += "<li role=\"presentation\"><span class=\"ui-slot -empty\" aria-hidden=\"true\"></span></li>"
-	el("slots").inner_html = html
-	for slot in query_selector_all(".ui-slot[data-id]"):
-		var id := slot.get_attribute("data-id")
-		slot.add_event_listener("focus", func(_e): select(id))
-		slot.add_event_listener("click", func(_e): select(id))
-	el("slots-used").text_content = "%d / %d" % [items.size(), maxi(capacity, MIN_SLOTS)] if capacity > 0 else tr("%d items") % items.size()
-	if shown.is_empty():
-		el("empty").remove_attribute("hidden")
-	else:
-		el("empty").set_attribute("hidden", "")
-	if _find(_selected).is_empty() or not shown.any(func(i): return i.id == _selected):
-		_selected = shown[0].id if not shown.is_empty() else ""
-	select(_selected)
+			# Every row has every key, so the bindings of the part that is out of the page (bind:if) read something.
+			slot_rows.append({"key": "empty-%d" % i, "empty": true, "id": "", "rarity": "", "count": 0, "label": "", "is_image": false, "icon": "", "glyph": ""})
+	has_items = not shown.is_empty()
+	slots_used = "%d / %d" % [items.size(), maxi(capacity, MIN_SLOTS)] if capacity > 0 else tr("%d items") % items.size()
+	if _find(selected_id).is_empty() or not shown.any(func(i): return i.id == selected_id):
+		selected_id = shown[0].id if not shown.is_empty() else ""
+	_show_details()
+	notify_changed("")
 
 
 func _find(id: String) -> Dictionary:
@@ -137,34 +126,29 @@ func _find(id: String) -> Dictionary:
 
 
 func _show_details() -> void:
-	var item := _find(_selected)
+	var item := _find(selected_id)
 	var has := not item.is_empty()
-	el("item-name").text_content = String(item.get("name", "")) if has else tr("No item selected")
-	var rarity := el("item-rarity")
-	rarity.set_attribute("class", "ui-badge " + String(item.get("rarity", "common")))
-	rarity.text_content = String(item.get("rarity", "")).capitalize() if has else ""
-	el("item-desc").text_content = String(item.get("description", ""))
-	var stats := ""
+	var stats: Array[Dictionary] = []
 	if has and item.has("stats"):
 		for key in item.stats:
-			stats += "<li><span>%s</span><b>%s</b></li>" % [str(key).xml_escape(), str(item.stats[key]).xml_escape()]
-	el("item-stats").inner_html = stats
-	_set_enabled("use", has and item.get("usable", false))
-	_set_enabled("equip", has and item.get("equippable", false))
-	_set_enabled("drop", has and item.get("droppable", true))
-
-
-func _set_enabled(id: String, enabled: bool) -> void:
-	if enabled:
-		el(id).remove_attribute("disabled")
-	else:
-		el(id).set_attribute("disabled", "")
+			stats.append({"name": str(key), "value": str(item.stats[key])})
+	detail = {
+		"name": String(item.get("name", "")) if has else tr("No item selected"),
+		"rarity": String(item.get("rarity", "common")),
+		"rarity_text": String(item.get("rarity", "")).capitalize() if has else "",
+		"description": String(item.get("description", "")),
+		"stats": stats,
+		"usable": has and item.get("usable", false),
+		"equippable": has and item.get("equippable", false),
+		"droppable": has and item.get("droppable", true),
+	}
+	notify_changed("detail")
 
 
 func _act(what: String) -> void:
-	if _selected.is_empty():
+	if selected_id.is_empty():
 		return
 	match what:
-		"use": item_used.emit(_selected)
-		"equip": item_equipped.emit(_selected)
-		"drop": item_dropped.emit(_selected)
+		"use": item_used.emit(selected_id)
+		"equip": item_equipped.emit(selected_id)
+		"drop": item_dropped.emit(selected_id)

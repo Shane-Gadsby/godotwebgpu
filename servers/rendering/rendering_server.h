@@ -81,6 +81,9 @@ class RenderingServer : public Object {
 	RID weather_puddle_mask;
 	Rect2 weather_puddle_mask_rect;
 	uint32_t weather_dry_layers = 0;
+	// Fixed storage: the render thread reads it while the main thread writes, and a torn box is one frame of a wrong one.
+	float weather_dry_volumes[RSE::WEATHER_DRY_VOLUME_MAX * 16] = {};
+	int weather_dry_volume_count = 0;
 
 	int mm_policy = 0;
 	bool render_loop_enabled = true;
@@ -120,6 +123,12 @@ protected:
 public:
 	static RenderingServer *get_singleton();
 	static RenderingServer *create();
+
+	// Compatibility on the web runs on the weakest hardware, so it takes lighter shadow defaults than the plain ones
+	// (the ".mobile" overrides never apply there). get_shadow_setting() returns p_web_value instead of the setting when
+	// p_web_compatibility is set and the project has neither changed the setting nor given it a ".web" override.
+	static bool is_web_compatibility();
+	static Variant get_shadow_setting(const String &p_name, const Variant &p_web_value, bool p_web_compatibility = is_web_compatibility());
 
 	/* TEXTURE API */
 
@@ -623,6 +632,7 @@ public:
 
 	virtual void viewport_set_scaling_3d_mode(RID p_viewport, RSE::ViewportScaling3DMode p_scaling_3d_mode) = 0;
 	virtual void viewport_set_scaling_3d_scale(RID p_viewport, float p_scaling_3d_scale) = 0;
+	virtual void viewport_set_scaling_3d_history_scale(RID p_viewport, float p_history_scale) = 0;
 	virtual void viewport_set_scaling_3d_dynamic(RID p_viewport, bool p_enabled) = 0;
 	virtual void viewport_set_scaling_3d_dynamic_target_fps(RID p_viewport, float p_fps) = 0;
 	virtual void viewport_set_scaling_3d_dynamic_min_scale(RID p_viewport, float p_scale) = 0;
@@ -771,6 +781,7 @@ public:
 	virtual void environment_set_atmosphere_scattering(RID p_env, const Color &p_rayleigh_scattering, float p_rayleigh_density, float p_mie_density, float p_mie_anisotropy, float p_ozone_density, float p_aerial_perspective, float p_aerial_distance_scale) = 0;
 	virtual void environment_set_atmosphere_look(RID p_env, bool p_affects_sky, const Color &p_aerial_color, float p_aerial_color_mix) = 0;
 	virtual void environment_set_atmosphere_sun(RID p_env, float p_angular_size, float p_limb_darkening, float p_corona, float p_corona_size, float p_shafts) = 0;
+	virtual void environment_set_atmosphere_overcast(RID p_env, float p_overcast, float p_brightness) = 0;
 	virtual void environment_set_atmosphere_night(RID p_env, bool p_moon_enabled, float p_moon_disc_intensity, float p_stars_intensity, float p_milky_way_intensity, const Basis &p_stars_rotation) = 0;
 	virtual void environment_set_atmosphere_medium(RID p_env, const Color &p_mie_color, const Color &p_ozone_absorption, float p_rayleigh_scale_height, float p_mie_scale_height) = 0;
 
@@ -783,6 +794,9 @@ public:
 	virtual void environment_set_tonemap(RID p_env, RSE::EnvironmentToneMapper p_tone_mapper, float p_exposure, float p_white) = 0;
 	virtual void environment_set_tonemap_agx_contrast(RID p_env, float p_agx_contrast) = 0;
 	virtual void environment_set_tonemap_custom(RID p_env, float p_slope, float p_toe, float p_shoulder, float p_black_clip, float p_white_clip) = 0;
+	virtual void environment_set_tonemap_custom_grade(RID p_env, RSE::EnvironmentTonemapWorkingSpace p_working_space, float p_pre_saturation, float p_post_saturation, float p_blue_correction, bool p_reference_glow, bool p_red_modifier) = 0;
+	virtual void environment_set_scene_grading(RID p_env, bool p_enable, float p_shadows_max, float p_highlights_min) = 0;
+	virtual void environment_set_scene_grading_range(RID p_env, RSE::EnvironmentSceneGradingRange p_range, const Color &p_saturation, const Color &p_contrast, const Color &p_gamma, const Color &p_gain, const Vector3 &p_offset) = 0;
 	virtual void environment_set_adjustment(RID p_env, bool p_enable, float p_brightness, float p_contrast, float p_saturation, bool p_use_1d_color_correction, RID p_color_correction) = 0;
 
 	/* Color grading */
@@ -858,6 +872,8 @@ public:
 	/* Exposure automation */
 	virtual void camera_attributes_set_auto_exposure_metering(RID p_camera_attributes, RSE::CameraAttributesMeteringMode p_mode, float p_spot_size, const Vector2 &p_spot_point, float p_highlight_percentile) = 0;
 	virtual void camera_attributes_set_auto_exposure_metering_log_average(RID p_camera_attributes, bool p_enable) = 0;
+	virtual void camera_attributes_set_auto_exposure_metering_percentiles(RID p_camera_attributes, float p_low, float p_high) = 0;
+	virtual void camera_attributes_set_auto_exposure_speed_stops(RID p_camera_attributes, float p_up, float p_down) = 0;
 	virtual void camera_attributes_set_auto_white_balance(RID p_camera_attributes, bool p_enable, float p_speed, float p_min_temperature, float p_max_temperature) = 0;
 
 	/* Lens optics */
@@ -931,6 +947,11 @@ public:
 	virtual void instance_geometry_set_lightmap(RID p_instance, RID p_lightmap, const Rect2 &p_lightmap_uv_scale, int p_lightmap_slice) = 0;
 	virtual void instance_geometry_set_lod_bias(RID p_instance, float p_lod_bias) = 0;
 	virtual void instance_geometry_set_transparency(RID p_instance, float p_transparency) = 0;
+	// Not exposed to scripts: see RenderGeometryInstance::set_dither_fade().
+	virtual void instance_geometry_set_dither_fade(RID p_instance, float p_fade) = 0;
+	// Not exposed to scripts: keeps the instance out of the directional light's cascades (not the shadow
+	// clipmap), for hair whose shadow there is drawn from its strands.
+	virtual void instance_geometry_set_skip_directional_shadow(RID p_instance, bool p_skip) = 0;
 
 	virtual void instance_geometry_set_shader_parameter(RID p_instance, const StringName &, const Variant &p_value) = 0;
 	virtual Variant instance_geometry_get_shader_parameter(RID p_instance, const StringName &) const = 0;
@@ -940,6 +961,8 @@ public:
 	/* BAKE API */
 
 	virtual TypedArray<Image> bake_render_uv2(RID p_base, const TypedArray<RID> &p_material_overrides, const Size2i &p_image_size) = 0;
+	// Calls p_callback once, on the main thread, with the same images once they have been read back (the web cannot wait).
+	virtual void bake_render_uv2_async(RID p_base, const TypedArray<RID> &p_material_overrides, const Size2i &p_image_size, const Callable &p_callback) = 0;
 	virtual PackedByteArray bake_render_area_light_atlas(const TypedArray<RID> &p_area_light_textures, const TypedArray<Rect2> &p_area_light_atlas_texture_rects, const Size2i &p_size, int p_mipmaps) = 0;
 
 	/* CANVAS API (2D) */
@@ -1076,6 +1099,7 @@ public:
 	virtual void canvas_light_set_shadow_color(RID p_light, const Color &p_color) = 0;
 	virtual void canvas_light_set_shadow_smooth(RID p_light, float p_smooth) = 0;
 	virtual void canvas_light_set_shadow_source(RID p_light, float p_size, float p_softness_max) = 0;
+	virtual void canvas_light_set_gi_contribute(RID p_light, bool p_contribute) = 0;
 
 	virtual void canvas_light_set_interpolated(RID p_light, bool p_interpolated) = 0;
 	virtual void canvas_light_reset_physics_interpolation(RID p_light) = 0;
@@ -1088,6 +1112,7 @@ public:
 	virtual void canvas_light_occluder_set_enabled(RID p_occluder, bool p_enabled) = 0;
 	virtual void canvas_light_occluder_set_polygon(RID p_occluder, RID p_polygon) = 0;
 	virtual void canvas_light_occluder_set_as_sdf_collision(RID p_occluder, bool p_enable) = 0;
+	virtual void canvas_light_occluder_set_gi_color(RID p_occluder, const Color &p_color) = 0;
 	virtual void canvas_light_occluder_set_transform(RID p_occluder, const Transform2D &p_xform) = 0;
 	virtual void canvas_light_occluder_set_light_mask(RID p_occluder, int p_mask) = 0;
 
@@ -1147,6 +1172,11 @@ public:
 	// The same as sync() unless the server can tell without a round trip that it already has.
 	virtual void sync_previous_draw() { sync(); }
 	virtual bool has_changed() const = 0;
+	// draw(), but only if the picture can differ from the last one drawn (rendering/gl_compatibility/skip_unchanged_frames).
+	// Returns whether it drew. frame_pre_draw is emitted either way, so what its listeners change is drawn.
+	virtual bool draw_if_changed(bool p_swap_buffers, double p_frame_step) = 0;
+	// For a main loop iteration that drew nothing: submit what a pending asynchronous readback needs to arrive.
+	virtual void collect_readbacks() = 0;
 	virtual void init();
 	virtual void finish() = 0;
 	virtual void tick() = 0;
@@ -1260,6 +1290,10 @@ public:
 	void set_async_compute_enabled(bool p_enabled);
 	bool is_async_compute_enabled() const;
 	Dictionary get_async_compute_statistics() const;
+	// What Compatibility leaves out, for a game's settings menu: depth of field needs Forward+ or Mobile, screen-space
+	// reflections need Forward+.
+	bool is_dof_blur_supported() const;
+	bool is_ssr_supported() const;
 	// Water: the global switch and quality of every WaterSurface3D (modules/water). Not virtual: the module reads them
 	// each frame and rebuilds its simulation when they change. See webgpu_notes/TASKS.md section 2.79.
 	// True when the active renderer is Forward+ on a native desktop driver, i.e. when a WaterSurface3D can run its
@@ -1286,6 +1320,11 @@ public:
 	Rect2 weather_get_puddle_mask_rect() const;
 	void weather_set_dry_layers(uint32_t p_layers);
 	uint32_t weather_get_dry_layers() const;
+	// Boxes that stay dry. Each transform takes the unit cube (-1 to 1) to the world (no shear); a box's edge fades over
+	// its entry in p_fades, in metres (0 where the array is shorter).
+	void weather_set_dry_volumes(const TypedArray<Transform3D> &p_volumes, const PackedFloat32Array &p_fades);
+	int weather_get_dry_volume_count() const { return weather_dry_volume_count; }
+	const float *weather_get_dry_volume_data() const { return weather_dry_volumes; }
 
 	bool streaming_is_supported() const;
 	void streaming_set_quality(RSE::StreamingQuality p_quality);
@@ -1430,6 +1469,8 @@ VARIANT_ENUM_CAST_EXT(RSE::EnvironmentReflectionSource, RenderingServer::Environ
 VARIANT_ENUM_CAST_EXT(RSE::EnvironmentGlowBlendMode, RenderingServer::EnvironmentGlowBlendMode);
 VARIANT_ENUM_CAST_EXT(RSE::EnvironmentFogMode, RenderingServer::EnvironmentFogMode);
 VARIANT_ENUM_CAST_EXT(RSE::EnvironmentToneMapper, RenderingServer::EnvironmentToneMapper);
+VARIANT_ENUM_CAST_EXT(RSE::EnvironmentTonemapWorkingSpace, RenderingServer::EnvironmentTonemapWorkingSpace);
+VARIANT_ENUM_CAST_EXT(RSE::EnvironmentSceneGradingRange, RenderingServer::EnvironmentSceneGradingRange);
 VARIANT_ENUM_CAST_EXT(RSE::EnvironmentSSRRoughnessQuality, RenderingServer::EnvironmentSSRRoughnessQuality);
 VARIANT_ENUM_CAST_EXT(RSE::EnvironmentSSAOQuality, RenderingServer::EnvironmentSSAOQuality);
 VARIANT_ENUM_CAST_EXT(RSE::EnvironmentSSAOMethod, RenderingServer::EnvironmentSSAOMethod);

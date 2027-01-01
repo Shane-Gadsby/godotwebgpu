@@ -1,0 +1,19 @@
+[gd_scene format=3]
+
+[sub_resource type="FastNoiseLite" id="noise"]
+
+[sub_resource type="NoiseTexture2D" id="height"]
+width = 128
+height = 128
+noise = SubResource("noise")
+
+[sub_resource type="TerrainLayer" id="a"]
+
+[sub_resource type="TerrainLayer" id="b"]
+
+[sub_resource type="TerrainLayer" id="c"]
+
+[node name="Terrain" type="HeightmapTerrain3D"]
+heightmap = SubResource("height")
+height_scale = 3.0
+layers = Array[TerrainLayer]([SubResource("a"), SubResource("b"), SubResource("c")])

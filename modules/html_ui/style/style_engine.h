@@ -33,6 +33,7 @@
 #include "computed_style.h"
 
 #include "core/math/vector2.h"
+#include "core/object/ref_counted.h"
 #include "core/templates/hash_map.h"
 #include "core/templates/hash_set.h"
 #include "core/templates/pair.h"
@@ -81,7 +82,10 @@ struct MediaEnvironment {
 };
 
 struct StyleSheetEntry {
-	const CssStyleSheetData *sheet = nullptr; // Not owned. Must outlive the engine's use of it.
+	const CssStyleSheetData *sheet = nullptr; // Not owned: `owner`, or the caller, keeps it for as long as this entry is.
+	// What `sheet` lives in (CssStyleSheet::get_data_owner()). A view that drops a sheet reads its list again before the list is made
+	// anew (HtmlView.get_theme_variants(), the engine's check for edited sheets), so the list holds the parse until then.
+	Ref<RefCounted> owner;
 	CascadeOrigin origin = ORIGIN_AUTHOR;
 	int order = 0; // Document order among sheets of the same origin.
 	// A sheet pulled in by `@import url(...) layer(name)`: all its rules sit in that layer (dotted name, "" with in_layer: an anonymous
@@ -94,6 +98,12 @@ struct StyleSheetEntry {
 	// The @import rules this sheet was pulled in by, outermost first: `@import url(x.css) supports(display: grid) (min-width: 600px)` puts
 	// the sheet's rules in only while both conditions hold, checked each time the index is built (the media one follows the view's size).
 	Vector<const CssRule *> import_rules;
+	// A confined mod's component sheet (task 829): its rules apply inside an element with this tag only, its layer names are its own,
+	// it registers no page-wide property and it cannot move the component's element.
+	StringName confine_tag;
+	// A confined mod's sheet from HtmlMod::add_style_sheets() (task 937): confine_tag is then "#" and the mod's id, and the rules
+	// apply inside an element with any of these tags.
+	Vector<StringName> confine_tags;
 	// The revision the sheet had when the engine took it (set_sheets()). A CssStyleSheet that is edited parses its text again in
 	// place and frees the old rules, which the index points into: an entry whose revision moved is no longer used until the view hands
 	// the sheets over again (a sheet with revision 0 is not tracked: nothing can edit it from outside).
@@ -205,6 +215,12 @@ public:
 	virtual bool timeline_progress(NodeId p_subject, const AnimationDef &p_def, double &r_progress) = 0;
 };
 
+// Tests only (tasks 685 and 686): on, the animation code does what it did before them (an entry and whole-style copies for every change of an
+// element that declares a transition, keyframes and segments built again, settled entries ticked, script animations on the whole-style
+// path, and the view's extra pass after a change), so one process shows the counts and the values before and after.
+void html_ui_set_animation_legacy_for_test(bool p_legacy);
+bool html_ui_animation_legacy_for_test();
+
 class StyleEngine {
 public:
 	struct Impl;
@@ -221,9 +237,15 @@ public:
 	void set_user_agent_sheet_enabled(bool p_enabled); // Default on: the HTML UA stylesheet (style/ua_stylesheet.css)
 	void set_quirks_mode(bool p_quirks); // The document is in quirks mode: the quirks UA rules apply (tables do not inherit the font, forms have a margin)
 	void set_sheets(const Vector<StyleSheetEntry> &p_sheets); // Author sheets (<link>, <style>, HtmlView.stylesheets)
+	// The same list with one sheet at its end that is new or written again, and that only matches elements which do not exist yet (the view
+	// transition's rules for its own pseudo-elements): the rule index is made again, but no element is restyled for it (set_sheets() restyles
+	// all of them).
+	void set_sheets_adding_unmatched(const Vector<StyleSheetEntry> &p_sheets);
 	// Returns whether the styles may be different now, so every element restyles; false when only the viewport's size changed and nothing
 	// styled so far was computed from it (a view resized by the user restyles nothing then).
 	bool set_environment(const MediaEnvironment &p_env);
+	// (tests) false: a resize that something read the size of restyles every element and makes the index again, as it did before task 687.
+	void set_resize_selective(bool p_enabled);
 	// CSS.registerProperty(): registers a custom property as an @property rule would (typed, animatable, inherits as given), and wins
 	// over an @property rule of the same name. Returns "" on success, else the error Chrome throws ("SyntaxError: Failed to execute ...").
 	// p_has_initial is false when no initial value was given.
@@ -234,6 +256,16 @@ public:
 	// the whole tree when p_full. Clears DIRTY_STYLE/DIRTY_CHILD_STYLE and sets DIRTY_LAYOUT/DIRTY_PAINT where a value
 	// that matters to layout/paint changed. Returns true if any computed value changed.
 	bool update(Dom &p_dom, StyleResult &r_result, bool p_full = false);
+
+	// A page that is used again from the start (HtmlView.from_pool(), task 625): every animation and transition is cancelled, and every
+	// element that was or could be moving has its style forgotten, so that its next style is its first one (no transition from the
+	// style it had, an animation starting at p_time, @starting-style applying again). The elements are only marked: the styles go
+	// at the start of the next update(), where the engine drops them anyway. Returns how many elements it marked. Script animations
+	// (Element.animate()) are not undone here: has_script_animations() says whether there are any.
+	uint32_t reset_motion(Dom &p_dom, StyleResult &r_result, double p_time);
+	bool has_script_animations() const;
+	// Whether anything is running or waiting to be undone by reset_motion(): a running animation or transition, an event not yet delivered.
+	bool has_motion() const;
 
 	// Transitions and animations: advance to p_time (seconds since the view started). Marks the animated nodes dirty and
 	// writes animated values into r_result. Returns true while anything is still running.
@@ -249,6 +281,20 @@ public:
 		uint64_t style_diffs = 0; // css_diff_styles() calls.
 		uint64_t property_writes = 0; // Single longhands saved and reset in place.
 		uint64_t property_diffs = 0; // Single longhands compared in place.
+		// Tasks 685 and 686: what a style change of an element that declares a transition or an animation, and a tick, cost.
+		uint64_t change_entries_made = 0; // ElementAnim entries anim_style_changed() made (and, when nothing started, took away again).
+		uint64_t change_style_copies = 0; // Whole styles anim_style_changed() constructed or assigned.
+		uint64_t change_longhand_compares = 0; // Longhand values it compared between the before-change and the after-change style.
+		uint64_t change_text_compares = 0; // Of those, the ones done by serialising both to text.
+		uint64_t keyframe_builds = 0; // Keyframe styles built (anim_build_keyframe()).
+		uint64_t segment_builds = 0; // Per-property keyframe segment lists built.
+		uint64_t entries_ticked = 0; // Entries of the animation map animate() took a tick of.
+		// Task 686, the second round (VAL-4, VAL-9): the cost of an animated custom property.
+		uint64_t custom_lerp_builds = 0; // Pairs of values of a custom property matched against their syntax (CssSyntaxLerp made).
+		uint64_t custom_lerp_ticks = 0; // Values of a custom property mixed from a pair matched before.
+		uint64_t custom_serialisations = 0; // Custom values written out as text to be compared.
+		uint64_t custom_restyles = 0; // Ticks that sent an element to the style pass because a custom property moved.
+		uint64_t custom_paint_only = 0; // Ticks that wrote the moved custom properties into the style and asked for a repaint, nothing more.
 	};
 	AnimationTickStats get_animation_tick_stats() const;
 	void reset_animation_tick_stats();
@@ -269,6 +315,9 @@ public:
 	// Changes whenever a computed style may have changed, animations included (the style serial leaves those out): what a cache of
 	// something read from the styles (a hit test's list of boxes with transforms) is keyed on.
 	uint32_t get_computed_stamp() const;
+	// What LayoutTree::hit_test() is keyed on: moves when an element gains or loses a transform, backface-visibility: hidden, or position: fixed or
+	// sticky (also on a pseudo-element), and not with a style that only changed a value.
+	uint32_t get_hit_stamp() const;
 	bool has_pseudo_rules_for(PseudoElement p_pseudo);
 	bool compute_part_style(Dom &p_dom, const StyleResult &p_result, NodeId p_node, PseudoElement p_pseudo, uint32_t p_state, ComputedStyle &r_style);
 
@@ -311,6 +360,7 @@ public:
 	// took one another made, how many were made, this engine's (null: its own), and a switch that makes it register its sheets itself.
 	static uint64_t get_shared_index_hits_for_test();
 	static uint64_t get_shared_index_builds_for_test();
+	uint32_t get_index_builds_for_test() const; // how many times this engine made its rule index (a sheet edit makes it again)
 	static uint32_t get_shared_index_count_for_test(); // the indexes the cache holds
 	const void *get_shared_index_for_test();
 	void set_author_index_shared_for_test(bool p_shared);
@@ -326,6 +376,10 @@ public:
 	static String get_user_agent_source_for_test(bool p_quirks);
 	static Vector<uint8_t> build_user_agent_snapshot_for_test();
 	static const void *get_shared_user_agent_index_for_test(bool p_quirks);
+	// The user-agent sheet's typed values, which the first large page makes and the shared index keeps.
+	static void prepare_shared_user_agent_values_for_test(bool p_quirks);
+	// Frees this thread's scratch styles, which keep the last value written to each (a style record among them).
+	static void release_thread_scratch_for_test();
 	static void set_user_agent_snapshot_disabled_for_test(bool p_disabled);
 	// The user-agent sheet is indexed once per process and flag (quirks or not) and every view reads that index beside its own, which
 	// holds the author's rules only. Tests: the index this view reads (null when the user-agent sheet is off or not shared, and the
@@ -337,7 +391,31 @@ public:
 
 	// Script-set inline style (element.style.set_property). p_value "" removes it.
 	// Returns false when nothing changed (the value is the one already written, a value that does not parse, or one taken back that was never set): nothing is marked.
-	bool set_inline_property(Dom &p_dom, NodeId p_node, const StringName &p_property, const String &p_value);
+	// r_invalid (task 650), when given, is set to true for the value that does not parse (or a property the engine does not have), and only then.
+	bool set_inline_property(Dom &p_dom, NodeId p_node, const StringName &p_property, const String &p_value, bool *r_invalid = nullptr);
+	// Whether any style of this engine read a font's own measures (an ex, ch, cap, ic or lh length): the view looks for those only then.
+	bool has_font_metric_readers() const;
+	// A face arrived or was registered: what the engine shares between elements (styles computed once for many) may hold lengths worked out
+	// against the font that was there, so it is let go of. The view marks the elements that read those lengths (ComputedStyle::reads_font_metrics).
+	void note_fonts_changed();
+	// A script's number, length, angle, pair or colour written as the value it is (task 690): the number goes into the token of the
+	// declaration the element already has, with no text made of it, no tokens made from that text and no attribute text made until the
+	// attribute is read (Dom::materialize_style_text()). The answer is the one set_inline_property() gives for the same value as text.
+	// r_handled false: the element's declaration is not in the shape that allows it (it has none, another unit, an !important, a
+	// shorthand or another declaration that reaches the same property after it); nothing was touched and the caller writes the text.
+	struct InlineTypedValue {
+		enum Kind : uint8_t {
+			NUMBER, // 0.5, one number
+			LENGTH_PX, // 12px
+			ANGLE_DEG, // 30deg
+			PAIR_PX, // 4px 8px (translate)
+			PAIR_NUMBER, // 2 3 (scale)
+			COLOR, // rgba(r, g, b, a): v[0..2] the channels 0 to 255 rounded, v[3] the alpha
+		};
+		Kind kind = NUMBER;
+		double v[4] = { 0.0, 0.0, 0.0, 0.0 };
+	};
+	bool set_inline_typed(Dom &p_dom, NodeId p_node, const StringName &p_property, const InlineTypedValue &p_value, bool &r_handled);
 	// The style attribute of a control's part that is one number (`flex-grow:0.25`), as that number is written.
 	void set_inline_number(Dom &p_dom, NodeId p_node, const StringName &p_property, const String &p_number);
 	String get_inline_property(const Dom &p_dom, NodeId p_node, const StringName &p_property) const;
@@ -363,6 +441,7 @@ public:
 	// Relative url() in inline style and <style> blocks resolve against this (the document's path). Contract addition.
 	void set_document_base_path(const String &p_path);
 	// transitionend/animationend events produced by update()/animate() since the last call, in order. Contract addition.
+	bool has_pending_events() const;
 	Vector<StyleEvent> take_events();
 	// The finish, cancel and remove events of animations (StyleEvent::uid says which one), apart from the document's events above.
 	Vector<StyleEvent> take_animation_events();
@@ -374,7 +453,16 @@ public:
 	struct SharingStats {
 		uint32_t shared = 0;
 		uint32_t cascaded = 0;
+		uint32_t table_drops = 0; // sharing tables emptied whole because they were full (a cliff: every live entry went with the dead ones)
+		uint32_t evicted = 0; // entries the tables let go of one by one, the oldest first
+		uint32_t peak_styles = 0; // most styles alive at once (this pool and the one a full restyle compares with) at an element of a full restyle
 	};
+	// The fingerprint leaves the rule index holds (attribute selectors and tree-reading pseudo-classes) and whether element sharing is on.
+	int32_t get_fingerprint_leaf_count() const;
+	bool is_fingerprint_sharing_on() const;
+	// The entries of the two sharing tables now.
+	int32_t get_share_table_size() const;
+	int32_t get_element_share_table_size() const;
 	void set_style_sharing_enabled(bool p_enabled);
 	bool is_style_sharing_enabled() const;
 	// Pooled styles (DESIGN.md "Pooled styles"; never changes a result): elements the sharing above finds equal are on one slot of the
@@ -425,6 +513,69 @@ public:
 	// How many element styles update() computed (or took from the share cache) since the engine was made: for tests that
 	// check an invalidation restyled only what it should.
 	uint64_t get_restyled_element_count() const;
+	uint32_t get_unkeyed_state_reads() const; // the state bits some selector reads on an element of any kind (a test hook: the rest are read on named ids, classes or tags only)
+	uint64_t get_style_walk_children() const; // children the update's walk looked at since the engine was made (a work counter for the tests)
+	uint32_t get_whole_style_updates_for_test() const; // updates that made a whole style (one that only patches inline values does not, task 815)
+	// Custom properties without a private style copy for every descendant (task 684). `maps_built` is the number of custom property maps
+	// made since the engine was made, `slot_copies` the style copies a changed inherited map made, `slot_moves` the elements that took
+	// the copy another had made for the same old style and the same new map. `set_shared_custom_slots_for_test(false)` is the control:
+	// every element a changed map reaches copies its style, and an element with nothing to add builds a map as it did.
+	struct CustomCounts {
+		uint64_t maps_built = 0;
+		uint64_t maps_reused = 0;
+		uint64_t slot_copies = 0;
+		uint64_t slot_moves = 0;
+	};
+	CustomCounts get_custom_counts() const;
+	void set_shared_custom_slots_for_test(bool p_on);
+	// Task 771: the maps of custom properties the page's styles hold, as the memory they take: `maps` is every distinct map (a style's own
+	// and the ones a chain reaches), `entries` what they hold between them (a chained map holds only what it adds over its parent's),
+	// `resolved` what the maps of the styles say in all (the entries a flat copy for every style would hold), `longest_chain` the most
+	// maps a lookup passes.
+	struct CustomMapStats {
+		uint64_t maps = 0;
+		uint64_t entries = 0;
+		uint64_t resolved = 0;
+		int longest_chain = 0;
+	};
+	CustomMapStats get_custom_map_stats(const Dom &p_dom, const StyleResult &p_result) const;
+	void set_chained_custom_maps_for_test(bool p_on); // false: every map is a flat copy of its parent's, as before task 771
+	// Task 771: the elements below one a changed custom property reaches are not visited when none of them reads it (a bloom of what the
+	// elements below each element read). `custom_subtrees_skipped` counts the subtrees left out of a walk, `custom_stale_fixed` the elements
+	// below a skipped one that a later walk through them gave the map they should have had. `set_skip_custom_subtrees_for_test(false)` is the control.
+	uint64_t get_custom_subtrees_skipped() const;
+	uint64_t get_custom_stale_fixed() const;
+	void set_skip_custom_subtrees_for_test(bool p_on);
+	// Gives the elements an update left on an old map of custom properties (below a subtree it skipped) the one their parent has, so a comparison of
+	// styles slot by slot sees what a full restyle gives. Nothing in the engine or the view needs it.
+	void settle_custom_maps(Dom &p_dom, StyleResult &r_result);
+	// What the rule matcher did since the engine was made (work counters for the tests, task 681): elements cascaded, selectors looked at
+	// in the buckets and in the universal one, calls of the selector matcher, and the ones for a pseudo-element.
+	struct MatchStats {
+		uint64_t elements = 0; // cascades of an element's own style
+		uint64_t candidates = 0; // selectors looked at, in every bucket
+		uint64_t universal = 0; // of them, in the bucket every element looks at
+		uint64_t tests = 0; // calls of the selector matcher
+		uint64_t pseudo_candidates = 0; // selectors looked at for a pseudo-element
+		uint64_t pseudo_tests = 0; // calls of the selector matcher for a pseudo-element
+		uint64_t pseudo_cascades = 0; // cascades made for a pseudo-element
+	};
+	MatchStats get_match_stats() const;
+	void set_brute_force_matching_for_test(bool p_on); // tests: every selector is tried against every element (the oracle for the buckets)
+	// Task 678: the value of a declaration that means the same to every element is parsed once, when its rule is indexed, and copied into
+	// the style of each element the rule reaches. False (tests): every declaration is parsed for every element, as before (the oracle).
+	void set_prepared_values_for_test(bool p_on);
+	// A page of fewer elements than this (256) does not type its own rules' values (the user-agent sheet's are always typed). Tests: 0 types them
+	// on any page.
+	void set_prepare_min_elements_for_test(uint32_t p_count);
+	uint32_t get_prepared_bank_count_for_test() const; // styles that hold the typed values of this engine's own index
+	static uint32_t get_ua_prepared_bank_count_for_test(bool p_quirks); // and of the shared user-agent index
+	// Longhands compute_style() looked at since the engine was made (a work counter for the tests): the ones a rule declared and the few
+	// that are always settled, not all of them.
+	uint64_t get_compute_visits() const;
+	void set_visit_every_longhand_for_test(bool p_on); // tests: look at every longhand for every element, as before (the control)
+	uint32_t get_transition_style_copies() const; // ComputedStyle copies the running transitions hold between them (a count for the tests)
+	uint64_t get_has_invalidation_steps() const; // anchors the :has() invalidation looked at since the process began (a work counter for the tests)
 	uint64_t get_patched_element_count() const; // of them, the ones whose inline values were written into their style without a cascade
 	bool get_container_size(NodeId p_node, Vector2 &r_size) const; // False: not a container, or no size reported yet.
 
@@ -436,6 +587,10 @@ public:
 
 // The list of supported properties (generated from style/properties.json by style/css_properties_gen.py).
 bool css_is_supported_property(const StringName &p_name);
+// A property of Chrome (or a vendor prefix of it) that is a hint with nothing for this engine to change: `-webkit-font-smoothing`, `text-size-adjust`,
+// `-webkit-tap-highlight-color`, `print-color-adjust` and the like. It is not supported (css_is_supported_property() is false and the declaration has no
+// effect), but a style sheet that writes it, as every CSS reset and framework does, is not told it was ignored.
+bool css_is_ignored_hint_property(const StringName &p_name);
 Vector<StringName> css_get_supported_properties();
 // The simple pseudo-classes the selector parser accepts (without the colon, in its table's order: `hover`, `-godot-gamepad`, ...), and
 // the values :-godot-device() takes. Tools that list the dialect read these, so a new entry in the parser's table shows up there.

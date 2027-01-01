@@ -283,6 +283,91 @@ TEST_CASE("[HtmlUI][TextPatch] a shaped text copied with other digits is the one
 	ts->free_rid(from);
 }
 
+// The page laid out again with the paragraph cache off: every paragraph shaped from scratch, with no copy of another's glyphs (task 789).
+static String against_unshared(IncPage &p_page) {
+	paragraph_cache_set_enabled(false);
+	LayoutTree fresh;
+	LayoutEngine engine;
+	engine.layout(p_page.dom, p_page.result, p_page.viewport, fresh);
+	paragraph_cache_set_enabled(true);
+	fresh.boxes[0].scroll_offset = p_page.doc_scroll;
+	engine.apply_sticky_offsets(p_page.dom, p_page.result, fresh);
+	String d = TestHtmlUIPerf::compare_trees(p_page.tree, fresh);
+	if (d.is_empty()) {
+		d = IncPage::more_differences(p_page.tree, fresh);
+	}
+	if (d.is_empty()) {
+		const String a = glyphs_of(p_page.tree), b = glyphs_of(fresh);
+		d = a == b ? String() : "glyphs:\n  live  " + a + "\n  fresh " + b;
+	}
+	fresh.clear();
+	return d;
+}
+
+TEST_CASE("[HtmlUI][TextPatch][Twin] a text new only in its digits, shown by the glyphs of another, is the text shaped from scratch (glyphs, advances, lines)") {
+	struct Face {
+		const char *file; // under thirdparty/fonts, or a system path
+		int twins; // 1: texts must be shown by another's glyphs, 0: they must not (the digits differ in width, or the font changes them by context), -1: may be
+	};
+	const Face faces[] = { { "OpenSans_SemiBold.woff2", 1 }, { "Inter_Regular.woff2", 0 }, { "JetBrainsMono_Regular.woff2", -1 }, { "Vazirmatn_Regular.woff2", -1 }, { "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", 0 }, { "/usr/share/fonts/truetype/croscore/Arimo-Regular.ttf", 1 } };
+	struct Body {
+		const char *html; // %s: the text (what the rows below change in its digits)
+		const char *text;
+	};
+	const Body bodies[] = {
+		{ "<div id='t'>%s</div><p>after</p>", "HP 100 / 250, 1,000.5 left" },
+		{ "<div id='t' style='width:90px'>%s</div><p>after</p>", "Score 1000 of 2500 left, 10:45 to go, 3.14 and 2.71" },
+		{ "<div id='t' style='width:140px'>%s</div>", "A1 V2 T7 fi3 W4.5 AV11 To22 x2 y3 f1 1f 7.0" },
+		{ "<div id='t' dir='rtl' style='width:120px'>%s</div>", u8"سلام 123 مرحبا 45 و 6789" },
+		{ "<div id='t' dir='rtl'>%s</div>", u8"שלום 12 עולם 345" },
+		{ "<div style='width:150px'>one <b><span id='t'>%s</span></b> two three four</div>", "HP 100, 250 and 31" },
+		{ "<div id='t' style='width:100px;text-align:center;letter-spacing:1px'>%s</div>", "Level 12-34 clear 5/6" },
+	};
+	RandomPCG rng(789);
+	for (const Face &face : faces) {
+		const bool system = face.file[0] == '/';
+		if (system && !FileAccess::exists(face.file)) {
+			continue;
+		}
+		Ref<Font> font;
+		if (system) {
+			Ref<FontFile> f;
+			f.instantiate();
+			REQUIRE(f->load_dynamic_font(face.file) == OK);
+			font = f;
+		} else {
+			font = TestHtmlUIFlow::Doc::load_font(face.file);
+		}
+		int64_t twins = 0;
+		for (const Body &body : bodies) {
+			paragraph_cache_clear();
+			const String base = String::utf8(body.text);
+			IncPage page(vformat(String(body.html), base), "body, body * { font-family: TwinFace; font-size: 17px }");
+			FontResolver::register_font_face("TwinFace", 400, FONT_STYLE_NORMAL, font);
+			page.tree.clear();
+			page.update(true);
+			const int64_t start = paragraph_cache_stats().digit_copies;
+			int wrong = 0;
+			for (int k = 0; k < 14 && wrong < 2; k++) {
+				const String text = random_digits(base, rng);
+				const NodeId node = page.dom.get(page.id("t")).first_child;
+				page.dom.set_text(node, text);
+				page.update();
+				const String d = against_unshared(page);
+				wrong += d.is_empty() ? 0 : 1;
+				CHECK_MESSAGE(d.is_empty(), String(face.file), " '", base, "' -> '", text, "'\n", d);
+			}
+			twins += paragraph_cache_stats().digit_copies - start;
+		}
+		if (face.twins == 1) {
+			CHECK_MESSAGE(twins >= 10, String(face.file), ": texts shown by other glyphs: ", twins);
+		} else if (face.twins == 0) {
+			CHECK_MESSAGE(twins == 0, String(face.file), ": texts shown by other glyphs: ", twins);
+		}
+		FontResolver::clear_font_faces();
+	}
+}
+
 TEST_CASE("[HtmlUI][TextPatch] a counter in a font whose digits are alike is not shaped again") {
 	const char *bodies[] = {
 		"<div id='t'>HP 100</div><p>after</p>",
@@ -302,13 +387,13 @@ TEST_CASE("[HtmlUI][TextPatch] a counter in a font whose digits are alike is not
 		FontResolver::register_font_face("PatchOpen", 400, FONT_STYLE_NORMAL, TestHtmlUIFlow::Doc::load_font("OpenSans_SemiBold.woff2"));
 		page.tree.clear();
 		page.update(true);
-		const int64_t before = paragraph_cache_stats().digit_copies;
+		const int64_t before = paragraph_cache_stats().digit_copies + paragraph_cache_stats().digits_in_place;
 		for (const char *text : { "HP 101", "HP 256", "HP 999", "HP 25", "HP 250", "MP 250", "MP 037", "MP  12", "MP 120", "MP 121", "MP  122", "MP \n 203", " MP 204", "MP 205 ", "MP 206", "MP 11", "MP 12" }) {
 			const String d = edit(page, text);
 			CHECK_MESSAGE(d.is_empty(), String(body), " -> ", text, "\n", d);
 		}
 		if (body == bodies[0]) {
-			const int64_t copies = paragraph_cache_stats().digit_copies - before;
+			const int64_t copies = paragraph_cache_stats().digit_copies + paragraph_cache_stats().digits_in_place - before; // (the first change makes a copy, the rest write into it)
 			CHECK_MESSAGE(copies >= 5, copies);
 		}
 	}

@@ -50,8 +50,8 @@ DomRef make_ref(const Dom &p_dom, NodeId p_node) {
 } // namespace
 
 Ref<HtmlEvent> Pointers::_fire_gesture(HtmlView &p_view, const char *p_type, NodeId p_target, const Vector2 &p_pos, int p_touch_count, bool p_cancelable) {
-	if (p_target == INVALID_NODE || !p_view.dom.is_alive(p_target)) {
-		return Ref<HtmlEvent>();
+	if (p_target == INVALID_NODE || !p_view.dom.is_alive(p_target) || !p_view._event_wanted(StringName(p_type))) {
+		return Ref<HtmlEvent>(); // gone, or nothing listens (a caller reads a null event as not prevented; task 721)
 	}
 	Ref<HtmlEvent> ev = p_view._new_event(p_type, p_target, true, p_cancelable);
 	ev->position = p_pos;
@@ -74,12 +74,12 @@ void Pointers::_long_press(HtmlView &p_view, Touch &p_touch) {
 		return;
 	}
 	// A draggable element is picked up; anything else gets the context menu a long press asks for on a touch screen.
-	if (p_view.drag_drop.touch_hold(p_view, copy.index)) {
+	if (p_view.rare.is_made() && p_view.rare->drag_drop.touch_hold(p_view, copy.index)) {
 		return;
 	}
 	// On a touch screen a long press on text selects the word under the finger (HtmlView.touch_text_selection): it is the long press's
 	// answer, so the context menu is not asked for as well.
-	if (p_view.touch_selection.begin_from_long_press(p_view, copy.start, copy.index)) {
+	if (p_view.touch_text_selection && p_view.rare.make().touch_selection.begin_from_long_press(p_view, copy.start, copy.index)) { // (it is off unless the page or the project turned it on: no state before)
 		return;
 	}
 	if (!p_view.dom.is_alive(target)) {
@@ -88,7 +88,9 @@ void Pointers::_long_press(HtmlView &p_view, Touch &p_touch) {
 	Ref<HtmlEvent> menu = _make(p_view, "contextmenu", target, 2 + copy.index, "touch", copy.start, 0.5f, copy.primary, true, true);
 	menu->buttons = 1;
 	menu->button = 2;
-	p_view.dispatch_event(menu, target);
+	if (p_view.dispatch_event(menu, target) && p_view.dom.is_alive(target)) {
+		p_view.forms.context_menu_show(p_view, target, copy.start, "touch"); // the default action: Cut, Copy, Paste and Select All over a text field
+	}
 }
 
 // A browser follows a tap with the mouse events it stands for: mousedown, mouseup and click, with focus and a form control's press.
@@ -128,9 +130,9 @@ void Pointers::_touch_released_gestures(HtmlView &p_view, const Touch &p_touch, 
 	const bool alone = touches.size() <= 1 && !pinch_started;
 
 	// A tap: short, and it did not travel. Two of them close together are a double tap.
-	const bool is_tap = !p_touch.moved && !p_touch.long_press_done && delta.length() <= slop && duration <= interaction_setting("html_ui/gestures/long_press_time", 0.5f) && alone;
+	const bool is_tap = !p_touch.moved && !p_touch.long_press_done && delta.length() <= slop && duration <= interaction_setting("html_ui/gestures/long_press_time", 500.0f) / 1000.0 && alone;
 	if (is_tap) {
-		if (tap_valid && t - tap_time <= interaction_setting("html_ui/gestures/double_tap_time", 0.3f) && (p_pos - tap_pos).length() <= interaction_setting("html_ui/gestures/double_tap_distance", 32.0f)) {
+		if (tap_valid && t - tap_time <= interaction_setting("html_ui/gestures/double_tap_time", 300.0f) / 1000.0 && (p_pos - tap_pos).length() <= interaction_setting("html_ui/gestures/double_tap_distance", 32.0f)) {
 			tap_valid = false;
 			const NodeId target = _element_at(p_view, p_pos);
 			Ref<HtmlEvent> ev = _fire_gesture(p_view, "-godot-doubletap", target, p_pos, 1);
@@ -145,7 +147,7 @@ void Pointers::_touch_released_gestures(HtmlView &p_view, const Touch &p_touch, 
 	}
 
 	// A swipe: far enough, fast enough, in a short enough time, from one finger.
-	if (alone && !p_touch.long_press_done && delta.length() >= interaction_setting("html_ui/gestures/swipe_distance", 48.0f) && duration <= interaction_setting("html_ui/gestures/swipe_time", 0.6f)) {
+	if (alone && !p_touch.long_press_done && delta.length() >= interaction_setting("html_ui/gestures/swipe_distance", 48.0f) && duration <= interaction_setting("html_ui/gestures/swipe_time", 600.0f) / 1000.0) {
 		const Vector2 velocity = delta / (float)MAX(duration, 0.016);
 		if (velocity.length() >= interaction_setting("html_ui/gestures/swipe_velocity", 250.0f)) {
 			const NodeId target = ref_alive(p_view.dom, p_touch.down) ? p_touch.down.id : _element_at(p_view, p_touch.start);
@@ -192,28 +194,32 @@ void Pointers::_update_pinch(HtmlView &p_view) {
 	if (pinch_moving && pinch_scale != pinch_reported) {
 		const float step = pinch_scale / pinch_reported;
 		pinch_reported = pinch_scale;
-		Ref<HtmlEvent> ev = p_view._new_event("-godot-pinch", target, true, true);
-		ev->position = pinch_center;
-		ev->touch_count = 2;
-		ev->pointer_type = "touch";
-		ev->scale = pinch_scale;
-		ev->scale_delta = step;
-		ev->rotation = rotate_total;
-		ev->rotation_delta = 0.0f;
-		p_view.dispatch_event(ev, target);
+		if (p_view._event_wanted(SNAME("-godot-pinch"))) {
+			Ref<HtmlEvent> ev = p_view._new_event("-godot-pinch", target, true, true);
+			ev->position = pinch_center;
+			ev->touch_count = 2;
+			ev->pointer_type = "touch";
+			ev->scale = pinch_scale;
+			ev->scale_delta = step;
+			ev->rotation = rotate_total;
+			ev->rotation_delta = 0.0f;
+			p_view.dispatch_event(ev, target);
+		}
 	}
 	if (rotate_moving && rotate_total != rotate_reported) {
 		const float step = rotate_total - rotate_reported;
 		rotate_reported = rotate_total;
-		Ref<HtmlEvent> ev = p_view._new_event("-godot-rotate", target, true, true);
-		ev->position = pinch_center;
-		ev->touch_count = 2;
-		ev->pointer_type = "touch";
-		ev->scale = pinch_scale;
-		ev->scale_delta = 1.0f;
-		ev->rotation = rotate_total;
-		ev->rotation_delta = step;
-		p_view.dispatch_event(ev, target);
+		if (p_view._event_wanted(SNAME("-godot-rotate"))) {
+			Ref<HtmlEvent> ev = p_view._new_event("-godot-rotate", target, true, true);
+			ev->position = pinch_center;
+			ev->touch_count = 2;
+			ev->pointer_type = "touch";
+			ev->scale = pinch_scale;
+			ev->scale_delta = 1.0f;
+			ev->rotation = rotate_total;
+			ev->rotation_delta = step;
+			p_view.dispatch_event(ev, target);
+		}
 	}
 }
 
@@ -279,14 +285,16 @@ bool Pointers::gesture_input(HtmlView &p_view, const Ref<InputEvent> &p_event) {
 		if (magnify_moving && magnify_scale != magnify_reported) {
 			const float step = magnify_scale / magnify_reported;
 			magnify_reported = magnify_scale;
-			Ref<HtmlEvent> ev = p_view._new_event("-godot-pinch", gesture_target.id, true, true);
-			ev->position = pos;
-			ev->touch_count = 0;
-			ev->pointer_type = "mouse";
-			ev->scale = magnify_scale;
-			ev->scale_delta = step;
-			ev->input_event = p_event;
-			p_view.dispatch_event(ev, gesture_target.id);
+			if (p_view._event_wanted(SNAME("-godot-pinch"))) {
+				Ref<HtmlEvent> ev = p_view._new_event("-godot-pinch", gesture_target.id, true, true);
+				ev->position = pos;
+				ev->touch_count = 0;
+				ev->pointer_type = "mouse";
+				ev->scale = magnify_scale;
+				ev->scale_delta = step;
+				ev->input_event = p_event;
+				p_view.dispatch_event(ev, gesture_target.id);
+			}
 		}
 		return true;
 	}
@@ -297,20 +305,22 @@ bool Pointers::gesture_input(HtmlView &p_view, const Ref<InputEvent> &p_event) {
 		if (node == INVALID_NODE) {
 			return false;
 		}
-		Ref<HtmlEvent> ev = p_view._new_event("-godot-pan", node, true, true);
-		ev->position = pos;
-		ev->delta = pg->get_delta();
-		ev->pointer_type = "mouse";
-		ev->input_event = p_event;
-		p_view.dispatch_event(ev, node);
-		if (ev->default_prevented) {
-			return true;
+		if (p_view._event_wanted(SNAME("-godot-pan"))) {
+			Ref<HtmlEvent> ev = p_view._new_event("-godot-pan", node, true, true);
+			ev->position = pos;
+			ev->delta = pg->get_delta();
+			ev->pointer_type = "mouse";
+			ev->input_event = p_event;
+			p_view.dispatch_event(ev, node);
+			if (ev->default_prevented) {
+				return true;
+			}
 		}
 		// The default action scrolls what is under the pointer, as a wheel does.
 		const Vector2 step = pg->get_delta() * 40.0f;
 		const BoxId box = p_view._find_scroll_box(node, step);
 		if (box != INVALID_BOX) {
-			p_view.scroller.pan_step(p_view, box, step);
+			p_view.scroller.pan_step(p_view, box, p_view._user_scroll_delta(box, step));
 			return true;
 		}
 		return false;

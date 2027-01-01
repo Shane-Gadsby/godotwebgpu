@@ -49,7 +49,7 @@ struct Limits {
 	// Style sheets (each one: <style>, <link>, @import, HtmlView.stylesheets, add_stylesheet_string()).
 	int32_t max_stylesheet_bytes = 4 * 1024 * 1024; // The source text of one sheet; a bigger one is not parsed.
 	int32_t max_style_rules = 50000; // Rules in one sheet, nested ones and at-rule bodies included; the rest are dropped.
-	int32_t max_selector_complexity = 64; // Simple selectors in one selector, counting those inside :is(), :not() and the like.
+	int32_t max_selector_complexity = 256; // Simple selectors in one selector, counting those inside :is(), :not() and the like.
 	int32_t max_import_depth = 8; // @import inside @import inside ...
 	// Resources.
 	int32_t max_image_dimension = 8192; // Longest side, in pixels, of an image the page may use.
@@ -63,6 +63,16 @@ struct Limits {
 	// Where url(), <img src>, <link>, @import and @font-face may read from.
 	bool sandbox = false;
 	Vector<String> allowed_roots; // "res://" or "res://mods/frogs/" or "user://mods/"; paths outside every root are refused.
+	// What a sandboxed page may load, by file extension (lower case, no dot): the plain file types a page reads as bytes and
+	// decodes itself, never as Godot resources. The game widens or narrows it (HtmlView.sandbox_file_types). Never uid://.
+	Vector<String> sandbox_file_types = default_sandbox_file_types();
+	// The extra calls a sandboxed page may make (HtmlView.sandbox_allowed_calls): "GameState" (any method of that autoload or
+	// engine singleton) or "GameState.add_coins" (that method only). Empty by default.
+	Vector<String> sandbox_allowed_calls;
+
+	static Vector<String> default_sandbox_file_types();
+	// A list of extensions as the game wrote it ("PNG", ".png", "*.png") in the form kept above: lower case, no dot, no empties.
+	static Vector<String> normalise_file_types(const Vector<String> &p_types);
 
 	static Limits from_project_settings();
 };
@@ -74,18 +84,19 @@ class ResourceGate {
 	mutable HashSet<String> warned;
 	void (*reporter)(void *, const String &) = nullptr;
 	void *reporter_user = nullptr;
+	String page; // the page's file: every message names it (task 646)
 
 public:
-	// The kinds of file a page names. A sandboxed page may load only plain files of these kinds, read as bytes and decoded by us,
-	// never through ResourceLoader (a .tres or .tscn named as an image can carry a script that runs on load, and a .import or
-	// .remap file can send the loader to any resource).
+	// The kinds of file a page names. A sandboxed page may load only plain files of the types in Limits::sandbox_file_types, read
+	// as bytes and decoded by us, never through ResourceLoader (a .tres or .tscn named as an image can carry a script that runs on
+	// load, and a .import or .remap file can send the loader to any resource). The kind is for the message: the list is one.
 	enum FileKind : uint8_t {
-		FILE_IMAGE, // png, jpg, jpeg, webp, bmp, svg
-		FILE_FONT, // ttf, otf, woff, woff2
-		FILE_SOUND, // wav, ogg, mp3
-		FILE_VIDEO, // ogv
-		FILE_STYLE, // css
-		FILE_DOCUMENT, // html, htm
+		FILE_IMAGE,
+		FILE_FONT,
+		FILE_SOUND,
+		FILE_VIDEO,
+		FILE_STYLE,
+		FILE_DOCUMENT,
 	};
 
 	void set_limits(const Limits *p_limits) { limits = p_limits; }
@@ -94,6 +105,7 @@ public:
 		reporter = p_reporter;
 		reporter_user = p_user;
 	}
+	void set_page(const String &p_page) { page = p_page; }
 	bool is_sandboxed() const { return limits && limits->sandbox; }
 	const Limits *get_limits() const { return limits; }
 	void reset() {
@@ -103,16 +115,22 @@ public:
 
 	// Whether a resolved path may be read: inside an allowed root (res:// by default), no ".." left over; with `sandbox`, a
 	// relative path with no base is refused too.
+	// A sandboxed page also gets no path that goes through a symbolic link (or a Windows junction) whose real target is outside every
+	// allowed root (task 781): the link is followed with DirAccess::is_link and read_link, never the file system's own idea of "inside".
 	bool allows_path(const String &p_path) const;
+	// allows_path(), and also a path the file system names (what a file dialog answers with, "/home/me/mods/frogs/a.png"), checked
+	// against the roots as file system folders. For the paths a sandboxed page is handed rather than loads (FormControls::set_files).
+	bool allows_picked_path(const String &p_path) const;
 	// Warns once per (kind, what), so a page that names the same bad file a thousand times costs one line.
+	// A message starts "HtmlView: "; the page's file is put after it, and the view's console gets the warning too.
 	void warn_once(const String &p_key, const String &p_message) const;
 	// What a sandbox refuses: once per key, to the reporter (the view's console) when there is one, else as a warning.
 	void blocked_once(const String &p_key, const String &p_message) const;
-	// Whether the file may be loaded as a p_kind of file. Always true unless sandboxed; a sandboxed page gets only the plain file
-	// types of the kind (see FileKind), and a refused file is told once. The path itself is checked by allows_path().
+	// Whether the file may be loaded as a p_kind of file. Always true unless sandboxed; a sandboxed page gets only the file types
+	// in Limits::sandbox_file_types (never a uid://), and a refused file is told once. The path itself is checked by allows_path().
 	bool allows_file_kind(FileKind p_kind, const String &p_path) const;
-	static bool plain_file_ok(FileKind p_kind, const String &p_path);
-	static String plain_file_types(FileKind p_kind);
+	// Whether p_path has one of the p_types extensions, as written (no resolving of uid:// or remaps: what the sandbox does not follow).
+	static bool file_type_listed(const Vector<String> &p_types, const String &p_path);
 	// Called with each image the page asks for: false when it is a new one and the page already uses max_images.
 	bool count_image(const String &p_path) const;
 	// p_check_pixels is false for a vector image, whose declared size is not what is allocated (it is rasterised at the box it fills).
@@ -127,6 +145,15 @@ public:
 	// The normalised allowed roots: "res://", "res://mods/x/" (a folder always ends in "/").
 	static String normalise_root(const String &p_root);
 	static bool path_in_root(const String &p_path, const String &p_root);
+	// The real file system path of an absolute one: every symbolic link (and junction) on the way followed, "." and ".." folded.
+	// Empty when it is not absolute, a link has no target or the links loop. Nothing needs to exist at the end of it.
+	static String real_path(const String &p_path);
+
+private:
+	// p_path is already inside p_root by its name. For a sandboxed page: false when a folder or the file below p_root is a link
+	// whose real target is outside every allowed root. A path with no link on it costs one lstat a part below the root.
+	bool links_stay_inside(const String &p_path, const String &p_root) const;
+	bool allows_impl(const String &p_path, bool p_file_system) const;
 };
 
 // A deadline for one view update. begin() starts it, exceeded() is cheap enough to call in a loop (it reads the clock every 256th

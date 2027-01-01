@@ -19,6 +19,24 @@ if env.get("html_ui_fuzz", False):
     )
     env.Append(CPPDEFINES=["HTML_UI_FUZZ"])
 
+# The game's half of Chrome DevTools in a debug export template (editor/cdp/game_devtools.h), opt-in per export (board task 655): a
+# game that connects to the editor's remote debugger lets the editor open DevTools on its pages and write the project's files from
+# what a designer changes. Debug templates only: a release template has neither the debugger nor this, and an editor build has it anyway.
+device_devtools = env["html_ui_device_devtools"] and not env.editor_build and env["target"] == "template_debug"
+if device_devtools:
+    env_html_ui.Append(CPPDEFINES=["HTML_UI_DEVICE_DEVTOOLS"])
+# The same for a release export template (the second half of board task 655): a release template has no remote debugger, so the game's half
+# connects out to the editor over one WebSocket of the module's own (view/html_devtools_link.h), and only when the export was made with
+# html_ui/devtools/enable_in_release. Needs modules/websocket.
+release_devtools = (
+    env["html_ui_release_devtools"]
+    and not env.editor_build
+    and env["target"] == "template_release"
+    and env.get("module_websocket_enabled", False)
+)
+if release_devtools:
+    env_html_ui.Append(CPPDEFINES=["HTML_UI_RELEASE_DEVTOOLS"])
+
 # <lottie> plays through modules/svg's LottieRenderer (ThorVG), built unless `lottie=no` (or no svg module).
 if env["lottie"] and env.get("module_svg_enabled", False):
     env_html_ui.Append(CPPDEFINES=["LOTTIE_ENABLED"])
@@ -37,6 +55,14 @@ properties_gen = env_html_ui.CommandNoCache(
     ["style/properties.json", "style/css_properties_gen.py"],
     env.Run(css_properties_gen.build_properties_header),
 )
+# The per-property code that is a plain mapping (copy, compare, serialise, typed field accessors), written by the "copy", "diff",
+# "serialize", "access" and "apply" keys of properties.json: style/css_style_*.gen.inc, included by style_apply.cpp and style_serialize.cpp.
+style_tables_gen = env_html_ui.CommandNoCache(
+    ["style/" + name for name in css_properties_gen.STYLE_TABLE_FILES],
+    ["style/properties.json", "style/css_properties_gen.py"],
+    env.Run(css_properties_gen.build_style_tables),
+)
+
 ua_gen = env_html_ui.CommandNoCache(
     "style/ua_stylesheet.gen.h",
     ["style/ua_stylesheet.css", "style/css_properties_gen.py"],
@@ -155,15 +181,78 @@ if env["platform"] == "web":
 if env["html_ui_size_opt"] and env["platform"] == "web" and env["target"] == "template_release":
     env_html_ui.Append(CCFLAGS=["-Oz"])
 
+# Parts a game may not need, left out of an export template on request (task 626; building.md, "Slimming the HtmlView module"). Each
+# option is on by default. An editor build ignores them (the editor and its tests use every part, and say so once). A file that a left-out
+# part owns is not compiled; the few files that name a part (register_types.cpp, video_controls.cpp, layout/hyphenation.cpp) get a define
+# of their own, in a clone of the environment, so that flipping an option recompiles those files and not the whole module.
+slim_options = {
+    # option: (define the files that name the part see, the files the part owns)
+    "html_ui_tester": ("HTML_UI_TESTER_DISABLED", ["view/html_ui_tester.cpp", "view/html_ui_recorder.cpp"]),
+    "html_ui_3d": (
+        "HTML_UI_3D_DISABLED",
+        ["view/html_view_3d.cpp", "view/html_view_3d_drag.cpp", "view/html_pointer_3d.cpp"],
+    ),
+    "html_ui_video_controls": ("HTML_UI_VIDEO_CONTROLS_DISABLED", []),
+    "html_ui_hyphenation": ("HTML_UI_HYPHENATION_DISABLED", []),
+}
+slim_defines = []
+slim_files = set()
+for option, (define, owned) in slim_options.items():
+    if env[option]:
+        continue
+    if env.editor_build:
+        print("html_ui: " + option + "=no is ignored in an editor build (the editor and its tests use every part)")
+        continue
+    print("html_ui: leaving out a part of the module: " + option + "=no")
+    slim_defines.append(define)
+    slim_files.update(os.path.join(Dir(".").srcnode().abspath, f) for f in owned)
+
+# The files that name a part are compiled with the defines of the parts left out.
+slim_named = ["register_types.cpp", "view/video_controls.cpp", "layout/hyphenation.cpp", "view/html_debugger.cpp"]
+env_html_ui_named = env_html_ui.Clone()
+if slim_defines:
+    env_html_ui_named.Append(CPPDEFINES=slim_defines)
+
 module_obj = []
 for sub in ["", "dom/", "css/", "style/", "layout/", "paint/", "view/", "theme/"]:
-    env_html_ui.add_source_files(module_obj, sub + "*.cpp")
+    files = []
+    named = []
+    for f in env_html_ui.Glob(sub + "*.cpp"):
+        if str(f).endswith(".gen.cpp") or f.srcnode().abspath in slim_files:
+            continue
+        (named if (sub + os.path.basename(str(f))) in slim_named else files).append(f)
+    env_html_ui.add_source_files(module_obj, files)
+    env_html_ui_named.add_source_files(module_obj, named)
 if env.editor_build:
     env_html_ui.add_source_files(module_obj, "editor/*.cpp")
     # Chrome DevTools on the UI main screen (editor/cdp/): a CDP listener on 127.0.0.1, off by default.
     env_html_ui.add_source_files(module_obj, "editor/cdp/*.cpp")
     # The HTML/CSS language service (DESIGN.md, "Language service"): editor tooling, so it is not in a game's export template.
     env_html_ui.add_source_files(module_obj, "language/*.cpp")
+if not env.editor_build:
+    # The view's own error messages ("Did you mean ...?") and the script API's event names call two small parts of the language service, which an
+    # export template does not otherwise have: without them a template (debug or release, web or native) does not link.
+    env_html_ui.add_source_files(module_obj, ["language/lang_catalog.cpp", "language/lang_suggest.cpp"])
+if device_devtools or release_devtools:
+    # Only what a game needs of editor/: the pages and the protocol (the listener and the editor's side of the relay, html_ui_cdp*.cpp and
+    # cdp_debugger.cpp, are not), and the text patching behind a style sheet edit. Nothing here includes an editor class.
+    device_files = [
+        "keyframes_source",
+        "visual_edit",
+        "style_patch",
+        "css_source_patcher",
+        "html_source_tree",
+        "html_source_patcher",
+        "source_edit",
+        "style_model",
+    ]
+    env_html_ui.add_source_files(module_obj, ["editor/" + f + ".cpp" for f in device_files])
+    cdp_files = [
+        f
+        for f in env_html_ui.Glob("editor/cdp/*.cpp")
+        if not os.path.basename(str(f)).startswith("html_ui_cdp") and os.path.basename(str(f)) != "cdp_debugger.cpp"
+    ]
+    env_html_ui.add_source_files(module_obj, cdp_files)
 
 env.modules_sources += module_obj
 env.Depends(module_obj, [properties_gen, ua_gen, ua_media_gen, hyphenation_gen, ua_counters_gen])

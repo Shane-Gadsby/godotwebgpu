@@ -32,6 +32,8 @@
 
 #include "core/variant/variant.h"
 
+class FontFile;
+
 namespace HtmlUI {
 
 // What Skia (so Chrome) reads from a font's hhea table, in font units: FreeType's face ascender, descender and height give
@@ -50,5 +52,12 @@ struct FontVerticalMetrics {
 // Reads them from the font file's bytes: a TrueType or OpenType font (or a collection, face p_face_index), or the same as WOFF or
 // WOFF2. False when the data holds none (a bitmap font, a format not read, damaged data).
 bool read_font_vertical_metrics(const PackedByteArray &p_data, int p_face_index, FontVerticalMetrics &r_metrics);
+
+// The same, and the widths text fields are sized with (font_control_metrics()), of a font file: its head, hhea and OS/2 tables are read
+// from the file's bytes once for the life of the file, whoever asks and however often the face table changes (a WOFF2 file is a
+// single Brotli stream: reading three small tables inflated all of it, per reader, after every clear; task 708, TXT-14). Nothing is kept
+// of the bytes but the three tables, a couple of hundred bytes.
+bool font_file_vertical_metrics(FontFile *p_file, int p_face_index, FontVerticalMetrics &r_metrics);
+bool font_file_control_widths(FontFile *p_file, float &r_avg_em, float &r_max_em);
 
 } // namespace HtmlUI

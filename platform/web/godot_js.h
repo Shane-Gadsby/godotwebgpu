@@ -69,6 +69,11 @@ extern void godot_js_os_startup_mark(const char *p_name, double p_duration_ms);
 // which are not faults -- need a channel of their own. See `WebLogger` in `os_web.cpp`.
 extern void godot_js_os_print_warning(const char *p_text);
 
+// Asks the page to fetch the export's shader cache extras (`<name>.shaders_extra.bin`) now: a shader in
+// them was asked for. Asynchronous and called at most once per run; the page writes the file to
+// /godot_shader_cache_extras.bin when it has arrived. See `ShaderRD::_open_from_extras()`.
+extern void godot_js_shader_extras_request();
+
 extern int godot_js_pwa_cb(void (*p_callback)());
 extern int godot_js_pwa_update();
 
@@ -108,7 +113,7 @@ extern double godot_js_display_pixel_ratio_get();
 extern void godot_js_display_alert(const char *p_text);
 extern int godot_js_display_touchscreen_is_available();
 extern int godot_js_display_is_swap_ok_cancel();
-extern void godot_js_display_setup_canvas(int p_width, int p_height, int p_fullscreen, int p_hidpi);
+extern void godot_js_display_setup_canvas(int p_width, int p_height, int p_fullscreen, int p_hidpi, int p_webgpu);
 
 // Display canvas
 extern void godot_js_display_canvas_focus();
@@ -123,7 +128,7 @@ extern int godot_js_display_fullscreen_request();
 extern int godot_js_display_fullscreen_exit();
 extern void godot_js_display_window_title_set(const char *p_text);
 extern void godot_js_display_window_icon_set(const uint8_t *p_ptr, int p_len);
-extern int godot_js_display_has_webgl(int p_version);
+extern int godot_js_display_power_preference();
 extern int godot_js_display_is_dark_mode();
 
 // Display clipboard
@@ -140,6 +145,7 @@ extern int godot_js_display_cursor_is_locked();
 
 // Display listeners
 extern void godot_js_display_fullscreen_cb(void (*p_callback)(int p_fullscreen));
+extern void godot_js_display_context_lost_cb(void (*p_callback)());
 extern void godot_js_display_window_blur_cb(void (*p_callback)());
 extern void godot_js_display_notification_cb(void (*p_callback)(int p_notification), int p_enter, int p_exit, int p_in, int p_out);
 

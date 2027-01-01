@@ -33,6 +33,7 @@
 #ifdef GLES3_ENABLED
 
 #include "core/config/engine.h"
+#include "core/templates/safe_refcount.h"
 #include "core/variant/typed_array.h"
 #include "drivers/gles3/effects/copy_effects.h"
 #include "drivers/gles3/rasterizer_gles3.h"
@@ -255,7 +256,8 @@ TextureStorage::TextureStorage() {
 	glBindTexture(GL_TEXTURE_2D, 0);
 
 	{
-		sdf_shader.shader.initialize();
+		// The SDF sampled by the canvas and particle shaders is a half float where one can be drawn to: see sdf_inc.glsl.
+		sdf_shader.shader.initialize(Config::get_singleton()->float_texture_supported ? String() : String("#define SDF_PACKED\n"));
 		sdf_shader.shader_version = sdf_shader.shader.version_create();
 	}
 
@@ -293,7 +295,22 @@ TextureStorage::TextureStorage() {
 }
 
 TextureStorage::~TextureStorage() {
+#ifdef WEB_ENABLED
+	for (const Readback &readback : readbacks) {
+		_free_readback(readback);
+	}
+#endif // WEB_ENABLED
 	free_decal_data();
+
+	GLSamplers::release_all();
+	for (auto &by_repeat : GLSamplers::state.objects) {
+		for (auto &by_mipmaps : by_repeat) {
+			for (GLuint &sampler : by_mipmaps) {
+				glDeleteSamplers(1, &sampler); // 0, one never made, is ignored.
+				sampler = 0;
+			}
+		}
+	}
 
 	singleton = nullptr;
 	for (int i = 0; i < DEFAULT_GL_TEXTURE_MAX; i++) {
@@ -704,9 +721,9 @@ static inline Error _get_gl_uncompressed_format(const Ref<Image> &p_image, Image
 					r_gl_type = GL_FLOAT;
 				} else {
 					if (p_image.is_valid()) {
-						p_image->convert(Image::FORMAT_RGH);
+						p_image->convert(Image::FORMAT_RGBAH);
 					}
-					r_real_format = Image::FORMAT_RGH;
+					r_real_format = Image::FORMAT_RGBAH;
 					r_gl_internal_format = GL_RGBA16F;
 					r_gl_format = GL_RGBA;
 					r_gl_type = GL_HALF_FLOAT;
@@ -741,6 +758,15 @@ static inline Error _get_gl_uncompressed_format(const Ref<Image> &p_image, Image
 	return OK;
 }
 
+// Once for each format, not for each upload.
+static void _warn_format_conversion(Image::Format p_from, Image::Format p_to) {
+	static SafeFlag warned[Image::FORMAT_MAX];
+	if (!warned[p_from].is_set()) {
+		warned[p_from].set();
+		WARN_PRINT(vformat("Image format %s not supported by hardware, converting to %s.", Image::get_format_name(p_from), Image::get_format_name(p_to)));
+	}
+}
+
 Ref<Image> TextureStorage::_get_gl_image_and_format(const Ref<Image> &p_image, Image::Format p_format, Image::Format &r_real_format, GLenum &r_gl_format, GLenum &r_gl_internal_format, GLenum &r_gl_type, bool &r_compressed, bool p_force_decompress) const {
 	Config *config = Config::get_singleton();
 	r_gl_format = 0;
@@ -749,14 +775,21 @@ Ref<Image> TextureStorage::_get_gl_image_and_format(const Ref<Image> &p_image, I
 	r_real_format = p_format;
 
 	if (!Image::is_format_compressed(p_format)) {
-		Error err = _get_gl_uncompressed_format(p_image, p_format, r_real_format, r_gl_format, r_gl_internal_format, r_gl_type);
+		// Without an image this only picks the formats.
+		Error err = _get_gl_uncompressed_format(Ref<Image>(), p_format, r_real_format, r_gl_format, r_gl_internal_format, r_gl_type);
 		ERR_FAIL_COND_V_MSG(err != OK, Ref<Image>(), vformat("The image format %d is not supported by the Compatibility renderer.", p_format));
 
 		if (p_format != r_real_format) {
-			WARN_PRINT(vformat("Image format %s not supported by hardware, converting to %s.", Image::get_format_name(p_format), Image::get_format_name(r_real_format)));
+			_warn_format_conversion(p_format, r_real_format);
+			if (image.is_valid()) {
+				// The conversion is done in place, and the caller's image keeps its format (32-bit float without
+				// OES_texture_float_linear, 16-bit unorm without EXT_texture_norm16).
+				image = image->duplicate();
+				_get_gl_uncompressed_format(image, p_format, r_real_format, r_gl_format, r_gl_internal_format, r_gl_type);
+			}
 		}
 
-		return p_image;
+		return image;
 	}
 
 	// For compressed images, some formats may not be supported by the current device and will require decompression.
@@ -1018,7 +1051,7 @@ Ref<Image> TextureStorage::_get_gl_image_and_format(const Ref<Image> &p_image, I
 			r_compressed = false;
 
 			if (p_format != image->get_format()) {
-				WARN_PRINT(vformat("Image format %s not supported by hardware, converting to %s.", Image::get_format_name(p_format), Image::get_format_name(image->get_format())));
+				_warn_format_conversion(p_format, image->get_format());
 			}
 		}
 
@@ -1428,6 +1461,7 @@ void TextureStorage::texture_remap_proxies(RID p_from_texture, RID p_to_texture)
 
 // Output textures in p_textures must ALL BE THE SAME SIZE
 void TextureStorage::texture_drawable_blit_rect(const TypedArray<RID> &p_textures, const Rect2i &p_rect, RID p_material, const Color &p_modulate, const TypedArray<RID> &p_source_textures, int p_to_mipmap) {
+	GLSamplers::Scope samplers; // Release any this pass bound.
 	ERR_FAIL_COND_MSG(!tex_blit_shader.initialized, "Texture Blit shader & materials not yet initialized.");
 	ERR_FAIL_COND_MSG(p_textures.size() == 0 || p_source_textures.size() == 0, "Blit Rect texture output and source arrays must contain at least 1 texture.");
 	GLES3::MaterialStorage *material_storage = GLES3::MaterialStorage::get_singleton();
@@ -1450,7 +1484,7 @@ void TextureStorage::texture_drawable_blit_rect(const TypedArray<RID> &p_texture
 		version = m->shader_data->version;
 	}
 
-	glActiveTexture(GL_TEXTURE0 + GLES3::Config::get_singleton()->max_texture_image_units - 4);
+	glActiveTexture(GL_TEXTURE0 + GLES3::Config::get_singleton()->renderer_texture_unit_end - 4);
 	glBindTexture(GL_TEXTURE_2D, GLES3::MaterialStorage::get_singleton()->global_shader_parameters_get_texture());
 
 	glBindFramebuffer(GL_FRAMEBUFFER, tex_blit_fbo);
@@ -1488,7 +1522,7 @@ void TextureStorage::texture_drawable_blit_rect(const TypedArray<RID> &p_texture
 		} else {
 			src_textures[i] = get_texture(default_gl_textures[DEFAULT_GL_TEXTURE_WHITE]);
 		}
-		int shift = i == 0 ? 0 : GLES3::Config::get_singleton()->max_texture_image_units - i;
+		int shift = i == 0 ? 0 : GLES3::Config::get_singleton()->renderer_texture_unit_end - i;
 		glActiveTexture(GL_TEXTURE0 + shift);
 		glBindTexture(GL_TEXTURE_2D, src_textures[i]->tex_id);
 
@@ -1585,11 +1619,181 @@ void TextureStorage::texture_3d_placeholder_initialize(RID p_texture) {
 }
 
 void TextureStorage::texture_2d_get_async(RID p_texture, const Callable &p_callback) {
+#ifdef WEB_ENABLED
+	Readback readback;
+	readback.callback = p_callback;
+
+	const Texture *texture = texture_owner.get_or_null(p_texture);
+	if (texture) {
+		const Texture *source = _texture_2d_read_source(p_texture, texture);
+		readback.texture = p_texture;
+		readback.size = Size2i(source->alloc_width, source->alloc_height);
+		readback.format = source->format;
+		readback.mipmaps = source->mipmaps > 1;
+		readback.path = source->path;
+
+		glGenBuffers(1, &readback.buffer);
+		glBindBuffer(GL_PIXEL_PACK_BUFFER, readback.buffer);
+		glBufferData(GL_PIXEL_PACK_BUFFER, Image::get_image_data_size(readback.size.x, readback.size.y, Image::FORMAT_RGBA8, false), nullptr, GL_STREAM_READ);
+		_texture_2d_read_rgba8(source, nullptr); // Into the pack buffer: does not wait for the GPU.
+		glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
+		readback.fence = glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
+		glFlush();
+	} else if (readbacks.is_empty()) {
+		p_callback.call_deferred(Ref<Image>());
+		return;
+	}
+
+	readbacks.push_back(readback);
+	readback_count.increment();
+#else
 	// OpenGL reads back synchronously; the callback is still deferred, so it runs at the same point as on RenderingDevice.
 	p_callback.call_deferred(owns_texture(p_texture) ? texture_2d_get(p_texture) : Ref<Image>());
+#endif // WEB_ENABLED
+}
+
+#ifdef WEB_ENABLED
+void TextureStorage::_free_readback(const Readback &p_readback) const {
+	if (p_readback.fence) {
+		glDeleteSync(p_readback.fence);
+		glDeleteBuffers(1, &p_readback.buffer);
+	}
+}
+
+void TextureStorage::texture_readbacks_poll() {
+	while (!readbacks.is_empty()) {
+		const Readback &readback = readbacks[0];
+		Ref<Image> image;
+		if (readback.fence) {
+			// A timeout of zero only: WebGL does not allow the main thread to wait.
+			const GLenum status = glClientWaitSync(readback.fence, 0, 0);
+			if (status == GL_TIMEOUT_EXPIRED) {
+				break;
+			}
+			// Null for a texture freed meanwhile, and for a lost context (GL_WAIT_FAILED).
+			if (status != GL_WAIT_FAILED && owns_texture(readback.texture)) {
+				Vector<uint8_t> data;
+				data.resize(Image::get_image_data_size(readback.size.x, readback.size.y, Image::FORMAT_RGBA8, false));
+				glBindBuffer(GL_PIXEL_PACK_BUFFER, readback.buffer);
+				godot_webgl2_glGetBufferSubData(GL_PIXEL_PACK_BUFFER, 0, data.size(), data.ptrw());
+				glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
+				image = _texture_2d_image_from_rgba8(data, readback.size, readback.format, readback.mipmaps, readback.path);
+			}
+			_free_readback(readback);
+		}
+		readback.callback.call_deferred(image);
+		readbacks.remove_at(0);
+		readback_count.decrement();
+	}
+}
+#endif // WEB_ENABLED
+
+const Texture *TextureStorage::_texture_2d_read_source(RID p_texture, const Texture *p_fallback) const {
+#ifdef WEB_ENABLED
+	// A viewport's texture is a proxy: take the render target's own record, which has its framebuffer's current size.
+	const Texture *texture = get_texture(p_texture);
+	if (texture && texture->is_render_target) {
+		return texture;
+	}
+#endif // WEB_ENABLED
+	return p_fallback;
+}
+
+// Writes p_texture's pixels as RGBA8 to r_pixels, or, with a pack buffer bound, to the buffer (r_pixels null).
+void TextureStorage::_texture_2d_read_rgba8(const Texture *p_texture, uint8_t *r_pixels) const {
+#ifdef WEB_ENABLED
+	// An RGBA8 (transparent) render target already has a framebuffer to read from. The others are drawn into RGBA8 first:
+	// reading 10 bit colors as bytes can cut the low bits off instead of rounding, HDR (float) cannot be read as bytes, and an
+	// overridden or multiview color is not simply the framebuffer's attachment.
+	const RenderTarget *rt = p_texture->is_render_target ? p_texture->render_target : nullptr;
+	if (rt && rt->fbo != 0 && rt->fbo != system_fbo && rt->color == p_texture->tex_id && rt->overridden.color.is_null() && rt->view_count == 1 && rt->color_internal_format == GL_RGBA8) {
+		glBindFramebuffer(GL_FRAMEBUFFER, rt->fbo);
+		glReadPixels(0, 0, p_texture->alloc_width, p_texture->alloc_height, GL_RGBA, GL_UNSIGNED_BYTE, r_pixels);
+		glBindFramebuffer(GL_FRAMEBUFFER, GLES3::TextureStorage::system_fbo);
+		return;
+	}
+#endif // WEB_ENABLED
+
+	GLuint temp_framebuffer;
+	glGenFramebuffers(1, &temp_framebuffer);
+
+	GLuint temp_color_texture;
+	glGenTextures(1, &temp_color_texture);
+
+	glBindFramebuffer(GL_FRAMEBUFFER, temp_framebuffer);
+
+	glBindTexture(GL_TEXTURE_2D, temp_color_texture);
+	glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, p_texture->alloc_width, p_texture->alloc_height, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+	glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, temp_color_texture, 0);
+
+	glDepthMask(GL_FALSE);
+	glDisable(GL_DEPTH_TEST);
+	glDisable(GL_CULL_FACE);
+	glDisable(GL_BLEND);
+	glDisable(GL_SCISSOR_TEST);
+	glDepthFunc(GL_GEQUAL);
+	glColorMask(1, 1, 1, 1);
+	glActiveTexture(GL_TEXTURE0);
+	glBindTexture(GL_TEXTURE_2D, p_texture->tex_id);
+
+	glViewport(0, 0, p_texture->alloc_width, p_texture->alloc_height);
+	glClearColor(0.0, 0.0, 0.0, 0.0);
+	glClear(GL_COLOR_BUFFER_BIT);
+
+	CopyEffects::get_singleton()->copy_to_rect(Rect2i(0, 0, 1.0, 1.0));
+
+	glReadPixels(0, 0, p_texture->alloc_width, p_texture->alloc_height, GL_RGBA, GL_UNSIGNED_BYTE, r_pixels);
+
+	glBindFramebuffer(GL_FRAMEBUFFER, GLES3::TextureStorage::system_fbo);
+	glDeleteTextures(1, &temp_color_texture);
+	glDeleteFramebuffers(1, &temp_framebuffer);
+}
+
+Ref<Image> TextureStorage::_texture_2d_image_from_rgba8(const Vector<uint8_t> &p_data, const Size2i &p_size, Image::Format p_format, bool p_mipmaps, const String &p_path) const {
+	Ref<Image> image = Image::create_from_data(p_size.x, p_size.y, false, Image::FORMAT_RGBA8, p_data);
+	if (image->is_empty()) {
+		const String path_str = p_path.is_empty() ? String("with no path") : vformat("with path '%s'", p_path);
+		ERR_FAIL_V_MSG(Ref<Image>(), vformat("Texture %s has no data.", path_str));
+	}
+
+	if (p_format != Image::FORMAT_RGBA8 && !Image::is_format_compressed(p_format)) {
+		image->convert(p_format);
+	}
+
+	if (p_mipmaps) {
+		image->generate_mipmaps();
+	}
+
+	return image;
+}
+
+bool TextureStorage::_texture_2d_read_leaves_screen(RID p_texture) {
+	// A ViewportTexture is a proxy of the target's texture, which get_texture() follows.
+	const Texture *texture = get_texture(p_texture);
+	if (!texture || !texture->render_target || !(texture->is_render_target || texture->screen_only)) {
+		return false;
+	}
+	RenderTarget *rt = texture->render_target;
+	// A target which is read once is likely to be read again: it is not drawn straight to the screen from here on.
+	rt->screen_copy_wanted = true;
+	if (!rt->screen_auto) {
+		return false;
+	}
+	// The window still holds the frame if it has not been presented yet. Else the picture is black until the next one.
+	_render_target_leave_screen(rt, true);
+	return true;
+}
+
+bool TextureStorage::texture_2d_get_async_requested(RID p_texture) {
+	// The read comes after the next frame's viewports, so that frame has to be drawn into the texture.
+	return _texture_2d_read_leaves_screen(p_texture);
 }
 
 Ref<Image> TextureStorage::texture_2d_get(RID p_texture) const {
+	const_cast<TextureStorage *>(this)->_texture_2d_read_leaves_screen(p_texture);
 	Texture *texture = texture_owner.get_or_null(p_texture);
 	ERR_FAIL_NULL_V(texture, Ref<Image>());
 
@@ -1599,9 +1803,25 @@ Ref<Image> TextureStorage::texture_2d_get(RID p_texture) const {
 	}
 #endif
 
+	// An HDR 2D viewport reads back as linear light, as in the other renderers, also with only 3D in it.
+	if (texture->render_target && texture->render_target->linear_capable) {
+		const_cast<TextureStorage *>(this)->render_target_set_color_linear(texture->render_target->self, true);
+	}
+
 	Ref<Image> image;
 #ifdef GL_API_ENABLED
-	if (RasterizerUtilGLES3::is_gles_over_gl()) {
+	// 10 bit colors (an opaque viewport) read as bytes: glGetTexImage cuts the low bits off on some drivers (NVIDIA), which
+	// reads about half the pixels one level darker than the screen shows them. Drawing into RGBA8 first rounds, as on the web.
+	const bool ten_bit_as_bytes = texture->gl_internal_format_cache == GL_RGB10_A2 && texture->real_format == Image::FORMAT_RGBA8 && texture->target == GL_TEXTURE_2D;
+	if (RasterizerUtilGLES3::is_gles_over_gl() && ten_bit_as_bytes) {
+		Vector<uint8_t> data;
+		data.resize(Image::get_image_data_size(texture->alloc_width, texture->alloc_height, Image::FORMAT_RGBA8, false));
+		_texture_2d_read_rgba8(texture, data.ptrw());
+		image = _texture_2d_image_from_rgba8(data, Size2i(texture->alloc_width, texture->alloc_height), texture->format, texture->mipmaps > 1, texture->path);
+		if (image.is_null()) {
+			return Ref<Image>();
+		}
+	} else if (RasterizerUtilGLES3::is_gles_over_gl()) {
 		// OpenGL 3.3 supports glGetTexImage which is faster and simpler than glReadPixels.
 		// It also allows for reading compressed textures, mipmaps, and more formats.
 		Vector<uint8_t> data;
@@ -1644,66 +1864,28 @@ Ref<Image> TextureStorage::texture_2d_get(RID p_texture) const {
 	}
 #endif // GL_API_ENABLED
 #ifdef GLES_API_ENABLED
-	if (!RasterizerUtilGLES3::is_gles_over_gl()) {
+	if (!RasterizerUtilGLES3::is_gles_over_gl() && texture->is_from_native_handle && texture->real_format == Image::FORMAT_RGBAF && texture->type == Texture::TYPE_2D) {
+		// A float texture the renderer made (the 2D global illumination's, board task 919): its values, not clipped to 8 bits.
 		Vector<uint8_t> data;
-
+		data.resize(Image::get_image_data_size(texture->alloc_width, texture->alloc_height, Image::FORMAT_RGBAF, false));
+		GLuint framebuffer = 0;
+		glGenFramebuffers(1, &framebuffer);
+		glBindFramebuffer(GL_FRAMEBUFFER, framebuffer);
+		glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, texture->tex_id, 0);
+		glPixelStorei(GL_PACK_ALIGNMENT, 4);
+		glReadPixels(0, 0, texture->alloc_width, texture->alloc_height, GL_RGBA, GL_FLOAT, data.ptrw());
+		glBindFramebuffer(GL_FRAMEBUFFER, system_fbo);
+		glDeleteFramebuffers(1, &framebuffer);
+		image = Image::create_from_data(texture->alloc_width, texture->alloc_height, false, Image::FORMAT_RGBAF, data);
+	} else if (!RasterizerUtilGLES3::is_gles_over_gl()) {
 		// On web and mobile we always read an RGBA8 image with no mipmaps.
-		int64_t data_size = Image::get_image_data_size(texture->alloc_width, texture->alloc_height, Image::FORMAT_RGBA8, false);
-
-		data.resize(data_size * 2); // Add some memory at the end, just in case for buggy drivers.
-		uint8_t *w = data.ptrw();
-
-		GLuint temp_framebuffer;
-		glGenFramebuffers(1, &temp_framebuffer);
-
-		GLuint temp_color_texture;
-		glGenTextures(1, &temp_color_texture);
-
-		glBindFramebuffer(GL_FRAMEBUFFER, temp_framebuffer);
-
-		glBindTexture(GL_TEXTURE_2D, temp_color_texture);
-		glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, texture->alloc_width, texture->alloc_height, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
-
-		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-		glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, temp_color_texture, 0);
-
-		glDepthMask(GL_FALSE);
-		glDisable(GL_DEPTH_TEST);
-		glDisable(GL_CULL_FACE);
-		glDisable(GL_BLEND);
-		glDepthFunc(GL_GEQUAL);
-		glColorMask(1, 1, 1, 1);
-		glActiveTexture(GL_TEXTURE0);
-		glBindTexture(GL_TEXTURE_2D, texture->tex_id);
-
-		glViewport(0, 0, texture->alloc_width, texture->alloc_height);
-		glClearColor(0.0, 0.0, 0.0, 0.0);
-		glClear(GL_COLOR_BUFFER_BIT);
-
-		CopyEffects::get_singleton()->copy_to_rect(Rect2i(0, 0, 1.0, 1.0));
-
-		glReadPixels(0, 0, texture->alloc_width, texture->alloc_height, GL_RGBA, GL_UNSIGNED_BYTE, &w[0]);
-
-		glBindFramebuffer(GL_FRAMEBUFFER, GLES3::TextureStorage::system_fbo);
-		glDeleteTextures(1, &temp_color_texture);
-		glDeleteFramebuffers(1, &temp_framebuffer);
-
-		data.resize(data_size);
-
-		ERR_FAIL_COND_V(data.is_empty(), Ref<Image>());
-		image = Image::create_from_data(texture->alloc_width, texture->alloc_height, false, Image::FORMAT_RGBA8, data);
-		if (image->is_empty()) {
-			const String &path_str = texture->path.is_empty() ? "with no path" : vformat("with path '%s'", texture->path);
-			ERR_FAIL_V_MSG(Ref<Image>(), vformat("Texture %s has no data.", path_str));
-		}
-
-		if (texture->format != Image::FORMAT_RGBA8 && !Image::is_format_compressed(texture->format)) {
-			image->convert(texture->format);
-		}
-
-		if (texture->mipmaps > 1) {
-			image->generate_mipmaps();
+		const Texture *source = _texture_2d_read_source(p_texture, texture);
+		Vector<uint8_t> data;
+		data.resize(Image::get_image_data_size(source->alloc_width, source->alloc_height, Image::FORMAT_RGBA8, false));
+		_texture_2d_read_rgba8(source, data.ptrw());
+		image = _texture_2d_image_from_rgba8(data, Size2i(source->alloc_width, source->alloc_height), source->format, source->mipmaps > 1, source->path);
+		if (image.is_null()) {
+			return Ref<Image>();
 		}
 	}
 #endif // GLES_API_ENABLED
@@ -2109,21 +2291,36 @@ void TextureStorage::_texture_set_data(RID p_texture, const Ref<Image> &p_image,
 
 	glActiveTexture(GL_TEXTURE0);
 	glBindTexture(texture->target, texture->tex_id);
-	_texture_set_swizzle(texture, real_format);
 
 	int mipmaps = img->has_mipmaps() ? img->get_mipmap_count() + 1 : 1;
-
-	// Set filtering and repeat state to default.
-	if (mipmaps > 1) {
-		texture->gl_set_filter(RSE::CANVAS_ITEM_TEXTURE_FILTER_NEAREST_WITH_MIPMAPS);
-	} else {
-		texture->gl_set_filter(RSE::CANVAS_ITEM_TEXTURE_FILTER_NEAREST);
-	}
-
-	texture->gl_set_repeat(RSE::CANVAS_ITEM_TEXTURE_REPEAT_ENABLED);
-
 	int w = img->get_width();
 	int h = img->get_height();
+
+	// glTexImage2D() makes a level anew, so it is only for storage that is not there yet: the first upload (of each cube side), or one of
+	// another shape. The others write into the levels there are, and leave the texture's swizzle, filter and repeat as they are.
+	const bool same_shape = texture->storage_mipmaps == mipmaps && texture->storage_size == Size2i(w, h) && texture->storage_internal_format == internal_format;
+	const bool in_place = !p_initialize && same_shape && (texture->target == GL_TEXTURE_2D_ARRAY || (texture->stored_cube_sides & (1 << p_layer)));
+	if (!same_shape) {
+		texture->stored_cube_sides = 0;
+		texture->storage_size = Size2i(w, h);
+		texture->storage_mipmaps = mipmaps;
+		texture->storage_internal_format = internal_format;
+	}
+
+	if (!in_place) {
+		_texture_set_swizzle(texture, real_format);
+
+		// Set filtering and repeat state to default.
+		if (mipmaps > 1) {
+			texture->gl_set_filter(RSE::CANVAS_ITEM_TEXTURE_FILTER_NEAREST_WITH_MIPMAPS);
+		} else {
+			texture->gl_set_filter(RSE::CANVAS_ITEM_TEXTURE_FILTER_NEAREST);
+		}
+
+		texture->gl_set_repeat(RSE::CANVAS_ITEM_TEXTURE_REPEAT_ENABLED);
+	}
+
+	glPixelStorei(GL_UNPACK_ALIGNMENT, compressed ? 4 : 1);
 
 	int tsize = 0;
 
@@ -2131,22 +2328,32 @@ void TextureStorage::_texture_set_data(RID p_texture, const Ref<Image> &p_image,
 		int64_t size, ofs;
 		img->get_mipmap_offset_and_size(i, ofs, size);
 		if (compressed) {
-			glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
 			if (texture->target == GL_TEXTURE_2D_ARRAY) {
 				if (p_initialize) {
+#ifdef WEB_ENABLED
+					// Emscripten reads a null pointer here as address 0 of the heap and uploads what is there, so allocate the whole array
+					// (every level) without data.
+					if (i == 0) {
+						glTexStorage3D(GL_TEXTURE_2D_ARRAY, mipmaps, internal_format, w, h, texture->layers);
+					}
+#else
 					glCompressedTexImage3D(GL_TEXTURE_2D_ARRAY, i, internal_format, w, h, texture->layers, 0, size * texture->layers, nullptr);
+#endif
 				}
 				glCompressedTexSubImage3D(GL_TEXTURE_2D_ARRAY, i, 0, 0, p_layer, w, h, 1, internal_format, size, &read[ofs]);
+			} else if (in_place) {
+				glCompressedTexSubImage2D(blit_target, i, 0, 0, w, h, internal_format, size, &read[ofs]);
 			} else {
 				glCompressedTexImage2D(blit_target, i, internal_format, w, h, 0, size, &read[ofs]);
 			}
 		} else {
-			glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
 			if (texture->target == GL_TEXTURE_2D_ARRAY) {
 				if (p_initialize) {
 					glTexImage3D(GL_TEXTURE_2D_ARRAY, i, internal_format, w, h, texture->layers, 0, format, type, nullptr);
 				}
 				glTexSubImage3D(GL_TEXTURE_2D_ARRAY, i, 0, 0, p_layer, w, h, 1, format, type, &read[ofs]);
+			} else if (in_place) {
+				glTexSubImage2D(blit_target, i, 0, 0, w, h, format, type, &read[ofs]);
 			} else {
 				glTexImage2D(blit_target, i, internal_format, w, h, 0, format, type, &read[ofs]);
 			}
@@ -2163,6 +2370,8 @@ void TextureStorage::_texture_set_data(RID p_texture, const Ref<Image> &p_image,
 	} else {
 		texture->total_data_size = tsize;
 	}
+	// The allocation was counted in the image's own format, which is not the one uploaded when it had to be decompressed or converted.
+	GLES3::Utilities::get_singleton()->texture_resize_data(texture->tex_id, texture->total_data_size);
 
 	texture->stored_cube_sides |= (1 << p_layer);
 
@@ -2178,32 +2387,17 @@ void TextureStorage::_texture_set_3d_data(RID p_texture, const Vector<Ref<Image>
 	ERR_FAIL_COND(texture->target != GL_TEXTURE_3D);
 	ERR_FAIL_COND(p_data.is_empty());
 
-	GLenum type;
-	GLenum format;
-	GLenum internal_format;
-	bool compressed = false;
-
-	Image::Format real_format;
-	Ref<Image> img = _get_gl_image_and_format(p_data[0], p_data[0]->get_format(), real_format, format, internal_format, type, compressed, texture->resize_to_po2);
-	ERR_FAIL_COND(img.is_null());
-
-	ERR_FAIL_COND_MSG(compressed, "Compressed 3D textures are not supported in the Compatibility renderer.");
-
-	glActiveTexture(GL_TEXTURE0);
-	glBindTexture(texture->target, texture->tex_id);
-	_texture_set_swizzle(texture, texture->real_format);
-
-	// Set filtering and repeat state to default.
-	if (texture->mipmaps > 1) {
-		texture->gl_set_filter(RSE::CANVAS_ITEM_TEXTURE_FILTER_NEAREST_WITH_MIPMAPS);
-	} else {
-		texture->gl_set_filter(RSE::CANVAS_ITEM_TEXTURE_FILTER_NEAREST);
-	}
-
-	texture->gl_set_repeat(RSE::CANVAS_ITEM_TEXTURE_REPEAT_ENABLED);
-
+	// WebGL 2 takes no compressed format for a 3D texture (and ES 3.0 no ETC2 one), so compressed slices are decompressed here; every slice goes
+	// through _get_gl_image_and_format(), which also converts a format the device cannot take.
 	Vector<Ref<Image>> images;
+	Vector<Ref<Image>> uploads;
 	images.resize(p_data.size());
+	uploads.resize(p_data.size());
+	GLenum type = 0;
+	GLenum format = 0;
+	GLenum internal_format = 0;
+	bool compressed = false;
+	Image::Format real_format = texture->format;
 	for (int i = 0; i < p_data.size(); i++) {
 		Ref<Image> image = p_data[i];
 		if (image->get_format() != texture->format) {
@@ -2211,6 +2405,33 @@ void TextureStorage::_texture_set_3d_data(RID p_texture, const Vector<Ref<Image>
 			image->convert(texture->format);
 		}
 		images.write[i] = image;
+
+		// A copy, as decompressing is done in place.
+		Ref<Image> upload = image->duplicate();
+		if (upload->is_compressed()) {
+			upload->decompress();
+			ERR_FAIL_COND(upload->is_compressed());
+		}
+		uploads.write[i] = _get_gl_image_and_format(upload, upload->get_format(), real_format, format, internal_format, type, compressed, false);
+		ERR_FAIL_COND(uploads[i].is_null());
+	}
+	texture->real_format = real_format;
+	texture->compressed = false;
+
+	glActiveTexture(GL_TEXTURE0);
+	glBindTexture(texture->target, texture->tex_id);
+
+	if (p_initialize) {
+		_texture_set_swizzle(texture, texture->real_format);
+
+		// Set filtering and repeat state to default.
+		if (texture->mipmaps > 1) {
+			texture->gl_set_filter(RSE::CANVAS_ITEM_TEXTURE_FILTER_NEAREST_WITH_MIPMAPS);
+		} else {
+			texture->gl_set_filter(RSE::CANVAS_ITEM_TEXTURE_FILTER_NEAREST);
+		}
+
+		texture->gl_set_repeat(RSE::CANVAS_ITEM_TEXTURE_REPEAT_ENABLED);
 	}
 
 	glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
@@ -2219,9 +2440,9 @@ void TextureStorage::_texture_set_3d_data(RID p_texture, const Vector<Ref<Image>
 	int mipmap_level = 0;
 	int layer = 0;
 	int depth = texture->depth;
-	Size2i prev_size(images[0]->get_width(), images[0]->get_height());
-	for (int i = 0; i < images.size(); i++) {
-		Ref<Image> image = images[i];
+	Size2i prev_size(uploads[0]->get_width(), uploads[0]->get_height());
+	for (int i = 0; i < uploads.size(); i++) {
+		Ref<Image> image = uploads[i];
 		Size2i img_size(image->get_width(), image->get_height());
 
 		if (img_size != prev_size) {
@@ -2242,6 +2463,7 @@ void TextureStorage::_texture_set_3d_data(RID p_texture, const Vector<Ref<Image>
 	}
 
 	texture->total_data_size = all_data_size;
+	GLES3::Utilities::get_singleton()->texture_resize_data(texture->tex_id, texture->total_data_size);
 	texture->mipmaps = mipmap_level + 1;
 
 #ifdef TOOLS_ENABLED
@@ -2909,7 +3131,11 @@ void TextureStorage::update_decal_atlas() {
 			Texture *src_tex = get_texture(E.key);
 			glActiveTexture(GL_TEXTURE0);
 			glBindTexture(GL_TEXTURE_2D, src_tex->tex_id);
-			copy_effects->copy_to_rect(t->uv_rect);
+			if (t->panorama_to_dp_users > 0) {
+				copy_effects->copy_panorama_to_dp(t->uv_rect);
+			} else {
+				copy_effects->copy_to_rect(t->uv_rect);
+			}
 		}
 	}
 	glBindFramebuffer(GL_FRAMEBUFFER, GLES3::TextureStorage::system_fbo);
@@ -3000,15 +3226,18 @@ GLuint TextureStorage::decal_atlas_get_texture() const {
 }
 
 void TextureStorage::texture_add_to_decal_atlas(RID p_texture, bool p_panorama_to_dp) {
-	// TODO: p_panorama_to_dp is used for light projectors, possibly add support for it at some point?
 	if (!decal_atlas.textures.has(p_texture)) {
 		DecalAtlas::Texture t;
 		t.users = 1;
+		t.panorama_to_dp_users = p_panorama_to_dp ? 1 : 0;
 		decal_atlas.textures[p_texture] = t;
 		decal_atlas.dirty = true;
 	} else {
 		DecalAtlas::Texture *t = decal_atlas.textures.getptr(p_texture);
 		t->users++;
+		if (p_panorama_to_dp && t->panorama_to_dp_users++ == 0) {
+			decal_atlas.dirty = true;
+		}
 	}
 }
 
@@ -3016,6 +3245,9 @@ void TextureStorage::texture_remove_from_decal_atlas(RID p_texture, bool p_panor
 	DecalAtlas::Texture *t = decal_atlas.textures.getptr(p_texture);
 	ERR_FAIL_NULL(t);
 	t->users--;
+	if (p_panorama_to_dp && --t->panorama_to_dp_users == 0 && t->users > 0) {
+		decal_atlas.dirty = true;
+	}
 	if (t->users == 0) {
 		decal_atlas.textures.erase(p_texture);
 		// Do not mark it dirty, there is no need to since it remains working.
@@ -3050,7 +3282,7 @@ int32_t TextureStorage::allocate_decal_id() {
 		index = decal_id_allocator.allocations.size();
 		decal_id_allocator.allocations.push_back(true);
 		decal_id_allocator.map.push_back(0xFF);
-		decal_id_allocator.last_pass.push_back(0);
+		decal_id_allocator.view_stamp.push_back(0);
 	} else {
 		decal_id_allocator.allocations[index] = true;
 	}
@@ -3063,9 +3295,9 @@ void TextureStorage::free_decal_id(int32_t p_id) {
 	decal_id_allocator.allocations[p_id] = false;
 }
 
-void TextureStorage::map_decal_id(int32_t p_id, uint32_t p_index, uint64_t p_last_pass) {
+void TextureStorage::map_decal_id(int32_t p_id, uint32_t p_index) {
 	decal_id_allocator.map[p_id] = p_index;
-	decal_id_allocator.last_pass[p_id] = p_last_pass;
+	decal_id_allocator.view_stamp[p_id] = decal_view_stamp;
 }
 
 RID TextureStorage::decal_instance_create(RID p_decal) {
@@ -3132,6 +3364,8 @@ void TextureStorage::update_decal_buffer(const PagedArray<RID> &p_decals, const 
 	uint32_t decals_size = p_decals.size();
 
 	decal_count = 0;
+	// Not the frame number: several views, each with its own buffer, are drawn in one frame.
+	decal_view_stamp++;
 
 	for (uint32_t i = 0; i < decals_size; i++) {
 		if (decal_count == max_decals) {
@@ -3174,7 +3408,7 @@ void TextureStorage::update_decal_buffer(const PagedArray<RID> &p_decals, const 
 		DecalInstance *decal_instance = decal_sort[i].decal_instance;
 		Decal *decal = decal_sort[i].decal;
 
-		map_decal_id(decal_instance->decal_id, i, RSG::rasterizer->get_frame_number());
+		map_decal_id(decal_instance->decal_id, i);
 
 		decal_instance->cull_mask = decal->cull_mask;
 
@@ -3299,6 +3533,98 @@ void TextureStorage::update_decal_buffer(const PagedArray<RID> &p_decals, const 
 
 GLuint TextureStorage::system_fbo = 0;
 
+// Makes the render target's own depth-stencil texture in rt->depth.
+void TextureStorage::_render_target_create_depth(RenderTarget *rt) {
+	const bool use_array = rt->view_count > 1;
+	const GLenum texture_target = use_array ? GL_TEXTURE_2D_ARRAY : GL_TEXTURE_2D;
+
+	glGenTextures(1, &rt->depth);
+	glBindTexture(texture_target, rt->depth);
+
+	if (use_array) {
+		glTexImage3D(texture_target, 0, GL_DEPTH24_STENCIL8, rt->size.x, rt->size.y, rt->view_count, 0, GL_DEPTH_STENCIL, GL_UNSIGNED_INT_24_8, nullptr);
+	} else {
+		glTexImage2D(texture_target, 0, GL_DEPTH24_STENCIL8, rt->size.x, rt->size.y, 0, GL_DEPTH_STENCIL, GL_UNSIGNED_INT_24_8, nullptr);
+	}
+
+	glTexParameteri(texture_target, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+	glTexParameteri(texture_target, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+	glTexParameteri(texture_target, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+	glTexParameteri(texture_target, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+	glBindTexture(texture_target, 0);
+
+	rt->depth_has_stencil = true;
+
+	GLES3::Utilities::get_singleton()->texture_allocated_data(rt->depth, rt->size.x * rt->size.y * rt->view_count * 4, "Render target depth texture");
+}
+
+// Attaches rt->depth to the bound framebuffer (0 detaches).
+void TextureStorage::_render_target_attach_depth(RenderTarget *rt) {
+	const GLenum attachment = rt->depth_has_stencil ? GL_DEPTH_STENCIL_ATTACHMENT : GL_DEPTH_ATTACHMENT;
+	const bool use_array = rt->view_count > 1;
+#ifndef IOS_ENABLED
+	if (use_array && rt->depth != 0 && !Config::get_singleton()->multiview_supported) {
+		glFramebufferTextureLayer(GL_FRAMEBUFFER, attachment, rt->depth, 0, 0);
+	} else if (use_array && rt->depth != 0) {
+		glFramebufferTextureMultiviewOVR(GL_FRAMEBUFFER, attachment, rt->depth, 0, 0, rt->view_count);
+	} else {
+#else
+	{
+#endif
+		glFramebufferTexture2D(GL_FRAMEBUFFER, attachment, use_array ? GL_TEXTURE_2D_ARRAY : GL_TEXTURE_2D, rt->depth, 0);
+	}
+}
+
+void TextureStorage::render_target_ensure_depth(RID p_render_target) {
+	RenderTarget *rt = render_target_owner.get_or_null(p_render_target);
+	ERR_FAIL_NULL(rt);
+	// The screen has its own (or none), and an override's depth is already in rt->depth.
+	if (rt->direct_to_screen || rt->fbo == 0 || rt->depth != 0 || rt->overridden.depth.is_valid()) {
+		return;
+	}
+	_render_target_create_depth(rt);
+	glBindFramebuffer(GL_FRAMEBUFFER, rt->fbo);
+	_render_target_attach_depth(rt);
+	glBindFramebuffer(GL_FRAMEBUFFER, system_fbo);
+}
+
+bool TextureStorage::render_target_release_depth(RID p_render_target) {
+	RenderTarget *rt = render_target_owner.get_or_null(p_render_target);
+	ERR_FAIL_NULL_V(rt, false);
+	// Overridden targets keep theirs: the override cache owns it.
+	if (rt->direct_to_screen || rt->depth == 0 || rt->overridden.is_overridden) {
+		return false;
+	}
+	const GLuint depth = rt->depth;
+	rt->depth = 0;
+	glBindFramebuffer(GL_FRAMEBUFFER, rt->fbo);
+	_render_target_attach_depth(rt);
+	glBindFramebuffer(GL_FRAMEBUFFER, system_fbo);
+	GLES3::Utilities::get_singleton()->texture_free_data(depth);
+	return true;
+}
+
+GLuint TextureStorage::get_feedback_fbo() {
+#if defined(WEB_ENABLED) && !defined(THREADS_ENABLED)
+	// A draw with the canvas bound, even one that rasterizes nothing, makes the browser present a cleared canvas, so a frame
+	// that only runs particles or skeletons would lose the picture. Bind a small framebuffer of our own instead.
+	static GLuint fbo = 0;
+	if (fbo == 0) {
+		GLuint color = 0;
+		glGenRenderbuffers(1, &color);
+		glBindRenderbuffer(GL_RENDERBUFFER, color);
+		glRenderbufferStorage(GL_RENDERBUFFER, GL_RGBA4, 1, 1);
+		glBindRenderbuffer(GL_RENDERBUFFER, 0);
+		glGenFramebuffers(1, &fbo);
+		glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+		glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_RENDERBUFFER, color);
+	}
+	return fbo;
+#else
+	return system_fbo;
+#endif
+}
+
 void TextureStorage::_update_render_target_color(RenderTarget *rt) {
 	// do not allocate a render target with no size
 	if (rt->size.x <= 0 || rt->size.y <= 0) {
@@ -3315,7 +3641,10 @@ void TextureStorage::_update_render_target_color(RenderTarget *rt) {
 	Config *config = Config::get_singleton();
 #endif
 
-	if (rt->hdr) {
+	// Without half float colour buffers an HDR 2D viewport is drawn in the LDR format: values past 1 clip, instead of nothing.
+	const bool hdr_float = rt->hdr && GLES3::Config::get_singleton()->half_float_color_buffer_supported;
+
+	if (hdr_float) {
 		rt->color_internal_format = GL_RGBA16F;
 		rt->color_format = GL_RGBA;
 		rt->color_type = GL_FLOAT;
@@ -3389,43 +3718,20 @@ void TextureStorage::_update_render_target_color(RenderTarget *rt) {
 			glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, texture_target, rt->color, 0);
 		}
 
-		// depth
+		// depth: an override's own (XR), one made here for an overridden color without it, and otherwise none until 3D is
+		// drawn straight into this render target (render_target_ensure_depth()).
+		rt->depth = 0;
 		if (rt->overridden.depth.is_valid()) {
 			texture = get_texture(rt->overridden.depth);
 			ERR_FAIL_NULL(texture);
 
 			rt->depth = texture->tex_id;
 			rt->depth_has_stencil = rt->overridden.depth_has_stencil;
-		} else {
-			glGenTextures(1, &rt->depth);
-			glBindTexture(texture_target, rt->depth);
-
-			if (use_array) {
-				glTexImage3D(texture_target, 0, GL_DEPTH24_STENCIL8, rt->size.x, rt->size.y, rt->view_count, 0, GL_DEPTH_STENCIL, GL_UNSIGNED_INT_24_8, nullptr);
-			} else {
-				glTexImage2D(texture_target, 0, GL_DEPTH24_STENCIL8, rt->size.x, rt->size.y, 0, GL_DEPTH_STENCIL, GL_UNSIGNED_INT_24_8, nullptr);
-			}
-
-			glTexParameteri(texture_target, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-			glTexParameteri(texture_target, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-			glTexParameteri(texture_target, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-			glTexParameteri(texture_target, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-
-			rt->depth_has_stencil = true;
-
-			GLES3::Utilities::get_singleton()->texture_allocated_data(rt->depth, rt->size.x * rt->size.y * rt->view_count * 4, "Render target depth texture");
+		} else if (rt->overridden.is_overridden) {
+			_render_target_create_depth(rt);
 		}
-
-#ifndef IOS_ENABLED
-		if (use_array && !config->multiview_supported) {
-			glFramebufferTextureLayer(GL_FRAMEBUFFER, rt->depth_has_stencil ? GL_DEPTH_STENCIL_ATTACHMENT : GL_DEPTH_ATTACHMENT, rt->depth, 0, 0);
-		} else if (use_array) {
-			glFramebufferTextureMultiviewOVR(GL_FRAMEBUFFER, rt->depth_has_stencil ? GL_DEPTH_STENCIL_ATTACHMENT : GL_DEPTH_ATTACHMENT, rt->depth, 0, 0, rt->view_count);
-		} else {
-#else
-		{
-#endif
-			glFramebufferTexture2D(GL_FRAMEBUFFER, rt->depth_has_stencil ? GL_DEPTH_STENCIL_ATTACHMENT : GL_DEPTH_ATTACHMENT, texture_target, rt->depth, 0);
+		if (rt->depth != 0) {
+			_render_target_attach_depth(rt);
 		}
 
 		GLenum status = glCheckFramebufferStatus(GL_FRAMEBUFFER);
@@ -3434,7 +3740,7 @@ void TextureStorage::_update_render_target_color(RenderTarget *rt) {
 			if (rt->overridden.color.is_null()) {
 				GLES3::Utilities::get_singleton()->texture_free_data(rt->color);
 			}
-			if (rt->overridden.depth.is_null()) {
+			if (rt->overridden.depth.is_null() && rt->depth != 0) {
 				GLES3::Utilities::get_singleton()->texture_free_data(rt->depth);
 			}
 			rt->fbo = 0;
@@ -3464,7 +3770,7 @@ void TextureStorage::_update_render_target_color(RenderTarget *rt) {
 				texture->layers = 1;
 			}
 			texture->gl_format_cache = rt->color_format;
-			texture->gl_type_cache = !rt->hdr ? GL_UNSIGNED_BYTE : GL_FLOAT; // to set HDR format size to 8 and keep 4 for LDR format
+			texture->gl_type_cache = !hdr_float ? GL_UNSIGNED_BYTE : GL_FLOAT; // to set HDR format size to 8 and keep 4 for LDR format
 			texture->gl_internal_format_cache = rt->color_internal_format;
 			texture->tex_id = rt->color;
 			texture->width = rt->size.x;
@@ -3478,6 +3784,13 @@ void TextureStorage::_update_render_target_color(RenderTarget *rt) {
 	glClearColor(0, 0, 0, 0);
 	glClear(GL_COLOR_BUFFER_BIT);
 	glBindFramebuffer(GL_FRAMEBUFFER, system_fbo);
+
+	// An override (XR) is the headset's texture, sRGB encoded, and a layered target is XR's: neither blends in linear light.
+	rt->linear_capable = hdr_float && rt->overridden.color.is_null() && rt->view_count == 1;
+	rt->holds_linear = rt->linear_capable; // Black is black in both.
+	if (rt->linear_capable) {
+		linear_render_target_count++;
+	}
 }
 
 void TextureStorage::_update_render_target_velocity(RenderTarget *rt) {
@@ -3544,12 +3857,25 @@ void TextureStorage::_create_render_target_backbuffer(RenderTarget *rt) {
 	ERR_FAIL_COND(rt->direct_to_screen);
 
 	// Allocate mipmap chains for full screen blur
-	// Limit mipmaps so smallest is 32x32 to avoid unnecessary framebuffer switches
-	int count = MAX(1, Image::get_image_required_mipmaps(rt->size.x, rt->size.y, Image::FORMAT_RGBA8) - 4);
+	// Limit mipmaps so smallest is 32x32 to avoid unnecessary framebuffer switches, but never fewer than six levels where the target has them
+	// (a smaller target would otherwise have a chain too short for a blur of more than a few pixels: a 400x300 one stopped at level 2, so a
+	// blur of 8 px or more came out too sharp, and every level of the six is made over a small region, so they cost almost nothing).
+	const int required_mipmaps = Image::get_image_required_mipmaps(rt->size.x, rt->size.y, Image::FORMAT_RGBA8);
+	int count = MAX(1, MAX(required_mipmaps - 4, MIN(required_mipmaps, 6)));
 	GLsizei width = rt->size.x;
 	GLsizei height = rt->size.y;
 
 	rt->mipmap_count = count;
+
+	// The back buffer holds canvas groups as well as copies of the screen, and a group's picture needs a real alpha channel. The main
+	// target's RGB10_A2 has two bits of it (alpha 0, 1/3, 2/3 or 1), so a group's anti-aliased edge came out as all or nothing and a
+	// filter over it darkened or dropped the edge pixels. Use RGBA8 there instead (the display is 8 bits per channel anyway).
+	GLenum backbuffer_internal_format = rt->color_internal_format;
+	GLenum backbuffer_type = rt->color_type;
+	if (backbuffer_internal_format == GL_RGB10_A2) {
+		backbuffer_internal_format = GL_RGBA8;
+		backbuffer_type = GL_UNSIGNED_BYTE;
+	}
 
 	glGenTextures(1, &rt->backbuffer);
 	glBindTexture(GL_TEXTURE_2D, rt->backbuffer);
@@ -3557,7 +3883,7 @@ void TextureStorage::_create_render_target_backbuffer(RenderTarget *rt) {
 
 	for (int l = 0; l < count; l++) {
 		texture_size_bytes += width * height * 4;
-		glTexImage2D(GL_TEXTURE_2D, l, rt->color_internal_format, width, height, 0, rt->color_format, rt->color_type, nullptr);
+		glTexImage2D(GL_TEXTURE_2D, l, backbuffer_internal_format, width, height, 0, rt->color_format, backbuffer_type, nullptr);
 		width = MAX(1, (width / 2));
 		height = MAX(1, (height / 2));
 	}
@@ -3597,6 +3923,13 @@ void TextureStorage::_clear_render_target(RenderTarget *rt) {
 	// there is nothing else to clear when DIRECT_TO_SCREEN is used
 	if (rt->direct_to_screen) {
 		return;
+	}
+
+	if (rt->linear_capable) {
+		linear_render_target_count--;
+		rt->linear_capable = false;
+		rt->holds_linear = false;
+		rt->convert_buffers.unref();
 	}
 
 	for (KeyValue<uint32_t, GLuint> &E : rt->overridden.velocity_fbo_cache) {
@@ -3694,6 +4027,7 @@ RID TextureStorage::render_target_create() {
 
 void TextureStorage::render_target_free(RID p_rid) {
 	RenderTarget *rt = render_target_owner.get_or_null(p_rid);
+	_render_target_leave_screen(rt, false);
 	_clear_render_target(rt);
 
 	Texture *t = get_texture(rt->texture);
@@ -3714,6 +4048,34 @@ void TextureStorage::render_target_set_position(RID p_render_target, int p_x, in
 	rt->position = Point2i(p_x, p_y);
 }
 
+void TextureStorage::render_target_set_window_height(RID p_render_target, int p_height) {
+	RenderTarget *rt = render_target_owner.get_or_null(p_render_target);
+	ERR_FAIL_NULL(rt);
+
+	rt->window_height = p_height;
+}
+
+int RenderTarget::get_screen_gl_y(int p_top, int p_height) const {
+	// A screen that is itself flipped (ANGLE on Windows) already counts from the top.
+	if (window_height <= 0 || RasterizerGLES3::is_screen_flipped_y()) {
+		return p_top;
+	}
+	return window_height - p_top - p_height;
+}
+
+bool TextureStorage::render_target_get_screen_upright(RID p_render_target, Point2i &r_origin) const {
+	RenderTarget *rt = render_target_owner.get_or_null(p_render_target);
+	ERR_FAIL_NULL_V(rt, false);
+
+	// Where the screen is flipped itself (ANGLE on Windows), upside down is already the right way up.
+	if (!rt->direct_to_screen || RasterizerGLES3::is_screen_flipped_y()) {
+		return false;
+	}
+	// The same place the blit of an ordinary viewport would put it.
+	r_origin = Point2i(rt->position.x, rt->get_screen_gl_y(rt->position.y, rt->size.y) + RasterizerGLES3::get_screen_y_offset());
+	return true;
+}
+
 Point2i TextureStorage::render_target_get_position(RID p_render_target) const {
 	RenderTarget *rt = render_target_owner.get_or_null(p_render_target);
 	ERR_FAIL_NULL_V(rt, Point2i());
@@ -3724,6 +4086,7 @@ Point2i TextureStorage::render_target_get_position(RID p_render_target) const {
 void TextureStorage::render_target_set_size(RID p_render_target, int p_width, int p_height, uint32_t p_view_count) {
 	RenderTarget *rt = render_target_owner.get_or_null(p_render_target);
 	ERR_FAIL_NULL(rt);
+	_render_target_leave_screen(rt, false);
 
 	if (p_width == rt->size.x && p_height == rt->size.y && p_view_count == rt->view_count) {
 		return;
@@ -3751,6 +4114,7 @@ Size2i TextureStorage::render_target_get_size(RID p_render_target) const {
 void TextureStorage::render_target_set_override(RID p_render_target, RID p_color_texture, RID p_depth_texture, RID p_velocity_texture, RID p_velocity_depth_texture) {
 	RenderTarget *rt = render_target_owner.get_or_null(p_render_target);
 	ERR_FAIL_NULL(rt);
+	_render_target_leave_screen(rt, false);
 	ERR_FAIL_COND(rt->direct_to_screen);
 
 	// Remember what our current color output is.
@@ -3941,6 +4305,8 @@ void TextureStorage::render_target_set_direct_to_screen(RID p_render_target, boo
 	RenderTarget *rt = render_target_owner.get_or_null(p_render_target);
 	ERR_FAIL_NULL(rt);
 
+	// The project's own setting takes over from the automatic one.
+	_render_target_leave_screen(rt, false);
 	if (p_direct_to_screen == rt->direct_to_screen) {
 		return;
 	}
@@ -3955,6 +4321,66 @@ void TextureStorage::render_target_set_direct_to_screen(RID p_render_target, boo
 		rt->overridden.velocity_depth = RID();
 	}
 	_update_render_target_color(rt);
+}
+
+bool TextureStorage::render_target_set_screen_if_possible(RID p_render_target, bool p_possible) {
+	RenderTarget *rt = render_target_owner.get_or_null(p_render_target);
+	ERR_FAIL_NULL_V(rt, false);
+
+	if (rt->direct_to_screen && !rt->screen_auto) {
+		return true; // The project asked for it.
+	}
+	// HDR 2D has to be encoded on the way to the window, a transparent window keeps what is under it, and a screen which is
+	// flipped itself (ANGLE on Windows) could not be copied from.
+	const bool possible = p_possible && !rt->screen_copy_wanted && !rt->hdr && !rt->is_transparent && rt->msaa == RSE::VIEWPORT_MSAA_DISABLED &&
+			rt->view_count == 1 && rt->overridden.color.is_null() && rt->size.x > 0 && rt->size.y > 0 && !RasterizerGLES3::is_screen_flipped_y();
+	if (!possible) {
+		_render_target_leave_screen(rt, false);
+	} else if (!rt->screen_auto) {
+		render_target_set_direct_to_screen(p_render_target, true);
+		rt->screen_auto = true;
+
+		Texture *texture = texture_owner.get_or_null(rt->texture);
+		ERR_FAIL_NULL_V(texture, true);
+		texture->render_target = rt;
+		texture->screen_only = true;
+		// Its size stays that of the target.
+		texture->width = texture->alloc_width = rt->size.x;
+		texture->height = texture->alloc_height = rt->size.y;
+	}
+	return rt->screen_auto;
+}
+
+void TextureStorage::render_target_leave_screen(RID p_render_target, bool p_keep_picture) {
+	RenderTarget *rt = render_target_owner.get_or_null(p_render_target);
+	ERR_FAIL_NULL(rt);
+	if (rt->screen_auto) {
+		rt->screen_copy_wanted = true;
+		_render_target_leave_screen(rt, p_keep_picture);
+	}
+}
+
+void TextureStorage::_render_target_leave_screen(RenderTarget *rt, bool p_keep_picture) {
+	if (!rt->screen_auto) {
+		return;
+	}
+	Texture *texture = texture_owner.get_or_null(rt->texture);
+	ERR_FAIL_NULL(texture);
+	texture->screen_only = false;
+	rt->screen_auto = false;
+	rt->direct_to_screen = false;
+	rt->fbo = 0; // It was the window's.
+	_update_render_target_color(rt);
+
+	if (p_keep_picture && rt->fbo != 0) {
+		// The window is the right way up and a render target is not, so the rows are turned over.
+		const Point2i from(rt->position.x, rt->get_screen_gl_y(rt->position.y, rt->size.y) + RasterizerGLES3::get_screen_y_offset());
+		glDisable(GL_SCISSOR_TEST);
+		glBindFramebuffer(GL_READ_FRAMEBUFFER, system_fbo);
+		glBindFramebuffer(GL_DRAW_FRAMEBUFFER, rt->fbo);
+		glBlitFramebuffer(from.x, from.y, from.x + rt->size.x, from.y + rt->size.y, 0, rt->size.y, rt->size.x, 0, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+		glBindFramebuffer(GL_FRAMEBUFFER, system_fbo);
+	}
 }
 
 bool TextureStorage::render_target_get_direct_to_screen(RID p_render_target) const {
@@ -3981,18 +4407,15 @@ void TextureStorage::render_target_clear_used(RID p_render_target) {
 void TextureStorage::render_target_set_msaa(RID p_render_target, RSE::ViewportMSAA p_msaa) {
 	RenderTarget *rt = render_target_owner.get_or_null(p_render_target);
 	ERR_FAIL_NULL(rt);
+	_render_target_leave_screen(rt, false);
 	ERR_FAIL_COND(rt->direct_to_screen);
 	if (p_msaa == rt->msaa) {
 		return;
 	}
 
 	WARN_PRINT("2D MSAA is not yet supported for GLES3.");
-
-	if (rt->overridden.color.is_null()) {
-		_clear_render_target(rt);
-		rt->msaa = p_msaa;
-		_update_render_target_color(rt);
-	}
+	// Nothing draws with it, so the render target is left as it is.
+	rt->msaa = p_msaa;
 }
 
 RSE::ViewportMSAA TextureStorage::render_target_get_msaa(RID p_render_target) const {
@@ -4005,6 +4428,7 @@ RSE::ViewportMSAA TextureStorage::render_target_get_msaa(RID p_render_target) co
 void TextureStorage::render_target_set_use_hdr(RID p_render_target, bool p_use_hdr_2d) {
 	RenderTarget *rt = render_target_owner.get_or_null(p_render_target);
 	ERR_FAIL_NULL(rt);
+	_render_target_leave_screen(rt, false);
 	ERR_FAIL_COND(rt->direct_to_screen);
 	if (p_use_hdr_2d == rt->hdr) {
 		return;
@@ -4084,9 +4508,72 @@ void TextureStorage::render_target_do_clear_request(RID p_render_target) {
 	}
 	glBindFramebuffer(GL_FRAMEBUFFER, rt->fbo);
 
-	glClearBufferfv(GL_COLOR, 0, rt->clear_color.as_float4_buffer());
+	const Color clear_color = rt->linear_capable ? rt->clear_color.srgb_to_linear() : rt->clear_color;
+	glClearBufferfv(GL_COLOR, 0, clear_color.as_float4_buffer());
+	rt->holds_linear = rt->linear_capable;
 	rt->clear_requested = false;
 	glBindFramebuffer(GL_FRAMEBUFFER, system_fbo);
+}
+
+void TextureStorage::render_target_set_color_linear(RID p_render_target, bool p_linear) {
+	RenderTarget *rt = render_target_owner.get_or_null(p_render_target);
+	ERR_FAIL_NULL(rt);
+	if (!rt->linear_capable || rt->holds_linear == p_linear || rt->fbo == 0) {
+		return;
+	}
+	rt->holds_linear = p_linear;
+
+	// A pass can't read the texture it draws into, so it goes by way of a copy.
+	if (rt->convert_buffers.is_null() || !rt->convert_buffers->matches("HDR 2D conversion", rt->size, rt->color_internal_format)) {
+		rt->convert_buffers = ScratchBuffers::acquire("HDR 2D conversion", 1, rt->size, rt->color_internal_format, rt->color_format, rt->color_type, rt->color_format_size);
+		ERR_FAIL_COND(rt->convert_buffers.is_null());
+	}
+	glDisable(GL_SCISSOR_TEST); // It clips a blit too.
+	glBindFramebuffer(GL_READ_FRAMEBUFFER, rt->fbo);
+	glBindFramebuffer(GL_DRAW_FRAMEBUFFER, rt->convert_buffers->fbos[0]);
+	glBlitFramebuffer(0, 0, rt->size.x, rt->size.y, 0, 0, rt->size.x, rt->size.y, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+	glBindFramebuffer(GL_FRAMEBUFFER, rt->fbo);
+
+	glViewport(0, 0, rt->size.x, rt->size.y);
+	glDisable(GL_BLEND);
+	glDisable(GL_DEPTH_TEST);
+	glDisable(GL_CULL_FACE);
+	glDisable(GL_STENCIL_TEST);
+	glDepthMask(GL_FALSE);
+	glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+	glActiveTexture(GL_TEXTURE0);
+	glBindTexture(GL_TEXTURE_2D, rt->convert_buffers->textures[0]);
+	CopyEffects::get_singleton()->copy_to_rect(Rect2(0, 0, 1, 1), !p_linear, p_linear);
+	glBindTexture(GL_TEXTURE_2D, 0);
+	glDepthMask(GL_TRUE);
+	glBindFramebuffer(GL_FRAMEBUFFER, system_fbo);
+}
+
+bool TextureStorage::texture_holds_srgb(const Texture &p_texture) {
+	if (p_texture.render_target) {
+		// A viewport: an HDR one with 2D in it holds linear light.
+		return !p_texture.render_target->holds_linear;
+	}
+	switch (p_texture.format) {
+		case Image::FORMAT_RGB8:
+		case Image::FORMAT_RGBA8:
+		case Image::FORMAT_DXT1:
+		case Image::FORMAT_DXT3:
+		case Image::FORMAT_DXT5:
+		case Image::FORMAT_DXT5_RA_AS_RG:
+		case Image::FORMAT_BPTC_RGBA:
+		case Image::FORMAT_ETC:
+		case Image::FORMAT_ETC2_RGB8:
+		case Image::FORMAT_ETC2_RGBA8:
+		case Image::FORMAT_ETC2_RGB8A1:
+		case Image::FORMAT_ETC2_RA_AS_RG:
+		case Image::FORMAT_ASTC_4x4:
+		case Image::FORMAT_ASTC_6x6:
+		case Image::FORMAT_ASTC_8x8:
+			return true;
+		default:
+			return false;
+	}
 }
 
 GLuint TextureStorage::render_target_get_fbo(RID p_render_target) const {
@@ -4111,6 +4598,7 @@ void TextureStorage::render_target_copy_texture_set(RID p_texture, GLuint p_tex_
 	// The same formats as the render target's own texture (_update_render_target()), so a readback of the copy gives
 	// the same Image as the render target's would.
 	tex->tex_id = p_tex_id;
+	tex->storage_mipmaps = 0; // The placeholder's storage went with it.
 	tex->is_from_native_handle = true; // Not freed with the texture: the caller owns it.
 	tex->type = Texture::TYPE_2D;
 	tex->target = GL_TEXTURE_2D;
@@ -4261,7 +4749,8 @@ GLuint TextureStorage::render_target_get_sdf_texture(RID p_render_target) {
 	RenderTarget *rt = render_target_owner.get_or_null(p_render_target);
 	ERR_FAIL_NULL_V(rt, 0);
 	if (rt->sdf_texture_read == 0) {
-		Texture *texture = texture_owner.get_or_null(default_gl_textures[DEFAULT_GL_TEXTURE_BLACK]);
+		// Far from any occluder either way: black unpacks to 1 (its alpha), a half float SDF reads the red channel.
+		Texture *texture = texture_owner.get_or_null(default_gl_textures[Config::get_singleton()->float_texture_supported ? DEFAULT_GL_TEXTURE_WHITE : DEFAULT_GL_TEXTURE_BLACK]);
 		return texture->tex_id;
 	}
 
@@ -4332,14 +4821,19 @@ void TextureStorage::_render_target_allocate_sdf(RenderTarget *rt) {
 
 	glGenTextures(1, &rt->sdf_texture_read);
 	glBindTexture(GL_TEXTURE_2D, rt->sdf_texture_read);
-	glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, rt->process_size.width, rt->process_size.height, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+	const bool sdf_float = Config::get_singleton()->float_texture_supported;
+	if (sdf_float) {
+		glTexImage2D(GL_TEXTURE_2D, 0, GL_R16F, rt->process_size.width, rt->process_size.height, 0, GL_RED, GL_HALF_FLOAT, nullptr);
+	} else {
+		glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, rt->process_size.width, rt->process_size.height, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+	}
 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_BASE_LEVEL, 0);
 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, 1);
 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-	GLES3::Utilities::get_singleton()->texture_allocated_data(rt->sdf_texture_read, rt->process_size.width * rt->process_size.height * 4, "SDF texture (read)");
+	GLES3::Utilities::get_singleton()->texture_allocated_data(rt->sdf_texture_read, rt->process_size.width * rt->process_size.height * (sdf_float ? 2 : 4), "SDF texture (read)");
 }
 
 void TextureStorage::_render_target_clear_sdf(RenderTarget *rt) {
@@ -4350,6 +4844,8 @@ void TextureStorage::_render_target_clear_sdf(RenderTarget *rt) {
 		GLES3::Utilities::get_singleton()->texture_free_data(rt->sdf_texture_process[1]);
 
 		glDeleteFramebuffers(1, &rt->sdf_texture_write_fb);
+		glDeleteFramebuffers(1, &rt->sdf_process_fb); // 0, never used, is ignored.
+		rt->sdf_process_fb = 0;
 		rt->sdf_texture_read = 0;
 		rt->sdf_texture_write = 0;
 		rt->sdf_texture_process[0] = 0;
@@ -4399,9 +4895,11 @@ void TextureStorage::render_target_sdf_process(RID p_render_target) {
 		};
 	}
 
-	GLuint temp_fb;
-	glGenFramebuffers(1, &temp_fb);
-	glBindFramebuffer(GL_FRAMEBUFFER, temp_fb);
+	// Kept with the textures it draws to, and freed with them.
+	if (rt->sdf_process_fb == 0) {
+		glGenFramebuffers(1, &rt->sdf_process_fb);
+	}
+	glBindFramebuffer(GL_FRAMEBUFFER, rt->sdf_process_fb);
 
 	// Load
 	CanvasSdfShaderGLES3::ShaderVariant variant = shrink ? CanvasSdfShaderGLES3::MODE_LOAD_SHRINK : CanvasSdfShaderGLES3::MODE_LOAD;
@@ -4476,7 +4974,6 @@ void TextureStorage::render_target_sdf_process(RID p_render_target) {
 
 	glBindTexture(GL_TEXTURE_2D, 0);
 	glBindFramebuffer(GL_FRAMEBUFFER, system_fbo);
-	glDeleteFramebuffers(1, &temp_fb);
 	glDisable(GL_SCISSOR_TEST);
 }
 
@@ -4527,18 +5024,24 @@ void TextureStorage::render_target_clear_back_buffer(RID p_render_target, const 
 	}
 
 	Rect2i region;
-	if (p_region == Rect2i()) {
-		// Just do a full screen clear;
-		glBindFramebuffer(GL_FRAMEBUFFER, rt->backbuffer_fbo);
-		glClearColor(p_color.r, p_color.g, p_color.b, p_color.a);
-		glClear(GL_COLOR_BUFFER_BIT);
-	} else {
+	const bool whole = p_region == Rect2i();
+	if (!whole) {
 		region = Rect2i(Size2i(), rt->size).intersection(p_region);
-		if (region.size == Size2i()) {
+		if (!region.has_area()) {
 			return; //nothing to do
 		}
-		glBindFramebuffer(GL_FRAMEBUFFER, rt->backbuffer_fbo);
-		GLES3::CopyEffects::get_singleton()->set_color(p_color, region);
+	}
+	// A scissored clear, not a drawn quad: the 2D canvas calls this with blending on, which a quad of transparent black would
+	// leave the buffer unchanged under.
+	glBindFramebuffer(GL_FRAMEBUFFER, rt->backbuffer_fbo);
+	glClearColor(p_color.r, p_color.g, p_color.b, p_color.a);
+	if (!whole) {
+		glEnable(GL_SCISSOR_TEST);
+		glScissor(region.position.x, region.position.y, region.size.x, region.size.y);
+	}
+	glClear(GL_COLOR_BUFFER_BIT);
+	if (!whole) {
+		glDisable(GL_SCISSOR_TEST);
 	}
 }
 

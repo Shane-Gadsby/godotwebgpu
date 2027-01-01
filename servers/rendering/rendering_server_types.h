@@ -111,6 +111,10 @@ struct SurfaceData {
 	Vector<uint8_t> virtual_geometry;
 
 	RID material;
+
+	// Made from arrays at run time, not loaded. Not saved. On the web the RD mesh storage keeps such a surface's data for
+	// its first frames, because reading it back from the GPU does not answer at once.
+	bool built_from_arrays = false;
 };
 
 struct MeshInfo {

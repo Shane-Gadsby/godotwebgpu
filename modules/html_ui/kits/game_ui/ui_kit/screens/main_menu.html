@@ -3,6 +3,8 @@
 <head>
 	<meta charset="utf-8">
 	<title>Main menu</title>
+	<link rel="stylesheet" href="../tokens.css">
+	<link rel="stylesheet" href="../kit.css">
 </head>
 <body>
 	<main class="ui-screen ui-screen--solid ui-main" aria-labelledby="game-title">
@@ -13,10 +15,10 @@
 		</header>
 
 		<nav class="ui-menu" aria-label="Main menu">
-			<button id="continue" class="primary" autofocus>Continue</button>
-			<button id="new-game">New game</button>
-			<button id="settings">Settings</button>
-			<button id="quit" class="danger">Quit</button>
+			<button id="continue" class="primary" autofocus on:click="_on_continue">Continue</button>
+			<button id="new-game" on:click="_on_new_game">New game</button>
+			<button id="settings" on:click="_on_settings">Settings</button>
+			<button id="quit" class="danger" on:click="_ask_quit">Quit</button>
 		</nav>
 
 		<footer class="ui-actionbar">
@@ -30,8 +32,8 @@
 		<h2 id="confirm-title">Quit the game?</h2>
 		<p>Unsaved progress is lost.</p>
 		<div class="buttons">
-			<button id="confirm-no" autofocus>Stay</button>
-			<button id="confirm-yes" class="danger">Quit</button>
+			<button id="confirm-no" autofocus on:click="_stay">Stay</button>
+			<button id="confirm-yes" class="danger" on:click="_quit">Quit</button>
 		</div>
 	</dialog>
 </body>

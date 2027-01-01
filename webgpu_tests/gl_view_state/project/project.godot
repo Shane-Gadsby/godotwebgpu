@@ -1,0 +1,18 @@
+; Engine configuration file.
+config_version=5
+
+[application]
+
+config/name="gl_view_state"
+run/main_scene="res://main.tscn"
+
+[display]
+
+window/size/viewport_width=640
+window/size/viewport_height=360
+
+[rendering]
+
+anti_aliasing/quality/msaa_3d=0
+; Room for two lamps of a kind in a view's buffers, which the light cases rest on. Forward+ has no such limit.
+limits/opengl/max_renderable_lights=2

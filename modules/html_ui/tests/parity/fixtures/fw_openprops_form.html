@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>fw_openprops_form</title>
+<link rel="stylesheet" href="frameworks/open-props.css">
+<link rel="stylesheet" href="frameworks/open-props-normalize.css">
+<link rel="stylesheet" href="frameworks/open-props-buttons.css">
+<link rel="stylesheet" href="frameworks/open-props-components.css">
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+*,*::before,*::after{font-family:Parity !important}
+</style>
+</head>
+<body>
+<form class="stack">
+<label>Name <input type="text" placeholder="Jane"></label>
+<div class="two"><label>Country <select><option>One</option><option>Two</option></select></label><label>Email <input type="email"></label></div>
+<label>Message <textarea rows="3"></textarea></label>
+<label class="check"><input type="checkbox"> Subscribe to the newsletter</label>
+<div class="actions"><button type="button">Cancel</button><button type="submit">Send</button></div>
+</form>
+</body>
+</html>

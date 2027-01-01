@@ -4,38 +4,76 @@
 		Simulates a MetaHuman groom's guides and moves its hair meshes with them.
 	</brief_description>
 	<description>
-		Simulates a groom's guide curves every frame and moves the hair meshes in [member hair_meshes] with them. Each frame it writes how far every guide point is from where skinning alone would put it into a small texture, which the hair materials' vertex shaders read: every rendered strand, and the hair shell, follows its two guides, so the cost is that of the guides (about 20 000 particles for a MetaHuman) however dense the hair is drawn.
-		The solver is position-based and steps at a fixed rate of [code]60 * substeps[/code] steps per second, so it behaves the same at any frame rate. It keeps segment lengths, pulls toward the groomed shape (from [member root_stiffness] at the root to [member tip_stiffness] at the tip, so the style holds while the ends move), and pushes the hair out of the [MetaHumanHairSimulation]'s colliders. The groom was styled under gravity, so the hair is first settled at rest and offsets are measured from there: idle hair keeps exactly its groomed shape.
-		Each hair mesh gets its own copy of its materials, so several instances of a character move their hair independently. The MetaHuman importer creates this node for the scalp hair when [code]metahuman/hair/dynamic[/code] is on.
+		Simulates a groom's guide curves every frame and moves the hair meshes in [member hair_meshes] with them. It writes how far every guide point is from where skinning alone would put it into a small texture, which the hair materials' vertex shaders read: every rendered strand, and the hair shell, follows its two guides, so the cost is that of the guides (about 20 000 particles for a MetaHuman) however dense the hair is drawn.
+		The solver works on four guides at a time (SSE, NEON or WebAssembly SIMD). It runs on the [WorkerThreadPool]. Each frame hands it the bone transforms and takes the result of the run before, so the main thread does not wait for it, and the hair shown is one frame behind the head. On a web export without threads it runs on the main thread.
+		It does no work for hair that nobody can see (every hair mesh hidden, the current [Camera3D] of its viewport farther than [member simulation_distance], or, with [member cull_off_screen], the hair outside that camera's view), and none for hair that has come to rest on a character that is not moving. Hair that is shown again starts from its groomed shape. Only the viewport's current camera counts: a mirror or a second view of the same [World3D] sees the hair still if that camera does not see it.
+		Hair that looks small costs less: past [member lod_distance] one guide in four is simulated, at half the [member substeps], and every other guide moves as the simulated one most like it in the groom. The stiffnesses and damping are converted to the longer step, so the hair swings at much the same rate. A change of level is blended over half a second.
+		The solver is position-based and steps at a fixed rate of [code]60 * substeps[/code] steps per second, so it behaves the same at any frame rate from 60 frames a second up. At most 1/60 s is caught up in one frame: below 60 frames a second the hair moves a little slower rather than costing more. It keeps segment lengths, pulls toward the groomed shape (from [member root_stiffness] at the root to [member tip_stiffness] at the tip, so the style holds while the ends move), and pushes the hair out of the [MetaHumanHairSimulation]'s colliders. A groom is modeled as it hangs, so gravity is already part of its shape: what moves the hair is the difference between [member gravity] now and gravity of the same strength pointing down the head's own -Y axis. An upright character's idle hair keeps exactly its groomed shape, and on a tilted head it swings toward the world's down.
+		A character that moves farther than [member teleport_distance] or turns more than [member teleport_angle] in one update takes its hair with it.
+		Each hair mesh gets its own copy of its materials, so several instances of a character move their hair independently. A material the game puts on a hair mesh later (an override of the mesh or of a surface) is copied in the same way; after changing a parameter on a material that has already been copied, call [method rebind_materials]. The shader must declare [code]guide_offsets[/code] and [code]guide_point_count[/code], as the importer's hair shaders do, for the hair to move.
+		The MetaHuman importer creates this node for the scalp hair when [code]metahuman/hair/dynamic[/code] is on.
 	</description>
 	<tutorials>
 	</tutorials>
 	<methods>
+		<method name="get_guide_offsets" qualifiers="const">
+			<return type="PackedVector3Array" />
+			<description>
+				Returns how far each guide point is drawn from where skinning alone would put it, in skeleton space, laid out as [member MetaHumanHairSimulation.rest_points]. These are the values the hair shaders read, so they are one run behind. Empty before the first update.
+			</description>
+		</method>
 		<method name="get_max_offset" qualifiers="const">
 			<return type="float" />
 			<description>
-				Returns the largest distance, in meters, between a guide point and its rest position this frame.
+				Returns the largest distance, in meters, between a guide point and its rest position in the last run. Waits for a run in progress.
 			</description>
 		</method>
 		<method name="get_mean_offset" qualifiers="const">
 			<return type="float" />
 			<description>
-				Returns the mean distance, in meters, between the guide points and their rest positions this frame.
+				Returns the mean distance, in meters, between the guide points and their rest positions in the last run. Waits for a run in progress.
+			</description>
+		</method>
+		<method name="get_steps_run" qualifiers="const">
+			<return type="int" />
+			<description>
+				Returns the number of solver steps run so far, for checking what the hair costs. Past [member lod_distance] a step costs about an eighth of a full one.
+			</description>
+		</method>
+		<method name="get_uploads" qualifiers="const">
+			<return type="int" />
+			<description>
+				Returns the number of times the offset texture has been sent to the graphics card so far.
+			</description>
+		</method>
+		<method name="rebind_materials">
+			<return type="void" />
+			<description>
+				Gives the hair meshes back the materials they had and copies them anew, so that parameters changed on those materials reach the hair.
 			</description>
 		</method>
 		<method name="reset">
 			<return type="void" />
 			<description>
-				Snaps the hair back to its rest shape, for example after teleporting the character.
+				Snaps the hair back to its groomed shape and stops its movement.
+			</description>
+		</method>
+		<method name="teleport">
+			<return type="void" />
+			<description>
+				Carries the hair with the character on the next update, however far it moved. Jumps beyond [member teleport_distance] or [member teleport_angle] are carried without this.
 			</description>
 		</method>
 	</methods>
 	<members>
+		<member name="cull_off_screen" type="bool" setter="set_cull_off_screen" getter="is_culling_off_screen" default="true">
+			If [code]true[/code], hair outside the view of the viewport's current camera is not simulated. Turn it off if another view, a mirror or a shadow needs to see it move.
+		</member>
 		<member name="damping" type="float" setter="set_damping" getter="get_damping" default="0.1">
 			Fraction of velocity lost per step.
 		</member>
 		<member name="gravity" type="Vector3" setter="set_gravity" getter="get_gravity" default="Vector3(0, -9.8, 0)">
-			Gravity, in world space.
+			Gravity, in world space. Its strength is also what the groomed shape is taken to have been styled under, so changing only its direction makes the hair hang that way.
 		</member>
 		<member name="hair_meshes" type="NodePath[]" setter="set_hair_meshes" getter="get_hair_meshes" default="[]">
 			The [MeshInstance3D]s whose hair materials read the simulation (paths from this node).
@@ -43,17 +81,29 @@
 		<member name="iterations" type="int" setter="set_iterations" getter="get_iterations" default="3">
 			Constraint iterations per step.
 		</member>
+		<member name="lod_distance" type="float" setter="set_lod_distance" getter="get_lod_distance" default="2.5">
+			Distance, in meters, beyond which the hair is simulated in less detail (see the class description). [code]0[/code] simulates in full detail at any distance. The distance is as seen through a 75 degree vertical lens in a view 1080 pixels high, as [MetaHumanRig] measures its levels of detail: a narrower lens or a taller view keeps full detail farther out. The level changes 5% past this distance on the way out and 5% short of it on the way back.
+		</member>
 		<member name="root_stiffness" type="float" setter="set_root_stiffness" getter="get_root_stiffness" default="0.6">
 			How strongly hair near the root is pulled back to its groomed shape, per step.
 		</member>
 		<member name="simulating" type="bool" setter="set_simulating" getter="is_simulating" default="true">
-			If [code]false[/code], the hair holds its rest shape and follows the head rigidly.
+			If [code]false[/code], the hair holds its rest shape and follows the head rigidly, and no work is done for it each frame.
 		</member>
 		<member name="simulation" type="MetaHumanHairSimulation" setter="set_simulation" getter="get_simulation">
 			The guides to simulate.
 		</member>
+		<member name="simulation_distance" type="float" setter="set_simulation_distance" getter="get_simulation_distance" default="3.5">
+			Camera distance, in meters, beyond which the hair is not simulated. [code]0[/code] simulates at any distance. The MetaHuman importer sets it past [code]metahuman/hair/scalp_strand_distance[/code], where the last strands go: half a meter, or 17% for a long distance.
+		</member>
 		<member name="substeps" type="int" setter="set_substeps" getter="get_substeps" default="2">
-			Solver steps per 1/60 s.
+			Solver steps per 1/60 s. Past [member lod_distance], half as many, at least one.
+		</member>
+		<member name="teleport_angle" type="float" setter="set_teleport_angle" getter="get_teleport_angle" default="1.0471976">
+			A head that turns by more than this angle in one update takes the hair with it. [code]0[/code] turns the check off.
+		</member>
+		<member name="teleport_distance" type="float" setter="set_teleport_distance" getter="get_teleport_distance" default="0.3">
+			A head that moves by more than this distance, in meters, in one update takes the hair with it. [code]0[/code] turns the check off.
 		</member>
 		<member name="tip_stiffness" type="float" setter="set_tip_stiffness" getter="get_tip_stiffness" default="0.02">
 			How strongly the hair tips are pulled back to their groomed shape, per step.

@@ -50,7 +50,7 @@
 			<return type="Vector2" />
 			<param index="0" name="pointer_id" type="int" />
 			<description>
-				Where the pointer is on the page, in page pixels.
+				Where the pointer with [param pointer_id] last was on the page, in page pixels from the top-left corner of the page ([member resolution] is its size). Returns [code]Vector2(0, 0)[/code] for an id that has never pointed at this surface; check [method is_pointer_inside] first if that matters.
 			</description>
 		</method>
 		<method name="get_redraw_count" qualifiers="const" experimental="">
@@ -87,6 +87,24 @@
 			<return type="bool" />
 			<description>
 				Whether the page has the keyboard and gamepad.
+			</description>
+		</method>
+		<method name="has_gamepad_input" qualifiers="const" deprecated="Use [code]is_gamepad_input()[/code] instead.">
+			<return type="bool" />
+			<description>
+				Old name of [code]is_gamepad_input()[/code].
+			</description>
+		</method>
+		<method name="has_mipmaps" qualifiers="const" deprecated="Use [code]is_mipmaps()[/code] instead.">
+			<return type="bool" />
+			<description>
+				Old name of [code]is_mipmaps()[/code].
+			</description>
+		</method>
+		<method name="has_mouse_input" qualifiers="const" deprecated="Use [code]is_mouse_input()[/code] instead.">
+			<return type="bool" />
+			<description>
+				Old name of [code]is_mouse_input()[/code].
 			</description>
 		</method>
 		<method name="is_on_screen" qualifiers="const">
@@ -184,7 +202,7 @@
 			<return type="Vector2" />
 			<param index="0" name="world_position" type="Vector3" />
 			<description>
-				The page position of a world point on the surface.
+				The page position, in page pixels from the top-left corner (the same space as [member resolution]), of [param world_position], a point in world space. The point is taken as lying on the surface: it is projected onto it, so a point in front of or behind the page gives the position of the place straight above or below it. The result may lie outside [code](0, 0)[/code] to [member resolution] for a point beyond the edge.
 			</description>
 		</method>
 	</methods>
@@ -225,7 +243,7 @@
 		<member name="focus_on_click" type="bool" setter="set_focus_on_click" getter="get_focus_on_click" default="true">
 			Whether a press on the panel calls [method grab_focus], and a click anywhere else releases it.
 		</member>
-		<member name="gamepad_input" type="bool" setter="set_gamepad_input" getter="has_gamepad_input" default="true">
+		<member name="gamepad_input" type="bool" setter="set_gamepad_input" getter="is_gamepad_input" default="true">
 			Whether a focused panel gets key, joypad and action events.
 		</member>
 		<member name="lod_bias" type="float" setter="set_lod_bias" getter="get_lod_bias" default="0.0">
@@ -237,10 +255,10 @@
 		<member name="max_redraw_rate" type="float" setter="set_max_redraw_rate" getter="get_max_redraw_rate" default="0.0">
 			The most redraws per second. A change that comes sooner waits. [code]0[/code] is unlimited.
 		</member>
-		<member name="mipmaps" type="bool" setter="set_mipmaps" getter="has_mipmaps" default="true">
+		<member name="mipmaps" type="bool" setter="set_mipmaps" getter="is_mipmaps" default="true">
 			Whether the surface samples a mipmapped copy of the page (see the class description).
 		</member>
-		<member name="mouse_input" type="bool" setter="set_mouse_input" getter="has_mouse_input" default="true">
+		<member name="mouse_input" type="bool" setter="set_mouse_input" getter="is_mouse_input" default="true">
 			Whether the mouse is read through the camera. Other pointers are unaffected.
 		</member>
 		<member name="occlusion_mask" type="int" setter="set_occlusion_mask" getter="get_occlusion_mask" default="0">

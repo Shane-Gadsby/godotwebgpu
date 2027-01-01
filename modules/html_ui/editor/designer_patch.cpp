@@ -453,6 +453,123 @@ DesignerPlan DesignerPatch::plan(const DesignerPage &p_page, const Vector<Design
 	return plan;
 }
 
+namespace {
+
+// The page's text with some edits applied, over the caller's source: the plan reads the page through it.
+class PageOverride : public StyleTextSource {
+	const StyleTextSource &base;
+	String page_file;
+	String page_text;
+
+public:
+	virtual String get_text(const String &p_file) const override {
+		return p_file == page_file ? page_text : base.get_text(p_file);
+	}
+
+	PageOverride(const StyleTextSource &p_base, const String &p_file, const String &p_text) :
+			base(p_base), page_file(p_file), page_text(p_text) {}
+};
+
+} // namespace
+
+DesignerPlan DesignerPatch::plan_named(const DesignerPage &p_page, const Vector<DesignerEdit> &p_edits, const StyleTextSource &p_text, Vector<String> *r_classes) {
+	const DesignerPlan first = plan(p_page, p_edits, p_text);
+	if (!first.error.is_empty() || p_page.html_file.is_empty()) {
+		return first;
+	}
+	// Which elements have nothing to hang a rule on and would be written inline.
+	Vector<int> unnamed;
+	for (int i = 0; i < p_edits.size(); i++) {
+		const DesignerElement &e = p_edits[i].element;
+		if (!e.id.is_empty() || !e.classes.is_empty()) {
+			continue;
+		}
+		for (const StyleProperty &p : p_edits[i].properties) {
+			if (!p.value.is_empty() && preview_placement(p_page, e, p.name, p_text).where == DesignerPlacement::WHERE_INLINE) {
+				unnamed.push_back(i);
+				break;
+			}
+		}
+	}
+	if (unnamed.is_empty()) {
+		return first;
+	}
+	const String original = p_text.get_text(p_page.html_file);
+	String known = original;
+	for (int i = 0; i < p_page.sheets.size(); i++) {
+		const String file = Dictionary(p_page.sheets[i]).get("file", String());
+		if (!file.is_empty() && file != p_page.html_file) {
+			known += "\n" + p_text.get_text(file);
+		}
+	}
+	const HtmlSourceTree tree = HtmlSourceTree::scan(original);
+	Vector<int> elements;
+	tree.get_elements(elements);
+	Vector<SourceEdit> edits;
+	Vector<DesignerEdit> named = p_edits;
+	Vector<String> added;
+	for (int i : unnamed) {
+		const int ordinal = p_edits[i].element.ordinal;
+		if (ordinal < 0 || ordinal >= elements.size()) {
+			return first;
+		}
+		const String tag = p_edits[i].element.tag.is_empty() ? String("box") : p_edits[i].element.tag;
+		int n = 1;
+		while (known.contains(vformat("%s-%d", tag, n))) {
+			n++;
+		}
+		const String name = vformat("%s-%d", tag, n);
+		known += "\n" + name;
+		String error;
+		const Vector<SourceEdit> patch = HtmlSourcePatcher::set_attribute(original, tree, elements[ordinal], "class", name, &error);
+		if (!error.is_empty() || patch.is_empty()) {
+			return first;
+		}
+		for (const SourceEdit &e : patch) {
+			edits.push_back(e);
+		}
+		named.write[i].element.classes.push_back(name);
+		added.push_back(vformat("%d:%s", ordinal, name));
+	}
+	const String patched = HtmlSourcePatcher::apply_edits(original, edits);
+	const PageOverride text(p_text, p_page.html_file, patched);
+	DesignerPlan second = plan(p_page, named, text);
+	if (!second.error.is_empty()) {
+		return first;
+	}
+	for (const DesignerPlacement &pl : second.placements) {
+		if (pl.where == DesignerPlacement::WHERE_INLINE) {
+			// Some had no sheet to write into after all: the plain plan is as good.
+			bool any_new_rule = false;
+			for (const DesignerPlacement &q : second.placements) {
+				any_new_rule = any_new_rule || q.where != DesignerPlacement::WHERE_INLINE;
+			}
+			if (!any_new_rule) {
+				return first;
+			}
+		}
+	}
+	// The page's write is from the text as the user has it, with the class attributes in it.
+	bool page_written = false;
+	for (DesignerWrite &w : second.writes) {
+		if (w.file == p_page.html_file) {
+			w.old_text = original;
+			page_written = true;
+		}
+	}
+	if (!page_written) {
+		DesignerWrite w;
+		w.file = p_page.html_file;
+		w.old_text = original;
+		w.new_text = patched;
+		second.writes.insert(0, w);
+	}
+	if (r_classes) {
+		*r_classes = added;
+	}
+	return second;
+}
+
 // ---- Structure ----
 
 bool DesignerPatch::can_contain(const String &p_tag) {
@@ -570,6 +687,77 @@ Vector<SourceEdit> DesignerPatch::copy(const String &p_html, const HtmlSourceTre
 		SourceText::append_edits(all, edits);
 	}
 	return all;
+}
+
+Vector<String> DesignerPatch::extract(const String &p_html, const HtmlSourceTree &p_tree, const Vector<int> &p_nodes, String *r_error) {
+	Vector<String> out;
+	for (int n : outermost(p_tree, p_nodes)) {
+		const HtmlSourceNode &node = p_tree.get(n);
+		if (node.type != HtmlSourceNode::ELEMENT || !node.span.is_valid() || node.span.end > p_html.length()) {
+			if (r_error) {
+				*r_error = "The element has no source to copy.";
+			}
+			return Vector<String>();
+		}
+		const String old_indent = SourceText::only_space_before_on_line(p_html, node.span.begin) ? SourceText::line_indent(p_html, node.span.begin) : String();
+		out.push_back(SourceText::reindent_following_lines(p_html.substr(node.span.begin, node.span.end - node.span.begin).replace("\r\n", "\n"), old_indent, String()));
+	}
+	return out;
+}
+
+Vector<SourceEdit> DesignerPatch::paste(const String &p_html, const HtmlSourceTree &p_tree, const Vector<String> &p_markups, int p_parent, int p_before, String *r_error) {
+	Vector<SourceEdit> all;
+	for (const String &markup : p_markups) {
+		String error;
+		const Vector<SourceEdit> edits = HtmlSourcePatcher::insert_element(p_html, p_tree, p_parent, p_before, markup, &error);
+		if (!error.is_empty()) {
+			if (r_error) {
+				*r_error = error;
+			}
+			return Vector<SourceEdit>();
+		}
+		SourceText::append_edits(all, edits);
+	}
+	return all;
+}
+
+DesignerFileDrop DesignerPatch::file_drop(const String &p_file, const String &p_page, const String &p_component_tag, const Vector<String> &p_component_props) {
+	DesignerFileDrop out;
+	if (p_file.is_empty() || p_file.ends_with("/")) {
+		return out;
+	}
+	const String ext = p_file.get_extension().to_lower();
+	const String name = p_file.get_file();
+	if (!p_component_tag.is_empty()) {
+		String attrs;
+		for (const String &prop : p_component_props) {
+			attrs += vformat(" %s=\"\"", prop);
+		}
+		out.kind = DesignerFileDrop::COMPONENT;
+		out.markup = vformat("<%s%s></%s>", p_component_tag, attrs, p_component_tag);
+		out.label = vformat("<%s>", p_component_tag);
+		return out;
+	}
+	if (ext == "css") {
+		out.kind = DesignerFileDrop::STYLESHEET;
+		out.href = p_file.begins_with("res://") && p_page.begins_with("res://") ? p_page.get_base_dir().path_to_file(p_file) : p_file;
+		if (out.href.begins_with("./")) {
+			out.href = out.href.substr(2); // The sheet is beside the page.
+		}
+		out.markup = vformat("<link rel=\"stylesheet\" href=\"%s\">", out.href.replace("\"", "&quot;"));
+		out.label = vformat("style sheet %s", name);
+		return out;
+	}
+	static const char *const IMAGES[] = { "png", "jpg", "jpeg", "webp", "svg", "bmp", "tga" };
+	for (const char *image : IMAGES) {
+		if (ext == image) {
+			out.kind = DesignerFileDrop::IMAGE;
+			out.markup = vformat("<img src=\"%s\" alt=\"%s\">", p_file.replace("\"", "&quot;"), p_file.get_file().get_basename().replace("\"", "&quot;"));
+			out.label = vformat("image %s", name);
+			return out;
+		}
+	}
+	return out;
 }
 
 String DesignerPatch::copy_with_style(const String &p_html, const HtmlSourceTree &p_tree, const Vector<int> &p_nodes, const HashMap<int, Vector<StyleProperty>> &p_properties, Vector<int> &r_offsets, String *r_error) {

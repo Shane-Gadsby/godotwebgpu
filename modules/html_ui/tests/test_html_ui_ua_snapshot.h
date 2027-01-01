@@ -82,13 +82,13 @@ static String list_text(const SelectorList &p_list) {
 }
 
 static String selector_text(const Selector &p_selector) {
-	String s = vformat("spec%d pe%d h%d/%d/%d/%d:", (int)p_selector.specificity, (int)p_selector.pseudo_element, (int)p_selector.ancestor_hashes[0], (int)p_selector.ancestor_hashes[1], (int)p_selector.ancestor_hashes[2], (int)p_selector.ancestor_hashes[3]);
+	String s = vformat("spec%d pe%d:", (int)p_selector.specificity, (int)p_selector.pseudo_element);
 	for (const CompoundSelector &c : p_selector.compounds) {
 		s += vformat("[c%d", (int)c.combinator);
 		for (const SimpleSelector &ss : c.simple) {
-			s += vformat(" (t%d op%d ci%d ps%d pe%d n=%s v=%s a%d,%d", (int)ss.type, (int)ss.attr_op, ss.case_insensitive ? 1 : 0, (int)ss.pseudo, (int)ss.pseudo_element, String(ss.name), ss.value, (int)ss.nth_a, (int)ss.nth_b);
-			if (ss.argument) {
-				s += " arg" + list_text(*ss.argument);
+			s += vformat(" (t%d op%d ci%d ps%d pe%d n=%s v=%s a%d,%d", (int)ss.type, (int)ss.attr_op, ss.case_insensitive ? 1 : 0, (int)ss.pseudo, (int)ss.pseudo_element, String(ss.name), ss.value(), (int)ss.nth_a(), (int)ss.nth_b());
+			if (ss.argument()) {
+				s += " arg" + list_text(*ss.argument());
 			}
 			s += ")";
 		}
@@ -129,7 +129,7 @@ static String compare_sheets(const CssStyleSheetData &p_a, const CssStyleSheetDa
 		if (declarations_text(a.declarations) != declarations_text(b.declarations)) {
 			return where + ": declarations";
 		}
-		if (a.nested_rules != b.nested_rules || a.child_rules != b.child_rules || a.at_name != b.at_name || tokens_text(a.prelude) != tokens_text(b.prelude) || a.layer_names != b.layer_names || list_text(a.scope_start) != list_text(b.scope_start) || list_text(a.scope_end) != list_text(b.scope_end) || a.has_scope_end != b.has_scope_end || a.import_has_layer != b.import_has_layer || a.import_layer != b.import_layer || a.keyframes.size() != b.keyframes.size() || a.name != b.name) {
+		if (a.nested_rules != b.nested_rules || a.at().child_rules != b.at().child_rules || a.at().at_name != b.at().at_name || tokens_text(a.at().prelude) != tokens_text(b.at().prelude) || a.at().layer_names != b.at().layer_names || list_text(a.at().scope_start) != list_text(b.at().scope_start) || list_text(a.at().scope_end) != list_text(b.at().scope_end) || a.at().has_scope_end != b.at().has_scope_end || a.at().import_has_layer != b.at().import_has_layer || a.at().import_layer != b.at().import_layer || a.at().keyframes.size() != b.at().keyframes.size() || a.at().name != b.at().name) {
 			return where + ": at-rule fields";
 		}
 	}
@@ -215,7 +215,7 @@ static void index_text(const Index &u, const CssStyleSheetData *p_sheet0, const 
 		}
 		// The simple selector is told by its value, and a leaf's key must be found under that leaf's number.
 		const SimpleSelector &ss = *l.simple;
-		r_lines.push_back(vformat("leaf %d: tag=%s id=%s classes=%s t%d op%d ps%d n=%s v=%s a%d,%d arg%d key%d", i, String(l.tag), String(l.id), classes, (int)ss.type, (int)ss.attr_op, (int)ss.pseudo, String(ss.name), ss.value, (int)ss.nth_a, (int)ss.nth_b, ss.argument ? (int)ss.argument->selectors.size() : -1, u.fp_leaf_index.has(Impl::fp_leaf_key(ss, l)) ? u.fp_leaf_index[Impl::fp_leaf_key(ss, l)] : -1));
+		r_lines.push_back(vformat("leaf %d: tag=%s id=%s classes=%s t%d op%d ps%d n=%s v=%s a%d,%d arg%d key%d", i, String(l.tag), String(l.id), classes, (int)ss.type, (int)ss.attr_op, (int)ss.pseudo, String(ss.name), ss.value(), (int)ss.nth_a(), (int)ss.nth_b(), ss.argument() ? (int)ss.argument()->selectors.size() : -1, u.fp_leaf_index.has(Impl::fp_leaf_key(ss, l)) ? u.fp_leaf_index[Impl::fp_leaf_key(ss, l)] : -1));
 	}
 	r_lines.push_back(vformat("fp leaf index %d", (int)u.fp_leaf_index.size()));
 	r_lines.push_back("fp by tag " + bucket_text(u.fp_leaves_by_tag));
@@ -423,6 +423,13 @@ TEST_CASE("[HtmlUI][UaSnapshot] the comparison fails when a rule, a selector or 
 		CHECK(!UaSnapshot::read_standard(other.ptr(), other.size(), s.ptr(), StyleEngine::get_user_agent_source_for_test(false), sheet, index));
 		CHECK(index == nullptr);
 	}
+}
+
+TEST_CASE("[HtmlUI][UaSnapshot] the embedded sheet text carries no comments") {
+	// Every export template holds this text; the file's comments are left out at build time (css_properties_gen.py, embedded_css()).
+	const String source = StyleEngine::get_user_agent_source_for_test(false);
+	CHECK(source.contains("display"));
+	CHECK(!source.contains("/*"));
 }
 
 TEST_CASE("[HtmlUI][UaSnapshot] damaged bytes are refused or read, never crash") {

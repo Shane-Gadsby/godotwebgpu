@@ -50,7 +50,37 @@ uniform vec3 rain_color : source_color = vec3(0.75, 0.82, 0.9);
 uniform float opacity = 0.35;
 uniform float forward_scatter = 1.0;
 
+// The WeatherExclusion3D boxes: four vec4 each, three axes (xyz, w: minus the box's centre along it) and the half size.
+uniform vec4 exclusion_boxes[128];
+uniform int exclusion_count = 0;
+
 varying float v_alpha;
+
+// Whether the segment from a to b (world space) crosses any box: a streak that pokes into a room is dropped whole, as
+// its far end would show inside.
+bool in_exclusion(vec3 a, vec3 b) {
+	for (int i = 0; i < exclusion_count; i++) {
+		int k = i * 4;
+		vec4 ax = exclusion_boxes[k];
+		vec4 ay = exclusion_boxes[k + 1];
+		vec4 az = exclusion_boxes[k + 2];
+		vec3 half_size = exclusion_boxes[k + 3].xyz;
+		vec3 pa = vec3(dot(ax.xyz, a) + ax.w, dot(ay.xyz, a) + ay.w, dot(az.xyz, a) + az.w);
+		vec3 pb = vec3(dot(ax.xyz, b) + ax.w, dot(ay.xyz, b) + ay.w, dot(az.xyz, b) + az.w);
+		vec3 d = pb - pa;
+		vec3 inv = 1.0 / mix(d, vec3(1e-6), lessThan(abs(d), vec3(1e-6)));
+		vec3 t0 = (-half_size - pa) * inv;
+		vec3 t1 = (half_size - pa) * inv;
+		vec3 near_t = min(t0, t1);
+		vec3 far_t = max(t0, t1);
+		float enter = max(max(near_t.x, near_t.y), max(near_t.z, 0.0));
+		float leave = min(min(far_t.x, far_t.y), min(far_t.z, 1.0));
+		if (enter <= leave) {
+			return true;
+		}
+	}
+	return false;
+}
 
 uint pcg(uint v) {
 	uint state = v * 747796405u + 2891336453u;
@@ -98,6 +128,11 @@ void vertex() {
 	float near = smoothstep(0.4, 2.5, length(rel));
 	float ramp = clamp((density - h.w) * 10.0, 0.0, 1.0);
 	v_alpha = edge * near * ramp * (drop_width / width);
+	vec3 head_w = INV_VIEW_MATRIX[3].xyz + rel;
+	if (exclusion_count > 0 && in_exclusion(head_w, head_w - dir_w * len)) {
+		VERTEX = vec3(0.0);
+		v_alpha = 0.0;
+	}
 }
 
 void fragment() {

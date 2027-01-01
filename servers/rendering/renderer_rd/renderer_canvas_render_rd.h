@@ -313,6 +313,12 @@ class RendererCanvasRenderRD : public RendererCanvasRender {
 		RID sdf_index_buffer;
 		RID sdf_index_array;
 		bool sdf_is_lines;
+		// The CPU copy of the shape that the GI capture batches: a closed polygon's points and triangles, or the lines of one that
+		// is open or does not triangulate (both ends of each line, which the capture thickens).
+		Vector<Vector2> gi_points;
+		Vector<int> gi_triangles;
+		Vector<Vector2> gi_segments;
+		uint64_t gi_version = 0; // unique for every shape set, so that the GI capture's cache sees a change.
 	};
 
 	struct LightUniform {
@@ -333,6 +339,7 @@ class RendererCanvasRenderRD : public RendererCanvasRender {
 	};
 
 	RID_Owner<OccluderPolygon> occluder_polygon_owner;
+	uint64_t occluder_gi_version = 0;
 
 	enum ShadowRenderMode {
 		SHADOW_RENDER_MODE_DIRECTIONAL_SHADOW,
@@ -647,6 +654,7 @@ class RendererCanvasRenderRD : public RendererCanvasRender {
 		RID tiled_lights_buffer; // the screen tile light lists (tiled lights, task 546), grown when a larger render needs it
 		uint32_t tiled_lights_buffer_words = 0;
 		CanvasLighting2D::TileLists tiled_lists;
+		CanvasLighting2D::LightGrid light_grid; // the render's positional lights by where they are, built with the light buffer (task 949)
 		RID canvas_state_buffer;
 		RID shadow_sampler;
 		RID shadow_texture;
@@ -675,6 +683,8 @@ class RendererCanvasRenderRD : public RendererCanvasRender {
 	LocalVector<Vector2i> items_shift; // parallel to items[]: for a run's items, the shift of their group; all zero outside a _render_batch_items() call
 	bool items_shifted = false;
 	uint32_t record_group_shift = 0; // for _record_item_commands(): the shift of the item it records, packed (lights[0] of its instances)
+	int light_stats_printed = 0;
+	String last_light_stats;
 	CanvasLighting2D::FrameState lighting_2d; // light selection, the order-independent blend and the directional masks of this canvas_render_items() (task 538)
 	bool lighting_tiled_item_checks = false; // with lighting_tiled_lights: the shader must check each light against the item's light mask and z (task 588)
 	bool lighting_tiled_lights = false; // this canvas_render_items() reads its lights from the screen tile lists (task 546)
@@ -689,7 +699,10 @@ class RendererCanvasRenderRD : public RendererCanvasRender {
 	int lighting_gi_item_mask = 0;
 	float lighting_gi_scale = 1.0f; // GI pixels per viewport pixel
 	RID _gi_bound_texture; // what _create_base_uniform_set() binds at binding 10 for the render target it makes the set of
-	void _gi_update(RID p_to_render_target, Item *p_item_list, const Transform2D &p_canvas_transform, RSE::CanvasItemTextureFilter p_default_filter, RSE::CanvasItemTextureRepeat p_default_repeat, bool p_snap_2d_vertices_to_pixel);
+	// The items that stand for the lights with gi_contribute in the GI capture, kept from frame to frame.
+	LocalVector<Item *> gi_light_items;
+	void _gi_draw_occluders(RID p_to_render_target, const Transform2D &p_canvas_transform);
+	void _gi_update(RID p_to_render_target, Item *p_item_list, Light *p_light_list, const Transform2D &p_canvas_transform, RSE::CanvasItemTextureFilter p_default_filter, RSE::CanvasItemTextureRepeat p_default_repeat, bool p_snap_2d_vertices_to_pixel);
 
 	bool lighting_ambient_occlusion = false; // the viewport's LightingEnvironment2D asks for ambient occlusion in this canvas_render_items() (task 543)
 
@@ -915,7 +928,7 @@ public:
 	RID light_create() override;
 	void light_set_texture(RID p_rid, RID p_texture) override;
 	void light_set_use_shadow(RID p_rid, bool p_enable) override;
-	void light_update_shadow(RID p_rid, int p_shadow_index, const Transform2D &p_light_xform, int p_light_mask, float p_near, float p_far, LightOccluderInstance *p_occluders, const Rect2 &p_light_rect) override;
+	void light_update_shadow(RID p_rid, int p_shadow_index, const Transform2D &p_light_xform, int p_light_mask, float p_near, float p_far, LightOccluderInstance *p_occluders, const Rect2 &p_light_rect, float p_filter_reach) override;
 	void light_update_directional_shadow(RID p_rid, int p_shadow_index, const Transform2D &p_light_xform, int p_light_mask, float p_cull_distance, const Rect2 &p_clip_rect, LightOccluderInstance *p_occluders) override;
 
 	virtual void render_sdf(RID p_render_target, LightOccluderInstance *p_occluders) override;

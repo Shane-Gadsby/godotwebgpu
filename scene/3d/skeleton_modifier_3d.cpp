@@ -116,7 +116,11 @@ void SkeletonModifier3D::_set_active(bool p_active) {
 }
 
 void SkeletonModifier3D::set_influence(real_t p_influence) {
+	if (influence == p_influence) {
+		return;
+	}
 	influence = p_influence;
+	_force_update_skeleton_skin();
 }
 
 real_t SkeletonModifier3D::get_influence() const {

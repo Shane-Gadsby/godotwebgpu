@@ -698,6 +698,29 @@ TEST_CASE("[HtmlUI][Language] diagnostics: CSS in a <style> element and a style 
 	CHECK(doc->get_diagnostics().size() == 3);
 }
 
+TEST_CASE("[HtmlUI][Language] diagnostics: :host and :host() are valid selectors in a component and in a page (they match nothing in a page); :host-context() is still reported") {
+	const String html = "<style>:host { display: block; } :host(:hover), :host(.on) { color: red; } :host-context(.x) { color: blue; } .a:host { color: green; }</style><div></div>";
+	const Ref<LangDocument> component = analyse("res://components/ui-bar.html", html);
+	int in_component = 0;
+	for (const LangDiagnostic &d : component->get_diagnostics()) {
+		if (d.code == "css.invalid-selector") {
+			in_component++;
+			const String text = ranged(component, d.range);
+			const bool expected = text.begins_with(":host-context");
+			CHECK_MESSAGE(expected, text);
+		}
+	}
+	CHECK_EQ(in_component, 1); // :host-context() is still reported (a rule on `.a:host` is valid, as in Chrome, and matches nothing)
+	int in_page = 0;
+	const Ref<LangDocument> page = analyse("res://page.html", html);
+	for (const LangDiagnostic &d : page->get_diagnostics()) {
+		if (d.code == "css.invalid-selector") {
+			in_page++;
+		}
+	}
+	CHECK_EQ(in_page, 1); // a page's `:host { }` is valid too (Tailwind 4 and Pico write `:root, :host`); only :host-context() is not understood
+}
+
 TEST_CASE("[HtmlUI][Language] diagnostics: markup problems") {
 	{
 		const String html = "<div><span>text</div>\n</p>\n<input disabled disabled>\n<p bind:wat=\"x\" on:click=\"\"></p>\n";
@@ -717,6 +740,9 @@ TEST_CASE("[HtmlUI][Language] diagnostics: markup problems") {
 		const LangDiagnostic *empty = find_diagnostic(doc, "html.empty-handler");
 		REQUIRE(empty != nullptr);
 		CHECK(ranged(doc, empty->range) == "on:click=\"\"");
+		// The kinds that go beside bind:for are known (bind:virtual was once reported as a typo).
+		const Ref<LangDocument> beside_for = analyse("res://m.html", "<ul><template bind:for=\"i in items\" bind:key=\"i\" bind:virtual=\"48px\" bind:overscan=\"6\" bind:move=\"1s\" bind:leave=\"1s\"><li>{{ i }}</li></template></ul>");
+		CHECK(find_diagnostic(beside_for, "html.unknown-binding") == nullptr);
 		// A <p> and <li> need no end tag.
 		CHECK(find_diagnostic(analyse("res://m.html", "<ul><li>a<li>b</ul><p>x"), "html.unclosed-tag") == nullptr);
 	}
@@ -1099,7 +1125,7 @@ TEST_CASE("[HtmlUI][Language] the token at a caret: inside wins, then the one be
 	CHECK(!LangCatalog::is_known_binding("style"));
 	CHECK(!LangCatalog::is_known_binding("text.x"));
 	CHECK(!LangCatalog::is_known_binding("wat"));
-	CHECK(LangCatalog::get_binding_kinds().size() == 14);
+	CHECK(LangCatalog::get_binding_kinds().size() == 16);
 }
 
 // ---- The index ----
@@ -1942,7 +1968,7 @@ TEST_CASE("[HtmlUI][Language][Index] a snapshot taken before an edit does not se
 	CHECK(usages_after_in_page == 0);
 }
 
-TEST_CASE("[HtmlUI][Language][Index] cost: a 200 file project is indexed in one batch, one changed file is patched, a query takes microseconds") {
+TEST_CASE_TIMING("[HtmlUI][Language][Index] cost: a 200 file project is indexed in one batch, one changed file is patched, a query takes microseconds") {
 	// 90 pages of 40 elements, 70 sheets of 150 rules, 40 scripts of 12 functions: 200 files.
 	Vector<String> paths;
 	Vector<String> texts;

@@ -58,7 +58,7 @@
 #include "modules/modules_enabled.gen.h" // IWYU pragma: keep. For mono.
 #include "modules/svg/image_loader_svg.h"
 
-Error EditorExportPlatformWeb::_extract_template(const String &p_template, const String &p_dir, const String &p_name, bool pwa, bool p_webgl_half) {
+Error EditorExportPlatformWeb::_extract_template(const String &p_template, const String &p_dir, const String &p_name, bool pwa, bool p_webgl_half, bool p_keep_glue) {
 	Ref<FileAccess> io_fa;
 	zlib_filefunc_def io = zipio_create_io(&io_fa);
 	unzFile pkg = unzOpen2(p_template.utf8().get_data(), &io);
@@ -104,7 +104,10 @@ Error EditorExportPlatformWeb::_extract_template(const String &p_template, const
 				continue;
 			}
 		} else if (file == "godot.glue.js") {
-			continue; // Only a fallback export loads it.
+			if (!p_keep_glue) {
+				continue; // Only a fallback export loads it on its own.
+			}
+			dst_file = WebRenderer::get_webgpu_glue(p_name);
 		}
 		Vector<uint8_t> data;
 		data.resize(info.uncompressed_size);
@@ -127,6 +130,28 @@ Error EditorExportPlatformWeb::_extract_template(const String &p_template, const
 	} while (unzGoToNextFile(pkg) == UNZ_OK);
 	unzClose(pkg);
 	return OK;
+}
+
+// A fallback export's <name>.js as its template has it is the WebGPU build's glue followed by the Engine class. Leaves only
+// the Engine class in it, so a start downloads the glue of the build it runs and no other. A template without the glue
+// alone (an older custom one) leaves <name>.js whole, and the shell then loads nothing beside it.
+Error EditorExportPlatformWeb::_split_webgpu_glue(const String &p_dir, const String &p_name) {
+	const String glue_path = p_dir.path_join(WebRenderer::get_webgpu_glue(p_name));
+	if (!FileAccess::exists(glue_path)) {
+		return OK;
+	}
+	const String js_path = p_dir.path_join(p_name + ".js");
+	const Vector<uint8_t> glue = FileAccess::get_file_as_bytes(glue_path);
+	const Vector<uint8_t> js = FileAccess::get_file_as_bytes(js_path);
+	if (glue.is_empty() || js.size() <= glue.size() || memcmp(js.ptr(), glue.ptr(), glue.size()) != 0) {
+		DirAccess::remove_absolute(glue_path);
+		return OK;
+	}
+	int from = glue.size();
+	while (from < js.size() && (js[from] == '\r' || js[from] == '\n')) {
+		from++;
+	}
+	return _write_or_error(js.ptr() + from, js.size() - from, js_path);
 }
 
 Error EditorExportPlatformWeb::_write_or_error(const uint8_t *p_content, int p_size, String p_path) {
@@ -246,8 +271,13 @@ void EditorExportPlatformWeb::_fix_html(Vector<uint8_t> &p_html, const Ref<Edito
 		args.push_back(flags[i]);
 	}
 	config["canvasResizePolicy"] = p_preset->get("html/canvas_resize_policy");
+	config["canvasMaxPixelRatio"] = p_preset->get("html/canvas_max_pixel_ratio");
+	config["canvasMaxPixels"] = p_preset->get("html/canvas_max_pixels");
 	config["experimentalVK"] = p_preset->get("html/experimental_virtual_keyboard");
 	config["focusCanvas"] = p_preset->get("html/focus_canvas_on_start");
+	// In the order of the option's enum hint.
+	static const char *power_preferences[] = { "high-performance", "low-power", "default" };
+	config["powerPreference"] = power_preferences[CLAMP(int(p_preset->get("html/power_preference")), 0, 2)];
 	config["fullscreenOnFirstTap"] = p_preset->get("html/fullscreen_on_first_tap");
 	config["gdextensionLibs"] = libs;
 	config["executable"] = p_name;
@@ -268,15 +298,21 @@ void EditorExportPlatformWeb::_fix_html(Vector<uint8_t> &p_html, const Ref<Edito
 		config["shaderPack"] = p_name + ".shaders.pck";
 	}
 	// Present only when _save_texture_packs() wrote them: one pack per VRAM
-	// compression family, keyed by family. The shell fetches the one the device
-	// samples (or "bc" when it samples none, which the engine then decompresses)
-	// as <main pack>.textures.pck, which the engine mounts beside the main pack.
+	// compression family, keyed by family, plus "bytes": what each format in them would take decompressed.
+	// The shell fetches the one that leaves the device the least to decompress
+	// (Engine.pickTexturePack) as <main pack>.textures.pck, which the engine
+	// mounts beside the main pack.
 	if (!p_texture_packs.is_empty()) {
 		config["texturePacks"] = p_texture_packs;
 	}
-	// Present only when _save_shader_extras() wrote one; fetched after start.
+	// Present only when _save_shader_extras() wrote one; fetched when a shader in it is first used.
 	if (p_file_sizes.has(p_name + ".shaders_extra.bin")) {
 		config["shaderExtras"] = p_name + ".shaders_extra.bin";
+	}
+	// Present only when _split_webgpu_glue() left <name>.js as the Engine class alone.
+	if (p_file_sizes.has(WebRenderer::get_webgpu_glue(p_name)) && config.has("webglFallback")) {
+		Dictionary fallback = config["webglFallback"];
+		fallback["webgpuGlue"] = WebRenderer::get_webgpu_glue(p_name);
 	}
 	config["ensureCrossOriginIsolationHeaders"] = (bool)p_preset->get("progressive_web_app/ensure_cross_origin_isolation_headers");
 
@@ -489,6 +525,9 @@ Error EditorExportPlatformWeb::_build_pwa(const Ref<EditorExportPreset> &p_prese
 	}
 	if (WebRenderer::get_plan(p_preset->get("variant/renderer")).has_fallback) {
 		// The WebGL 2 build of a fallback export, fetched only by a browser without WebGPU.
+		if (FileAccess::exists(dir.path_join(WebRenderer::get_webgpu_glue(name)))) {
+			opt_cache_files.push_back(WebRenderer::get_webgpu_glue(name));
+		}
 		opt_cache_files.push_back(name + ".webgl.js");
 		opt_cache_files.push_back(name + ".webgl.wasm");
 		if (extensions) {
@@ -636,7 +675,11 @@ void EditorExportPlatformWeb::get_export_options(List<ExportOption> *r_options) 
 	r_options->push_back(ExportOption(PropertyInfo(Variant::STRING, "html/custom_html_shell", PROPERTY_HINT_FILE, "*.html"), ""));
 	r_options->push_back(ExportOption(PropertyInfo(Variant::STRING, "html/head_include", PROPERTY_HINT_MULTILINE_TEXT, "monospace,no_wrap"), ""));
 	r_options->push_back(ExportOption(PropertyInfo(Variant::INT, "html/canvas_resize_policy", PROPERTY_HINT_ENUM, "None,Project,Adaptive"), 2));
+	// -1 is automatic: the ceilings of the renderer the browser ends up running (none for WebGPU).
+	r_options->push_back(ExportOption(PropertyInfo(Variant::FLOAT, "html/canvas_max_pixel_ratio", PROPERTY_HINT_RANGE, "-1,4,0.01,or_greater"), -1.0));
+	r_options->push_back(ExportOption(PropertyInfo(Variant::INT, "html/canvas_max_pixels", PROPERTY_HINT_RANGE, "-1,8294400,1,or_greater,suffix:px"), -1));
 	r_options->push_back(ExportOption(PropertyInfo(Variant::BOOL, "html/focus_canvas_on_start"), true));
+	r_options->push_back(ExportOption(PropertyInfo(Variant::INT, "html/power_preference", PROPERTY_HINT_ENUM, "High Performance,Low Power,Default"), 0));
 	r_options->push_back(ExportOption(PropertyInfo(Variant::BOOL, "html/fullscreen_on_first_tap"), true));
 	// Index 0 follows display/window/handheld/orientation; index N is ScreenOrientation N - 1.
 	r_options->push_back(ExportOption(PropertyInfo(Variant::INT, "html/orientation", PROPERTY_HINT_ENUM, "Project Setting,Landscape,Portrait,Reverse Landscape,Reverse Portrait,Sensor Landscape,Sensor Portrait,Sensor"), 0));
@@ -732,6 +775,8 @@ void EditorExportPlatformWeb::get_export_options(List<ExportOption> *r_options) 
 	// option. Presets created before this default changed therefore keep their
 	// stored `false` — the export warning below is what tells their owner.
 	r_options->push_back(ExportOption(PropertyInfo(Variant::BOOL, "shader_baker/enabled"), true));
+	// Off: an editor without wgsl_convert_cli beside it refuses the export rather than ship unbaked shaders.
+	r_options->push_back(ExportOption(PropertyInfo(Variant::BOOL, "shader_baker/allow_unbaked"), false));
 	// Ship the baked cache as <name>.shaders.pck instead of inside <name>.pck.
 	// The shader cache is two thirds of a baked pck and changes only when the
 	// shaders do, so a deploy that uploads whole files (scp, S3, a zip) then
@@ -748,10 +793,12 @@ void EditorExportPlatformWeb::get_export_options(List<ExportOption> *r_options) 
 
 	// WebGL 2 cannot take precompiled shaders, so nothing can be baked; the browser compiles each program the first time
 	// something is drawn with it. With this on, the export lists the programs the game uses and the build compiles them
-	// before its first frame (drivers/gles3/shader_warmup_gles3.h, webgpu_notes/TASKS.md, board task 382). Off by
-	// default: loading takes longer and every compiled program stays in the GPU's memory.
+	// while it loads (drivers/gles3/shader_warmup_gles3.h, webgpu_notes/TASKS.md, board task 382). It waits for those of
+	// its first frames and compiles the rest behind itself, so a long list does not hold the first scene. Off by default:
+	// loading takes longer and every compiled program stays in the GPU's memory.
 	r_options->push_back(ExportOption(PropertyInfo(Variant::BOOL, "shader_warmup/compile_shaders_while_loading"), false));
 	r_options->push_back(ExportOption(PropertyInfo(Variant::BOOL, "shader_warmup/record_scenes"), true));
+	r_options->push_back(ExportOption(PropertyInfo(Variant::BOOL, "shader_warmup/wait_for_all_shaders"), false));
 	r_options->push_back(ExportOption(PropertyInfo(Variant::ARRAY, "shader_warmup/extra_lists", PROPERTY_HINT_ARRAY_TYPE, itos(Variant::STRING) + "/" + itos(PROPERTY_HINT_GLOBAL_FILE) + ":*.glshaders"), Array()));
 }
 
@@ -788,7 +835,7 @@ bool EditorExportPlatformWeb::get_export_option_visibility(const EditorExportPre
 		return p_preset->get("vram_texture_compression/for_desktop").operator bool() && p_preset->get("vram_texture_compression/for_mobile").operator bool();
 	}
 
-	if (p_option == "shader_baker/separate_pack" || p_option == "shader_baker/variant_pruning") {
+	if (p_option == "shader_baker/allow_unbaked" || p_option == "shader_baker/separate_pack" || p_option == "shader_baker/variant_pruning") {
 		return p_preset->get("shader_baker/enabled").operator bool();
 	}
 
@@ -893,6 +940,99 @@ Ref<Texture2D> EditorExportPlatformWeb::get_logo() const {
 	return logo;
 }
 
+// WebGPU fork: the baker shells out to wgsl_convert_cli, which it looks for beside the editor executable. Without it
+// nothing is baked and the game converts every shader in the browser (237 stages: 3.9 s to the first frame against 1.4 s
+// baked, board task 791). Warnings about that went unread (task 1001), so the export is refused unless the preset turns
+// shader_baker/allow_unbaked on.
+String EditorExportPlatformWeb::get_wgsl_converter_problem(const String &p_search_dir) {
+#ifdef WEBGPU_SHADER_BAKER_ENABLED
+	// The same place and name as _find_wgsl_convert_cli() in drivers/webgpu/wgsl_bake_subprocess.cpp. That file is an input of
+	// the shader toolchain id, so this check lives here and a change to it does not split editors from templates.
+#ifdef WINDOWS_ENABLED
+	const String looked_for = p_search_dir.path_join("wgsl_convert_cli.exe");
+#else
+	const String looked_for = p_search_dir.path_join("wgsl_convert_cli");
+#endif
+	if (FileAccess::exists(looked_for)) {
+		return String();
+	}
+	// Short lines: the export dialog shows each as its own item and trims what does not fit.
+	return TTR("The shader baker's tool \"wgsl_convert_cli\" was not found, so no shaders can be baked.") + "\n" +
+			TTR("Without them the game converts every shader in the browser and starts several seconds slower.") + "\n" +
+			vformat(TTR("It must be beside the editor executable: \"%s\""), looked_for) + "\n" +
+			TTR("Get it from this editor's release archive, or build it with drivers/webgpu/wgsl_cli/build.sh.") + "\n" +
+			TTR("To export unbaked on purpose, turn \"shader_baker/allow_unbaked\" on (or \"shader_baker/enabled\" off).");
+#else
+	return String();
+#endif
+}
+
+String EditorExportPlatformWeb::get_wgsl_converter_problem() {
+#ifdef WEBGPU_SHADER_BAKER_ENABLED
+	return get_wgsl_converter_problem(OS::get_singleton()->get_executable_path().get_base_dir());
+#else
+	return String();
+#endif
+}
+
+// WebGPU fork: the baker also needs the editor's own RenderingDevice renderer (ShaderBakerExportPlugin::_is_active()).
+// `--headless` has no GPU device to make one with, and a Compatibility editor has none either. Such an export bakes
+// nothing and everything else about it works, so the game translates every shader on the player's machine (about 5 s
+// against 1.6 s on the Tuckr fixture, board task 511).
+String EditorExportPlatformWeb::_get_unbaked_problem() {
+	const String converter_problem = get_wgsl_converter_problem();
+	if (!converter_problem.is_empty()) {
+		return converter_problem;
+	}
+	if (RendererSceneRenderRD::get_singleton() != nullptr && RendererRD::MaterialStorage::get_singleton() != nullptr) {
+		return String();
+	}
+	return TTR("This editor has no RenderingDevice renderer to bake shaders with, so no shaders can be baked.") + "\n" +
+			TTR("It was started with --headless, which has no GPU device, or it runs Compatibility.") + "\n" +
+			TTR("Without them the game converts every shader in the browser and starts several seconds slower.") + "\n" +
+			TTR("Export from an editor with a display (without one: xvfb-run and --rendering-driver vulkan).") + "\n" +
+			TTR("To export unbaked on purpose, turn \"shader_baker/allow_unbaked\" on (or \"shader_baker/enabled\" off).");
+}
+
+String EditorExportPlatformWeb::_get_unbaked_export_error(const Ref<EditorExportPreset> &p_preset) const {
+	if (!bool(p_preset->get("shader_baker/enabled")) || bool(p_preset->get("shader_baker/allow_unbaked")) || !_get_renderer_plan(p_preset).webgpu_shader_files) {
+		return String();
+	}
+	return _get_unbaked_problem();
+}
+
+bool EditorExportPlatformWeb::_refuse_unbaked_export(const Ref<EditorExportPreset> &p_preset) {
+	const String problem = _get_unbaked_export_error(p_preset);
+	if (problem.is_empty()) {
+		return false;
+	}
+	add_message(EXPORT_MESSAGE_ERROR, TTR("Shader Baker"), problem);
+	return true;
+}
+
+Error EditorExportPlatformWeb::export_pack(const Ref<EditorExportPreset> &p_preset, bool p_debug, const String &p_path, BitField<EditorExportPlatform::DebugFlags> p_flags) {
+	return _refuse_unbaked_export(p_preset) ? ERR_UNCONFIGURED : EditorExportPlatform::export_pack(p_preset, p_debug, p_path, p_flags);
+}
+
+Error EditorExportPlatformWeb::export_zip(const Ref<EditorExportPreset> &p_preset, bool p_debug, const String &p_path, BitField<EditorExportPlatform::DebugFlags> p_flags) {
+	return _refuse_unbaked_export(p_preset) ? ERR_UNCONFIGURED : EditorExportPlatform::export_zip(p_preset, p_debug, p_path, p_flags);
+}
+
+Error EditorExportPlatformWeb::export_pack_patch(const Ref<EditorExportPreset> &p_preset, bool p_debug, const String &p_path, const Vector<String> &p_patches, BitField<EditorExportPlatform::DebugFlags> p_flags) {
+	return _refuse_unbaked_export(p_preset) ? ERR_UNCONFIGURED : EditorExportPlatform::export_pack_patch(p_preset, p_debug, p_path, p_patches, p_flags);
+}
+
+Error EditorExportPlatformWeb::export_zip_patch(const Ref<EditorExportPreset> &p_preset, bool p_debug, const String &p_path, const Vector<String> &p_patches, BitField<EditorExportPlatform::DebugFlags> p_flags) {
+	return _refuse_unbaked_export(p_preset) ? ERR_UNCONFIGURED : EditorExportPlatform::export_zip_patch(p_preset, p_debug, p_path, p_patches, p_flags);
+}
+
+String EditorExportPlatformWeb::get_export_option_warning(const EditorExportPreset *p_preset, const StringName &p_name) const {
+	if (p_name == "shader_baker/enabled" && bool(p_preset->get("shader_baker/enabled")) && WebRenderer::get_plan(p_preset->get("variant/renderer")).webgpu_shader_files) {
+		return _get_unbaked_problem();
+	}
+	return String();
+}
+
 bool EditorExportPlatformWeb::has_valid_export_configuration(const Ref<EditorExportPreset> &p_preset, String &r_error, bool &r_missing_templates, bool p_debug) const {
 #ifdef MODULE_MONO_ENABLED
 	// Don't check for additional errors, as this particular error cannot be resolved.
@@ -949,6 +1089,11 @@ bool EditorExportPlatformWeb::has_valid_export_configuration(const Ref<EditorExp
 	valid = dvalid || rvalid;
 	r_missing_templates = !valid;
 
+	const String unbaked_error = _get_unbaked_export_error(p_preset);
+	if (!unbaked_error.is_empty()) {
+		err += unbaked_error + "\n";
+	}
+
 	// WebGPU fork: the shader baker keys its cache on the editor's commit, so a template from any other commit
 	// (an editor updated without its templates, or templates from another local build) finds none of the baked
 	// shaders and compiles every one at load: 60-100 s instead of a few. Exporting still works, so this is a
@@ -976,7 +1121,7 @@ bool EditorExportPlatformWeb::has_valid_export_configuration(const Ref<EditorExp
 		r_error = err;
 	}
 
-	return valid;
+	return valid && unbaked_error.is_empty();
 #endif // !MODULE_MONO_ENABLED
 }
 
@@ -1024,13 +1169,14 @@ bool EditorExportPlatformWeb::has_valid_project_configuration(const Ref<EditorEx
 		// Shader.new() + set_code().
 		if (!p_preset->get("shader_baker/enabled").operator bool()) {
 			err += TTR("\"Shader Baker\" (shader_baker/enabled) is disabled. Exported WebGPU games will do significant shader-compilation work on the player's machine at load time, which can look like a freeze on first launch. Enabling it moves most of that work to export time instead.") + "\n";
-		} else if (RendererSceneRenderRD::get_singleton() == nullptr) {
-			// ShaderBakerExportPlugin::_is_active() silently requires the *editor's own
-			// currently running* renderer to be RD-based (Vulkan/Metal/D3D12) -- if the
-			// editor itself is running under GL Compatibility, exporting bakes zero
-			// shaders with no error at all (see webgpu_notes/TASKS.md's shader baking
-			// task for how easy this was to hit and how confusing the silent failure was).
-			err += TTR("\"Shader Baker\" is enabled, but the editor is not currently running with a RenderingDevice-based renderer (Vulkan/Metal/D3D12). Baking will silently produce zero baked shaders. Restart the editor with --rendering-driver vulkan (or switch Advanced Settings > Rendering > Renderer to Forward+/Mobile) before exporting.") + "\n";
+		}
+		// An export that cannot bake is refused (has_valid_export_configuration()); this is the warning left when the
+		// preset allows it.
+		if (p_preset->get("shader_baker/enabled").operator bool() && p_preset->get("shader_baker/allow_unbaked").operator bool() && renderer_plan.webgpu_shader_files) {
+			const String unbaked_problem = _get_unbaked_problem();
+			if (!unbaked_problem.is_empty()) {
+				err += unbaked_problem + "\n";
+			}
 		}
 	}
 
@@ -1047,7 +1193,7 @@ List<String> EditorExportPlatformWeb::get_binary_extensions(const Ref<EditorExpo
 	return list;
 }
 
-Error EditorExportPlatformWeb::_save_shader_pack(const Ref<EditorExportPreset> &p_preset, const String &p_path, bool &r_written) {
+Error EditorExportPlatformWeb::_save_shader_pack(const Ref<EditorExportPreset> &p_preset, const String &p_path, const ShaderExtrasEntries &p_extras, bool &r_written) {
 	r_written = false;
 
 	// The shader baker is one export plugin among the registered ones; when the
@@ -1060,8 +1206,17 @@ Error EditorExportPlatformWeb::_save_shader_pack(const Ref<EditorExportPreset> &
 			files.append_array(baker->take_separate_pack_files());
 		}
 	}
-	if (files.is_empty()) {
+	if (files.is_empty() && p_extras.is_empty()) {
 		return OK;
+	}
+
+	// What the deferred extras hold, so the engine can tell a shader in them from one that is nowhere
+	// without downloading them (ShaderRD::_open_from_extras()). Written beside the cache files it lists.
+	if (!p_extras.is_empty()) {
+		ShaderBakerExportPlugin::SeparatePackFile listing;
+		listing.path = ShaderRD::get_shader_cache_user_dir().path_join(ShaderRD::get_shader_cache_extras_index_name());
+		listing.data = ShaderRD::build_shader_cache_extras(p_extras, true);
+		files.push_back(listing);
 	}
 
 	// Sorted by path so the pack's bytes depend only on its contents: a deploy
@@ -1099,6 +1254,9 @@ Error EditorExportPlatformWeb::_save_shader_pack(const Ref<EditorExportPreset> &
 struct WebTexturePackFiles {
 	Vector<ShaderBakerExportPlugin::SeparatePackFile> bc;
 	Vector<ShaderBakerExportPlugin::SeparatePackFile> etc2_astc;
+	// What the packs' files of each family would take decompressed (roughly), for the page to pick the pack
+	// that leaves the device the least of that. HDR ASTC is a family of its own: a device can sample ASTC without it.
+	HashMap<String, int64_t> family_bytes;
 };
 static WebTexturePackFiles *web_texture_pack_files = nullptr;
 
@@ -1126,6 +1284,20 @@ Error EditorExportPlatformWeb::_save_pack_file_split_textures(const Ref<EditorEx
 				file.path = path;
 				file.data = p_data;
 				target->push_back(file);
+				// An imported file is named "<source file>-<hash>.<family>.<type>".
+				const String source = path.get_file().get_basename().get_basename();
+				const String source_extension = source.substr(0, source.rfind_char('-')).get_extension().to_lower();
+				const bool hdr = source_extension == "hdr" || source_extension == "exr";
+				// BC7, DXT, ETC2 and ASTC 4x4 decode to 4 times their size, BC6H to 8 times and HDR ASTC (8x8 blocks) to 32.
+				int64_t decoded_scale = 4;
+				String counted_as = family;
+				if (hdr && family == "bptc") {
+					decoded_scale = 8;
+				} else if (hdr && family == "astc") {
+					decoded_scale = 32;
+					counted_as = "astc_hdr";
+				}
+				web_texture_pack_files->family_bytes[counted_as] += p_data.size() * decoded_scale;
 				return OK;
 			}
 		}
@@ -1171,12 +1343,17 @@ Error EditorExportPlatformWeb::_save_texture_packs(const String &p_base_path, Di
 		r_texture_packs[family.key] = pack_path.get_file();
 		print_verbose(vformat("Web export: wrote %d imported textures to '%s'.", family.files->size(), pack_path));
 	}
+	if (!r_texture_packs.is_empty()) {
+		Dictionary bytes;
+		for (const KeyValue<String, int64_t> &E : web_texture_pack_files->family_bytes) {
+			bytes[E.key] = E.value;
+		}
+		r_texture_packs["bytes"] = bytes;
+	}
 	return OK;
 }
 
-Error EditorExportPlatformWeb::_save_shader_extras(const String &p_path, bool &r_written) {
-	r_written = false;
-
+EditorExportPlatformWeb::ShaderExtrasEntries EditorExportPlatformWeb::_take_shader_extras() {
 	Vector<ShaderBakerExportPlugin::SeparatePackFile> files;
 	for (const Ref<EditorExportPlugin> &plugin : EditorExport::get_singleton()->get_export_plugins()) {
 		ShaderBakerExportPlugin *baker = Object::cast_to<ShaderBakerExportPlugin>(plugin.ptr());
@@ -1184,14 +1361,11 @@ Error EditorExportPlatformWeb::_save_shader_extras(const String &p_path, bool &r
 			files.append_array(baker->take_extras_pack_files());
 		}
 	}
-	if (files.is_empty()) {
-		return OK;
-	}
 
 	// Keyed by the path relative to the shader cache, which is what the runtime
 	// looks up (ShaderRD::_open_from_extras()); sorted for stable bytes.
 	const String cache_prefix = ShaderRD::get_shader_cache_user_dir() + "/";
-	Vector<Pair<String, Vector<uint8_t>>> entries;
+	ShaderExtrasEntries entries;
 	for (const ShaderBakerExportPlugin::SeparatePackFile &file : files) {
 		ERR_CONTINUE_MSG(!file.path.begins_with(cache_prefix), vformat("Shader extras file '%s' is outside the shader cache.", file.path));
 		entries.push_back(Pair<String, Vector<uint8_t>>(file.path.trim_prefix(cache_prefix), file.data));
@@ -1202,6 +1376,15 @@ Error EditorExportPlatformWeb::_save_shader_extras(const String &p_path, bool &r
 		}
 	};
 	entries.sort_custom<ByPath>();
+	return entries;
+}
+
+Error EditorExportPlatformWeb::_save_shader_extras(const String &p_path, const ShaderExtrasEntries &p_extras, bool &r_written) {
+	r_written = false;
+	if (p_extras.is_empty()) {
+		return OK;
+	}
+	const ShaderExtrasEntries &entries = p_extras;
 
 	Ref<FileAccess> f = FileAccess::open(p_path, FileAccess::WRITE);
 	if (f.is_null()) {
@@ -1263,6 +1446,7 @@ static const WebNativeOnlyMarker web_native_only_markers[] = {
 	{ "scaling_3d_mode = 7", WEB_NATIVE_ONLY_FSR3 },
 	{ "fsr3_frame_generation", WEB_NATIVE_ONLY_FSR3_FRAME_GENERATION },
 	{ "\"generate/virtual_geometry\": true", WEB_NATIVE_ONLY_VIRTUAL_GEOMETRY },
+	{ "\"generate/virtual_geometry\": 1", WEB_NATIVE_ONLY_VIRTUAL_GEOMETRY },
 	{ "generate_virtual_geometry", WEB_NATIVE_ONLY_VIRTUAL_GEOMETRY },
 	{ "set_virtual_geometry", WEB_NATIVE_ONLY_VIRTUAL_GEOMETRY },
 	{ "gpu_driven_enabled", WEB_NATIVE_ONLY_GPU_DRIVEN },
@@ -1521,6 +1705,11 @@ Error EditorExportPlatformWeb::export_project(const Ref<EditorExportPreset> &p_p
 		return ERR_FILE_BAD_PATH;
 	}
 
+	// Also here, for the callers that do not ask can_export() first (Run in Browser, scripts).
+	if (_refuse_unbaked_export(p_preset)) {
+		return ERR_UNCONFIGURED;
+	}
+
 	// Find the correct template
 	const WebRenderer::Plan renderer_plan = _get_renderer_plan(p_preset);
 	const bool extensions_support = (bool)p_preset->get("variant/extensions_support");
@@ -1585,19 +1774,20 @@ Error EditorExportPlatformWeb::export_project(const Ref<EditorExportPreset> &p_p
 		DirAccess::remove_absolute(shader_pack_path);
 	}
 	bool shader_pack_written = false;
-	error = _save_shader_pack(p_preset, shader_pack_path, shader_pack_written);
+	const ShaderExtrasEntries shader_extras = _take_shader_extras();
+	error = _save_shader_pack(p_preset, shader_pack_path, shader_extras, shader_pack_written);
 	if (error != OK) {
 		add_message(EXPORT_MESSAGE_ERROR, TTR("Export"), vformat(TTR("Could not write file: \"%s\"."), shader_pack_path));
 		return error;
 	}
 
-	// The shader groups the baker deferred, fetched by the shell after start.
+	// The shader groups the baker deferred, fetched by the shell the first time one of them is used.
 	const String shader_extras_path = base_path + ".shaders_extra.bin";
 	if (FileAccess::exists(shader_extras_path)) {
 		DirAccess::remove_absolute(shader_extras_path);
 	}
 	bool shader_extras_written = false;
-	error = _save_shader_extras(shader_extras_path, shader_extras_written);
+	error = _save_shader_extras(shader_extras_path, shader_extras, shader_extras_written);
 	if (error != OK) {
 		add_message(EXPORT_MESSAGE_ERROR, TTR("Export"), vformat(TTR("Could not write file: \"%s\"."), shader_extras_path));
 		return error;
@@ -1616,13 +1806,21 @@ Error EditorExportPlatformWeb::export_project(const Ref<EditorExportPreset> &p_p
 	}
 
 	// Extract templates.
-	error = _extract_template(template_path, base_dir, base_name, pwa);
+	const String webgpu_glue_path = base_dir.path_join(WebRenderer::get_webgpu_glue(base_name));
+	if (FileAccess::exists(webgpu_glue_path)) {
+		DirAccess::remove_absolute(webgpu_glue_path);
+	}
+	error = _extract_template(template_path, base_dir, base_name, pwa, false, renderer_plan.has_fallback);
 	if (error) {
 		// Message is supplied by the subroutine method.
 		return error;
 	}
 	if (renderer_plan.has_fallback) {
 		error = _extract_template(webgl_template_path, base_dir, base_name, pwa, true);
+		if (error) {
+			return error;
+		}
+		error = _split_webgpu_glue(base_dir, base_name);
 		if (error) {
 			return error;
 		}
@@ -1635,14 +1833,13 @@ Error EditorExportPlatformWeb::export_project(const Ref<EditorExportPreset> &p_p
 		}
 	}
 
-	// WebGPU fork: the shader baker needs the editor's own RenderingDevice renderer (ShaderBakerExportPlugin::_is_active()).
-	// An export from `--headless` has none, so nothing is baked and nothing fails: the pck is small, there is no
-	// shaders.pck, and the game translates every shader on the player's machine at load (about 5 s against 1.6 s on the
-	// Tuckr fixture, board task 511). Say so in the export log, where a command-line export prints it too. A warning,
-	// not an error: a headless CI export that does not want baking must still work (turn shader_baker/enabled off to
-	// silence it).
-	if (renderer_plan.webgpu_shader_files && bool(p_preset->get("shader_baker/enabled")) && (RendererSceneRenderRD::get_singleton() == nullptr || RendererRD::MaterialStorage::get_singleton() == nullptr)) {
-		add_message(EXPORT_MESSAGE_WARNING, TTR("Shader Baker"), TTR("shader_baker/enabled is on, but this editor has no RenderingDevice renderer (it was started with --headless, or runs Compatibility), so NO shaders are baked: there will be no .shaders.pck, and the exported game translates every shader at load, a start-up several seconds slower. Export from a window, or under xvfb-run with --rendering-driver vulkan (a software Vulkan device such as lavapipe is enough). To export without baking on purpose, turn \"shader_baker/enabled\" off."));
+	// WebGPU fork: an export that bakes nothing is only reached with shader_baker/allow_unbaked on (see
+	// _refuse_unbaked_export() above). Say so in the export log, where a command-line export prints it too.
+	if (renderer_plan.webgpu_shader_files && bool(p_preset->get("shader_baker/enabled"))) {
+		const String unbaked_problem = _get_unbaked_problem();
+		if (!unbaked_problem.is_empty()) {
+			add_message(EXPORT_MESSAGE_WARNING, TTR("Shader Baker"), unbaked_problem);
+		}
 	}
 
 	// WebGPU fork: the same check as has_valid_export_configuration(), in the export log too, which is all a
@@ -1708,6 +1905,9 @@ Error EditorExportPlatformWeb::export_project(const Ref<EditorExportPreset> &p_p
 		}
 	}
 	for (const Variant &texture_pack : texture_packs.values()) {
+		if (texture_pack.get_type() != Variant::STRING) {
+			continue; // The "bytes" per family, not a file.
+		}
 		f = FileAccess::open(base_dir.path_join(texture_pack), FileAccess::READ);
 		if (f.is_valid()) {
 			file_sizes[texture_pack] = (uint64_t)f->get_length();
@@ -1721,6 +1921,9 @@ Error EditorExportPlatformWeb::export_project(const Ref<EditorExportPreset> &p_p
 		f = FileAccess::open(base_path + ".webgl.wasm", FileAccess::READ);
 		if (f.is_valid()) {
 			file_sizes[base_name + ".webgl.wasm"] = (uint64_t)f->get_length();
+		}
+		if (FileAccess::exists(base_dir.path_join(WebRenderer::get_webgpu_glue(base_name)))) {
+			file_sizes[WebRenderer::get_webgpu_glue(base_name)] = (uint64_t)FileAccess::get_size(base_dir.path_join(WebRenderer::get_webgpu_glue(base_name)));
 		}
 	}
 
@@ -2020,6 +2223,7 @@ Error EditorExportPlatformWeb::_export_project(const Ref<EditorExportPreset> &p_
 		DirAccess::remove_file_or_error(basepath + ".html");
 		DirAccess::remove_file_or_error(basepath + ".offline.html");
 		DirAccess::remove_file_or_error(basepath + ".js");
+		DirAccess::remove_file_or_error(basepath + ".webgpu.js");
 		DirAccess::remove_file_or_error(basepath + ".audio.worklet.js");
 		DirAccess::remove_file_or_error(basepath + ".service.worker.js");
 		DirAccess::remove_file_or_error(basepath + ".pck");

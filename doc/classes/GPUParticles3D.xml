@@ -37,7 +37,8 @@
 				Emits a single particle. Whether [param xform], [param velocity], [param color] and [param custom] are applied depends on the value of [param flags]. See [enum EmitFlags].
 				The default ParticleProcessMaterial needs to have [member ParticleProcessMaterial.particle_flag_preserve_color] set to [code]true[/code] to correctly use the color given from this function.
 				Additionally, it will use the contents of [param custom] as [code](rotation, lifetime, animation, lifetime randomness)[/code].
-				[b]Note:[/b] [method emit_particle] is only supported on the Forward+ and Mobile rendering methods, not Compatibility.
+				While [member emitting] is [code]false[/code], particles start only as this asks. Requests made while it is [code]true[/code] are dropped, and this method sets it to [code]false[/code] on the server.
+				[b]Note:[/b] In the Compatibility rendering method, which has no compute shaders, requests are offered to the particles in turn, in the order of their index. A request whose particle is still active is dropped, even if another is free. This only differs from Forward+ and Mobile when particles end at different ages.
 			</description>
 		</method>
 		<method name="get_draw_pass_mesh" qualifiers="const">
@@ -153,7 +154,7 @@
 		</member>
 		<member name="particle_lights_enabled" type="bool" setter="set_particle_lights_enabled" getter="is_particle_lights_enabled" default="false">
 			If [code]true[/code], the particles light the scene: sparks light the track, a boost lights the walls beside it. Each light is an omni light without shadows and without volumetric fog, made on the GPU from the particles themselves, so the CPU never reads the particles back and the number alive does not matter. A light's strength follows the alpha of its particle's color, so a color ramp that fades the particle out fades its light too, and a particle that is invisible gives no light.
-			Only the Forward+ renderer has particle lights (native or WebGPU). Where [method RenderingServer.is_particle_lights_supported] is [code]false[/code] (Mobile, Compatibility) this does nothing. How many lights all the emitters in a frame may make is the [member ProjectSettings.rendering/lights_and_shadows/particle_lights/quality] setting, or [method RenderingServer.particle_lights_set_quality] at run time. Particle lights count towards the cluster's element limit ([member ProjectSettings.rendering/limits/cluster_builder/max_clustered_elements]) like any other light.
+			Only the Forward+ renderer has particle lights (native or WebGPU). Where [method RenderingServer.is_particle_lights_supported] is [code]false[/code] (Mobile, Compatibility) this does nothing, and the node shows a configuration warning. How many lights all the emitters in a frame may make is the [member ProjectSettings.rendering/lights_and_shadows/particle_lights/quality] setting, or [method RenderingServer.particle_lights_set_quality] at run time. Particle lights count towards the cluster's element limit ([member ProjectSettings.rendering/limits/cluster_builder/max_clustered_elements]) like any other light.
 			Off by default.
 		</member>
 		<member name="particle_lights_energy" type="float" setter="set_particle_lights_energy" getter="get_particle_lights_energy" default="4.0">
@@ -186,6 +187,7 @@
 		<member name="sub_emitter" type="NodePath" setter="set_sub_emitter" getter="get_sub_emitter" default="NodePath(&quot;&quot;)">
 			Path to another [GPUParticles3D] node that will be used as a subemitter (see [member ParticleProcessMaterial.sub_emitter_mode]). Subemitters can be used to achieve effects such as fireworks, sparks on collision, bubbles popping into water drops, and more.
 			[b]Note:[/b] When [member sub_emitter] is set, the target [GPUParticles3D] node will no longer emit particles on its own.
+			[b]Note:[/b] In the Compatibility rendering method, all the particles a parent particle asks for in one step take the values of its first request. This only matters to a custom shader that calls [code]emit_subparticle()[/code] with different values in one step; [ParticleProcessMaterial] does not.
 		</member>
 		<member name="trail_enabled" type="bool" setter="set_trail_enabled" getter="is_trail_enabled" default="false">
 			If [code]true[/code], enables particle trails using a mesh skinning system. Designed to work with [RibbonTrailMesh] and [TubeTrailMesh] or with a custom skinned mesh if [member draw_skin] is set.

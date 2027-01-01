@@ -51,6 +51,12 @@ CanvasGI::CanvasGI() {
 		cascade_shader.initialize(modes);
 		cascade_shader_version = cascade_shader.version_create();
 	}
+	{
+		Vector<String> modes;
+		modes.push_back("");
+		occluder_shader.initialize(modes);
+		occluder_shader_version = occluder_shader.version_create();
+	}
 }
 
 CanvasGI::~CanvasGI() {
@@ -60,6 +66,8 @@ CanvasGI::~CanvasGI() {
 	targets.clear();
 	jfa_shader.version_free(jfa_shader_version);
 	cascade_shader.version_free(cascade_shader_version);
+	occluder_pipeline.clear();
+	occluder_shader.version_free(occluder_shader_version);
 }
 
 void CanvasGI::_ensure_pipelines() {
@@ -80,7 +88,22 @@ RID CanvasGI::_create_texture(const Size2i &p_size) const {
 	return RD::get_singleton()->texture_create(tf, RD::TextureView());
 }
 
+void CanvasGI::_free_occluder_buffers(Targets &r_targets) {
+	// The arrays go first: freeing a buffer frees the arrays made from it.
+	RID *rids[4] = { &r_targets.occluder_vertex_array, &r_targets.occluder_vertex_buffer, &r_targets.occluder_index_array, &r_targets.occluder_index_buffer };
+	for (RID *rid : rids) {
+		if (rid->is_valid()) {
+			RD::get_singleton()->free_rid(*rid);
+			*rid = RID();
+		}
+	}
+	r_targets.occluder_state.clear();
+	r_targets.occluder_indices.clear();
+	r_targets.occluder_vertex_count = 0;
+}
+
 void CanvasGI::_free_targets(Targets &r_targets) {
+	_free_occluder_buffers(r_targets);
 	TextureStorage *texture_storage = TextureStorage::get_singleton();
 	if (r_targets.capture_render_target.is_valid()) {
 		texture_storage->render_target_free(r_targets.capture_render_target);
@@ -128,6 +151,10 @@ bool CanvasGI::prepare(RID p_render_target, const Size2i &p_viewport_size, const
 	t.settings = p_settings;
 	t.ran = false;
 	t.passes = 0;
+	t.occluder_draws = 0;
+	if (!same) {
+		t.occluder_uploads = 0;
+	}
 
 	// The capture starts empty every frame: nothing sends light and nothing blocks it.
 	texture_storage->render_target_request_clear(t.capture_render_target, Color(0, 0, 0, 0));
@@ -135,6 +162,135 @@ bool CanvasGI::prepare(RID p_render_target, const Size2i &p_viewport_size, const
 	r_capture.render_target = t.capture_render_target;
 	r_capture.scale = 1.0f / float(p_settings.divisor());
 	return true;
+}
+
+void CanvasGI::_update_occluders(Targets &r_targets, const LocalVector<Occluder> &p_occluders, float p_bounce) {
+	if (!CanvasGI2D::update_occluder_state(p_occluders, p_bounce, r_targets.occluder_state, r_targets.occluder_bounce)) {
+		return;
+	}
+
+	LocalVector<OccluderVertex> vertices;
+	LocalVector<uint32_t> indices;
+	CanvasGI2D::build_occluder_geometry(p_occluders, p_bounce, vertices, indices);
+
+	if (indices.is_empty()) {
+		// Nothing with a shape: no draw, and no buffers to keep.
+		LocalVector<OccluderState> state = std::move(r_targets.occluder_state);
+		_free_occluder_buffers(r_targets);
+		r_targets.occluder_state = std::move(state);
+		return;
+	}
+	r_targets.occluder_uploads++;
+
+	const uint32_t vertex_bytes = vertices.size() * sizeof(OccluderVertex);
+	const Span<uint8_t> vertex_data = vertices.span().reinterpret<uint8_t>();
+	if (r_targets.occluder_vertex_buffer.is_valid() && r_targets.occluder_vertex_count == vertices.size()) {
+		// The usual change, occluders that moved: the same buffers, new positions.
+		RD::get_singleton()->buffer_update(r_targets.occluder_vertex_buffer, 0, vertex_bytes, vertex_data.ptr());
+	} else {
+		if (r_targets.occluder_vertex_buffer.is_valid()) {
+			RD::get_singleton()->free_rid(r_targets.occluder_vertex_array);
+			RD::get_singleton()->free_rid(r_targets.occluder_vertex_buffer);
+		}
+		r_targets.occluder_vertex_count = vertices.size();
+		r_targets.occluder_vertex_buffer = RD::get_singleton()->vertex_buffer_create(vertex_bytes, vertex_data);
+		Vector<RID> buffers;
+		buffers.push_back(r_targets.occluder_vertex_buffer);
+		r_targets.occluder_vertex_array = RD::get_singleton()->vertex_array_create(vertices.size(), occluder_vertex_format, buffers);
+	}
+
+	// The indices only change with the set of shapes. A new buffer then, never an update: RenderingDevice reads the largest
+	// index, which it checks a draw against, when the buffer is made.
+	bool same_indices = r_targets.occluder_index_buffer.is_valid() && r_targets.occluder_indices.size() == indices.size();
+	same_indices = same_indices && memcmp(r_targets.occluder_indices.ptr(), indices.ptr(), indices.size() * sizeof(uint32_t)) == 0;
+	if (!same_indices) {
+		if (r_targets.occluder_index_buffer.is_valid()) {
+			RD::get_singleton()->free_rid(r_targets.occluder_index_array);
+			RD::get_singleton()->free_rid(r_targets.occluder_index_buffer);
+		}
+		r_targets.occluder_index_buffer = RD::get_singleton()->index_buffer_create(indices.size(), RD::INDEX_BUFFER_FORMAT_UINT32, indices.span().reinterpret<uint8_t>());
+		r_targets.occluder_index_array = RD::get_singleton()->index_array_create(r_targets.occluder_index_buffer, 0, indices.size());
+		r_targets.occluder_indices = std::move(indices);
+	}
+}
+
+void CanvasGI::draw_occluders(RID p_render_target, const LocalVector<Occluder> &p_occluders, const Transform2D &p_canvas_transform, float p_bounce) {
+	Targets *t = targets.getptr(p_render_target);
+	ERR_FAIL_NULL(t);
+	if (p_occluders.is_empty()) {
+		return;
+	}
+	TextureStorage *texture_storage = TextureStorage::get_singleton();
+	RID fb = texture_storage->render_target_get_rd_framebuffer(t->capture_render_target);
+	ERR_FAIL_COND(fb.is_null());
+	const RD::FramebufferFormatID fb_format = RD::get_singleton()->framebuffer_get_format(fb);
+
+	if (occluder_vertex_format == RD::INVALID_ID) {
+		const RD::DataFormat formats[4] = { RD::DATA_FORMAT_R32G32_SFLOAT, RD::DATA_FORMAT_R32G32_SFLOAT, RD::DATA_FORMAT_R32G32B32A32_SFLOAT, RD::DATA_FORMAT_R32_SFLOAT };
+		const uint32_t offsets[4] = { offsetof(OccluderVertex, position), offsetof(OccluderVertex, other), offsetof(OccluderVertex, color), offsetof(OccluderVertex, corner) };
+		Vector<RD::VertexAttribute> attributes;
+		for (uint32_t i = 0; i < 4; i++) {
+			RD::VertexAttribute attribute;
+			attribute.binding = 0;
+			attribute.location = i;
+			attribute.offset = offsets[i];
+			attribute.format = formats[i];
+			attribute.stride = sizeof(OccluderVertex);
+			attributes.push_back(attribute);
+		}
+		occluder_vertex_format = RD::get_singleton()->vertex_format_create(attributes);
+
+		RD::PipelineColorBlendState blend;
+		RD::PipelineColorBlendState::Attachment attachment;
+		attachment.enable_blend = true;
+		attachment.src_color_blend_factor = RD::BLEND_FACTOR_ONE;
+		attachment.dst_color_blend_factor = RD::BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+		attachment.src_alpha_blend_factor = RD::BLEND_FACTOR_ONE;
+		attachment.dst_alpha_blend_factor = RD::BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+		blend.attachments.push_back(attachment);
+		occluder_pipeline.setup(occluder_shader.version_get_shader(occluder_shader_version, 0), RD::RENDER_PRIMITIVE_TRIANGLES, RD::PipelineRasterizationState(), RD::PipelineMultisampleState(), RD::PipelineDepthStencilState(), blend, 0);
+	}
+
+	// Before the draw list: it may upload.
+	_update_occluders(*t, p_occluders, p_bounce);
+
+	// The capture is empty until something is drawn into it: the first draw of the frame clears it.
+	const bool clear = texture_storage->render_target_is_clear_requested(t->capture_render_target);
+	if (t->occluder_index_array.is_null()) {
+		return;
+	}
+	Vector<Color> clear_colors;
+	clear_colors.push_back(Color(0, 0, 0, 0));
+	RD::DrawListID draw_list = RD::get_singleton()->draw_list_begin(fb, clear ? RD::DRAW_CLEAR_COLOR_0 : RD::DRAW_DEFAULT_ALL, clear_colors);
+	texture_storage->render_target_disable_clear_request(t->capture_render_target);
+
+	// Viewport pixels to clip space of the capture (which maps the padded GI size times the divisor, as the items' capture does).
+	const Vector2 size = Vector2(t->layout.size) * float(t->settings.divisor());
+	Transform2D to_clip;
+	to_clip.columns[0] = Vector2(2.0f / size.x, 0);
+	to_clip.columns[1] = Vector2(0, 2.0f / size.y);
+	to_clip.columns[2] = Vector2(-1, -1);
+
+	const Transform2D xform = to_clip * p_canvas_transform;
+	OccluderPushConstant pc;
+	memset(&pc, 0, sizeof(OccluderPushConstant));
+	pc.modelview[0] = xform.columns[0][0];
+	pc.modelview[1] = xform.columns[1][0];
+	pc.modelview[3] = xform.columns[2][0];
+	pc.modelview[4] = xform.columns[0][1];
+	pc.modelview[5] = xform.columns[1][1];
+	pc.modelview[7] = xform.columns[2][1];
+	// Half a line quad's width is one GI pixel: two clip units cover size / divisor GI pixels.
+	pc.width[0] = 2.0f / t->layout.size.x;
+	pc.width[1] = 2.0f / t->layout.size.y;
+
+	RD::get_singleton()->draw_list_bind_render_pipeline(draw_list, occluder_pipeline.get_render_pipeline(occluder_vertex_format, fb_format));
+	RD::get_singleton()->draw_list_bind_vertex_array(draw_list, t->occluder_vertex_array);
+	RD::get_singleton()->draw_list_bind_index_array(draw_list, t->occluder_index_array);
+	RD::get_singleton()->draw_list_set_push_constant(draw_list, &pc, sizeof(OccluderPushConstant));
+	RD::get_singleton()->draw_list_draw(draw_list, true);
+	t->occluder_draws++;
+	RD::get_singleton()->draw_list_end();
 }
 
 void CanvasGI::trace(RID p_render_target, uint64_t p_frame) {
@@ -286,5 +442,7 @@ Dictionary CanvasGI::get_info(RID p_render_target) const {
 	info["bilinear_fix"] = t->settings.bilinear_fix();
 	info["interval_length"] = int(CanvasGI2D::INTERVAL_LENGTH_0);
 	info["passes"] = int(t->passes);
+	info["occluder_draws"] = int(t->occluder_draws);
+	info["occluder_uploads"] = int(t->occluder_uploads);
 	return info;
 }

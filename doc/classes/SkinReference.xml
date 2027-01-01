@@ -17,6 +17,7 @@
 			<return type="RID" />
 			<description>
 				Returns the [RID] owned by this SkinReference, as returned by [method RenderingServer.skeleton_create].
+				A [Skeleton3D] normally stops sending bones while every [MeshInstance3D] using the skin is hidden. Once this method has been called, it brings the skeleton up to date and keeps sending them for as long as the SkinReference lives, since the caller may draw with the [RID] itself.
 			</description>
 		</method>
 		<method name="get_skin" qualifiers="const">

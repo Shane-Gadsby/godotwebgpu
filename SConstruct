@@ -213,7 +213,7 @@ opts.Add(BoolVariable("webgpu", "Enable the WebGPU rendering driver on supported
 opts.Add(
     BoolVariable(
         "dlss",
-        "Build NVIDIA DLSS Super Resolution (NGX) into the Vulkan driver (Linux x86_64; needs the SDK from misc/scripts/install_dlss.py)",
+        "Build NVIDIA DLSS Super Resolution (NGX) into the Vulkan driver (Linux and Windows x86_64; needs the SDK from misc/scripts/install_dlss.py)",
         False,
     )
 )
@@ -903,7 +903,9 @@ else:
             env.AppendUnique(LINKFLAGS=["-Wl,-S", "-Wl,-x", "-Wl,-dead_strip"])
         elif methods.using_emcc(env):
             # Emscripten can use separate -s for build options, so pass the alias directly to the linker.
-            env.AppendUnique(LINKFLAGS=["-Wl,-s"])
+            # KEEP_NAMES=1 keeps the name section (with linkflags="--profiling-funcs") for function-level profiles of a web template.
+            if not os.environ.get("KEEP_NAMES"):
+                env.AppendUnique(LINKFLAGS=["-Wl,-s"])
         else:
             env.AppendUnique(LINKFLAGS=["-s"])
 

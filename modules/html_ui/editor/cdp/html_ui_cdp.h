@@ -36,7 +36,9 @@
 
 namespace HtmlUI {
 struct DesignerWrite;
-}
+class CdpGameDebugger;
+class CdpDeviceLink;
+} //namespace HtmlUI
 
 class HtmlUIEditor;
 
@@ -49,6 +51,11 @@ class HtmlUIEditor;
 class HtmlUICdp : public HtmlUI::CdpViewPage, public HtmlUI::CdpRelay {
 	HtmlUIEditor *editor = nullptr;
 	int failed_port = 0; // The port the listener could not take, so it is not retried until the setting changes.
+	// A release export has no remote debugger: it connects to this instead (html_ui_cdp_link.h). Made while the editor setting asks for it.
+	HtmlUI::CdpDeviceLink *device_link = nullptr;
+	String failed_link; // "address:port" the link could not take, so it is not retried until a setting changes.
+	void _link_settings_changed(bool p_listener_enabled);
+	String _link_key; // "address:port" the device link listens on, "" when it does not.
 
 	// Which node of the page is which element of the source (the data-hu-n attribute), for the current document.
 	HashMap<int, HtmlUI::NodeId> dom_by_source;
@@ -134,9 +141,30 @@ class HtmlUICdp : public HtmlUI::CdpViewPage, public HtmlUI::CdpRelay {
 		String path;
 		String partial; // A long message the game sends in pieces, so far.
 	};
+	// Which games are believed (view/html_devtools_pairing.h): one that has not proved it holds a token this editor knows has its pages
+	// unlisted and its messages dropped, and writes no file. A game the editor ran has the editor's own token in its environment; an export
+	// made with the export option html_ui/devtools/enable carries its own, which the editor of the project remembers.
+	struct GameTrust {
+		enum State {
+			ASKED, // cdp_hello is sent.
+			CHALLENGED, // cdp_pair is sent.
+			PAIRED,
+			REFUSED,
+		};
+		State state = ASKED;
+		String token;
+		String nonce;
+	};
+	HashMap<int, GameTrust> game_trust;
+	void *game_sink_user = nullptr;
+	void (*game_sink)(void *p_user, int p_session, const String &p_message, const Array &p_args) = nullptr;
+	void _game_pairing(int p_session, const String &p_message, const Array &p_args);
+	void _game_refused(int p_session, const String &p_reason, bool p_warn);
+
 	ObjectID game_debugger; // The debugger plugin that reaches the games.
 	Vector<GameView> game_views;
 	HashMap<uint32_t, GameConnection> game_connections;
+	HtmlUI::CdpGameDebugger *game_sources = nullptr; // Sources debugging of a game's scripts (cdp_debugger.h), made when a client first needs it.
 	String _game_target_id(int p_session, const String &p_path) const;
 	void _game_send(int p_session, const String &p_message, const Array &p_args);
 	void _game_write(const Array &p_args);
@@ -150,7 +178,34 @@ public:
 
 	// What the debugger plugin hears from a game.
 	void set_game_debugger(ObjectID p_debugger) { game_debugger = p_debugger; }
+	// Where this editor's messages to the games go instead of the debugger's connection: the tests' stand-in for a device.
+	void set_game_sink(void (*p_sink)(void *p_user, int p_session, const String &p_message, const Array &p_args), void *p_user) {
+		game_sink = p_sink;
+		game_sink_user = p_user;
+	}
+	// Whether the game of a debugger session has proved it holds one of this editor's tokens.
+	bool is_game_paired(int p_session) const;
+	// The device link: listens for release exports on p_address (an IP address or "*") and p_port, until stop_device_link(). The editor settings
+	// do both (settings_changed()); the tests call them.
+	Error start_device_link(const String &p_address, int p_port);
+	void stop_device_link();
+	HtmlUI::CdpDeviceLink *get_device_link() const { return device_link; }
+	// Whether the pairing turned the game of a debugger session away (it holds a token this editor does not know, or did not prove it).
+	bool is_game_refused(int p_session) const;
+	// The device link (html_ui_cdp_link.h): a release export connected, and went. The link's sessions are numbered from CdpDeviceLink::SESSION_BASE.
+	void link_opened(int p_session);
+	void link_closed(int p_session, const String &p_why);
+	// This editor's own token, which every game it runs has in its environment (GODOT_HTML_UI_DEVTOOLS_TOKEN).
+	static String get_editor_token();
+	// A token an export carries (the export plugin makes one per debug export with html_ui/devtools/enable), kept for the project.
+	static void remember_device_token(const String &p_token);
+	// The token whose key id (what a game says of it) this is; "" when this editor holds none.
+	static String find_token(const String &p_key_id);
+	// A message for a client's page in its game (what relay_receive sends on), for the editor's own questions to the game.
+	void game_relay(uint32_t p_connection, const String &p_text);
 	void game_views_changed(int p_session, const Array &p_views);
+	// The conditions and logpoints of the breakpoints (cdp_debugger.h) to the game of p_session, or to every game with a page.
+	void game_table(const Array &p_table, int p_session = -1);
 	void game_stopped(int p_session);
 	// The "cdp_" messages of a game (game_devtools.h lists them). False: not one of them.
 	bool game_message(int p_session, const String &p_message, const Array &p_args);

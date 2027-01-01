@@ -1,6 +1,8 @@
 #!/usr/bin/env python
 from misc.utility.scons_hints import *
 
+import methods
+
 Import("env")
 Import("env_modules")
 
@@ -49,9 +51,43 @@ env.modules_sources += thirdparty_obj
 
 module_obj = []
 
+
+# The hair model (shaders/metahuman_hair_model_inc.glsl) as a string for the importer's shaders: the strand pass
+# includes the same file, so the ribbons, the shell and the strands cannot differ.
+def make_hair_model_header(target, source, env):
+    text = str(source[0].get_contents(), "utf-8")
+    with methods.generated_wrapper(str(target[0])) as file:
+        file.write(f"""\
+namespace MetaHumanShaders {{
+
+inline constexpr const char *HAIR_MODEL = R"<!>({text})<!>";
+
+}} // namespace MetaHumanShaders
+""")
+
+
+if env.editor_build:
+    env_metahuman.CommandNoCache(
+        "shaders/metahuman_hair_model.gen.h",
+        "shaders/metahuman_hair_model_inc.glsl",
+        env.Run(make_hair_model_header),
+    )
+
+if "RD_GLSL" in env["BUILDERS"]:
+    # The strand hair pass (MetaHumanStrandEffect).
+    strand_include = "shaders/metahuman_strand_inc.glsl"
+    for name in ["shaders/metahuman_strand_" + stage + ".glsl" for stage in ["raster", "resolve", "solid"]]:
+        env.Depends(env_metahuman.RD_GLSL(name), strand_include)
+    env_metahuman.RD_GLSL("shaders/metahuman_strand_upsample.glsl")
+    env.Depends(env_metahuman.RD_GLSL("shaders/metahuman_strand_shadow.glsl"), strand_include)
+    env.Depends("shaders/metahuman_strand_resolve.glsl.gen.h", "shaders/metahuman_hair_model_inc.glsl")
+
 env_metahuman.add_source_files(module_obj, "*.cpp")
 if env.editor_build:
     env_metahuman.add_source_files(module_obj, "editor/*.cpp")
+
+if env["tests"]:
+    env_metahuman.add_source_files(module_obj, "tests/*.cpp")
 
 env.modules_sources += module_obj
 

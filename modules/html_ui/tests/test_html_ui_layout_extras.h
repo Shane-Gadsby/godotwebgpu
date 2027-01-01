@@ -99,6 +99,7 @@ static HtmlUIEditor *open_page(const String &p_name) {
 	write_text(page_path, PAGE);
 	HtmlUIEditor *editor = memnew(HtmlUIEditor);
 	SceneTree::get_singleton()->get_root()->add_child(editor);
+	editor->test_attach_docks();
 	editor->set_size(Size2(1200, 800));
 	Ref<Resource> doc;
 	doc.instantiate();
@@ -110,6 +111,7 @@ static HtmlUIEditor *open_page(const String &p_name) {
 
 static void close_page(HtmlUIEditor *p_editor) {
 	p_editor->clear_document();
+	p_editor->test_detach_docks();
 	SceneTree::get_singleton()->get_root()->remove_child(p_editor);
 	memdelete(p_editor);
 }
@@ -233,6 +235,7 @@ TEST_CASE("[SceneTree][HtmlUI][Tooling][EditorTools][LayoutPane] typing in the S
 	write_text(page, "<!DOCTYPE html>\n<html>\n<head>\n<link rel=\"stylesheet\" href=\"typing.css\">\n</head>\n<body>\n<div class=\"card\" id=\"first\">x</div>\n</body>\n</html>\n");
 	editor = memnew(HtmlUIEditor);
 	SceneTree::get_singleton()->get_root()->add_child(editor);
+	editor->test_attach_docks();
 	editor->set_size(Size2(1200, 800));
 	Vector<String> pages;
 	pages.push_back(page);

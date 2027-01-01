@@ -21,9 +21,11 @@ about official Godot, are wrong or incomplete for everything listed here.
 | 2D lighting | [`2D-Lighting-Agent-Guide.md`](2D-Lighting-Agent-Guide.md) | use `PointLight2D` shapes, soft or contact shadows, emission, `LightingEnvironment2D`, more than 15 lights, 2D global illumination |
 | Water, terrain, weather, sky | [`Water-Terrain-Weather-Agent-Guide.md`](Water-Terrain-Weather-Agent-Guide.md) | use `WaterSurface3D`, `Buoyancy3D`, `HeightmapTerrain3D`, `Weather3D`, the atmosphere, `.cube` LUTs |
 | Rendering differences | [`Rendering-Differences-Agent-Guide.md`](Rendering-Differences-Agent-Guide.md) | pick a renderer, use ray tracing, DLSS, FSR 3, virtual geometry or spatial audio, tune performance |
+| Texture streaming | [`Texture-Streaming-Agent-Guide.md`](Texture-Streaming-Agent-Guide.md) | stream textures, lower texture memory, or set how textures import |
 | Box3D physics | [`Box3D-Agent-Guide.md`](Box3D-Agent-Guide.md) | write 3D physics code (Box3D is the default 3D engine) |
 | Braced GDScript | [`Braced-GDScript-Agent-Guide.md`](Braced-GDScript-Agent-Guide.md) | read or write a `.gdb` file |
 | MetaHuman importer | [`MetaHuman-Agent-Guide.md`](MetaHuman-Agent-Guide.md) | import or drive a MetaHuman |
+| Dialogue | [`Dialogue-Agent-Guide.md`](Dialogue-Agent-Guide.md) | write or play a `.talk` file, use `DialogueRunner` or `DialogueResource`, show a conversation in an `HtmlView`, or edit dialogue by code |
 | Engine additions | [`Engine-Additions-Agent-Guide.md`](Engine-Additions-Agent-Guide.md) | use `CanvasItemMotion`, `FloatingText`, `SceneTransition`, `Spotlight`, `walk_to`, `DropZone2D`, `PlayerSettings`, audio one-shots, `SectionStreamer`, acoustics and other fork classes |
 | Editor changes | [`Editor-Changes-Agent-Guide.md`](Editor-Changes-Agent-Guide.md) | drive the editor, edit project or scene files by script, rely on editor defaults |
 
@@ -39,8 +41,8 @@ Run after changing a guide or the API it describes. Each takes seconds and needs
 
 | Command | What it checks |
 |---|---|
-| `docs/agents/tests/check_rendering_guides.sh [editor]` | the web, 2D lighting, water and rendering guides |
-| `docs/agents/tests/check_engine_guides.sh [editor]` | the Box3D, braced GDScript, MetaHuman, engine additions and editor guides (`--self-test` proves it can fail) |
+| `docs/agents/tests/check_rendering_guides.sh [editor]` | the web, 2D lighting, water, rendering and texture streaming guides |
+| `docs/agents/tests/check_engine_guides.sh [editor]` | the Box3D, braced GDScript, MetaHuman, engine additions, editor and dialogue guides (`--self-test` proves it can fail) |
 | `modules/html_ui/tests/agent_guide/run.sh` | the HTML UI guide |
 
 A change a game author could notice updates the guide for its area in the same commit, as well as the class XML, the

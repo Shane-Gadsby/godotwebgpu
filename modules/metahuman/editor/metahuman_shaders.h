@@ -36,9 +36,9 @@
 
 namespace MetaHumanShaders {
 
-// Head and body skin. SRMF: R specular, G roughness, B metallic (always 0 on skin), A unused.
+// Head and body skin. SRMF: R specular (Unreal's scale), G roughness, B metallic (always 0 on skin), A peach fuzz (unused).
 inline constexpr const char *SKIN = R"(shader_type spatial;
-render_mode blend_mix, depth_draw_opaque, cull_back, diffuse_burley, specular_schlick_ggx;
+render_mode blend_mix, depth_draw_opaque, cull_back, diffuse_burley, specular_schlick_ggx, sss_mode_skin, sss_world_radius;
 
 uniform sampler2D base_color_map : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D normal_map : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
@@ -55,7 +55,24 @@ uniform float detail_fade_begin = 0.75;
 uniform float detail_fade_end = 1.5;
 uniform float specular_scale : hint_range(0.0, 2.0) = 1.0;
 uniform float roughness_scale : hint_range(0.0, 2.0) = 1.0;
-uniform float subsurface_strength : hint_range(0.0, 1.0) = 1.0;
+// The two specular lobes of Unreal's MetaHuman skin profile (SSP_skin_unified): the map's roughness times
+// each of these, mixed half and half.
+uniform vec2 specular_lobe_roughness = vec2(0.8, 1.1);
+uniform float specular_lobe_mix : hint_range(0.0, 1.0) = 0.5;
+// How far skin spreads light, in metres (sss_world_radius): the same millimetres at every distance. The
+// Scatter map (0.6 to 0.7 on a face) says how much of it each part of the skin gets.
+uniform float subsurface_radius : hint_range(0.0, 0.05, 0.0001) = 0.016;
+// Transmission: how red light through thin skin is, how much of it, and the depth (m) it fades over (a 4 mm
+// ear glows, a 3 cm nose hardly does). The amount is near that of Unreal's MetaHuman profile.
+uniform vec3 transmittance_color : source_color = vec3(1.0, 0.22, 0.12);
+uniform float transmittance_amount : hint_range(0.0, 1.0) = 0.6;
+uniform float transmittance_depth : hint_range(0.001, 0.2, 0.001) = 0.05;
+// The ambient and specular occlusion baked into the face's vertex colors at import (Unreal's "Material AO
+// Power"), what it never falls below (the inside of the lips shows when the jaw opens), and how much of it
+// direct light takes too.
+uniform float occlusion_power : hint_range(0.0, 4.0) = 1.0;
+uniform float occlusion_floor : hint_range(0.0, 1.0) = 0.2;
+uniform float occlusion_light_affect : hint_range(0.0, 1.0) = 0.1;
 
 void fragment() {
 	vec4 srmf = texture(srmf_map, UV);
@@ -69,86 +86,479 @@ void fragment() {
 	float detail_z = sqrt(max(0.0, 1.0 - dot(detail_xy, detail_xy)));
 	vec3 n = normalize(vec3(base_xy + detail_xy, base_z * detail_z));
 	NORMAL_MAP = n * 0.5 + 0.5;
+	// COLOR.r is the occlusion, COLOR.gb the bend of the unoccluded direction (0 for a mesh with no vertex
+	// colors, which read as white). The bent normal takes the pores and wrinkles along, and with AO it makes
+	// Forward+ occlude reflections too.
+	// Clamped: interpolation takes a fully occluded vertex a hair below 0, and pow() of that is NaN.
+	AO = mix(occlusion_floor, 1.0, pow(clamp(COLOR.r, 0.0, 1.0), occlusion_power));
+	AO_LIGHT_AFFECT = occlusion_light_affect;
+	vec2 bend = (COLOR.gb * 2.0 - 1.0) * (1.0 - COLOR.a);
+	BENT_NORMAL_MAP = normalize(vec3(n.xy + bend, n.z)) * 0.5 + 0.5;
 	ROUGHNESS = clamp(srmf.g * roughness_scale, 0.0, 1.0);
-	SPECULAR = clamp(srmf.r * specular_scale, 0.0, 1.0);
+	// Unreal's F0 is 0.08 times its specular, Godot's 0.16 times SPECULAR squared.
+	SPECULAR = clamp(sqrt(0.5 * srmf.r) * specular_scale, 0.0, 1.0);
+	SPECULAR_LOBES = vec3(specular_lobe_roughness, specular_lobe_mix);
 	METALLIC = 0.0;
-	SSS_STRENGTH = texture(scatter_map, UV).r * subsurface_strength;
+	float scatter = texture(scatter_map, UV).r;
+	SSS_STRENGTH = scatter * subsurface_radius;
+	// Light through thin parts (ears, nostrils, fingers) from shadowed lights behind them.
+	SSS_TRANSMITTANCE_COLOR = vec4(transmittance_color, transmittance_amount * scatter);
+	SSS_TRANSMITTANCE_DEPTH = transmittance_depth;
 }
 )";
 
-// Writing SSS_STRENGTH at all turns on Forward+'s screen-space scattering pass for the material,
-// so the importer drops this line when subsurface scattering is off.
-inline constexpr const char *SKIN_SSS_LINE = "\tSSS_STRENGTH = texture(scatter_map, UV).r * subsurface_strength;\n";
+// The wrinkle and blood flow additions to SKIN, for the face's LOD 0 when the region masks are there (see
+// `metahuman/materials/wrinkle_masks`). The maps are Unreal's deltas, grey for no change: a wrinkle map adds
+// (value - grey) x 4 to the tangent normal, a blood flow map (value - grey) x 0.5 to the sRGB base colour,
+// each by how much its regions' masks and weights say. MetaHumanRig writes the weights per character.
+inline constexpr const char *SKIN_WRINKLE_UNIFORMS = R"(// The ten region masks (slices 0 to 9 of Unreal's T_head_wm_msk_Array) in an atlas of 4 x 3 tiles. One plain
+// texture, not a texture array, because an array cannot be saved by a headless import.
+uniform sampler2D wrinkle_masks : filter_linear_mipmap, repeat_disable;
+uniform sampler2D wrinkle_normal_1 : filter_linear_mipmap_anisotropic;
+uniform sampler2D wrinkle_normal_2 : filter_linear_mipmap_anisotropic;
+uniform sampler2D wrinkle_normal_3 : filter_linear_mipmap_anisotropic;
+uniform sampler2D wrinkle_color_1 : filter_linear_mipmap_anisotropic;
+uniform sampler2D wrinkle_color_2 : filter_linear_mipmap_anisotropic;
+uniform sampler2D wrinkle_color_3 : filter_linear_mipmap_anisotropic;
+// One weight per mask channel: slots 0-3 and 4 (the lips) are map 1, 5-7 map 2, 8-10 (the lips again) map 3.
+instance uniform vec4 wrinkle_0;
+instance uniform vec4 wrinkle_1;
+instance uniform vec4 wrinkle_2;
+instance uniform vec4 wrinkle_3;
+instance uniform vec4 wrinkle_4;
+instance uniform vec4 wrinkle_5;
+instance uniform vec4 wrinkle_6;
+instance uniform vec4 wrinkle_7;
+instance uniform vec4 wrinkle_8;
+instance uniform vec4 wrinkle_9;
+instance uniform vec4 wrinkle_10;
 
-// Eyeball: sclera everywhere, the iris texture scaled into the disc around the front of the UV.
+)";
+
+// Goes before the pore blend, which it feeds: `base_xy` and `base_z` are the baked normal.
+inline constexpr const char *SKIN_WRINKLE_FRAGMENT = R"(	{
+		vec4 weights[11] = { wrinkle_0, wrinkle_1, wrinkle_2, wrinkle_3, wrinkle_4, wrinkle_5, wrinkle_6, wrinkle_7,
+			wrinkle_8, wrinkle_9, wrinkle_10 };
+		const int slices[11] = { 0, 1, 2, 3, 9, 4, 5, 6, 7, 8, 9 };
+		const int maps[11] = { 0, 0, 0, 0, 0, 1, 1, 1, 2, 2, 2 };
+		// Taken here: the samples below are only made where a weight is set, so an idle face pays nothing.
+		vec2 ddx = dFdx(UV);
+		vec2 ddy = dFdy(UV);
+		vec2 tile = clamp(UV, vec2(0.002), vec2(0.998));
+		vec3 amount = vec3(0.0);
+		for (int i = 0; i < 11; i++) {
+			if (dot(weights[i], vec4(1.0)) > 0.0) {
+				amount[maps[i]] += dot(weights[i], textureGrad(wrinkle_masks,
+						(tile + vec2(float(slices[i] % 4), float(slices[i] / 4))) * vec2(0.25, 1.0 / 3.0),
+						ddx * vec2(0.25, 1.0 / 3.0), ddy * vec2(0.25, 1.0 / 3.0)));
+			}
+		}
+		if (amount.x + amount.y + amount.z > 0.0) {
+			const float GREY = 127.0 / 255.0;
+			vec3 bend = (textureGrad(wrinkle_normal_1, UV, ddx, ddy).rgb - GREY) * amount.x +
+					(textureGrad(wrinkle_normal_2, UV, ddx, ddy).rgb - GREY) * amount.y +
+					(textureGrad(wrinkle_normal_3, UV, ddx, ddy).rgb - GREY) * amount.z;
+			vec3 blood = (textureGrad(wrinkle_color_1, UV, ddx, ddy).rgb - GREY) * amount.x +
+					(textureGrad(wrinkle_color_2, UV, ddx, ddy).rgb - GREY) * amount.y +
+					(textureGrad(wrinkle_color_3, UV, ddx, ddy).rgb - GREY) * amount.z;
+			// The deltas are in DirectX tangent space, green down.
+			vec3 bent = normalize(vec3(base_xy, base_z) + bend * vec3(4.0, -4.0, 4.0));
+			base_xy = bent.xy;
+			base_z = bent.z;
+			vec3 srgb = pow(ALBEDO, vec3(1.0 / 2.2)) + blood * 0.5;
+			ALBEDO = pow(clamp(srgb, vec3(0.0), vec3(1.0)), vec3(2.2));
+		}
+	}
+)";
+
+// The line of SKIN that SKIN_WRINKLE_FRAGMENT goes before.
+inline constexpr const char *SKIN_DETAIL_Z_LINE = "	float detail_z = ";
+
+// The region pores for SKIN, on the head when Unreal's pore maps are there (see `metahuman/materials/region_pores`),
+// after its Scalable Normals material: which of four pore maps each part of the face shows, at what size. The
+// neutral map replaces the export's own micro normal in `detail_normal_map`. The head's UVs are the same for
+// every MetaHuman, so the masks fit any of them; the body's are not, and it keeps the single pore map.
+inline constexpr const char *SKIN_PORE_UNIFORMS = R"(// Unreal's T_Pores_PoreMask: R neutral pores, G vertical (the lips and nose bridge), B horizontal (the upper
+// lids and nose bridge), 1 - A the nose's. Lips are what is vertical but not horizontal.
+uniform sampler2D pore_type_mask : filter_linear_mipmap, repeat_disable;
+uniform sampler2D pore_vertical_map : filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D pore_nose_map : filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D pore_horizontal_map : filter_linear_mipmap_anisotropic, repeat_enable;
+// Each map's repeats against the neutral map's (`detail_normal_tiling`) and its strength against
+// `detail_normal_strength`, in the order vertical, nose, horizontal. Unreal's defaults.
+uniform vec3 pore_tiling = vec3(2.0, 2.0, 3.0);
+uniform vec3 pore_strength = vec3(1.0, 1.0, 1.5);
+// What the lips multiply the map's roughness and specular by.
+uniform float lip_roughness_scale : hint_range(0.0, 2.0) = 1.0;
+uniform float lip_specular_scale : hint_range(0.0, 2.0) = 1.0;
+
+)";
+
+// Takes the place of SKIN_DETAIL_LINE. One read of the mask and one of the neutral map everywhere, and one
+// more where another pore map applies (two on the nose bridge).
+inline constexpr const char *SKIN_PORE_FRAGMENT = R"(	vec4 pore_types = texture(pore_type_mask, UV);
+	vec3 pore_weights = vec3(pore_types.g * pore_types.a, 1.0 - pore_types.a, pore_types.b * pore_types.a) * pore_strength;
+	float lip = clamp((pore_types.g - pore_types.b) * 2.0, 0.0, 1.0);
+	vec2 pore_uv = UV * detail_normal_tiling;
+	vec2 pore_ddx = dFdx(pore_uv);
+	vec2 pore_ddy = dFdy(pore_uv);
+	vec2 detail_xy = (texture(detail_normal_map, pore_uv).rg * 2.0 - 1.0) * pore_types.r * pore_types.a;
+	if (pore_weights.x > 0.004) {
+		detail_xy += (textureGrad(pore_vertical_map, pore_uv * pore_tiling.x, pore_ddx * pore_tiling.x, pore_ddy * pore_tiling.x).rg * 2.0 - 1.0) * pore_weights.x;
+	}
+	if (pore_weights.y > 0.004) {
+		detail_xy += (textureGrad(pore_nose_map, pore_uv * pore_tiling.y, pore_ddx * pore_tiling.y, pore_ddy * pore_tiling.y).rg * 2.0 - 1.0) * pore_weights.y;
+	}
+	if (pore_weights.z > 0.004) {
+		detail_xy += (textureGrad(pore_horizontal_map, pore_uv * pore_tiling.z, pore_ddx * pore_tiling.z, pore_ddy * pore_tiling.z).rg * 2.0 - 1.0) * pore_weights.z;
+	}
+)";
+
+// Goes before SKIN_METALLIC_LINE, after ROUGHNESS and SPECULAR are set.
+inline constexpr const char *SKIN_LIP_FRAGMENT = R"(	ROUGHNESS = clamp(ROUGHNESS * mix(1.0, lip_roughness_scale, lip), 0.0, 1.0);
+	SPECULAR = clamp(SPECULAR * mix(1.0, lip_specular_scale, lip), 0.0, 1.0);
+)";
+
+// The lines of SKIN the region pore code replaces and goes before.
+inline constexpr const char *SKIN_DETAIL_LINE = "	vec2 detail_xy = texture(detail_normal_map, UV * detail_normal_tiling).rg * 2.0 - 1.0;\n";
+inline constexpr const char *SKIN_METALLIC_LINE = "	METALLIC = 0.0;\n";
+
+// Hair darkens the skin near it (metahuman/hair/skin_occlusion): the hairs crossed from the skin along its bent
+// normal, in a grid of every groom but without the head, whose own occlusion is baked into COLOR.r. The
+// uniforms go with HAIR_GRID, the lines before SKIN_METALLIC_LINE.
+inline constexpr const char *SKIN_HAIR_OCCLUSION_UNIFORMS = R"(// What is left of the light is exp(-this x the number of hairs).
+uniform float hair_occlusion_density : hint_range(0.0, 10.0) = 3.0;
+// How much of that direct light takes too; ambient light takes it all.
+uniform float hair_occlusion_light : hint_range(0.0, 1.0) = 0.7;
+
+)";
+
+inline constexpr const char *SKIN_HAIR_OCCLUSION_FRAGMENT = R"(	{
+		//HAIR_GRID_FRAGMENT
+		vec3 up = normalize(view_to_grid * (NORMAL + TANGENT * bend.x + BINORMAL * bend.y));
+		float unhidden = hair_head_followed > 0.5 ? exp(-hair_occlusion_density * hairs_crossed(grid_point, up, 8.0 / max(hair_occlusion_density, 0.01))) : 1.0;
+		// AO and AO_LIGHT_AFFECT hold both this and the baked occlusion: direct light keeps the product of
+		// what it kept of each.
+		float direct = mix(1.0, AO, AO_LIGHT_AFFECT) * mix(1.0, unhidden, hair_occlusion_light);
+		AO *= unhidden;
+		AO_LIGHT_AFFECT = clamp((1.0 - direct) / max(1.0 - AO, 1e-4), 0.0, 1.0);
+	}
+)";
+
+// The same for the eye shell, which is unlit: the hair above deepens its shadow.
+inline constexpr const char *EYE_HAIR_OCCLUSION_FRAGMENT = R"(	{
+		//HAIR_GRID_FRAGMENT
+		vec3 up = normalize(view_to_grid * NORMAL);
+		float unhidden = hair_head_followed > 0.5 ? exp(-hair_occlusion_density * hairs_crossed(grid_point, up, 8.0 / max(hair_occlusion_density, 0.01))) : 1.0;
+		ALPHA = 1.0 - (1.0 - ALPHA) * mix(1.0, unhidden, hair_occlusion_light);
+	}
+)";
+
+// The scalp under the hair (metahuman/hair/scalp_mask): where strands grow, the head's skin is darker and less
+// glossy. The mask is baked from the grooms' roots into the head's UVs; black (no effect) on every other mesh.
+inline constexpr const char *SKIN_SCALP_UNIFORMS = R"(// R the scalp's roots, G the brows', 1 where they grow as thickly as most do.
+uniform sampler2D scalp_mask : hint_default_black, filter_linear_mipmap, repeat_disable;
+// What the skin's color is multiplied by under dense hair: the importer gives the square root of the hair's
+// color, about what light that went through hair and back keeps.
+uniform vec3 scalp_tint : source_color = vec3(0.45, 0.35, 0.28);
+uniform float scalp_darkening : hint_range(0.0, 1.0) = 0.7;
+// How much of that the skin under the brows gets: their strands are drawn over it and thin, and at full strength
+// each brow read as a painted block.
+uniform float scalp_brow_share : hint_range(0.0, 1.0) = 0.2;
+
+)";
+
+inline constexpr const char *SKIN_SCALP_FRAGMENT = R"(	{
+		vec2 roots = texture(scalp_mask, UV).rg;
+		float covered = max(roots.r, roots.g * scalp_brow_share) * scalp_darkening;
+		ALBEDO *= mix(vec3(1.0), scalp_tint, covered);
+		ROUGHNESS = mix(ROUGHNESS, max(ROUGHNESS, 0.7), covered);
+		SPECULAR *= 1.0 - 0.5 * covered;
+	}
+)";
+
+// Writing SSS_STRENGTH at all turns on Forward+'s screen-space scattering pass for the material, and
+// writing the transmittance costs a shadow map read a light, so the importer drops these lines when
+// subsurface scattering is off.
+inline constexpr const char *SKIN_SSS_LINES =
+		"	float scatter = texture(scatter_map, UV).r;\n"
+		"	SSS_STRENGTH = scatter * subsurface_radius;\n"
+		"	// Light through thin parts (ears, nostrils, fingers) from shadowed lights behind them.\n"
+		"	SSS_TRANSMITTANCE_COLOR = vec4(transmittance_color, transmittance_amount * scatter);\n"
+		"	SSS_TRANSMITTANCE_DEPTH = transmittance_depth;\n";
+
+// The line of TEETH the importer drops, like SKIN_SSS_LINES, when subsurface scattering is off.
+inline constexpr const char *TEETH_SSS_LINE = "	SSS_STRENGTH = subsurface_radius;\n";
+
+// Eyeball, after Unreal's MetaHuman eye (M_eye_eyeball_unified and the Eye shading model): the cornea is
+// the clear coat on the smooth vertex normal; the iris lies flat under it, looked up along the refracted view
+// ray, with a soft dark limbal ring. Direct light on the iris takes a normal dished about the eye's axis and a
+// caustic, the light the cornea gathers and moves across the iris. Godot has no eye shading model, so light() does that, and
+// repeats the built-in clear coat, Burley and GGX terms of scene_forward_lights_inc.glsl for the rest of the
+// eyeball: keep them in step. COLOR.r is what the lids and socket leave open and COLOR.gb the eye's axis in
+// tangent space, both baked at import.
+//
+// The caustic is our own fit to a forward ray trace (Arvo, "Backward Ray Tracing", SIGGRAPH 1986 course, for
+// the method) of a parallel beam through a spherical cap onto a flat iris: Snell's law at ior 1.41, Fresnel's
+// equations for what gets in, divided by the head-on transmission. Corneal radius 7.7 mm and the iris 3.6 mm under
+// the top of the cornea are a schematic eye's (Gullstrand, appendix to Helmholtz's Physiological Optics, 1909),
+// the limbus radius of 5.85 mm the usual corneal diameter. In iris radii, with q the squared distance from the axis, c the cosine of the
+// light from the axis and u the iris point dotted with the light direction, the irradiance for a beam of 1 is
+//   E = 0.400 + 0.903 c - 0.808 q^2 + u (0.679 q - 0.521) - 1.473 q c u^2
+// against the trace (0 to 75 degrees): iris mean within 5%, RMS 0.12. The caustic is E over the c a flat iris
+// would get, and follows cornea_ior by (1 - 1/ior), so an ior of 1 has none.
+//
+// The white scatters light: SSS_STRENGTH on the sclera, none on the iris, rising across the limbus, so the iris stays
+// sharp. It takes the skin's scattering mode, so the lid's skin and the white bleed into each other at the lid
+// margin (the screen-space pass mixes only pixels of one mode); the kernel's per-channel shape is therefore the
+// skin's (Jimenez et al., "Separable Subsurface Scattering", Computer Graphics Forum 34(6), 2015), red reaching
+// furthest, which suits a sclera that passes red far better than blue (Vogel et al., "Optical properties of human
+// sclera", Lasers Surg Med 11(4), 1991). The radius is where the kernel ends, well past where most light lands: at
+// the default (medium) quality red spreads with an RMS of 0.135 times the radius per axis (worked out from the
+// kernel in subsurface_scattering.glsl). The front of the sclera is about half a millimeter thick (0.53 mm at the
+// limbus, 0.39 mm at the equator: Olsen et al., "Human sclera: thickness and surface area", Am J Ophthalmol 125(2),
+// 1998) over the dark choroid, so light cannot travel far sideways in it: 1.5 mm is a tail of three thicknesses and
+// a red RMS of 0.2 mm. No published sclera radius for this kind of kernel was found; between 1.5 and 6 mm the value
+// was chosen by eye, the wider ones showing the kernel's taps as steps along the lids in a close-up.
 inline constexpr const char *EYE = R"(shader_type spatial;
-render_mode blend_mix, depth_draw_opaque, cull_back, diffuse_burley, specular_schlick_ggx;
+render_mode blend_mix, depth_draw_opaque, cull_back, diffuse_burley, specular_schlick_ggx, sss_mode_skin, sss_world_radius;
 
 uniform sampler2D sclera_color_map : source_color, filter_linear_mipmap_anisotropic;
 uniform sampler2D iris_color_map : source_color, filter_linear_mipmap_anisotropic, repeat_disable;
 uniform sampler2D sclera_normal_map : hint_normal, filter_linear_mipmap;
 uniform sampler2D iris_normal_map : hint_normal, filter_linear_mipmap, repeat_disable;
+uniform sampler2D veins_map : source_color, hint_default_white, filter_linear_mipmap;
+uniform float veins_strength : hint_range(0.0, 1.0) = 0.6;
+// Unreal flattens the sclera normal (FlattenNormal); at full strength the white reads as crumpled foil.
+uniform float sclera_normal_strength : hint_range(0.0, 1.0) = 0.3;
+uniform float cornea_roughness : hint_range(0.0, 1.0) = 0.25;
 uniform vec2 iris_center = vec2(0.5, 0.5);
 uniform float iris_uv_radius = 0.15;
-uniform float limbus_width = 0.012;
-uniform float limbus_darkness : hint_range(0.0, 1.0) = 0.6;
-// How deep the iris sits under the cornea, in UV units.
-uniform float iris_depth = 0.02;
+// Half the width of the blend from iris to sclera, and of the dark ring inside the iris, in UV units.
+uniform float limbus_width = 0.018;
+uniform float limbus_darkness : hint_range(0.0, 1.0) = 0.42;
+// The cornea's edge over the white, bluish where it starts to clear.
+uniform vec3 limbus_tint : source_color = vec3(0.93, 0.95, 1.0);
+uniform float cornea_ior : hint_range(1.0, 2.0) = 1.41;
+// How far the iris lies under the top of the cornea, in meters, and the UV units in a meter of eyeball.
+uniform float iris_depth : hint_range(0.0, 0.005, 0.0001) = 0.0025;
+uniform float uv_per_meter = 27.5;
+// How much the iris normal leans to the pupil at the iris's edge.
+uniform float iris_dish : hint_range(0.0, 1.0) = 0.25;
+uniform float caustic_strength : hint_range(0.0, 2.0) = 1.0;
+// How soft the edge of an area light's catch light is, as a share of its radius (chosen by eye).
+#define AREA_CATCH_SOFTNESS 0.7
+// The openness (COLOR.r) from which reflections fade in, and at which they are whole.
+uniform float open_start : hint_range(0.0, 1.0) = 0.1;
+uniform float open_end : hint_range(0.0, 1.0) = 0.65;
+uniform float occluded_cornea : hint_range(0.0, 1.0) = 0.15;
+// How far the white spreads light, in meters (sss_world_radius).
+uniform float subsurface_radius : hint_range(0.0, 0.01, 0.0001) = 0.0015;
+
+varying vec3 v_cornea_normal;
+varying vec3 v_iris_normal;
+// How far the direct light is the iris's, and the openness.
+varying vec2 v_eye;
+// The caustic: the eye's axis, the iris point from the axis in iris radii, and the fit's terms that are the
+// same for every light (with its strength in w).
+varying vec3 v_eye_axis;
+varying vec3 v_iris_point;
+varying vec4 v_caustic;
 
 void fragment() {
-	// The iris sits behind the cornea: offset its lookup against the view, in tangent space, for the
-	// parallax Unreal gets from refraction.
-	vec3 view_ts = vec3(dot(VIEW, TANGENT), dot(VIEW, BINORMAL), dot(VIEW, NORMAL));
-	vec2 parallax = view_ts.xy / max(view_ts.z, 0.25) * iris_depth;
+	// The eye's axis, out through the pupil: it turns with the eyeball as the tangent frame does.
+	vec2 axis_xy = COLOR.gb * 2.0 - 1.0;
+	vec3 axis = normalize(TANGENT * axis_xy.x + BINORMAL * axis_xy.y + NORMAL * sqrt(max(1.0 - dot(axis_xy, axis_xy), 0.0)));
+	// The view ray bends at the cornea (Snell) and runs on to the flat iris under it.
 	vec2 d0 = UV - iris_center;
-	float iris_area = 1.0 - smoothstep(iris_uv_radius * 0.9, iris_uv_radius * 1.2, length(d0));
-	vec2 d = d0 - parallax * iris_area;
-	float r = length(d);
+	float r0 = length(d0);
+	float dome = max(1.0 - r0 * r0 / (iris_uv_radius * iris_uv_radius), 0.0);
+	vec3 ray = refract(-VIEW, NORMAL, 1.0 / cornea_ior);
+	vec3 lateral = ray - axis * dot(ray, axis);
+	// BINORMAL points against UV.y on the eyeball.
+	vec2 refraction = vec2(dot(lateral, TANGENT), -dot(lateral, BINORMAL)) / max(-dot(ray, axis), 0.35);
+	vec2 d = d0 + refraction * (iris_depth * uv_per_meter * dome);
+	float r = length(d) / iris_uv_radius;
 	vec2 iris_uv = d / (2.0 * iris_uv_radius) + vec2(0.5);
-	float iris = 1.0 - smoothstep(iris_uv_radius - limbus_width, iris_uv_radius, r);
-	vec3 sclera = texture(sclera_color_map, UV).rgb;
-	vec3 iris_color = texture(iris_color_map, iris_uv).rgb;
-	float limbus = smoothstep(iris_uv_radius - 2.0 * limbus_width, iris_uv_radius, r) * (1.0 - smoothstep(iris_uv_radius, iris_uv_radius + limbus_width, r));
-	ALBEDO = mix(sclera, iris_color, iris) * (1.0 - limbus * limbus_darkness);
-	vec3 n = mix(texture(sclera_normal_map, UV).rgb, texture(iris_normal_map, iris_uv).rgb, iris);
-	NORMAL_MAP = n;
-	ROUGHNESS = mix(0.25, 0.4, iris);
-	SPECULAR = 0.5;
+
+	float softness = limbus_width / iris_uv_radius;
+	float iris = 1.0 - smoothstep(1.0 - softness, 1.0 + softness, r0 / iris_uv_radius);
+	float ring = smoothstep(0.66, 0.66 + 1.7 * softness, r);
+	float limbus = 1.0 - smoothstep(1.0, 1.0 + 3.0 * softness, r0 / iris_uv_radius);
+	vec3 sclera = texture(sclera_color_map, UV).rgb * mix(vec3(1.0), texture(veins_map, UV).rgb, veins_strength);
+	sclera *= mix(vec3(1.0), limbus_tint, limbus);
+	vec3 iris_color = texture(iris_color_map, iris_uv).rgb * (1.0 - ring * limbus_darkness);
+	ALBEDO = mix(sclera, iris_color, iris);
+	SSS_STRENGTH = subsurface_radius * (1.0 - limbus);
+	vec3 sclera_normal = mix(vec3(0.5, 0.5, 1.0), texture(sclera_normal_map, UV).rgb, sclera_normal_strength);
+	vec3 iris_normal = texture(iris_normal_map, iris_uv).rgb;
+	NORMAL_MAP = mix(sclera_normal, iris_normal, iris);
+	ROUGHNESS = mix(0.45, 0.6, iris);
+	// Reflections stop where the lids hide them, or the cornea mirrors the whole sky.
+	float open = smoothstep(open_start, open_end, COLOR.r);
+	SPECULAR = 0.3 * open;
+	CLEARCOAT = mix(occluded_cornea, 1.0, open);
+	CLEARCOAT_ROUGHNESS = cornea_roughness;
+
+	// Direct light takes the iris's side of the eye only well inside its edge: blended out to the white, the
+	// caustic lights the white's color and rings the iris.
+	float iris_lit = 1.0 - smoothstep(1.0 - 2.0 * softness, 1.0, r0 / iris_uv_radius);
+	v_eye = vec2(iris_lit, open);
+	v_cornea_normal = NORMAL;
+	// Direct light: the iris's own detail on its flat plane, leaning in to the pupil.
+	vec3 along_u = normalize(TANGENT - axis * dot(TANGENT, axis));
+	vec3 along_v = normalize(BINORMAL - axis * dot(BINORMAL, axis));
+	vec2 detail = iris_normal.xy * 2.0 - 1.0;
+	detail -= vec2(d.x, -d.y) / iris_uv_radius * iris_dish;
+	v_iris_normal = normalize(axis + along_u * detail.x + along_v * detail.y);
+	v_eye_axis = axis;
+	v_iris_point = (along_u * d.x - along_v * d.y) / iris_uv_radius;
+	float q = r * r;
+	v_caustic = vec4(0.400 - 0.808 * q * q, 0.679 * q - 0.521, -1.473 * q, caustic_strength * (1.0 - 1.0 / cornea_ior) / (1.0 - 1.0 / 1.41));
+}
+
+void light() {
+	// Clamped to 1 as well: the dot of two unit vectors can round a hair over it, the pow(1.0 - x, 5.0) below is
+	// then NaN, and the scatter pass spreads that one pixel into a black rectangle (task 1176).
+	float n_dot_l = clamp(dot(NORMAL, LIGHT), 0.0, 1.0);
+	float n_dot_v = clamp(dot(NORMAL, VIEW), 1e-4, 1.0);
+	float coat = mix(occluded_cornea, 1.0, v_eye.y);
+	float iris_n_l = clamp(dot(v_iris_normal, LIGHT), 0.0, 1.0);
+	// The caustic (see above). Below c = 0.25 the division stops, so it stays bounded at grazing light.
+	float c = max(dot(v_eye_axis, LIGHT), 0.0);
+	float u = dot(v_iris_point, LIGHT);
+	float e = v_caustic.x + c * (0.903 + v_caustic.z * u * u) + u * v_caustic.y;
+	float caustic = max(1.0 + v_caustic.w * (max(e, 0.0) / max(c, 0.25) - 1.0), 0.0);
+	float coat_alpha = mix(0.001, 0.1, cornea_roughness);
+	if (LIGHT_IS_AREA) {
+		// The cornea mirrors the light as a disc of its solid angle: light() is not given its corners.
+		float coat_n_v = clamp(dot(v_cornea_normal, VIEW), 0.0, 1.0);
+		float coat_fresnel = mix(0.04, 1.0, pow(1.0 - coat_n_v, 5.0)) * coat;
+		float radius = sqrt(LIGHT_AREA_DIFFUSE_MULTIPLIER.g / max(n_dot_l, 0.1));
+		float off = acos(clamp(dot(reflect(-VIEW, v_cornea_normal), LIGHT), -1.0, 1.0));
+		// The light's true outline is not to be had, and a crisp disc for a window read as a flat patch stuck on the
+		// iris: its edge is soft over most of its radius. The share below keeps the disc's light (the area under a
+		// smoothstep edge of half width e is pi (r^2 + e^2 / 5)).
+		float edge = max(2.0 * coat_alpha, AREA_CATCH_SOFTNESS * radius);
+		float kept = radius * radius / max(radius * radius + edge * edge * 0.2, 1e-8);
+		SPECULAR_LIGHT += (1.0 - smoothstep(radius - edge, radius + edge, off)) * kept * coat_fresnel * LIGHT_COLOR * ATTENUATION * SPECULAR_AMOUNT;
+		SPECULAR_LIGHT += LIGHT_AREA_SPECULAR_MULTIPLIER * LIGHT_COLOR * ATTENUATION * SPECULAR_AMOUNT * (1.0 - coat_fresnel);
+		DIFFUSE_LIGHT += LIGHT_AREA_DIFFUSE_MULTIPLIER * LIGHT_COLOR * ATTENUATION * (1.0 - coat_fresnel) * mix(1.0, caustic, v_eye.x);
+	} else {
+		vec3 h = normalize(VIEW + LIGHT);
+		float l_dot_h = clamp(dot(LIGHT, h), 0.0, 1.0);
+		// The clear coat, on the smooth cornea.
+		float coat_n_h = clamp(dot(v_cornea_normal, h), 0.0, 1.0);
+		float coat_fresnel = mix(0.04, 1.0, pow(1.0 - l_dot_h, 5.0)) * coat;
+		float k = coat_alpha / (1.0 - coat_n_h * coat_n_h + coat_n_h * coat_n_h * coat_alpha * coat_alpha);
+		float coat_brdf = k * k / PI * min(0.25 / (l_dot_h * l_dot_h + 1e-4), 65504.0) * coat_fresnel;
+		float coat_lit = coat_brdf * max(dot(v_cornea_normal, LIGHT), 0.0);
+		if (LIGHT_SPECULAR_ALPHA_WIDENING > 0.0) {
+			// An omni or spot light with a specular size: the widening is also the angular radius of a light that
+			// big, so it is mirrored as a soft disc, like an area light's above, holding the light's energy. A
+			// widened lobe alone spread it into a dim haze. Sizes below the coat's own blur fade back to the lobe.
+			float radius = LIGHT_SPECULAR_ALPHA_WIDENING;
+			float edge = max(2.0 * coat_alpha, AREA_CATCH_SOFTNESS * radius);
+			float off = acos(clamp(dot(reflect(-VIEW, v_cornea_normal), LIGHT), -1.0, 1.0));
+			float disc = (1.0 - smoothstep(radius - edge, radius + edge, off)) * coat_fresnel / (PI * (radius * radius + edge * edge * 0.2));
+			coat_lit = mix(coat_lit, disc, smoothstep(0.0, 2.0 * coat_alpha, radius));
+		}
+		SPECULAR_LIGHT += coat_lit * LIGHT_COLOR * ATTENUATION * SPECULAR_AMOUNT;
+		// Burley diffuse; on the iris from its own normal, with the caustic.
+		float fd90 = 2.0 * l_dot_h * l_dot_h * ROUGHNESS - 0.5;
+		float fd_v = 1.0 + fd90 * pow(1.0 - n_dot_v, 5.0);
+		float sclera = fd_v * (1.0 + fd90 * pow(1.0 - n_dot_l, 5.0)) * n_dot_l;
+		float iris = fd_v * (1.0 + fd90 * pow(1.0 - iris_n_l, 5.0)) * iris_n_l * caustic;
+		DIFFUSE_LIGHT += LIGHT_COLOR * (mix(sclera, iris, v_eye.x) / PI) * ATTENUATION * (1.0 - coat_fresnel);
+		// The matte surface's own highlight, which the clear coat all but takes away where the eye is open.
+		float dielectric = 0.16 * 0.09 * v_eye.y * v_eye.y;
+		float under_coat = clamp(dielectric * (dielectric * (0.941892 - 0.263008 * dielectric) + 0.346479) - 0.0285998, 0.0, 1.0);
+		float f0 = mix(dielectric, under_coat, coat);
+		float alpha = min(ROUGHNESS * ROUGHNESS + LIGHT_SPECULAR_ALPHA_WIDENING, 1.0);
+		float n_h = clamp(dot(NORMAL, h), 0.0, 1.0);
+		float kd = alpha / (1.0 - n_h * n_h + n_h * n_h * alpha * alpha);
+		float visibility = 0.5 / mix(2.0 * n_dot_l * n_dot_v, n_dot_l + n_dot_v, alpha);
+		float fresnel = f0 + (clamp(f0 * 49.5, 0.0, 1.0) - f0) * pow(1.0 - l_dot_h, 5.0);
+		SPECULAR_LIGHT += kd * kd / PI * visibility * fresnel * n_dot_l * LIGHT_COLOR * ATTENUATION * SPECULAR_AMOUNT * (1.0 - coat_fresnel);
+	}
 }
 )";
 
-// The eye shell and the lacrimal edge: a wet layer that only adds a specular reflection.
+// The line of EYE the importer drops, like SKIN_SSS_LINES, when the white is not to scatter.
+inline constexpr const char *EYE_SSS_LINE = "	SSS_STRENGTH = subsurface_radius * (1.0 - limbus);\n";
+
+// The eye shell, Unreal's eye occlusion mesh: a soft unlit shadow where the lids meet the eyeball,
+// which a shadow map cannot resolve. UV.y runs from the upper lid (0) to the lower lid (1).
+inline constexpr const char *EYE_OCCLUSION = R"(shader_type spatial;
+render_mode blend_mix, depth_draw_never, cull_back, unshaded, shadows_disabled;
+
+uniform vec3 shadow_color : source_color = vec3(0.035, 0.012, 0.008);
+// Where in UV.y the shadow fades out below the upper lid and builds up towards the lower one. The lid
+// margins are near 0.25 and 0.75; the mesh continues under the lids and over the lower lid's rim.
+uniform float top_start : hint_range(0.0, 1.0) = 0.22;
+uniform float top_end : hint_range(0.0, 1.0) = 0.55;
+uniform float bottom_start : hint_range(0.0, 1.0) = 0.62;
+uniform float bottom_end : hint_range(0.0, 1.0) = 0.8;
+uniform float opacity : hint_range(0.0, 1.0) = 0.8;
+
+void fragment() {
+	float top = 1.0 - smoothstep(top_start, top_end, UV.y);
+	// Faded out again over the lower lid's skin, or it draws a dark line there.
+	float bottom = smoothstep(bottom_start, bottom_end, UV.y) * (1.0 - smoothstep(bottom_end, 0.95, UV.y));
+	ALBEDO = shadow_color;
+	ALPHA = max(top, 0.45 * bottom) * opacity;
+}
+)";
+
+// The lacrimal edge (the tear line): a wet layer that only adds a specular reflection.
 inline constexpr const char *WET = R"(shader_type spatial;
 render_mode blend_premul_alpha, depth_draw_never, cull_back, specular_schlick_ggx, shadows_disabled;
 
-uniform float roughness : hint_range(0.0, 1.0) = 0.04;
+uniform float roughness : hint_range(0.0, 1.0) = 0.2;
+uniform float specular : hint_range(0.0, 1.0) = 0.25;
 
 void fragment() {
 	ALBEDO = vec3(0.0);
 	ALPHA = 0.0;
 	ROUGHNESS = roughness;
-	SPECULAR = 0.5;
+	// COLOR.r is what the lids and socket leave open, as on the eyeball.
+	SPECULAR = specular * smoothstep(0.1, 0.65, COLOR.r);
 }
 )";
 
+// Teeth, gums and tongue, one mesh and one material. Teeth mask 001 tells them apart: red covers the
+// teeth, alpha the tongue, and blue is the tongue's papillae; the rest is gum and mouth lining.
 inline constexpr const char *TEETH = R"(shader_type spatial;
-render_mode blend_mix, depth_draw_opaque, cull_back, diffuse_burley, specular_schlick_ggx;
+render_mode blend_mix, depth_draw_opaque, cull_back, diffuse_burley, specular_schlick_ggx, sss_world_radius;
 
 uniform sampler2D base_color_map : source_color, filter_linear_mipmap_anisotropic;
 uniform sampler2D normal_map : hint_normal, filter_linear_mipmap;
+uniform sampler2D mouth_mask_map : hint_default_transparent, filter_linear_mipmap;
 // Teeth mask 002, red: depth into the mouth, 1 at the front teeth, 0 down the throat.
 uniform sampler2D mouth_depth_map : hint_default_white, filter_linear_mipmap;
-uniform float roughness : hint_range(0.0, 1.0) = 0.35;
+uniform float enamel_roughness : hint_range(0.0, 1.0) = 0.25;
+uniform float enamel_specular : hint_range(0.0, 1.0) = 0.35;
+// How much of the baked shade of the lips and cheeks (COLOR.r) is applied.
+uniform float lip_shade : hint_range(0.0, 1.0) = 1.0;
+uniform float gum_roughness : hint_range(0.0, 1.0) = 0.25;
+uniform float tongue_roughness : hint_range(0.0, 1.0) = 0.45;
 uniform float mouth_darkening : hint_range(0.0, 1.0) = 0.85;
+// The radius light scatters under the enamel and gums, in metres.
+uniform float subsurface_radius : hint_range(0.0, 0.01, 0.0001) = 0.002;
 
 void fragment() {
 	float depth = texture(mouth_depth_map, UV).r;
 	// The inside of the mouth gets little light; no shadow map resolves that at mouth scale.
 	float occlusion = mix(1.0 - mouth_darkening, 1.0, depth * depth);
+	vec4 mask = texture(mouth_mask_map, UV);
+	// The lips and cheeks shade the teeth towards the corners and under their edges (COLOR.r, baked).
+	float shade = mix(1.0, COLOR.r, lip_shade);
+	occlusion *= shade;
 	ALBEDO = texture(base_color_map, UV).rgb * occlusion;
 	NORMAL_MAP = texture(normal_map, UV).rgb;
-	ROUGHNESS = roughness;
-	SPECULAR = 0.5 * occlusion;
+	SSS_STRENGTH = subsurface_radius;
+	ROUGHNESS = mix(mix(gum_roughness, enamel_roughness, mask.r), tongue_roughness + 0.1 * mask.b, mask.a);
+	SPECULAR = enamel_specular * occlusion;
 	AO = occlusion;
 }
 )";
@@ -157,7 +567,7 @@ void fragment() {
 // the card's U and thinned toward its tip along V. They are blended, not alpha-cut: strands a pixel
 // or two wide alias badly without MSAA, and the cards are few and small.
 inline constexpr const char *EYELASHES = R"(shader_type spatial;
-render_mode blend_mix, depth_draw_never, cull_disabled, diffuse_burley, specular_schlick_ggx, shadows_disabled;
+render_mode blend_mix, depth_draw_never, cull_disabled, diffuse_burley, specular_schlick_ggx;
 
 uniform vec3 lash_color : source_color = vec3(0.012, 0.009, 0.008);
 uniform float strand_count = 140.0;
@@ -179,73 +589,256 @@ void fragment() {
 }
 )";
 
-// Clothing: Unreal's default garment. A flat fabric color with AO and stitches, and a tiling micro
-// normal over the baked one.
+// Unreal's default MetaHuman garment material (M_fabric_simpler) as the instances of the default
+// shirt and shorts set it up: a knit detail normal over the garment's own, the heathered color,
+// roughness from the AO map's green channel, specular that follows the knit's height, and "fuzz",
+// which lifts the base color where the cloth turns away from the camera.
 inline constexpr const char *CLOTH = R"(shader_type spatial;
-render_mode blend_mix, depth_draw_opaque, cull_back, diffuse_burley, specular_schlick_ggx;
+render_mode blend_mix, depth_draw_opaque, cull_back, diffuse_lambert, specular_schlick_ggx;
 
-uniform vec3 fabric_color : source_color = vec3(0.59);
-uniform vec3 stitch_color : source_color = vec3(0.59);
-uniform sampler2D ambient_occlusion_map : hint_default_white, filter_linear_mipmap;
+uniform vec3 fabric_color : source_color = vec3(0.79);
+uniform vec3 stitch_color : source_color = vec3(0.79);
+// Red: occlusion. Green: roughness (white in the default garment).
+uniform sampler2D ambient_occlusion_map : hint_default_white, filter_linear_mipmap_anisotropic;
 uniform sampler2D stitch_mask_map : hint_default_black, filter_linear_mipmap;
 uniform sampler2D normal_map : hint_normal, filter_linear_mipmap_anisotropic;
 uniform sampler2D micro_normal_map : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D micro_height_map : hint_default_black, filter_linear_mipmap_anisotropic, repeat_enable;
+// The exporter's "macro_variation" map: the color texture of the yarn (heather), tiled with the knit.
+uniform sampler2D heather_map : hint_default_white, filter_linear_mipmap_anisotropic, repeat_enable;
+// Zero without a map. Unreal's default shirt blends it to a faint 0.07.
+uniform float heather_strength : hint_range(0.0, 1.0) = 0.0;
 uniform float micro_scale = 80.0;
 uniform float normal_strength = 1.0;
 uniform float micro_normal_strength = 1.0;
-uniform float roughness : hint_range(0.0, 1.0) = 0.85;
+uniform float roughness : hint_range(0.0, 1.0) = 1.0;
+uniform float fuzz_amount : hint_range(0.0, 1.0) = 1.0;
+uniform float fuzz_power = 1.8;
+uniform float fuzz_exponent = 0.6;
 
 void fragment() {
-	float ao = texture(ambient_occlusion_map, UV).r;
+	vec2 detail_uv = UV * micro_scale;
+	vec2 ao = texture(ambient_occlusion_map, UV).rg;
 	float stitches = texture(stitch_mask_map, UV).r;
-	ALBEDO = mix(fabric_color, stitch_color, stitches);
-	vec3 base_n = texture(normal_map, UV).rgb * 2.0 - 1.0;
-	vec3 micro_n = texture(micro_normal_map, UV * micro_scale).rgb * 2.0 - 1.0;
-	vec3 n = normalize(vec3(base_n.xy * normal_strength + micro_n.xy * micro_normal_strength, base_n.z));
+	// The yarn's color relative to its own average (the smallest mip), so the fabric color holds.
+	float yarn = (texture(heather_map, detail_uv).r + 0.0001) / (textureLod(heather_map, vec2(0.5), 16.0).r + 0.0001);
+	vec3 color = mix(fabric_color * mix(1.0, yarn, heather_strength), stitch_color, stitches);
+
+	// Compressed normal maps sample blue as 0, so z is rebuilt from x and y. The knit is laid over
+	// the garment's normal with reoriented normal mapping, as Unreal does.
+	vec2 base_xy = (texture(normal_map, UV).rg * 2.0 - 1.0) * normal_strength;
+	vec2 micro_xy = (texture(micro_normal_map, detail_uv).rg * 2.0 - 1.0) * micro_normal_strength;
+	vec3 t = vec3(base_xy, sqrt(max(1.0 - dot(base_xy, base_xy), 0.0)) + 1.0);
+	vec3 u = vec3(-micro_xy, sqrt(max(1.0 - dot(micro_xy, micro_xy), 0.0)));
+	vec3 n = normalize(t * (dot(t, u) / max(t.z, 0.001)) - u);
 	NORMAL_MAP = n * 0.5 + 0.5;
-	ROUGHNESS = roughness;
-	SPECULAR = 0.35;
-	AO = ao;
+
+	vec3 bent = normalize(TANGENT * n.x + BINORMAL * n.y + NORMAL * n.z);
+	float grazing = 0.04 + 0.96 * pow(1.0 - clamp(dot(bent, VIEW), 0.0, 1.0), fuzz_power);
+	ALBEDO = mix(color, pow(color, vec3(fuzz_exponent)), fuzz_amount * grazing);
+
+	ROUGHNESS = clamp(roughness * ao.g, 0.3, 1.0);
+	// Unreal's specular 0.25 to 0.5 by the knit's height (F0 0.02 to 0.04), on Godot's scale.
+	SPECULAR = mix(0.354, 0.5, texture(micro_height_map, detail_uv).r);
+	AO = ao.r;
 }
 )";
 
-// Groom strands (eyebrows, groom eyelashes, fuzz) as camera-facing ribbons; see
-// MetaHumanHair::build_strands() for the vertex layout. Each ribbon is at least min_pixel_width wide
-// and its alpha drops by the widening, so thin strands thin out at distance instead of flickering.
-inline constexpr const char *HAIR_STRANDS = R"(shader_type spatial;
-render_mode blend_mix, depth_draw_never, cull_disabled, diffuse_lambert_wrap, specular_schlick_ggx, shadows_disabled;
+// Reading a groom's density grid (MetaHumanHairDensity): fibre area per unit volume (1/m), so its integral along
+// a ray is the number of hairs the ray crosses. The grid is in the skeleton's rest space and rigid with the
+// head; MetaHumanHairShadow gives each mesh the matrix that takes a posed point back there. Takes the place
+// of //HAIR_GRID.
+inline constexpr const char *HAIR_GRID = R"(
+uniform sampler3D hair_density : filter_linear, repeat_disable, hint_default_black;
+uniform vec3 hair_grid_origin;
+uniform vec3 hair_grid_extent;
+instance uniform vec4 hair_head_x = vec4(1.0, 0.0, 0.0, 0.0);
+instance uniform vec4 hair_head_y = vec4(0.0, 1.0, 0.0, 0.0);
+instance uniform vec4 hair_head_z = vec4(0.0, 0.0, 1.0, 0.0);
+// 1 while MetaHumanHairShadow keeps the rows above on the head. Without it the grid is left unread.
+instance uniform float hair_head_followed = 0.0;
+
+// Hairs crossed from a point (relative to the grid's corner) along a direction: ten steps from 3 mm out, the
+// first 4 mm long and each 1.3 times the one before (17 cm in all), stopping once there are `enough`.
+float hairs_crossed(vec3 from, vec3 direction, float enough) {
+	float count = 0.0;
+	float step_length = 0.004;
+	float t = 0.003;
+	for (int i = 0; i < 10; i++) {
+		vec3 local = from + direction * (t + 0.5 * step_length);
+		if (all(greaterThan(local, vec3(0.0))) && all(lessThan(local, hair_grid_extent))) {
+			count += textureLod(hair_density, local / hair_grid_extent, 0.0).r * step_length;
+			if (count > enough) {
+				break;
+			}
+		}
+		t += step_length;
+		step_length *= 1.3;
+	}
+	return count;
+}
+)";
+
+// This fragment's point and the way from view directions into the grid's space. Needs HAIR_GRID, goes in
+// fragment() (as //HAIR_GRID_FRAGMENT), and declares grid_point and view_to_grid.
+inline constexpr const char *HAIR_GRID_FRAGMENT = R"(	mat3 grid_to_model = inverse(mat3(MODEL_MATRIX));
+	vec4 grid_posed = vec4(grid_to_model * ((INV_VIEW_MATRIX * vec4(VERTEX, 1.0)).xyz - MODEL_MATRIX[3].xyz), 1.0);
+	vec3 grid_point = vec3(dot(hair_head_x, grid_posed), dot(hair_head_y, grid_posed), dot(hair_head_z, grid_posed)) - hair_grid_origin;
+	mat3 view_to_grid = transpose(mat3(hair_head_x.xyz, hair_head_y.xyz, hair_head_z.xyz)) * (grid_to_model * mat3(INV_VIEW_MATRIX));
+)";
+
+// The strand and shell shaders take it where they say //HAIR_BSDF.
+// The model itself is shaders/metahuman_hair_model_inc.glsl, which takes the place of //HAIR_MODEL.
+// Strands cast no shadow (cost): the hair's own shadow and the light scattered in it come from the hairs
+// crossed towards each light, or without the density grid from two baked terms: hair_light, how deep the point
+// lies under the outer hair, and hair_outward, which turns it away from lights behind.
+inline constexpr const char *HAIR_BSDF = R"(
+uniform float roughness : hint_range(0.0, 1.0) = 0.4;
+// Strength of the first highlight and of the ambient reflection, set by eye: the groom shadows itself far
+// more than our two baked terms take away.
+uniform float specular : hint_range(0.0, 1.0) = 0.5;
+uniform float scatter : hint_range(0.0, 1.0) = 0.35; // Strength of the multiple scattering term.
+
+varying vec3 hair_base;
+varying vec3 hair_tangent; // Root to tip, as Marschner's u.
+varying vec3 hair_outward;
+varying float hair_light;
+#ifdef HAIR_DENSITY_SHADOW
+//HAIR_GRID
+// The light left after the hairs it crosses is exp(-this x their number) (Lokovic and Veach, Deep Shadow Maps,
+// 2000: what gets through many thin occluders falls off exponentially).
+uniform float self_shadow_density : hint_range(0.0, 4.0) = 1.0;
+varying vec3 hair_grid_point;
+// The view to grid matrix as its first two columns: it only turns and scales evenly, so the third follows. The web
+// has room for 28 vectors of varyings, the engine's own included, and these shaders use them all. For the same
+// reason hair_light carries here the share of direct light a surface standing in for many strands gives back.
+varying vec3 hair_grid_x;
+varying vec3 hair_grid_y;
+
+// Hairs between this fragment and the light.
+float hair_count_towards_light(vec3 light, float enough) {
+	vec3 in_grid = mat3(hair_grid_x, hair_grid_y, cross(hair_grid_x, hair_grid_y) * inversesqrt(dot(hair_grid_x, hair_grid_x))) * light;
+	return hairs_crossed(hair_grid_point, normalize(in_grid), enough / max(self_shadow_density, 0.01));
+}
+#endif
+
+//HAIR_MODEL
+
+void light() {
+	vec3 color = max(hair_base, vec3(1e-5));
+	// An area light is one direction with a size, as for the strands (metahuman_strand_resolve.glsl): its vector
+	// irradiance, not clipped by any normal, gives the direction, its length the light that arrives (PI makes it
+	// a point light's, whose LIGHT_COLOR holds PI) and how much the light's size widens the highlight.
+	vec3 toward = LIGHT;
+	vec3 arriving = LIGHT_COLOR;
+	float light_variance = 0.0;
+	if (LIGHT_IS_AREA) {
+		float amount = length(LIGHT_AREA_VECTOR);
+		toward = LIGHT_AREA_VECTOR / max(amount, 1e-6);
+		arriving = PI * LIGHT_COLOR * LIGHT_AREA_COLOR * amount;
+		light_variance = 0.25 * amount;
+	}
+#ifdef HAIR_DENSITY_SHADOW
+	// No column: fragment() found no grid on the head.
+	bool grid = dot(hair_grid_x, hair_grid_x) > 0.0;
+	float crossed = grid ? self_shadow_density * hair_count_towards_light(toward, hair_count_enough(color)) : 0.0;
+#else
+	const bool grid = false;
+	float crossed = 0.0;
+#endif
+	float r_scale = clamp(SPECULAR_AMOUNT, 0.0, 1.0) * specular * 0.8;
+	vec3 direct_tt;
+	vec3 lit = hair_scattering(hair_tangent, toward, VIEW, color, roughness, r_scale, scatter, crossed, light_variance, direct_tt);
+	// Our own stand-in for the groom shadowing itself: a light behind the head reaches the strands
+	// facing away from it only through the hair. TT is that light, so it is left alone.
+	if (!grid) {
+		float facing = mix(0.2, 1.0, smoothstep(-0.6, 0.6, dot(hair_outward, toward)));
+		lit = (lit - direct_tt) * facing + direct_tt;
+	}
+	SPECULAR_LIGHT += lit * arriving * ATTENUATION * hair_light;
+}
+)";
+
+// Groom strands as camera-facing ribbons; see MetaHumanHair::build_strands() for the vertex layout. Each
+// ribbon is at least min_pixel_width wide, and its coverage is the true width over the drawn width.
+// The importer builds its variants by putting #define lines in front of the render modes:
+//   (none)        blended: brows, lashes, fuzz and short face grooms; Godot's standard lighting.
+//   HAIR_SCALP    the hair model, opaque; with HAIR_HASHED hashed alpha (for TAA), else solid.
+inline constexpr const char *HAIR_STRANDS = R"(
+#ifndef HAIR_SCALP
+render_mode blend_mix, depth_draw_never, cull_disabled, diffuse_lambert_wrap, specular_schlick_ggx;
+#else
+render_mode blend_mix, depth_draw_opaque, cull_disabled, diffuse_lambert_wrap, specular_schlick_ggx;
+#endif
 
 uniform float max_width = 0.0001;
 uniform float width_scale = 1.0;
 uniform float root_scale = 1.0;
 uniform float tip_scale = 0.5;
-// Below ~2 px a ribbon covers pixel centers only now and then and breaks into dots.
-uniform float min_pixel_width = 2.0;
+uniform float min_pixel_width = 1.0;
+uniform vec3 hair_color : source_color = vec3(0.02, 0.015, 0.01);
 uniform vec3 root_color : source_color = vec3(0.02, 0.015, 0.01);
 uniform vec3 tip_color : source_color = vec3(0.02, 0.015, 0.01);
-// Per-channel factors on the root-to-tip color, picked per strand.
-uniform vec3 variation_a = vec3(1.0);
-uniform vec3 variation_b = vec3(1.0);
+// The two ends of the manifest's variation ramp, picked per strand, as colours around hair_color.
+uniform vec3 variation_a : source_color = vec3(0.02, 0.015, 0.01);
+uniform vec3 variation_b : source_color = vec3(0.02, 0.015, 0.01);
+// Ramps with stops between their ends: row 0 root to tip, row 1 variation, linear colour.
+uniform sampler2D ramp_map : filter_linear, repeat_disable;
+uniform bool use_ramp_map = false;
+// MetaHuman greys hair by giving this share of the strands the white colour.
+uniform float white_amount : hint_range(0.0, 1.0) = 0.0;
+uniform vec3 white_color : source_color = vec3(0.5, 0.48, 0.45);
 uniform float use_groom_color = 0.0;
-uniform float roughness : hint_range(0.0, 1.0) = 0.4;
 uniform float opacity : hint_range(0.0, 1.0) = 1.0;
 // Coverage of a sub-pixel strand is width / pixel; raised to this power. 1 is physically right, but
 // one blended pass of strands that thin reads far lighter than the groom does with temporal
 // accumulation, so brows and lashes default to 0.5.
-uniform float coverage_exponent : hint_range(0.1, 1.0) = 0.5;
+uniform float coverage_exponent : hint_range(0.1, 1.0) = 0.6;
 // Brows and lashes lie within a fraction of a millimeter of the skin; pulled this far toward the
 // camera they stop depth-fighting it (seen as stipple at portrait distance).
 uniform float depth_offset = 0.0005;
 // Strands in the shadow map are drawn this much wider than they are, standing in for the clumped
 // strands a decimated groom leaves out.
 uniform float shadow_width_scale = 2.0;
-uniform float specular : hint_range(0.0, 1.0) = 0.3;
 uniform float root_darkening : hint_range(0.0, 1.0) = 1.0;
+#ifdef HAIR_DENSITY_SHADOW
+// How far out of the hair the scene's shadow maps are looked up, so that the shell casting the hair's shadow
+// (which every strand lies inside) doesn't black the strands out: the grid does the hair's own shadow.
+uniform float shadow_receive_offset : hint_range(0.0, 0.1, 0.001) = 0.01;
+#endif
 
+// How much deeper the hair's own shadow is than the baked depth gives.
+uniform float self_shadow : hint_range(0.5, 4.0) = 2.0;
 varying float v_coverage;
 varying float v_t;
 varying float v_seed;
+varying float v_depth_light;
 varying vec3 v_groom_color;
+varying vec3 v_outward;
+
+#ifdef HAIR_SCALP
+// Thinning with distance, after the stochastic simplification of R. Cook, J. Halstead, M. Planck and D. Ryu,
+// "Stochastic simplification of aggregate detail", ACM Transactions on Graphics 26(3), SIGGRAPH 2007:
+// elements are left out in a fixed random order, the ones that stay are scaled up by the share left out to
+// keep the covered area, and each one shrinks away instead of vanishing. From thin_begin to thin_end this set
+// goes down to the thin_keep of its strands that make up the next, further set, which then takes over unseen.
+// Distances are as the visibility ranges are authored; CUSTOM1.x is the strand's place in the order.
+uniform float thin_begin = 0.0;
+uniform float thin_end = 0.0;
+uniform float thin_keep = 1.0;
+uniform vec3 thin_center = vec3(0.0);
+// From MetaHumanRig: xyz how far the head has carried thin_center from rest (skeleton space), w the factor
+// its ranges are divided by (the screen's size).
+instance uniform vec4 thin_view = vec4(0.0, 0.0, 0.0, 1.0);
+const float THIN_SHRINK = 0.05;
+
+//HAIR_BSDF
+#else
+uniform float roughness : hint_range(0.0, 1.0) = 0.4;
+uniform float specular : hint_range(0.0, 1.0) = 0.3;
+// 1 lights the strand by the mesh's normal (the skin's, on fuzz) instead of the ribbon's.
+uniform float surface_light : hint_range(0.0, 1.0) = 0.0;
+#endif
 
 // Hair simulation (MetaHumanHairSimulator): per guide point, how far it moved from where skinning
 // puts it, in skeleton space; CUSTOM0 = (guide a, guide b, weight of a, position along the guide).
@@ -270,6 +863,8 @@ vec3 simulated_offset(vec4 p_binding) {
 
 void vertex() {
 	VERTEX += simulated_offset(CUSTOM0);
+	// The mesh's normal is the way out of the hair at this point (not the ribbon's facing).
+	v_outward = NORMAL;
 	// Worked in world space (camera facing, pixel width), applied in model space: VERTEX here is the
 	// skinned point, relative to the skeleton.
 	mat3 to_world = mat3(MODEL_MATRIX);
@@ -282,13 +877,27 @@ void vertex() {
 	float side_length = length(side);
 	side = side_length > 1e-5 ? side / side_length : normalize(cross(t, vec3(0.0, 1.0, 0.0)));
 	float width = UV2.x * max_width * width_scale * mix(root_scale, tip_scale, UV.y);
+	// What is left of a strand the thinning is taking out: 0 collapses it to nothing.
+	float presence = 1.0;
+#ifdef HAIR_SCALP
+	// Not in a shadow pass, whose camera is the light's: the ribbons cast only for the strand pass
+	// (MetaHumanStrandHair), and then as the whole set.
+	if (thin_end > thin_begin && !IN_SHADOW_PASS) {
+		float set_distance = distance(CAMERA_POSITION_WORLD, (MODEL_MATRIX * vec4(thin_center + thin_view.xyz, 1.0)).xyz) * thin_view.w;
+		float thinned = clamp((set_distance - thin_begin) / (thin_end - thin_begin), 0.0, 1.0);
+		float limit = mix(1.0 + THIN_SHRINK, thin_keep, thinned);
+		presence = CUSTOM1.x < thin_keep ? 1.0 : clamp((limit - CUSTOM1.x) / THIN_SHRINK, 0.0, 1.0);
+		// thin_keep 0 is the handover to the shell, which covers for the strands that go.
+		width /= thin_keep > 0.0 ? mix(1.0, thin_keep, thinned) : 1.0;
+	}
+#endif
 	float depth = max(distance(CAMERA_POSITION_WORLD, world), 1e-3);
 	// abs(): the projection's Y can be flipped, making [1][1] negative.
 	float pixel = depth * 2.0 / (abs(PROJECTION_MATRIX[1][1]) * VIEWPORT_SIZE.y);
 	float drawn = IN_SHADOW_PASS ? width * shadow_width_scale : max(width, pixel * min_pixel_width);
 	v_coverage = clamp(width / drawn, 0.0, 1.0);
 	mat3 to_model = inverse(to_world);
-	VERTEX += to_model * (side * (UV.x - 0.5) * drawn + to_camera * depth_offset);
+	VERTEX += to_model * (side * (UV.x - 0.5) * drawn * presence + to_camera * depth_offset);
 	vec3 n = normalize(cross(side, t));
 	n = dot(n, to_camera) < 0.0 ? -n : n;
 	NORMAL = normalize(to_model * n);
@@ -296,49 +905,106 @@ void vertex() {
 	BINORMAL = normalize(to_model * side);
 	v_t = UV.y;
 	v_seed = UV2.y;
+	v_depth_light = COLOR.a;
 	v_groom_color = COLOR.rgb;
 }
 
+vec3 strand_color(float p_t, float p_seed) {
+	vec3 base = mix(root_color, tip_color, p_t);
+	vec3 variation = mix(variation_a, variation_b, p_seed);
+	if (use_ramp_map) {
+		base = textureLod(ramp_map, vec2(p_t * (63.0 / 64.0) + 0.5 / 64.0, 0.25), 0.0).rgb;
+		variation = textureLod(ramp_map, vec2(p_seed * (63.0 / 64.0) + 0.5 / 64.0, 0.75), 0.0).rgb;
+	}
+	base = max(base + variation - hair_color, vec3(0.0));
+	// A second random per strand, so greying does not follow the variation ramp.
+	if (fract(p_seed * 617.0 + 0.37) < white_amount) {
+		base = white_color;
+	}
+	return mix(base, v_groom_color, use_groom_color);
+}
+
 void fragment() {
-	vec3 base = mix(root_color, tip_color, v_t) * mix(variation_a, variation_b, v_seed);
+	vec3 base = strand_color(v_t, v_seed);
 	// Strands near the scalp sit under the rest of the hair and get less light.
 	float root_light = mix(root_darkening, 1.0, smoothstep(0.0, 0.35, v_t));
-	ALBEDO = mix(base, v_groom_color, use_groom_color) * root_light;
-	AO = root_light;
+#ifdef HAIR_SCALP
+	hair_base = base;
+	hair_tangent = normalize(TANGENT);
+	hair_outward = normalize((VIEW_MATRIX * (MODEL_MATRIX * vec4(v_outward, 0.0))).xyz);
+	hair_light = pow(v_depth_light, self_shadow) * root_light;
+	// Ambient light sees the square root of the colour, as the multiple scattering term does.
+	ALBEDO = sqrt(base) * scatter;
+	AO = hair_light;
 	ROUGHNESS = roughness;
+	SPECULAR = specular * 0.4 * v_depth_light;
+#ifdef HAIR_DENSITY_SHADOW
+	//HAIR_GRID_FRAGMENT
+	hair_grid_point = grid_point;
+	hair_grid_x = vec3(0.0); // No grid: light() takes the baked terms.
+	hair_grid_y = view_to_grid[1];
+	if (hair_head_followed > 0.5) {
+		hair_grid_x = view_to_grid[0];
+		hair_light = 1.0;
+		LIGHT_VERTEX = VERTEX + hair_outward * shadow_receive_offset;
+	}
+#endif
+#else
+	if (surface_light > 0.0) {
+		NORMAL = normalize(mix(NORMAL, normalize((VIEW_MATRIX * (MODEL_MATRIX * vec4(v_outward, 0.0))).xyz), surface_light));
+	}
+	ALBEDO = base * root_light;
+	AO = root_light;
+	ROUGHNESS = max(roughness, 0.5);
 	SPECULAR = specular;
+#endif
 	ANISOTROPY = 0.6;
+#ifndef HAIR_SCALP
 	// clamp() before pow(): grooms taper to a width of exactly 0 at the tip (Ava's eyelashes do), so
 	// v_coverage is 0 at those vertices and interpolates to about -1e-9 at some pixels beside them.
 	// pow() of a negative is undefined; NVIDIA computes NaN, and one NaN pixel turns into a black
 	// hexagon the size of the DOF blur (webgpu_notes/TASKS.md §3).
 	ALPHA = pow(clamp(v_coverage, 0.0, 1.0), coverage_exponent) * opacity * (1.0 - 0.6 * smoothstep(0.7, 1.0, v_t));
+#elif defined(HAIR_HASHED)
+	ALPHA = pow(clamp(v_coverage, 0.0, 1.0), coverage_exponent);
+	ALPHA_HASH_SCALE = 1.0;
+#endif
 }
 )";
 
-// The strand shader's ALPHA line, which the importer's opaque and hashed variants of HAIR_STRANDS
-// replace; it must match the line above character for character.
-inline constexpr const char *HAIR_STRANDS_ALPHA_LINE = "\tALPHA = pow(clamp(v_coverage, 0.0, 1.0), coverage_exponent) * opacity * (1.0 - 0.6 * smoothstep(0.7, 1.0, v_t));\n";
+// shadow_offset of the shadows-only hair shell (below), in meters. webgpu_tests/shadow_penumbra reads it.
+inline constexpr float HAIR_SHADOW_OFFSET = 0.03f;
 
-// A groom baked to one opaque mesh (MetaHumanHair::build_shell): TANGENT follows the strands, which
-// Godot's anisotropic GGX stretches the highlight along; a fine noise across the flow draws strands.
-inline constexpr const char *HAIR_SHELL = R"(shader_type spatial;
-render_mode blend_mix, depth_draw_opaque, cull_back, diffuse_lambert_wrap, specular_schlick_ggx;
+// A groom baked to one opaque mesh (MetaHumanHair::build_shell): TANGENT follows the strands, lit by the
+// same hair model as the strands; a fine noise across the flow draws strands.
+inline constexpr const char *HAIR_SHELL = R"(
+render_mode blend_mix, depth_draw_opaque, cull_disabled, diffuse_lambert_wrap, specular_schlick_ggx;
 
-uniform vec3 hair_color : source_color = vec3(0.1, 0.07, 0.05);
+uniform vec3 hair_color : source_color = vec3(0.02, 0.015, 0.01);
+uniform float white_amount : hint_range(0.0, 1.0) = 0.0;
+uniform vec3 white_color : source_color = vec3(0.5, 0.48, 0.45);
 uniform float use_groom_color = 0.0;
-uniform float roughness : hint_range(0.0, 1.0) = 0.7;
-uniform float specular : hint_range(0.0, 1.0) = 0.2;
-uniform float anisotropy : hint_range(-1.0, 1.0) = 0.8;
 uniform float strand_frequency = 350.0;
 uniform float strand_contrast : hint_range(0.0, 1.0) = 0.2;
-// How far the strand noise tilts the normal across the flow, breaking the highlight into streaks.
-uniform float strand_tilt : hint_range(0.0, 1.0) = 0.12;
+// The light the shell gives back against the strands' average: they shade each other, a surface does not.
+uniform float shell_light : hint_range(0.0, 1.0) = 0.4;
+// Where the shell takes over from the strands it appears lock by lock, between these distances (measured as
+// the strand thinning in HAIR_STRANDS measures them; the same stochastic coverage, here by discarding). Cut
+// out rather than faded, so that it stays in the depth prepass.
+uniform float appear_begin = 0.0;
+uniform float appear_end = 0.0;
+uniform vec3 thin_center = vec3(0.0);
+instance uniform vec4 thin_view = vec4(0.0, 0.0, 0.0, 1.0);
+#ifdef HAIR_DENSITY_SHADOW
+// The same for direct light, over what the grid lets through to the shell.
+uniform float shell_direct_light : hint_range(0.0, 2.0) = 0.7;
+#endif
 
+// No varyings of its own: the shell and the ribbons are at WebGPU's limit with the hair's shadows.
 varying vec3 v_position;
 varying vec3 v_binormal;
 varying vec3 v_groom_color;
-
+//HAIR_BSDF
 float hash(float p) {
 	return fract(sin(p * 12.9898) * 43758.5453);
 }
@@ -346,6 +1012,12 @@ float hash(float p) {
 float strand_noise(float x) {
 	float i = floor(x);
 	return mix(hash(i), hash(i + 1.0), smoothstep(0.0, 1.0, fract(x)));
+}
+
+// An even number from 0 to 1 per clump.
+float lock_hash(vec3 p) {
+	vec3 cell = mod(floor(p), 289.0);
+	return fract(sin(dot(cell, vec3(12.9898, 78.233, 37.719))) * 43758.5453);
 }
 
 // Hair simulation (MetaHumanHairSimulator): per guide point, how far it moved from where skinning
@@ -369,14 +1041,34 @@ vec3 simulated_offset(vec4 p_binding) {
 	return mix(guide_offset(p_binding.y, p_binding.w), guide_offset(p_binding.x, p_binding.w), p_binding.z);
 }
 
+// Meters away from the light that the shell is drawn in shadow passes. The importer sets it on the
+// shadows-only copy that casts the strands' shadow: the closed volume lies right on the skin at the roots,
+// and without this it shades the face wherever the light's depth bias is small (a short shadow distance).
+uniform float shadow_offset = 0.0;
+
 void vertex() {
 	VERTEX += simulated_offset(CUSTOM0);
 	v_position = VERTEX;
 	v_binormal = cross(NORMAL, TANGENT.xyz);
 	v_groom_color = COLOR.rgb;
+	if (IN_SHADOW_PASS && shadow_offset > 0.0) {
+		// The sun's shadow camera is orthographic: every ray runs along its view axis.
+		vec3 world = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+		vec3 to_light = PROJECTION_MATRIX[3][3] > 0.5 ? INV_VIEW_MATRIX[2].xyz : CAMERA_POSITION_WORLD - world;
+		VERTEX -= inverse(mat3(MODEL_MATRIX)) * normalize(to_light) * shadow_offset;
+	}
 }
 
 void fragment() {
+	// Never in a shadow: the shadows are those of the whole shell.
+	if (appear_end > appear_begin && !IN_SHADOW_PASS) {
+		float set_distance = distance(CAMERA_POSITION_WORLD, (MODEL_MATRIX * vec4(thin_center + thin_view.xyz, 1.0)).xyz) * thin_view.w;
+		float appear = clamp((set_distance - appear_begin) / (appear_end - appear_begin), 0.0, 1.0);
+		// Clumps about 8 mm across and three times as long, hanging as hair does.
+		if (appear < 1.0 && lock_hash((v_position - thin_view.xyz) * vec3(125.0, 40.0, 125.0)) >= appear) {
+			discard;
+		}
+	}
 	// The across-the-strands coordinate is taken per fragment: per vertex it changes by many strands
 	// across a triangle and interpolates into a maze.
 	// Not normalize(): a vertex whose TANGENT runs along its NORMAL has no binormal, and normalize() of a
@@ -387,14 +1079,31 @@ void fragment() {
 	float fine = mix(0.5, strand_noise(across), fine_detail);
 	float coarse = strand_noise(across * 0.17 + 31.0);
 	float strands = mix(fine, coarse, 0.4);
-	vec3 base = mix(hair_color, v_groom_color, use_groom_color);
-	ALBEDO = base * (1.0 - strand_contrast + strand_contrast * 2.0 * strands);
-	// Tilt the normal across the strands (tangent space: x along the flow, y across it).
-	NORMAL_MAP = normalize(vec3(0.0, (strands - 0.5) * 2.0 * strand_tilt, 1.0)) * 0.5 + 0.5;
-	ROUGHNESS = clamp(roughness + (0.5 - fine) * 0.2, 0.0, 1.0);
-	SPECULAR = specular;
-	ANISOTROPY = anisotropy;
-	AO = 0.55 + 0.45 * strands;
+	vec3 base = mix(mix(hair_color, white_color, white_amount), v_groom_color, use_groom_color);
+	hair_base = base * (1.0 - strand_contrast + strand_contrast * 2.0 * strands);
+	// The back face, seen through a gap at the hairline, is lit like the front one.
+	vec3 outward = FRONT_FACING ? NORMAL : -NORMAL;
+	NORMAL = outward;
+	hair_outward = outward;
+	hair_tangent = normalize(TANGENT);
+	// The noise stays out of the light's direction: on a lumpy surface it drew zigzags.
+	hair_light = shell_light * (0.85 + 0.3 * coarse);
+	ALBEDO = sqrt(hair_base) * scatter;
+	AO = hair_light;
+#ifdef HAIR_DENSITY_SHADOW
+	//HAIR_GRID_FRAGMENT
+	// The shell lies a little inside the hair's outline: count from just outside it.
+	hair_grid_point = grid_point + view_to_grid * outward * 0.006;
+	hair_grid_x = vec3(0.0);
+	hair_grid_y = view_to_grid[1];
+	if (hair_head_followed > 0.5) {
+		hair_grid_x = view_to_grid[0];
+		hair_light = shell_direct_light * (0.85 + 0.3 * coarse);
+	}
+#endif
+	// A surface gathers into one patch what thousands of strands spread out.
+	ROUGHNESS = max(roughness, 0.55);
+	SPECULAR = specular * 0.2;
 }
 )";
 

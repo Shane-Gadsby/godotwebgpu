@@ -42,6 +42,66 @@
 
 namespace HtmlUI {
 
+const char *incremental_bail_name(IncrementalBail p_reason) {
+	switch (p_reason) {
+		case INCREMENTAL_BAIL_NONE:
+			return "none";
+		case INCREMENTAL_BAIL_NOT_RETAINED:
+			return "not_retained";
+		case INCREMENTAL_BAIL_VIEWPORT_FLOWS:
+			return "viewport_flows";
+		case INCREMENTAL_BAIL_DEAD_BOXES:
+			return "dead_boxes";
+		case INCREMENTAL_BAIL_COUNTERS:
+			return "counters";
+		case INCREMENTAL_BAIL_TOP_LAYER:
+			return "top_layer";
+		case INCREMENTAL_BAIL_SPLIT_GROUPS:
+			return "split_groups";
+		case INCREMENTAL_BAIL_COLLAPSED_TABLES:
+			return "collapsed_tables";
+		case INCREMENTAL_BAIL_NO_OWNER:
+			return "no_owner";
+		case INCREMENTAL_BAIL_PLACED_APART_UNCONFINED:
+			return "placed_apart_unconfined";
+		case INCREMENTAL_BAIL_TOP_LAYER_IN_REGION:
+			return "top_layer_in_region";
+		case INCREMENTAL_BAIL_ANCHORED_IN_REGION:
+			return "anchored_in_region";
+		case INCREMENTAL_BAIL_ANCHOR_IN_REGION:
+			return "anchor_in_region";
+		case INCREMENTAL_BAIL_ANCHOR_INDEX_IN_REGION:
+			return "anchor_index_in_region";
+		case INCREMENTAL_BAIL_COUNTERS_REBUILD:
+			return "counters_rebuild";
+		case INCREMENTAL_BAIL_NEW_ANCHOR_POSITIONING:
+			return "new_anchor_positioning";
+		case INCREMENTAL_BAIL_NEW_COLLAPSED_TABLE:
+			return "new_collapsed_table";
+		case INCREMENTAL_BAIL_SPLIT_GROUPS_REBUILD:
+			return "split_groups_rebuild";
+		case INCREMENTAL_BAIL_NEW_ANCHOR_OUTSIDE:
+			return "new_anchor_outside";
+		case INCREMENTAL_BAIL_FRAME_CHANGED:
+			return "frame_changed";
+		case INCREMENTAL_BAIL_POSITIONED_IN_FRAME:
+			return "positioned_in_frame";
+		case INCREMENTAL_BAIL_RELATIVE_IN_FRAME:
+			return "relative_in_frame";
+		case INCREMENTAL_BAIL_FLOW_TURNED:
+			return "flow_turned";
+		case INCREMENTAL_BAIL_SOFT_ABORT:
+			return "soft_abort";
+		case INCREMENTAL_BAIL_PLACED_APART_NOT_DONE:
+			return "placed_apart_not_done";
+		case INCREMENTAL_BAIL_SUMMARY_GUARD:
+			return "summary_guard";
+		case INCREMENTAL_BAIL_COUNT:
+			break;
+	}
+	return "";
+}
+
 void LayoutTree::sync_styles(const Dom &p_dom, const StyleResult &p_styles) {
 	const uint64_t end = p_styles.move_end();
 	if (style_sync_epoch != p_styles.styles.epoch()) {
@@ -83,8 +143,8 @@ void LayoutTree::sync_styles(const Dom &p_dom, const StyleResult &p_styles) {
 			if (b.cache_cur.key.style == m.from) {
 				b.cache_cur.key.style = current;
 			}
-			if (b.cache_prev.key.style == m.from) {
-				b.cache_prev.key.style = current;
+			if (b.has_cache_prev() && b.cache_prev().key.style == m.from) {
+				b.cache_prev_mut().key.style = current;
 			}
 		};
 		auto is_own = [&](const Box &b) {
@@ -156,10 +216,13 @@ void LayoutTree::clear() {
 	}
 	boxes.clear();
 	fonts_in_use.clear(); // after the shaped text is freed
+	fonts_in_use_ids.clear();
 	for (ComputedStyle *s : anonymous_styles) {
 		memdelete(s);
 	}
 	anonymous_styles.clear();
+	first_line_styles.clear();
+	paragraph_keeps.clear();
 	node_to_box.clear();
 	dropped_children.clear();
 	layout_stamp++;
@@ -176,8 +239,16 @@ void LayoutTree::clear() {
 	anchor_trial = false;
 	anchor_trial_deferred.clear();
 	anchor_index.clear();
+	if (anchor_reuse_state) {
+		anchor_reuse_state->memo.clear();
+		anchor_reuse_state->options.clear();
+		anchor_reuse_state->lookups.clear();
+		anchor_reuse_state->index_epoch = 0;
+	}
+	anchor_epoch++;
 	has_anchored = false;
 	has_flows = false;
+	has_columns = false;
 	sticky_boxes.clear();
 	has_collapsed_tables = false;
 	frame_views.clear();
@@ -197,6 +268,10 @@ void LayoutTree::clear() {
 	dead_boxes = 0;
 	counters_author = false;
 	counters_exotic = false;
+	if (counter_states) {
+		memdelete(counter_states);
+		counter_states = nullptr;
+	}
 	damage.mark_full();
 }
 
@@ -219,7 +294,7 @@ int paint_class(const Box &p_box) {
 	}
 	bool positioned = s->position != POSITION_STATIC;
 	// A transform, a filter, a backdrop-filter, a blend mode or isolation make a stacking context painted like a positioned z-index: 0 one.
-	if (!positioned && !s->has_transform_family() && s->filter.is_empty() && s->backdrop_filter.is_empty() && s->mix_blend_mode == BLEND_NORMAL && !s->isolation_isolate && s->clip_path.kind == ClipPath::NONE && !s->has_mask() && s->box_reflect.none) {
+	if (!positioned && !s->has_transform_family() && s->effects().filter.is_empty() && s->effects().backdrop_filter.is_empty() && s->mix_blend_mode == BLEND_NORMAL && !s->isolation_isolate && s->clip().clip_path.kind == ClipPath::NONE && !s->has_mask() && s->mask().box_reflect.none && !s->will_change_stacking()) {
 		return 1;
 	}
 	if (s->z_index_auto || s->z_index == 0) {
@@ -321,7 +396,7 @@ BoxId hit_box(const HitCtx &p_ctx_in, BoxId p_id, bool p_has_clip, const Rect2 &
 			own = transform_box_matrix(p_ctx_in.tree, p_id, &has_matrix);
 		}
 		if (has_matrix) {
-			if (bx.style->backface_hidden && transform_plane_is_backface(own)) {
+			if (bx.style->transform3d().backface_hidden && transform_plane_is_backface(own)) {
 				return INVALID_BOX;
 			}
 			Vector2 local;
@@ -335,7 +410,7 @@ BoxId hit_box(const HitCtx &p_ctx_in, BoxId p_id, bool p_has_clip, const Rect2 &
 			p_has_clip = false;
 		}
 	}
-	if (bx.style && bx.style->clip_path.kind != ClipPath::NONE) {
+	if (bx.style && bx.style->clip().clip_path.kind != ClipPath::NONE) {
 		// clip-path: what is outside the shape cannot be hit, nor can anything inside the box that is. The shape is in the box's own
 		// coordinates, which is where the pointer is now (after its transform).
 		ResolvedClip shape;
@@ -361,9 +436,19 @@ BoxId hit_box(const HitCtx &p_ctx_in, BoxId p_id, bool p_has_clip, const Rect2 &
 	// so it is not even sorted: on a list of thousands of rows that is the whole cost. Not where a child can be somewhere else than its
 	// ink says: a box with a transform, fixed or sticky below it, anchor positioning, a perspective or a 3D context about it.
 	const LayoutTree &tree = p_ctx.tree;
-	const bool prune = tree.hit_pruning && !tree.has_anchored && bx.style && bx.style->perspective <= 0.0f && !bx.style->transform_style_preserve_3d;
+	const bool prune = tree.hit_pruning && !tree.has_anchored && bx.style && bx.style->transform3d().perspective <= 0.0f && !bx.style->transform3d().transform_style_preserve_3d;
 	const Vector2 kid_point = base.point + child_shift;
-	LocalVector<BoxId> classes[4];
+	// The children go into the tree's scratch, one level above the levels of the boxes this call is inside (a guard cuts it back to what it
+	// was on every way out): a descent allocates nothing once the scratch has grown to the depth it needs. An entry is the paint class
+	// in the high word and the box in the low one.
+	LocalVector<uint64_t> &scratch = tree.hit_scratch;
+	struct ScratchGuard {
+		LocalVector<uint64_t> &v;
+		uint32_t size;
+		~ScratchGuard() { v.resize(size); }
+	};
+	const uint32_t scratch_base = scratch.size();
+	ScratchGuard scratch_guard{ scratch, scratch_base };
 	// content-visibility: hidden skips what is inside: nothing in it can be hit (the box itself still can).
 	const bool contents_skipped = bx.contents_skipped || (bx.style && bx.style->used_content_visibility() == CONTENT_VISIBILITY_HIDDEN);
 	for (BoxId c = contents_skipped ? INVALID_BOX : bx.first_child; c != INVALID_BOX; c = tree.boxes[c].next_sibling) {
@@ -374,33 +459,41 @@ BoxId hit_box(const HitCtx &p_ctx_in, BoxId p_id, bool p_has_clip, const Rect2 &
 		if (prune && kb.hit_ink_valid && c < tree.hit_special.size() && !tree.hit_special[c] && !kb.hit_rect().has_point(kid_point)) {
 			continue;
 		}
-		classes[paint_class(kb)].push_back(c);
+		scratch.push_back(((uint64_t)paint_class(kb) << 32) | c);
 	}
+	const uint32_t scratch_end = scratch.size();
 	for (int cls = 3; cls >= 0; cls--) {
-		LocalVector<BoxId> &group = classes[cls];
-		if (group.is_empty()) {
+		const uint32_t group_start = scratch.size();
+		for (uint32_t i = scratch_base; i < scratch_end; i++) {
+			if ((int)(scratch[i] >> 32) == cls) {
+				scratch.push_back(scratch[i]);
+			}
+		}
+		if (scratch.size() == group_start) {
 			continue;
 		}
 		if (cls == 0 || cls == 3) {
 			// Order by z-index (descending), tree order breaking ties (later wins). Insertion sort by z (stable): ascending paint order,
 			// then walked from the top.
-			for (uint32_t i = 1; i < group.size(); i++) {
-				BoxId key = group[i];
-				int kz = tree.boxes[key].style->z_index;
+			for (uint32_t i = group_start + 1; i < scratch.size(); i++) {
+				const uint64_t key = scratch[i];
+				const int kz = tree.boxes[(BoxId)(key & 0xFFFFFFFFu)].style->z_index;
 				int j = (int)i - 1;
-				while (j >= 0 && tree.boxes[group[j]].style->z_index > kz) {
-					group[j + 1] = group[j];
+				while (j >= (int)group_start && tree.boxes[(BoxId)(scratch[j] & 0xFFFFFFFFu)].style->z_index > kz) {
+					scratch[j + 1] = scratch[j];
 					j--;
 				}
-				group[j + 1] = key;
+				scratch[j + 1] = key;
 			}
 		}
-		for (int i = (int)group.size() - 1; i >= 0; i--) {
-			BoxId h = hit_box(base, group[i], child_has_clip, child_clip, child_shift);
+		for (int i = (int)scratch.size() - 1; i >= (int)group_start; i--) {
+			// (what the descent below adds sits above this level and is cut back when it returns)
+			BoxId h = hit_box(base, (BoxId)(scratch[i] & 0xFFFFFFFFu), child_has_clip, child_clip, child_shift);
 			if (h != INVALID_BOX) {
 				return h;
 			}
 		}
+		scratch.resize(group_start);
 	}
 	if (targetable(bx) && hits_self(bx, p_ctx.point)) {
 		// Anonymous boxes are not event targets: report the box that generated them.
@@ -420,7 +513,7 @@ namespace {
 // Whether where a box can be hit differs from its ink: it has a transform, is fixed or sticky, or something under it is.
 bool hit_special_self(const Box &p_box) {
 	const ComputedStyle *s = p_box.style;
-	return s && (s->has_transform_family() || s->backface_hidden || s->position == POSITION_FIXED || s->position == POSITION_STICKY);
+	return s && s->hit_special();
 }
 
 } // namespace
@@ -432,12 +525,14 @@ void LayoutTree::refresh_hit_special(uint32_t p_style_stamp) const {
 	hit_key_layout = layout_stamp;
 	hit_key_style = p_style_stamp;
 	hit_key_boxes = boxes.size();
+	hit_special_rebuilds++;
 	hit_special.resize(boxes.size());
 	for (uint32_t i = 0; i < hit_special.size(); i++) {
 		hit_special[i] = 0;
 	}
 	// Parents before children (breadth first), then the flags run up in the reverse order.
-	LocalVector<BoxId> order;
+	LocalVector<BoxId> &order = hit_order;
+	order.clear();
 	order.push_back(0);
 	for (uint32_t i = 0; i < order.size(); i++) {
 		for (BoxId c = boxes[order[i]].first_child; c != INVALID_BOX; c = boxes[c].next_sibling) {
@@ -456,7 +551,50 @@ void LayoutTree::refresh_hit_special(uint32_t p_style_stamp) const {
 	}
 }
 
+bool LayoutTree::in_viewport_layer(const Dom &p_dom, BoxId p_box) const {
+	if (!layer_available || p_box >= boxes.size()) {
+		return false;
+	}
+	const Box *bx = &boxes[p_box];
+	if (!bx->top_layer || bx->node == INVALID_NODE) {
+		return false;
+	}
+	if (bx->pseudo == PSEUDO_ELEMENT_BACKDROP) {
+		const NodeBoxMap::ConstIterator it = node_to_box.find(bx->node); // the element's own box: its style decides
+		if (!it || it->value >= boxes.size()) {
+			return false;
+		}
+		bx = &boxes[it->value];
+	}
+	const ComputedStyle *st = bx->style;
+	if (!st || !p_dom.is_alive(bx->node)) {
+		return false;
+	}
+	if (st->godot_layer != 0) {
+		return st->godot_layer == 2;
+	}
+	// auto: what the engine makes itself (pickers, menus, bubbles, tooltips) and a popover placed against an anchor, which are popups;
+	// a dialog is a page of its own and stays in the view.
+	if (p_dom.get(bx->node).internal) {
+		return true;
+	}
+	return p_dom.get(bx->node).tag != SNAME("dialog") && st->uses_anchor_positioning();
+}
+
+bool LayoutTree::scan_viewport_layer(const Dom &p_dom) const {
+	if (!layer_available) {
+		return false;
+	}
+	for (const TopLayerEntry &e : top_layer) {
+		if ((e.box != INVALID_BOX && in_viewport_layer(p_dom, e.box)) || (e.backdrop != INVALID_BOX && in_viewport_layer(p_dom, e.backdrop))) {
+			return true;
+		}
+	}
+	return false;
+}
+
 BoxId LayoutTree::hit_test(const Vector2 &p_point, uint32_t p_style_stamp) const {
+	hit_test_count++;
 	if (boxes.size() < 2) {
 		return INVALID_BOX;
 	}
@@ -465,19 +603,24 @@ BoxId LayoutTree::hit_test(const Vector2 &p_point, uint32_t p_style_stamp) const
 	}
 	HitCtx ctx{ *this, p_point };
 	// The top layer, front to back: an element and what is inside it, then its backdrop, then the one below.
+	// Outside the view only what the viewport layer holds can be hit: the page, and what is laid out in the view, ends at its edge.
+	const bool outside = layer_active && dom && !Rect2(0, 0, viewport_width, viewport_height).has_point(p_point);
 	for (int i = (int)top_layer.size() - 1; i >= 0; i--) {
 		const TopLayerEntry &e = top_layer[i];
 		BoxId h = INVALID_BOX;
-		if (e.box != INVALID_BOX) {
+		if (e.box != INVALID_BOX && (!outside || in_viewport_layer(*dom, e.box))) {
 			const bool fixed = boxes[e.box].style && boxes[e.box].style->position == POSITION_FIXED;
 			h = hit_box(ctx, e.box, false, Rect2(), fixed ? Vector2() : boxes[0].scroll_position());
 		}
-		if (h == INVALID_BOX && e.backdrop != INVALID_BOX) {
+		if (h == INVALID_BOX && e.backdrop != INVALID_BOX && (!outside || in_viewport_layer(*dom, e.backdrop))) {
 			h = hit_box(ctx, e.backdrop, false, Rect2(), Vector2());
 		}
 		if (h != INVALID_BOX) {
 			return h;
 		}
+	}
+	if (outside) {
+		return INVALID_BOX;
 	}
 	BoxId h = hit_box(ctx, 1, false, Rect2(), boxes[0].scroll_position());
 	if (h == INVALID_BOX && Rect2(0, 0, viewport_width, viewport_height).has_point(p_point)) {
@@ -558,9 +701,9 @@ Dictionary LayoutTree::dump(const Dom &p_dom) const {
 				break;
 			}
 			const TextFragment &tf = bx.text_fragments[f];
-			if (tf.ellipsis && tf.unclipped_width > 0.0f) {
-				const float x = tf.ellipsis_leading ? tf.rect.position.x + tf.rect.size.x - tf.unclipped_width : tf.rect.position.x; // the cut text ends where the kept text does
-				arr.push_back(rect_array(Rect2(Point2(x, tf.rect.position.y), Size2(tf.unclipped_width, tf.rect.size.y))));
+			if (tf.ellipsis && tf.unclipped_width() > 0.0f) {
+				const float x = tf.ellipsis_leading ? tf.rect.position.x + tf.rect.size.x - tf.unclipped_width() : tf.rect.position.x; // the cut text ends where the kept text does
+				arr.push_back(rect_array(Rect2(Point2(x, tf.rect.position.y), Size2(tf.unclipped_width(), tf.rect.size.y))));
 			}
 			arr.push_back(rect_array(tf.rect));
 		}

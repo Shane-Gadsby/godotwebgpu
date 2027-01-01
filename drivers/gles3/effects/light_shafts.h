@@ -32,6 +32,7 @@
 
 #ifdef GLES3_ENABLED
 
+#include "drivers/gles3/effects/scratch_buffers.h"
 #include "drivers/gles3/shaders/effects/light_shafts.glsl.gen.h"
 #include "servers/rendering/storage/environment_storage.h"
 
@@ -47,18 +48,14 @@ private:
 	GLuint screen_triangle = 0;
 	GLuint screen_triangle_array = 0;
 
-	// Mask, prefiltered mask, shafts.
-	GLuint textures[3] = { 0, 0, 0 };
-	GLuint fbos[3] = { 0, 0, 0 };
-	Size2i size;
 	float encode_scale = 1.0;
 
-	void _free_buffers();
 	void _draw_screen_triangle();
 
 public:
 	struct Parameters {
-		GLuint color = 0; // The internal buffer: sRGB-encoded scene light times the luminance multiplier.
+		GLuint color = 0; // The internal buffer: scene light times the luminance multiplier, sRGB-encoded unless source_linear.
+		bool source_linear = false;
 		GLuint depth = 0;
 		Size2i color_size;
 		float luminance_multiplier = 1.0;
@@ -66,8 +63,9 @@ public:
 		RendererEnvironmentStorage::LightShaftsSun sun;
 	};
 
-	// Renders the shafts; returns the texture holding them (light times get_encode_scale()), or 0.
-	GLuint process(const Parameters &p_params);
+	// Renders the shafts into r_buffers (mask, prefiltered mask, shafts; the viewport's, see ScratchBuffers); returns the
+	// texture holding them (light times get_encode_scale()), or 0.
+	GLuint process(const Parameters &p_params, Ref<ScratchBuffers> &r_buffers);
 	float get_encode_scale() const { return encode_scale; }
 
 	LightShafts();

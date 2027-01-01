@@ -82,6 +82,7 @@ class LightOccluder2D : public Node2D {
 	int mask = 1;
 	Ref<OccluderPolygon2D> occluder_polygon;
 	bool sdf_collision = false;
+	Color gi_color = Color(0.25, 0.25, 0.25, 1.0);
 	void _poly_changed();
 
 	virtual void _physics_interpolated_changed() override;
@@ -104,6 +105,9 @@ public:
 
 	void set_as_sdf_collision(bool p_enable);
 	bool is_set_as_sdf_collision() const;
+
+	void set_gi_color(const Color &p_color);
+	Color get_gi_color() const;
 
 	PackedStringArray get_configuration_warnings() const override;
 

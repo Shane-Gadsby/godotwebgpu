@@ -285,6 +285,7 @@ jobs:
 
       - name: Save Godot build cache
         uses: ./.github/actions/godot-cache-save
+        if: always()
         with:
           cache-name: web-webgpu-test
         continue-on-error: true
@@ -410,6 +411,8 @@ jobs:
           # Packing/exporting itself doesn't need a real RenderingDevice, so
           # --headless is fine here (unlike the shader-compiling run above).
           # See the note on the same pattern in the SPIR-V dump step above.
+          # --headless also bakes no shaders, which the export refuses unless the
+          # preset says so: test_project's presets set shader_baker/allow_unbaked.
           GODOT_EXIT=0
           timeout 120 \
             stdbuf -oL -eL \
@@ -638,7 +641,7 @@ jobs:
         run: |
           cd webgpu_tests/test_project
           npm init -y
-          npm install playwright@1.63.0
+          npm install playwright@1.66.1
           if sudo -n true 2>/dev/null; then
             npx playwright install chromium --with-deps
             # Without a Vulkan driver, Chromium's GPU process cannot back a WebGPU
@@ -773,7 +776,7 @@ jobs:
         run: |
           cd webgpu_tests/resource_lifecycle
           npm init -y
-          npm install playwright@1.63.0
+          npm install playwright@1.66.1
           if sudo -n true 2>/dev/null; then
             npx playwright install chromium --with-deps
             # Without a Vulkan driver, Chromium's GPU process cannot back a WebGPU
@@ -855,7 +858,7 @@ jobs:
         run: |
           cd webgpu_tests/screenshot_comparison
           npm init -y
-          npm install playwright@1.63.0
+          npm install playwright@1.66.1
           # --with-deps needs root. Use it only where sudo works unattended (the
           # GitHub-hosted runners); a self-hosted box already has the libraries.
           if sudo -n true 2>/dev/null; then

@@ -34,6 +34,7 @@
 
 #include "core/config/engine.h"
 #include "core/os/os.h"
+#include "drivers/gles3/environment/fog.h"
 #include "drivers/gles3/storage/config.h"
 #include "drivers/gles3/storage/light_storage.h"
 #include "drivers/gles3/storage/material_storage.h"
@@ -54,7 +55,16 @@ Utilities::Utilities() {
 	frame = 0;
 	for (int i = 0; i < FRAME_COUNT; i++) {
 		frames[i].index = 0;
-		glGenQueries(max_timestamp_query_elements, frames[i].queries);
+#ifdef GL_API_ENABLED
+		// Only desktop OpenGL has glQueryCounter; on OpenGL ES and WebGL no timestamp query is ever issued.
+		if (RasterizerUtilGLES3::is_gles_over_gl()) {
+			glGenQueries(max_timestamp_query_elements, frames[i].queries);
+		}
+#endif // GL_API_ENABLED
+#ifdef WEB_ENABLED
+		// Made one by one as they are first used, so a game that never measures has none.
+		memset(frames[i].queries, 0, sizeof(frames[i].queries));
+#endif
 
 		frames[i].timestamp_names.resize(max_timestamp_query_elements);
 		frames[i].timestamp_cpu_values.resize(max_timestamp_query_elements);
@@ -70,7 +80,18 @@ Utilities::Utilities() {
 Utilities::~Utilities() {
 	singleton = nullptr;
 	for (int i = 0; i < FRAME_COUNT; i++) {
-		glDeleteQueries(max_timestamp_query_elements, frames[i].queries);
+#ifdef GL_API_ENABLED
+		if (RasterizerUtilGLES3::is_gles_over_gl()) {
+			glDeleteQueries(max_timestamp_query_elements, frames[i].queries);
+		}
+#endif // GL_API_ENABLED
+#ifdef WEB_ENABLED
+		for (uint32_t j = 0; j < max_timestamp_query_elements; j++) {
+			if (frames[i].queries[j]) {
+				glDeleteQueries(1, &frames[i].queries[j]);
+			}
+		}
+#endif
 	}
 
 	if (texture_mem_cache) {
@@ -167,6 +188,8 @@ RSE::InstanceType Utilities::get_base_type(RID p_rid) const {
 		return RSE::INSTANCE_PARTICLES_COLLISION;
 	} else if (GLES3::TextureStorage::get_singleton()->owns_decal(p_rid)) {
 		return RSE::INSTANCE_DECAL;
+	} else if (GLES3::Fog::get_singleton()->owns_fog_volume(p_rid)) {
+		return RSE::INSTANCE_FOG_VOLUME;
 	} else if (owns_visibility_notifier(p_rid)) {
 		return RSE::INSTANCE_VISIBLITY_NOTIFIER;
 	}
@@ -182,6 +205,9 @@ bool Utilities::free(RID p_rid) {
 		return true;
 	} else if (GLES3::TextureStorage::get_singleton()->owns_canvas_texture(p_rid)) {
 		GLES3::TextureStorage::get_singleton()->canvas_texture_free(p_rid);
+		return true;
+	} else if (GLES3::Fog::get_singleton()->owns_fog_volume(p_rid)) {
+		GLES3::Fog::get_singleton()->fog_volume_free(p_rid);
 		return true;
 	} else if (GLES3::MaterialStorage::get_singleton()->owns_shader(p_rid)) {
 		GLES3::MaterialStorage::get_singleton()->shader_free(p_rid);
@@ -263,6 +289,8 @@ void Utilities::base_update_dependency(RID p_base, DependencyTracker *p_instance
 	} else if (TextureStorage::get_singleton()->owns_decal(p_base)) {
 		Dependency *dependency = TextureStorage::get_singleton()->decal_get_dependency(p_base);
 		p_instance->update_dependency(dependency);
+	} else if (Fog::get_singleton()->owns_fog_volume(p_base)) {
+		p_instance->update_dependency(&Fog::get_singleton()->get_fog_volume(p_base)->dependency);
 	} else if (owns_visibility_notifier(p_base)) {
 		VisibilityNotifier *vn = get_visibility_notifier(p_base);
 		p_instance->update_dependency(&vn->dependency);
@@ -334,7 +362,51 @@ void Utilities::capture_timestamps_begin() {
 	capture_timestamp("Frame Begin");
 }
 
+#ifdef WEB_ENABLED
+#ifndef GL_TIME_ELAPSED_EXT
+#define GL_TIME_ELAPSED_EXT 0x88BF
+#endif
+#ifndef GL_GPU_DISJOINT_EXT
+#define GL_GPU_DISJOINT_EXT 0x8FBB
+#endif
+
+void Utilities::_web_end_query() {
+	if (web_query_active) {
+		glEndQuery(GL_TIME_ELAPSED_EXT);
+		web_query_active = false;
+	}
+}
+
+// Turns the elapsed times of a frame's queries into its timestamps. False while the browser has no results yet.
+bool Utilities::_web_read_queries(Frame &r_frame) {
+	// The query begun at the last point times what came after it, which nobody asks for.
+	const uint32_t read = r_frame.timestamp_count - 1;
+	if (read > 0) {
+		GLuint available = 0;
+		glGetQueryObjectuiv(r_frame.queries[read - 1], GL_QUERY_RESULT_AVAILABLE, &available);
+		if (!available) {
+			return false;
+		}
+	}
+	for (uint32_t i = 0; i <= read; i++) {
+		r_frame.timestamp_result_values[i] = web_gpu_time;
+		if (i < read) {
+			GLuint elapsed_ns = 0;
+			glGetQueryObjectuiv(r_frame.queries[i], GL_QUERY_RESULT, &elapsed_ns);
+			web_gpu_time += elapsed_ns;
+		}
+	}
+	web_gpu_time++; // Two frames never share a begin time, which is how a new result is told apart.
+	return true;
+}
+#endif // WEB_ENABLED
+
 void Utilities::capture_timestamp(const String &p_name) {
+#ifdef WEB_ENABLED
+	if (frames[frame].pending) {
+		return;
+	}
+#endif
 	ERR_FAIL_COND(frames[frame].timestamp_count >= max_timestamp_query_elements);
 
 #ifdef GL_API_ENABLED
@@ -342,6 +414,17 @@ void Utilities::capture_timestamp(const String &p_name) {
 		glQueryCounter(frames[frame].queries[frames[frame].timestamp_count], GL_TIMESTAMP);
 	}
 #endif // GL_API_ENABLED
+#ifdef WEB_ENABLED
+	if (Config::get_singleton()->gpu_timer_supported) {
+		_web_end_query();
+		GLuint &query = frames[frame].queries[frames[frame].timestamp_count];
+		if (!query) {
+			glGenQueries(1, &query);
+		}
+		glBeginQuery(GL_TIME_ELAPSED_EXT, query);
+		web_query_active = true;
+	}
+#endif
 
 	frames[frame].timestamp_names[frames[frame].timestamp_count] = p_name;
 	frames[frame].timestamp_cpu_values[frames[frame].timestamp_count] = OS::get_singleton()->get_ticks_usec();
@@ -360,6 +443,23 @@ void Utilities::_capture_timestamps_begin() {
 			}
 		}
 #endif // GL_API_ENABLED
+#ifdef WEB_ENABLED
+		if (Config::get_singleton()->gpu_timer_supported) {
+			frames[frame].pending = !_web_read_queries(frames[frame]);
+			if (frames[frame].pending) {
+				// Asked again when this slot comes round; until then there is no new result.
+				frames[frame].timestamp_result_count = 0;
+				frames[frame].index = Engine::get_singleton()->get_frames_drawn();
+				return;
+			}
+			// The GPU was interrupted (another program, a clock change): every time since it was last asked is wrong.
+			GLint disjoint = 0;
+			glGetIntegerv(GL_GPU_DISJOINT_EXT, &disjoint);
+			if (disjoint) {
+				frames[frame].timestamp_count = 0;
+			}
+		}
+#endif // WEB_ENABLED
 		SWAP(frames[frame].timestamp_names, frames[frame].timestamp_result_names);
 		SWAP(frames[frame].timestamp_cpu_values, frames[frame].timestamp_cpu_result_values);
 	}
@@ -367,11 +467,19 @@ void Utilities::_capture_timestamps_begin() {
 	frames[frame].timestamp_result_count = frames[frame].timestamp_count;
 	frames[frame].timestamp_count = 0;
 	frames[frame].index = Engine::get_singleton()->get_frames_drawn();
-	capture_timestamp("Internal Begin");
+	// Only a profiler reads these two: without one, a frame has no timestamps and builds no strings for them.
+	if (capturing_timestamps) {
+		capture_timestamp("Internal Begin");
+	}
 }
 
 void Utilities::capture_timestamps_end() {
-	capture_timestamp("Internal End");
+	if (capturing_timestamps) {
+		capture_timestamp("Internal End");
+	}
+#ifdef WEB_ENABLED
+	_web_end_query();
+#endif
 	frame = (frame + 1) % FRAME_COUNT;
 }
 

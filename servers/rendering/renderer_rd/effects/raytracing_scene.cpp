@@ -39,6 +39,14 @@ using namespace RendererRD;
 
 RaytracingScene *RaytracingScene::singleton = nullptr;
 
+// Debugging aid: GODOT_RT_SKIP=multimesh leaves MultiMesh instances out of the scene, mmbuild leaves them out of the
+// structure only (their instances are still written). rebuild keeps a changed
+// (skinned) surface's structure as it first was. A comma separated list works.
+static bool _skip_scene_stage(const char *p_stage) {
+	static String skip = OS::get_singleton()->get_environment("GODOT_RT_SKIP");
+	return skip.split(",").has(String(p_stage));
+}
+
 // How many frames a surface's structure or a scenario's top level structure may go unused before it is freed.
 static constexpr uint64_t RT_SCENE_IDLE_FRAMES = 300;
 static constexpr uint64_t RT_SCENE_GC_INTERVAL = 60;
@@ -66,7 +74,8 @@ const RaytracingScene::SurfaceBLAS *RaytracingScene::_get_blas(const Surface &p_
 	if (existing) {
 		if (existing->vertex_count == p_surface.vertex_count && existing->index_count == p_surface.index_count && existing->compressed == p_surface.compressed && existing->source_index_buffer == p_surface.index_buffer) {
 			existing->last_used_frame = frame;
-			if (existing->version != p_surface.version) {
+			static const bool skip_rebuild = _skip_scene_stage("rebuild");
+			if (existing->version != p_surface.version && !skip_rebuild) {
 				// The positions changed in place (an edited mesh, or a skinned one's next pose): copy them again and rebuild.
 				const uint32_t stride = p_surface.compressed ? sizeof(uint16_t) * 4 : sizeof(float) * 3;
 				if (rd->buffer_copy(p_surface.vertex_buffer, existing->vertex_copy, 0, 0, p_surface.vertex_count * stride) != OK || rd->blas_build(existing->blas) != OK) {
@@ -99,6 +108,8 @@ const RaytracingScene::SurfaceBLAS *RaytracingScene::_get_blas(const Surface &p_
 	const uint32_t vertex_bytes = p_surface.vertex_count * position_stride;
 	entry.vertex_copy = rd->vertex_buffer_create(vertex_bytes, Span<uint8_t>(), creation_bits);
 	ERR_FAIL_COND_V(entry.vertex_copy.is_null(), nullptr);
+	// The names are what a device fault report gives a faulting address (VK_EXT_device_fault).
+	rd->set_resource_name(entry.vertex_copy, vformat("RT positions (%d vertices)", p_surface.vertex_count));
 	if (rd->buffer_copy(p_surface.vertex_buffer, entry.vertex_copy, 0, 0, vertex_bytes) != OK) {
 		rd->free_rid(entry.vertex_copy);
 		ERR_FAIL_V(nullptr);
@@ -121,6 +132,7 @@ const RaytracingScene::SurfaceBLAS *RaytracingScene::_get_blas(const Surface &p_
 			_free_blas(entry);
 			ERR_FAIL_V(nullptr);
 		}
+		rd->set_resource_name(entry.index_copy, vformat("RT indices (%d, %d bit)", p_surface.index_count, is_index_16 ? 16 : 32));
 		geometry.index_buffer = entry.index_copy;
 		geometry.index_offset = 0;
 		geometry.index_count = p_surface.index_count;
@@ -340,6 +352,7 @@ bool RaytracingScene::_attribute_copy(SurfaceBLAS &p_blas, const Surface &p_surf
 	}
 	p_blas.attribute_copy = rd->storage_buffer_create(p_surface.hit_attribute_size, Span<uint8_t>(), 0, RD::BUFFER_CREATION_DEVICE_ADDRESS_BIT);
 	ERR_FAIL_COND_V(p_blas.attribute_copy.is_null(), false);
+	rd->set_resource_name(p_blas.attribute_copy, vformat("RT attributes (%d bytes)", p_surface.hit_attribute_size));
 	if (rd->buffer_copy(p_surface.hit_attribute_buffer, p_blas.attribute_copy, 0, 0, p_surface.hit_attribute_size) != OK) {
 		rd->free_rid(p_blas.attribute_copy);
 		p_blas.attribute_copy = RID();
@@ -360,6 +373,7 @@ void RaytracingScene::_update_hit_table(ScenarioTLAS &p_scenario, const LocalVec
 		p_scenario.hit_table_capacity = MAX(256u, count + count / 2);
 		p_scenario.hit_table = rd->storage_buffer_create(p_scenario.hit_table_capacity * sizeof(HitEntry));
 		ERR_FAIL_COND(p_scenario.hit_table.is_null());
+		rd->set_resource_name(p_scenario.hit_table, "RT hit table");
 	}
 
 	hit_scratch.resize(p_surfaces.size());
@@ -393,6 +407,7 @@ void RaytracingScene::_update_hit_table(ScenarioTLAS &p_scenario, const LocalVec
 			entry.flags |= HIT_FLAG_INDEXED | (blas->vertex_count <= 65536 ? uint32_t(HIT_FLAG_INDEX_16) : 0u);
 		}
 		entry.flags |= blas->compressed ? uint32_t(HIT_FLAG_COMPRESSED) : 0u;
+		entry.flags |= surface.key != 0 ? uint32_t(HIT_FLAG_DEFORMED) : 0u; // Only deformed surfaces name their own structure.
 
 		if (hit_detail && surface.hit_albedo_texture.is_valid() && surface.hit_attribute_buffer.is_valid()) {
 			const uint32_t layer = _texture_detail_layer(surface.hit_albedo_texture);
@@ -414,13 +429,6 @@ void RaytracingScene::_update_hit_table(ScenarioTLAS &p_scenario, const LocalVec
 	if (!hit_scratch.is_empty()) {
 		rd->buffer_update(p_scenario.hit_table, 0, hit_scratch.size() * sizeof(HitEntry), hit_scratch.ptr());
 	}
-}
-
-// Debugging aid: GODOT_RT_SKIP=multimesh leaves MultiMesh instances out of the scene, mmbuild leaves them out of the
-// structure only (their instances are still written). A comma separated list works.
-static bool _skip_scene_stage(const char *p_stage) {
-	static String skip = OS::get_singleton()->get_environment("GODOT_RT_SKIP");
-	return skip.split(",").has(String(p_stage));
 }
 
 // One instance of the top level structure for a surface of the scene (everything but a MultiMesh's per-instance transforms).
@@ -521,6 +529,7 @@ RID RaytracingScene::_update_with_multimeshes(ScenarioTLAS &p_scenario, const Lo
 		for (RID &buffer : p_scenario.instance_buffers) {
 			buffer = rd->storage_buffer_create(p_scenario.capacity * instance_size, Span<uint8_t>(), 0, RD::BUFFER_CREATION_DEVICE_ADDRESS_BIT | RD::BUFFER_CREATION_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT);
 			ERR_FAIL_COND_V_MSG(buffer.is_null(), RID(), "Ray tracing: could not create the scene's instance buffer.");
+			rd->set_resource_name(buffer, "RT instance records");
 		}
 	}
 	const RID instance_buffer = p_scenario.instance_buffers[frame % INSTANCE_BUFFER_COUNT];

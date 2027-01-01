@@ -49,6 +49,12 @@ void css_note_viewport_read() {
 	viewport_reads.increment();
 }
 
+static SafeNumeric<uint32_t> font_metric_reads;
+
+uint32_t css_font_metric_read_count() {
+	return font_metric_reads.get();
+}
+
 static SafeNumeric<uint32_t> viewport_height_reads;
 
 uint32_t css_viewport_height_read_count() {
@@ -145,6 +151,54 @@ bool TokenReader::split_comma(TokenReader &r_part) {
 	return true;
 }
 
+// The text css_format_number() gives, in a buffer of 64 characters. False for NaN and infinity (which it spells out in words).
+static bool format_number_into(double p_value, char *r_buf, size_t p_size) {
+	if (Math::is_nan(p_value) || Math::is_inf(p_value)) {
+		return false;
+	}
+	const double r = Math::round(p_value);
+	if (Math::abs(p_value - r) < 1e-9 && Math::abs(r) < 1e15) {
+		snprintf(r_buf, p_size, "%lld", (long long)(int64_t)r);
+		return true;
+	}
+	snprintf(r_buf, p_size, "%.6g", p_value);
+	if (strchr(r_buf, 'e')) {
+		snprintf(r_buf, p_size, "%.6f", p_value);
+		if (strchr(r_buf, '.')) {
+			size_t n = strlen(r_buf);
+			while (n > 0 && r_buf[n - 1] == '0') {
+				r_buf[--n] = 0;
+			}
+			if (n > 0 && r_buf[n - 1] == '.') {
+				r_buf[--n] = 0;
+			}
+		}
+	}
+	if (strcmp(r_buf, "-0") == 0) {
+		strcpy(r_buf, "0");
+	}
+	return true;
+}
+
+bool css_round_number(double p_value, double &r_number, bool &r_integer) {
+	char buf[64];
+	if (!format_number_into(p_value, buf, sizeof(buf))) {
+		return false;
+	}
+	char32_t wide[64];
+	size_t n = 0;
+	r_integer = true;
+	for (; buf[n]; n++) {
+		wide[n] = (char32_t)buf[n];
+		if (buf[n] == '.' || buf[n] == 'e') {
+			r_integer = false;
+		}
+	}
+	wide[n] = 0;
+	r_number = CLAMP(String::to_float(wide), -3.4e38, 3.4e38); // (what the tokenizer reads a number with)
+	return true;
+}
+
 String css_format_number(double p_value) {
 	if (Math::is_nan(p_value)) {
 		return "NaN";
@@ -152,25 +206,9 @@ String css_format_number(double p_value) {
 	if (Math::is_inf(p_value)) {
 		return p_value < 0 ? "-infinity" : "infinity";
 	}
-	double r = Math::round(p_value);
-	if (Math::abs(p_value - r) < 1e-9 && Math::abs(r) < 1e15) {
-		int64_t v = (int64_t)r;
-		return String::num_int64(v);
-	}
 	char buf[64];
-	snprintf(buf, sizeof(buf), "%.6g", p_value);
-	String s = buf;
-	if (s.contains("e")) {
-		snprintf(buf, sizeof(buf), "%.6f", p_value);
-		s = buf;
-		if (s.contains(".")) {
-			s = s.rstrip("0").rstrip(".");
-		}
-	}
-	if (s == "-0") {
-		s = "0";
-	}
-	return s;
+	format_number_into(p_value, buf, sizeof(buf));
+	return String(buf);
 }
 
 // ---- Font metrics ----
@@ -182,6 +220,7 @@ void css_set_font_metrics_provider(FontMetricsProvider p_provider) {
 }
 
 FontMetrics css_get_font_metrics(const ComputedStyle &p_style, uint32_t p_fields) {
+	font_metric_reads.increment();
 	FontMetrics m;
 	if (font_metrics_provider && font_metrics_provider(p_style, m, p_fields)) {
 		return m;
@@ -208,34 +247,36 @@ Ref<CalcNode> CalcNode::make_leaf(float p_px, float p_pct) {
 	return n;
 }
 
-float CalcNode::eval(float p_basis) const {
+float CalcNode::eval(float p_basis, float p_size) const {
 	switch (op) {
 		case OP_LEAF:
 			return px + (p_basis >= 0.0f ? pct * p_basis / 100.0f : 0.0f);
 		case OP_SUM:
-			return args[0]->eval(p_basis) + args[1]->eval(p_basis);
+			return args[0]->eval(p_basis, p_size) + args[1]->eval(p_basis, p_size);
 		case OP_SCALE:
-			return args[0]->eval(p_basis) * scale;
+			return args[0]->eval(p_basis, p_size) * scale;
 		case OP_MIN: {
 			float r = INFINITY;
 			for (const Ref<CalcNode> &a : args) {
-				r = MIN(r, a->eval(p_basis));
+				r = MIN(r, a->eval(p_basis, p_size));
 			}
 			return r;
 		}
 		case OP_MAX: {
 			float r = -INFINITY;
 			for (const Ref<CalcNode> &a : args) {
-				r = MAX(r, a->eval(p_basis));
+				r = MAX(r, a->eval(p_basis, p_size));
 			}
 			return r;
 		}
 		case OP_CLAMP: {
-			float lo = args[0]->eval(p_basis);
-			float v = args[1]->eval(p_basis);
-			float hi = args[2]->eval(p_basis);
+			float lo = args[0]->eval(p_basis, p_size);
+			float v = args[1]->eval(p_basis, p_size);
+			float hi = args[2]->eval(p_basis, p_size);
 			return MAX(lo, MIN(v, hi));
 		}
+		case OP_SIZE:
+			return p_size;
 		case OP_ANCHOR:
 		case OP_ANCHOR_SIZE: {
 			float value = 0.0f;
@@ -244,7 +285,7 @@ float CalcNode::eval(float p_basis) const {
 					return value;
 				}
 				if (!args.is_empty()) {
-					return args[0]->eval(p_basis);
+					return args[0]->eval(p_basis, p_size);
 				}
 				anchor_resolver->failed = true;
 			}
@@ -268,6 +309,51 @@ bool CalcNode::uses_anchor() const {
 	return false;
 }
 
+bool CalcNode::uses_size() const {
+	if (op == OP_SIZE) {
+		return true;
+	}
+	for (const Ref<CalcNode> &a : args) {
+		if (a.is_valid() && a->uses_size()) {
+			return true;
+		}
+	}
+	return false;
+}
+
+Ref<CalcNode> CalcNode::substitute_size(const Ref<CalcNode> &p_with) const {
+	if (op == OP_SIZE) {
+		return p_with;
+	}
+	if (args.is_empty()) {
+		Ref<CalcNode> same;
+		same.instantiate();
+		same->op = op;
+		same->px = px;
+		same->pct = pct;
+		same->scale = scale;
+		same->anchor_name = anchor_name;
+		same->anchor_has_name = anchor_has_name;
+		same->anchor_side = anchor_side;
+		same->anchor_percent = anchor_percent;
+		return same;
+	}
+	Ref<CalcNode> n;
+	n.instantiate();
+	n->op = op;
+	n->px = px;
+	n->pct = pct;
+	n->scale = scale;
+	n->anchor_name = anchor_name;
+	n->anchor_has_name = anchor_has_name;
+	n->anchor_side = anchor_side;
+	n->anchor_percent = anchor_percent;
+	for (const Ref<CalcNode> &a : args) {
+		n->args.push_back(a->substitute_size(p_with));
+	}
+	return n;
+}
+
 static String _calc_term_text(float p_px, float p_pct) {
 	if (p_px != 0.0f && p_pct != 0.0f) {
 		String s = css_format_number(p_pct) + "% ";
@@ -287,7 +373,12 @@ String CalcNode::to_text() const {
 		case OP_SUM:
 			return args[0]->to_text() + " + " + args[1]->to_text();
 		case OP_SCALE:
+			if (args[0]->op == OP_SIZE) {
+				return "size * " + css_format_number(scale);
+			}
 			return "(" + args[0]->to_text() + ") * " + css_format_number(scale);
+		case OP_SIZE:
+			return "size";
 		case OP_MIN:
 		case OP_MAX:
 		case OP_CLAMP: {
@@ -363,7 +454,9 @@ static bool _calc_add(const CalcValue &p_a, const CalcValue &p_b, bool p_sub, Ca
 		return true;
 	}
 	Ref<CalcNode> rhs = _calc_to_node(p_b);
-	if (p_sub) {
+	if (p_sub && p_b.is_linear()) {
+		rhs = CalcNode::make_leaf(-p_b.px, -p_b.pct);
+	} else if (p_sub) {
 		Ref<CalcNode> neg;
 		neg.instantiate();
 		neg->op = CalcNode::OP_SCALE;
@@ -402,6 +495,9 @@ static bool _calc_scale(const CalcValue &p_v, double p_factor, CalcValue &r_out)
 }
 
 static bool _calc_sum(TokenReader &r, const StyleContext &p_ctx, CalcValue &r_out, int p_depth);
+
+// How many calc-size() are being read (a thread of its own for each): the word `size` is a value only inside one.
+static thread_local int g_calc_size_depth = 0;
 
 // anchor(<anchor-name>? <anchor-side>, <length-percentage>?) and anchor-size(<anchor-name>? <anchor-size>, <length-percentage>?):
 // a node that layout resolves against the anchor box once it knows it (CSS Anchor Positioning 1, sections 3 and 4).
@@ -711,6 +807,13 @@ static bool _calc_value(TokenReader &r, const StyleContext &p_ctx, CalcValue &r_
 				r_out = _calc_number(INFINITY);
 			} else if (css_ascii_eq(k->value, "nan")) {
 				r_out = _calc_number(NAN);
+			} else if (g_calc_size_depth > 0 && css_ascii_eq(k->value, "size")) {
+				// Inside calc-size(): the size the basis stands for.
+				r_out = CalcValue();
+				r_out.type = CalcValue::LENGTH_PERCENT;
+				r_out.has_length = true;
+				r_out.node.instantiate();
+				r_out.node->op = CalcNode::OP_SIZE;
 			} else {
 				return false;
 			}
@@ -822,10 +925,47 @@ Length css_length_from_calc(const CalcValue &p_value) {
 
 // ---- Lengths ----
 
+namespace {
+
+// A length unit's name in lower case ASCII, packed into a number (up to eight letters): units are matched with a switch on it, not by
+// lower-casing the text into a String and comparing that with each name in turn.
+constexpr uint64_t unit_key(const char *p_name) {
+	uint64_t key = 0;
+	for (int i = 0; p_name[i] && i < 8; i++) {
+		key |= (uint64_t)(uint8_t)p_name[i] << (8 * i);
+	}
+	return key;
+}
+
+bool unit_key_of(const String &p_unit, uint64_t &r_key) {
+	const int length = p_unit.length();
+	if (length == 0 || length > 8) {
+		return false;
+	}
+	r_key = 0;
+	for (int i = 0; i < length; i++) {
+		char32_t c = p_unit[i];
+		if (c >= 'A' && c <= 'Z') {
+			c += 32;
+		}
+		if (c >= 0x80) {
+			return false;
+		}
+		r_key |= (uint64_t)c << (8 * i);
+	}
+	return true;
+}
+
+} // namespace
+
 bool css_length_unit_to_px(const String &p_unit, double p_value, const StyleContext &p_ctx, float &r_px) {
-	String u = p_unit.to_lower();
+	uint64_t key = 0;
+	if (!unit_key_of(p_unit, key)) {
+		return false;
+	}
 	double v = CLAMP(p_value, -1e12, 1e12); // so that no product below passes what a float holds
-	if (p_ctx.absolute_scale != 1.0f && u != "em" && u != "rem" && u != "ex" && u != "ch" && u != "cap" && u != "ic" && u != "lh" && u != "rlh") {
+	const bool font_relative = key == unit_key("em") || key == unit_key("rem") || key == unit_key("ex") || key == unit_key("ch") || key == unit_key("cap") || key == unit_key("ic") || key == unit_key("lh") || key == unit_key("rlh");
+	if (p_ctx.absolute_scale != 1.0f && !font_relative) {
 		StyleContext plain = p_ctx;
 		plain.absolute_scale = 1.0f;
 		if (!css_length_unit_to_px(p_unit, p_value, plain, r_px)) {
@@ -835,82 +975,224 @@ bool css_length_unit_to_px(const String &p_unit, double p_value, const StyleCont
 		r_px = r_px != r_px ? 0.0f : CLAMP(r_px, -CSS_MAX_LENGTH, CSS_MAX_LENGTH);
 		return true;
 	}
-	if (u == "px") {
-		r_px = (float)v;
-	} else if (u == "cm") {
-		r_px = (float)(v * 96.0 / 2.54);
-	} else if (u == "mm") {
-		r_px = (float)(v * 96.0 / 25.4);
-	} else if (u == "q") {
-		r_px = (float)(v * 96.0 / 101.6);
-	} else if (u == "in") {
-		r_px = (float)(v * 96.0);
-	} else if (u == "pt") {
-		r_px = (float)(v * 96.0 / 72.0);
-	} else if (u == "pc") {
-		r_px = (float)(v * 16.0);
-	} else if (u == "em") {
-		r_px = (float)(v * p_ctx.basis().font_size);
-	} else if (u == "rem") {
-		r_px = (float)(v * p_ctx.root_font_size);
-	} else if (u == "ex") {
-		r_px = (float)(v * css_get_font_metrics(p_ctx.basis(), FONT_METRIC_X_HEIGHT).x_height);
-	} else if (u == "ch") {
-		r_px = (float)(v * css_get_font_metrics(p_ctx.basis(), FONT_METRIC_ZERO_ADVANCE).zero_advance);
-	} else if (u == "cap") {
-		r_px = (float)(v * css_get_font_metrics(p_ctx.basis(), FONT_METRIC_CAP_HEIGHT).cap_height);
-	} else if (u == "ic") {
-		r_px = (float)(v * css_get_font_metrics(p_ctx.basis(), 0).ideograph_advance);
-	} else if (u == "lh") {
-		r_px = (float)(v * p_ctx.basis().computed_line_height());
-	} else if (u == "rlh") {
-		ComputedStyle root;
-		root.font_size = p_ctx.root_font_size;
-		r_px = (float)(v * root.computed_line_height());
-	} else if (u.begins_with("cq") && (u == "cqw" || u == "cqh" || u == "cqi" || u == "cqb" || u == "cqmin" || u == "cqmax")) {
-		// Container query units: 1% of the query container's content box; an axis without one uses the small viewport.
-		if (p_ctx.cq_height < 0.0f && u != "cqw" && u != "cqi") {
-			css_note_viewport_height_read(); // (vertical writing modes swap the axes: the block axis counts as the height whatever the mode)
-		} else if (p_ctx.cq_width < 0.0f || p_ctx.cq_height < 0.0f) {
-			css_note_viewport_read();
+	// The viewport units take an s, l or d in front (small, large, dynamic): all three are the same viewport here.
+	uint64_t viewport_key = key;
+	if (p_unit.length() > 2 && p_unit.length() <= 8) {
+		const uint64_t first = key & 0xff;
+		if ((first == 's' || first == 'l' || first == 'd') && ((key >> 8) & 0xff) == 'v') {
+			viewport_key = key >> 8;
 		}
-		const float cw = (p_ctx.cq_width >= 0.0f ? p_ctx.cq_width : p_ctx.viewport_w) / 100.0f;
-		const float ch = (p_ctx.cq_height >= 0.0f ? p_ctx.cq_height : p_ctx.viewport_h) / 100.0f;
-		if (u == "cqw" || u == "cqi") {
-			r_px = (float)(v * cw);
-		} else if (u == "cqh" || u == "cqb") {
-			r_px = (float)(v * ch);
-		} else if (u == "cqmin") {
-			r_px = (float)(v * MIN(cw, ch));
-		} else {
-			r_px = (float)(v * MAX(cw, ch));
+	}
+	switch (key) {
+		case unit_key("px"):
+			r_px = (float)v;
+			break;
+		case unit_key("cm"):
+			r_px = (float)(v * 96.0 / 2.54);
+			break;
+		case unit_key("mm"):
+			r_px = (float)(v * 96.0 / 25.4);
+			break;
+		case unit_key("q"):
+			r_px = (float)(v * 96.0 / 101.6);
+			break;
+		case unit_key("in"):
+			r_px = (float)(v * 96.0);
+			break;
+		case unit_key("pt"):
+			r_px = (float)(v * 96.0 / 72.0);
+			break;
+		case unit_key("pc"):
+			r_px = (float)(v * 16.0);
+			break;
+		case unit_key("em"):
+			r_px = (float)(v * p_ctx.basis().font_size);
+			break;
+		case unit_key("rem"):
+			r_px = (float)(v * p_ctx.root_font_size);
+			break;
+		case unit_key("ex"):
+			r_px = (float)(v * css_get_font_metrics(p_ctx.basis(), FONT_METRIC_X_HEIGHT).x_height);
+			break;
+		case unit_key("ch"):
+			r_px = (float)(v * css_get_font_metrics(p_ctx.basis(), FONT_METRIC_ZERO_ADVANCE).zero_advance);
+			break;
+		case unit_key("cap"):
+			r_px = (float)(v * css_get_font_metrics(p_ctx.basis(), FONT_METRIC_CAP_HEIGHT).cap_height);
+			break;
+		case unit_key("ic"):
+			r_px = (float)(v * css_get_font_metrics(p_ctx.basis(), 0).ideograph_advance);
+			break;
+		case unit_key("lh"):
+			r_px = (float)(v * p_ctx.basis().computed_line_height());
+			break;
+		case unit_key("rlh"): {
+			ComputedStyle root;
+			root.font_size = p_ctx.root_font_size;
+			r_px = (float)(v * root.computed_line_height());
+			break;
 		}
-	} else {
-		// Viewport units: vw, vh, vi, vb, vmin, vmax with optional s/l/d prefix.
-		String w = u;
-		if (w.length() > 2 && (w[0] == 's' || w[0] == 'l' || w[0] == 'd') && w[1] == 'v') {
-			w = w.substr(1);
+		case unit_key("cqw"):
+		case unit_key("cqh"):
+		case unit_key("cqi"):
+		case unit_key("cqb"):
+		case unit_key("cqmin"):
+		case unit_key("cqmax"): {
+			// Container query units: 1% of the query container's content box; an axis without one uses the small viewport.
+			const bool width_axis = key == unit_key("cqw") || key == unit_key("cqi");
+			if (p_ctx.cq_height < 0.0f && !width_axis) {
+				css_note_viewport_height_read(); // (vertical writing modes swap the axes: the block axis counts as the height whatever the mode)
+			} else if (p_ctx.cq_width < 0.0f || p_ctx.cq_height < 0.0f) {
+				css_note_viewport_read();
+			}
+			const float cw = (p_ctx.cq_width >= 0.0f ? p_ctx.cq_width : p_ctx.viewport_w) / 100.0f;
+			const float ch = (p_ctx.cq_height >= 0.0f ? p_ctx.cq_height : p_ctx.viewport_h) / 100.0f;
+			if (width_axis) {
+				r_px = (float)(v * cw);
+			} else if (key == unit_key("cqh") || key == unit_key("cqb")) {
+				r_px = (float)(v * ch);
+			} else if (key == unit_key("cqmin")) {
+				r_px = (float)(v * MIN(cw, ch));
+			} else {
+				r_px = (float)(v * MAX(cw, ch));
+			}
+			break;
 		}
-		if (w == "vw") {
-			css_note_viewport_read();
-		} else {
-			css_note_viewport_height_read(); // vh, vmin, vmax, and vi and vb, which are the height in one writing mode or the other
-		}
-		float vw = p_ctx.viewport_w / 100.0f;
-		float vh = p_ctx.viewport_h / 100.0f;
-		if (w == "vw" || w == "vi") {
-			r_px = (float)(v * vw);
-		} else if (w == "vh" || w == "vb") {
-			r_px = (float)(v * vh);
-		} else if (w == "vmin") {
-			r_px = (float)(v * MIN(vw, vh));
-		} else if (w == "vmax") {
-			r_px = (float)(v * MAX(vw, vh));
-		} else {
-			return false;
+		default: {
+			// Viewport units: vw, vh, vi, vb, vmin, vmax with optional s/l/d prefix.
+			if (viewport_key != unit_key("vw") && viewport_key != unit_key("vh") && viewport_key != unit_key("vi") && viewport_key != unit_key("vb") && viewport_key != unit_key("vmin") && viewport_key != unit_key("vmax")) {
+				return false;
+			}
+			if (viewport_key == unit_key("vw")) {
+				css_note_viewport_read();
+			} else {
+				css_note_viewport_height_read(); // vh, vmin, vmax, and vi and vb, which are the height in one writing mode or the other
+			}
+			const float vw = p_ctx.viewport_w / 100.0f;
+			const float vh = p_ctx.viewport_h / 100.0f;
+			if (viewport_key == unit_key("vw") || viewport_key == unit_key("vi")) {
+				r_px = (float)(v * vw);
+			} else if (viewport_key == unit_key("vh") || viewport_key == unit_key("vb")) {
+				r_px = (float)(v * vh);
+			} else if (viewport_key == unit_key("vmin")) {
+				r_px = (float)(v * MIN(vw, vh));
+			} else {
+				r_px = (float)(v * MAX(vw, vh));
+			}
+			break;
 		}
 	}
 	r_px = r_px != r_px ? 0.0f : CLAMP(r_px, -CSS_MAX_LENGTH, CSS_MAX_LENGTH);
+	return true;
+}
+
+// What a tree of sums, scales and leaves comes to when it has no size and no function: px and percent. False for the others.
+static bool _calc_linearize(const CalcNode *p_node, float &r_px, float &r_pct) {
+	switch (p_node->op) {
+		case CalcNode::OP_LEAF:
+			r_px = p_node->px;
+			r_pct = p_node->pct;
+			return true;
+		case CalcNode::OP_SUM: {
+			float ap = 0.0f, ac = 0.0f, bp = 0.0f, bc = 0.0f;
+			if (!_calc_linearize(p_node->args[0].ptr(), ap, ac) || !_calc_linearize(p_node->args[1].ptr(), bp, bc)) {
+				return false;
+			}
+			r_px = ap + bp;
+			r_pct = ac + bc;
+			return true;
+		}
+		case CalcNode::OP_SCALE: {
+			float ap = 0.0f, ac = 0.0f;
+			if (!_calc_linearize(p_node->args[0].ptr(), ap, ac)) {
+				return false;
+			}
+			r_px = ap * p_node->scale;
+			r_pct = ac * p_node->scale;
+			return true;
+		}
+		default:
+			return false;
+	}
+}
+
+// calc-size(<basis>, <calc-sum>) (CSS Values 5, 10.1): the basis is auto, min-content, max-content, fit-content, a length, any, or another
+// calc-size(); `size` in the sum is what the basis comes to. A basis that is a length or `any` gives a length at once. A keyword basis gives
+// a Length of that kind that also holds the sum (Length::calc, with OP_SIZE leaves): the layout evaluates it with the size it measured.
+static bool _parse_calc_size(TokenReader &r_reader, const StyleContext &p_ctx, Length &r_out, uint32_t p_flags, int p_depth) {
+	if (p_depth > 8) {
+		return false;
+	}
+	TokenReader inner;
+	r_reader.enter_block(inner);
+	TokenReader basis_part;
+	TokenReader expr_part;
+	if (!inner.split_comma(basis_part) || !inner.split_comma(expr_part) || !inner.at_end()) {
+		return false;
+	}
+	Ref<CalcNode> basis_node; // what `size` is replaced by when the basis is not a keyword
+	Length basis;
+	bool any = false;
+	const CssToken *b = basis_part.peek();
+	if (!b) {
+		return false;
+	}
+	if (b->type == CSS_TOKEN_IDENT && css_ascii_eq(b->value, "any")) {
+		basis_part.next();
+		any = true;
+	} else if (b->type == CSS_TOKEN_FUNCTION && css_ascii_eq(b->value, "calc-size")) {
+		if (!_parse_calc_size(basis_part, p_ctx, basis, p_flags, p_depth + 1)) {
+			return false;
+		}
+	} else if (!css_parse_length_percentage(basis_part, p_ctx, basis, p_flags & ~(uint32_t)(LP_NONE | LP_NORMAL | LP_FIT_CONTENT_FUNCTION))) {
+		return false;
+	}
+	if (!basis_part.at_end()) {
+		return false;
+	}
+	if (any) {
+		basis_node = CalcNode::make_leaf(0.0f, 0.0f);
+	} else if (basis.kind == Length::FIXED) {
+		basis_node = basis.calc.is_valid() ? Ref<CalcNode>(Object::cast_to<CalcNode>(basis.calc.ptr())) : CalcNode::make_leaf(basis.px, basis.percent);
+	}
+	CalcValue sum;
+	g_calc_size_depth++;
+	const bool ok = _calc_sum(expr_part, p_ctx, sum, 0) && expr_part.at_end();
+	g_calc_size_depth--;
+	if (!ok || sum.type != CalcValue::LENGTH_PERCENT) {
+		return false;
+	}
+	Ref<CalcNode> expr = _calc_to_node(sum);
+	if (basis.kind != Length::FIXED && !any) {
+		// A keyword (or a calc-size() on one) as the basis.
+		if (basis.kind == Length::NONE || basis.kind == Length::NORMAL) {
+			return false;
+		}
+		if (basis.calc.is_valid()) {
+			expr = expr->substitute_size(Ref<CalcNode>(Object::cast_to<CalcNode>(basis.calc.ptr())));
+		}
+		r_out = Length::make(basis.kind);
+		float px = 0.0f, pct = 0.0f;
+		if (!expr->uses_size() && _calc_linearize(expr.ptr(), px, pct)) {
+			r_out = Length();
+			r_out.px = px;
+			r_out.percent = pct;
+			r_out.percent_unit = pct != 0.0f;
+			return true;
+		}
+		r_out.calc = expr;
+		return true;
+	}
+	Ref<CalcNode> substituted = expr->substitute_size(basis_node);
+	float px = 0.0f, pct = 0.0f;
+	r_out = Length();
+	if (_calc_linearize(substituted.ptr(), px, pct)) {
+		r_out.px = px;
+		r_out.percent = pct;
+		r_out.percent_unit = pct != 0.0f;
+	} else {
+		r_out.calc = substituted;
+	}
 	return true;
 }
 
@@ -954,6 +1236,15 @@ bool css_parse_length_percentage(TokenReader &r_reader, const StyleContext &p_ct
 				}
 				r_out = arg;
 				r_out.kind = Length::FIT_CONTENT;
+				return true;
+			}
+			if (css_ascii_eq(k->value, "calc-size") && (p_flags & LP_FIT_CONTENT_FUNCTION) && !(p_flags & LP_NO_PERCENT)) {
+				// (the sizing properties: width, height, their min and max, flex-basis)
+				TokenReader saved = r_reader;
+				if (!_parse_calc_size(r_reader, p_ctx, r_out, p_flags, 0)) {
+					r_reader = saved;
+					return false;
+				}
 				return true;
 			}
 			CalcValue v;
@@ -1309,7 +1600,7 @@ bool css_parse_position(TokenReader &r_reader, const StyleContext &p_ctx, Length
 // ---- URLs ----
 
 String css_resolve_url(const String &p_url, const String &p_base_path) {
-	if (p_url.is_empty() || p_url.begins_with("#") || p_url.contains("://") || p_url.begins_with("data:") || p_url.begins_with("blob:") || p_url.begins_with("/") || p_base_path.is_empty()) {
+	if (p_url.is_empty() || p_url.begins_with("#") || p_url.contains("://") || p_url.begins_with("data:") || p_url.begins_with("blob:") || p_url.begins_with("html-effect:") || p_url.begins_with("/") || p_base_path.is_empty()) {
 		return p_url;
 	}
 	return p_base_path.get_base_dir().path_join(p_url).simplify_path();

@@ -56,6 +56,8 @@ const Vector<LangBindingKind> &LangCatalog::get_binding_kinds() {
 		kinds.push_back(kind("key", "bind:key", "With bind:for: the expression that tells rows apart, so they keep their state when the list changes."));
 		kinds.push_back(kind("move", "bind:move", "With bind:for and bind:key: rows that change place slide there. Takes a duration and an easing: `200ms ease-out`."));
 		kinds.push_back(kind("leave", "bind:leave", "With bind:for: a removed row stays this long, with the class `leaving`, out of the layout and dead to input."));
+		kinds.push_back(kind("virtual", "bind:virtual", "With bind:for on a <template> in a scroll container: only the rows in view are built. Takes the row height in px: `48px`."));
+		kinds.push_back(kind("overscan", "bind:overscan", "With bind:virtual: how many rows are built past each edge of the view (default 4)."));
 		kinds.push_back(kind("roll", "bind:roll", "With bind:text or {{ }}: a number in the text counts to its new value. Takes a duration and an easing: `600ms ease-out`."));
 		kinds.push_back(kind("value", "bind:value", "Two way: the form control's value follows the expression, and writes back to it."));
 		kinds.push_back(kind("checked", "bind:checked", "Two way: the check box or radio button's state follows the expression, and writes back to it."));
@@ -182,6 +184,7 @@ const Vector<LangElementInfo> &LangCatalog::get_elements() {
 const Vector<LangNameDoc> &LangCatalog::get_global_attributes() {
 	static Vector<LangNameDoc> attributes;
 	if (attributes.is_empty()) {
+		attributes.push_back(doc("file-mode", "On `<input type=file>`: `open` (the default), `save` (a path to write to, which need not exist) or `folder` (a folder, as `webkitdirectory` asks).", get_docs_url("HTML-CSS-UI-Class-HtmlView")));
 		attributes.push_back(doc("hold-duration", "Makes the element hold to confirm, as `-godot-hold-duration` does: it takes the time to hold (`0.8s`).", get_docs_url("HTML-CSS-UI-Class-HtmlView")));
 	}
 	return attributes;
@@ -201,6 +204,8 @@ static const CssDocEntry property_docs[] = {
 	{ "-godot-material-margin", "How far past the element's border box a `-godot-material` layer draws, so an effect that spills out is not cut off.", "#godot-extensions" },
 	{ "-godot-edge-color", "A 1px ring drawn on the border box edge, over the background and under the content. The built-in form control look uses it.", "#godot-extensions" },
 	{ "-godot-focus-wrap", "`wrap` makes gamepad and keyboard focus wrap round at the edges of this container.", "#godot-extensions" },
+	{ "-godot-layer", "Which rectangle an element in the top layer (a popover, a dialog, a picker, a menu, a tooltip) is laid out in: `view` is the view, so it is cut off at the view's edge; `viewport` is the whole viewport, so it may leave the view, flipping and clamping at the screen. `auto` (the default) is `viewport` for the built-in pickers, menus and tooltips and for popovers placed against an anchor, `view` for the rest.", "#godot-extensions" },
+	{ "-godot-scroll-follow", "`end` keeps a scroll container at its end as content is added (a log, a chat), until the user scrolls away from the end; scrolling back to the end follows it again.", "#godot-extensions" },
 	{ "-godot-focus-group", "Keeps the arrow keys and D-pad inside this container, leaving only by the directions listed (`group [left] [right] [up] [down]`), and remembers its last focused child.", "#godot-extensions" },
 	{ "-godot-hold-duration", "Makes the element hold to confirm: the time the player has to hold it. Raises `holdstart`, `holdprogress`, `holdcomplete` and `holdcancel`, and sets `--hold-progress` from 0 to 1.", "#godot-extensions" },
 	{ "-godot-haptic", "A haptic preset (`tick`, `light`, `medium`, `heavy` or `rumble`) played on the gamepad when the element is activated.", "#godot-extensions" },
@@ -215,6 +220,8 @@ static const CssDocEntry property_docs[] = {
 	{ "-godot-sound-error", "The UI sound played for the `error` cue: a name from the sound theme, or `url(res://...)`.", "#godot-extensions" },
 	{ "-godot-sound-type", "The UI sound played for the `type` cue (the typewriter): a name from the sound theme, or `url(res://...)`.", "#godot-extensions" },
 	{ "-godot-text-effect", "Animates each glyph of the element's text with a preset (`wave`, `shake`, `jitter`, `tornado`, `pulse`, `rainbow`, `fade-in`, `pop`) or with an expression of your own. Several can be listed.", "#godot-extensions" },
+	{ "-godot-effect", "A built-in shader effect on the element and what is inside it, drawn through the same layer as `-godot-material`: `glow(4px #fc0)`, `dissolve(0.4)`, `shine(0.5)`, `colorize(0.5)` (0 is greyscale), `crt(1)`. A shorthand for `-godot-material`, `-godot-shader-params` and `-godot-material-margin`, so the values animate and transition.", "#godot-extensions" },
+	{ "-godot-outline", "A ring round the glyphs of the text and the raster pictures (`<img>`, canvas, video) of the element and what is inside it: `-godot-outline: 1px #000`. Drawn in one pass, with no filter group. The width and the colour animate.", "#godot-extensions" },
 	{ "-godot-typewriter", "Reveals the element's text over time, one grapheme, word or line at a time: the pace is a time per unit or characters per second (`40cps`). The text of `::before` and `::after` is typed in its place, and an element inside with a `-godot-typewriter` of its own is typed by it when this one gets to it.", "#godot-extensions" },
 	{ "-godot-typewriter-pauses", "Extra waits of the typewriter after certain characters: pairs of a string of characters and a time, such as `\".,\" 0.2s`.", "#godot-extensions" },
 	{ "-godot-typewriter-speed", "A factor on the speed of the typewriter inside the element: 2 is twice as fast, 0.5 half. It inherits.", "#godot-extensions" },

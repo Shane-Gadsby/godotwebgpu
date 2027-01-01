@@ -135,17 +135,17 @@ struct Dialog {
 			Vector<bool> visible;
 			visible.resize(len);
 			for (int i = 0; i < len; i++) {
-				visible.write[i] = op.fx_begin < 0;
+				visible.write[i] = op.x().fx_begin < 0;
 			}
-			if (op.fx_begin >= 0) {
+			if (op.x().fx_begin >= 0) {
 				const Glyph *glyphs = TS->shaped_text_get_glyphs(frag.shaped);
 				const Vector2i range = TS->shaped_text_get_range(frag.shaped);
-				for (int i = 0; i < op.fx_count; i++) {
+				for (int i = 0; i < op.x().fx_count; i++) {
 					const Glyph &g = glyphs[i];
 					if (g.flags & TextServer::GRAPHEME_IS_VIRTUAL) {
 						continue;
 					}
-					if (list.glyph_fx[op.fx_begin + i].visible) {
+					if (list.glyph_fx[op.x().fx_begin + i].visible) {
 						for (int c = g.start - range.x; c < g.end - range.x; c++) {
 							if (c >= 0 && c < len) {
 								visible.write[c] = true;
@@ -167,8 +167,8 @@ struct Dialog {
 		int n = 0;
 		for (const PaintOp &op : list.ops) {
 			if (op.type == PAINT_TEXT && n++ == p_op_text_index) {
-				for (int i = 0; i < op.fx_count; i++) {
-					r.push_back(list.glyph_fx[op.fx_begin + i]);
+				for (int i = 0; i < op.x().fx_count; i++) {
+					r.push_back(list.glyph_fx[op.x().fx_begin + i]);
 				}
 			}
 		}
@@ -532,7 +532,7 @@ TEST_CASE("[HtmlUI][TextFx] the blip: one -godot-sound-type per tick that shows 
 	CHECK(hi > lo);
 	// Reduced sound is quiet, and a skipped line is not a row of blips.
 	Dialog q("<p id='t' style='-godot-typewriter: 50ms; -godot-sound-type: blip'>a b c</p>");
-	q.view->set_reduced_sound(HtmlView::SOUNDS_REDUCED);
+	q.view->set_reduced_sound(HtmlView::SOUND_REDUCED);
 	q.run(1.0);
 	CHECK(q.sounds.pitches.size() == 0);
 	Dialog s("<p id='t' style='-godot-typewriter: 50ms; -godot-sound-type: blip'>a b c d e f</p>");
@@ -948,12 +948,12 @@ TEST_CASE("[HtmlUI][TextFx] a text-shadow with no colour of its own (or currentc
 	const Box *black = text_box(d.view, "black");
 	const Box *two = text_box(d.view, "two");
 	REQUIRE((plain && keyword && black && two));
-	CHECK(plain->style->text_shadow[0].current_color);
-	CHECK(keyword->style->text_shadow[0].current_color);
-	CHECK_FALSE(black->style->text_shadow[0].current_color);
-	REQUIRE(two->style->text_shadow.size() == 2);
-	CHECK(two->style->text_shadow[0].current_color);
-	CHECK_FALSE(two->style->text_shadow[1].current_color);
+	CHECK(plain->style->inherited_text().text_shadow[0].current_color);
+	CHECK(keyword->style->inherited_text().text_shadow[0].current_color);
+	CHECK_FALSE(black->style->inherited_text().text_shadow[0].current_color);
+	REQUIRE(two->style->inherited_text().text_shadow.size() == 2);
+	CHECK(two->style->inherited_text().text_shadow[0].current_color);
+	CHECK_FALSE(two->style->inherited_text().text_shadow[1].current_color);
 }
 
 } // namespace TestHtmlUITextFx

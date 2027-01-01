@@ -244,4 +244,48 @@ TEST_CASE("[CanvasLighting2D] Dropped lights are counted into the viewport's ren
 	CHECK(next.info[RSE::VIEWPORT_RENDER_INFO_TYPE_CANVAS][RSE::VIEWPORT_RENDER_INFO_LIGHTS_DROPPED_IN_FRAME] == 0);
 }
 
+TEST_CASE("[CanvasLighting2D] The light grid chooses the same lights as testing every light, with far fewer tests") {
+	Math::seed(904);
+	for (int lights : { 3, 9, 40, 200 }) {
+		Fixture f;
+		for (int i = 0; i < lights; i++) {
+			Light *light = f.add(0.5f + Math::randf(), Vector2(Math::randf() * 1280, Math::randf() * 720), 1 + Math::rand() % 3);
+			light->item_shadow_mask = Math::rand() % 4;
+			if (i % 13 == 7) {
+				light->render_index_cache = -1; // over the render's limit
+			}
+		}
+		CanvasLighting2D::LightGrid grid;
+		grid.build(f.head);
+		uint32_t differences = 0;
+		uint32_t found = 0;
+		const int items = 500;
+		for (int i = 0; i < items; i++) {
+			// Mostly small items, some larger than the screen, some outside every light.
+			const real_t size = i % 50 == 0 ? 3000 : 4 + Math::randf() * 60;
+			f.item.global_rect_cache = Rect2(Math::randf() * 1600 - 160, Math::randf() * 900 - 90, size, size);
+			f.item.light_mask = 1 + Math::rand() % 3;
+			uint8_t index[2][CanvasLighting2D::MAX_ITEM_LIGHTS] = {};
+			uint16_t shadows[2] = {};
+			uint32_t candidates[2] = {};
+			uint32_t count[2];
+			for (int g = 0; g < 2; g++) {
+				count[g] = CanvasLighting2D::select_item_lights(&f.item, f.head, CanvasLighting2D::LIGHT_SELECTION_IMPORTANCE, CanvasLighting2D::MAX_ITEM_LIGHTS, index[g], shadows[g], candidates[g], g ? &grid : nullptr);
+			}
+			found += candidates[0];
+			if (CanvasLighting2D::item_has_light(&f.item, f.head, &grid) != (candidates[0] > 0)) {
+				differences++;
+			}
+			if (count[0] != count[1] || candidates[0] != candidates[1] || shadows[0] != shadows[1] || memcmp(index[0], index[1], sizeof(index[0])) != 0) {
+				differences++;
+			}
+		}
+		CHECK(differences == 0);
+		if (lights >= 40) {
+			CHECK(found > 0);
+			CHECK_MESSAGE(grid.tests < uint32_t(items * lights) / 4, vformat("%d lights: %d tests", lights, grid.tests));
+		}
+	}
+}
+
 } // namespace TestCanvasLighting2D

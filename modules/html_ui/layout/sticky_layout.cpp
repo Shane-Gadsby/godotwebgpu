@@ -71,9 +71,9 @@ void LayoutEngine::undo_sticky_offsets(LayoutTree &r_tree, bool p_record_damage)
 	FlowCtx ctx(*this);
 	for (const BoxId i : r_tree.sticky_boxes) {
 		Box &bx = r_tree.boxes[i];
-		if (i != 0 && bx.sticky_shift != Vector2()) {
-			ctx.shift_subtree(i, -bx.sticky_shift, false);
-			r_tree.boxes[i].sticky_shift = Vector2();
+		if (i != 0 && bx.rare().sticky_shift != Vector2()) {
+			ctx.shift_subtree(i, -bx.rare().sticky_shift, false);
+			r_tree.boxes[i].rare_mut().sticky_shift = Vector2();
 			if (p_record_damage) {
 				r_tree.damage.mark_subtree(i);
 			}
@@ -93,7 +93,7 @@ void LayoutEngine::apply_sticky_offsets(const Dom &p_dom, const StyleResult &p_s
 	LocalVector<Vector2> prev_shifts;
 	prev_shifts.resize(r_tree.sticky_boxes.size());
 	for (uint32_t k = 0; k < r_tree.sticky_boxes.size(); k++) {
-		prev_shifts[k] = r_tree.boxes[r_tree.sticky_boxes[k]].sticky_shift;
+		prev_shifts[k] = r_tree.boxes[r_tree.sticky_boxes[k]].rare().sticky_shift;
 	}
 	// Undo the last shifts first: a sticky box inside another one is positioned from the final position of its parent.
 	undo_sticky_offsets(r_tree, false);
@@ -138,9 +138,9 @@ void LayoutEngine::apply_sticky_offsets(const Dom &p_dom, const StyleResult &p_s
 				sticky_axis_shift(mr.position.y, mr.position.y + mr.size.y, port.position.y, port.position.y + port.size.y, inset[0], inset[2], cb.position.y, cb.position.y + cb.size.y));
 		if (shift != Vector2()) {
 			ctx.shift_subtree(i, shift, false);
-			r_tree.boxes[i].sticky_shift = shift;
+			r_tree.boxes[i].rare_mut().sticky_shift = shift;
 		}
-		if (r_tree.boxes[i].sticky_shift != prev_shifts[k]) {
+		if (r_tree.boxes[i].rare().sticky_shift != prev_shifts[k]) {
 			r_tree.damage.mark_subtree(i);
 		}
 	}

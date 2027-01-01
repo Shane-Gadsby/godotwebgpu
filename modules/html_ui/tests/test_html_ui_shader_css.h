@@ -147,10 +147,10 @@ TEST_CASE("[HtmlUI][ShaderCss] shader() parses as a background image, a shorthan
 	CHECK(((Color)b.shader_args[1].value).is_equal_approx(Color(1, 136.0f / 255.0f, 0)));
 	CHECK(b.shader_args[2].value == Variant(Vector2(1, 2)));
 	CHECK(b.repeat_x == 1); // no-repeat took the other part of the shorthand
-	REQUIRE(p.style("c").filter.size() == 1);
-	CHECK(p.style("c").filter[0].kind == FilterFunction::SHADER);
-	CHECK(p.style("c").filter[0].url == "res://fx/wave.gdshader");
-	CHECK(float(p.style("c").filter[0].shader_args[0].value) == doctest::Approx(6.0f)); // a length is px
+	REQUIRE(p.style("c").effects().filter.size() == 1);
+	CHECK(p.style("c").effects().filter[0].kind == FilterFunction::SHADER);
+	CHECK(p.style("c").effects().filter[0].url == "res://fx/wave.gdshader");
+	CHECK(float(p.style("c").effects().filter[0].shader_args[0].value) == doctest::Approx(6.0f)); // a length is px
 	// The computed value writes the function back.
 	CHECK(p.computed("b", "background-image") == "shader(url(\"res://fx/dissolve.gdshader\"), progress 0.4, tint rgb(255, 136, 0), offset 1 2)");
 	CHECK(p.computed("c", "filter") == "shader(url(\"res://fx/wave.gdshader\"), amplitude 6)");
@@ -166,14 +166,14 @@ TEST_CASE("[HtmlUI][ShaderCss] bad shader() values are dropped, and only an imag
 	CHECK(p.style("b").background_layers.is_empty());
 	CHECK(p.style("c").background_layers.is_empty());
 	// A picture-only place takes one as well: its pixels are drawn by the shader into a picture (paint/shader_picture.h, task 363).
-	CHECK(p.style("d").border_image_source.image_kind == BackgroundLayer::IMAGE_SHADER);
-	CHECK(p.style("d").list_style_image.image_kind == BackgroundLayer::IMAGE_SHADER);
-	REQUIRE(p.style("d").mask_image.size() == 2);
-	CHECK(p.style("d").mask_image[0].image_kind == BackgroundLayer::IMAGE_SHADER);
-	CHECK(p.style("d").mask_image[1].image_kind == BackgroundLayer::IMAGE_NONE);
+	CHECK(p.style("d").effects().border_image_source.image_kind == BackgroundLayer::IMAGE_SHADER);
+	CHECK(p.style("d").inherited_text().list_style_image.image_kind == BackgroundLayer::IMAGE_SHADER);
+	REQUIRE(p.style("d").mask().mask_image.size() == 2);
+	CHECK(p.style("d").mask().mask_image[0].image_kind == BackgroundLayer::IMAGE_SHADER);
+	CHECK(p.style("d").mask().mask_image[1].image_kind == BackgroundLayer::IMAGE_NONE);
 	CHECK(p.computed("d", "list-style-image") == "shader(url(\"res://x.gdshader\"))");
 	TestHtmlUIStyle::Page q("<div id=a></div>", "#a { backdrop-filter: shader(url(res://x.gdshader)) }");
-	CHECK(q.style("a").backdrop_filter.is_empty()); // a backdrop has no picture of the element to give a shader
+	CHECK(q.style("a").effects().backdrop_filter.is_empty()); // a backdrop has no picture of the element to give a shader
 }
 
 TEST_CASE("[HtmlUI][ShaderCss] --shader-* custom properties become the uniforms, typed by the shader") {
@@ -316,7 +316,7 @@ TEST_CASE("[HtmlUI][ShaderCss] a material around content that needs a canvas gro
 	String trace;
 	for (const PaintOp &op : view->get_display_list().ops) {
 		if (op.type == PAINT_PUSH_LAYER) {
-			trace += op.resource_index >= 0 ? "S" : (op.viewport_index >= 0 ? "V" : (op.mask_index >= 0 ? "M" : ""));
+			trace += op.resource_index >= 0 ? "S" : (op.x().viewport_index >= 0 ? "V" : (op.x().mask_index >= 0 ? "M" : ""));
 		}
 	}
 	CHECK(trace == "SVM");
