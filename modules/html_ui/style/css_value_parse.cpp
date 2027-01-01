@@ -175,7 +175,8 @@ static bool format_number_into(double p_value, char *r_buf, size_t p_size) {
 		}
 	}
 	if (strcmp(r_buf, "-0") == 0) {
-		strcpy(r_buf, "0");
+		r_buf[0] = '0';
+		r_buf[1] = 0;
 	}
 	return true;
 }
