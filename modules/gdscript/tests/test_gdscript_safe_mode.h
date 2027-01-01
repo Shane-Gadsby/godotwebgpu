@@ -1670,7 +1670,7 @@ TEST_CASE("[Modules][GDScript][SafeMode] A builtin call that would make somethin
 		CHECK(run.run() != Variant("carried on"));
 	}
 	// The same calls at an ordinary size run.
-	SafeRun small(
+	SafeRun ordinary(
 			"extends RefCounted\n"
 			"func run():\n"
 			"\tvar s := \"a\".repeat(10).lpad(20).rpad(30).pad_zeros(3)\n"
@@ -1681,8 +1681,8 @@ TEST_CASE("[Modules][GDScript][SafeMode] A builtin call that would make somethin
 			"\ta.append_array(a + a)\n"
 			"\treturn \"carried on\"\n",
 			true);
-	REQUIRE(small.error == OK);
-	CHECK(small.run() == Variant("carried on"));
+	REQUIRE(ordinary.error == OK);
+	CHECK(ordinary.run() == Variant("carried on"));
 }
 
 // `packed["map"]` gives the method as a Callable in a normal script.

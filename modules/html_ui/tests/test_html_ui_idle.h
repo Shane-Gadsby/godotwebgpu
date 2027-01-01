@@ -405,7 +405,7 @@ TEST_CASE("[HtmlUI][Idle][SceneTree] many sleeping views are asked in turn, and 
 	}
 	frames(20);
 	for (int i = 60; i < 68; i++) {
-		views[i]->set_size(Size2(210, 100));
+		views[i]->set_size(Size2(600, 100)); // wider than the page's input in any font, which the view is at least
 		CHECK(worked_in(views[i], 1) == 1);
 	}
 	frames(20);

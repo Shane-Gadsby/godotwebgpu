@@ -169,28 +169,28 @@ TEST_CASE("[HtmlUI][Binding][Perf][Counts][Lists] a change to one field of one r
 			ListPage page(2000);
 			const String way = old ? String("the old way") : String("now");
 			MESSAGE(way, ": the page has ", int64_t(page.inc->get_binding_stats()["bindings"]), " bindings, ", int64_t(page.inc->get_update_stats()["boxes"]), " boxes");
-			const StepCost near = page.step(vformat("[old=%d] a name changes in row 5", old), [&](HtmlView *v) {
+			const StepCost near_row = page.step(vformat("[old=%d] a name changes in row 5", old), [&](HtmlView *v) {
 				Dictionary d = page.rows[5];
 				d["name"] = "renamed";
 				v->notify_changed("rows.5.name");
 			});
-			const StepCost far = page.step(vformat("[old=%d] a hit point value changes in row 1500, out of sight", old), [&](HtmlView *v) {
+			const StepCost far_row = page.step(vformat("[old=%d] a hit point value changes in row 1500, out of sight", old), [&](HtmlView *v) {
 				Dictionary d = page.rows[1500];
 				d["hp"] = 77;
 				v->notify_changed("rows[1500].hp");
 			});
 			if (old == 0) {
-				CHECK_MESSAGE(near.bind.evaluations == 1, "evaluations: ", near.bind.evaluations);
-				CHECK_MESSAGE(near.bind.candidates <= 8, "bindings looked at (the six of the row and the list's own): ", near.bind.candidates);
-				CHECK_MESSAGE(near.bind.dep_tests <= 8, "dependencies tested: ", near.bind.dep_tests);
-				CHECK_MESSAGE(far.bind.evaluations == 2, "evaluations of hp (the class and the number): ", far.bind.evaluations);
-				CHECK_MESSAGE(far.bind.candidates <= 8, "bindings looked at: ", far.bind.candidates);
-				CHECK_MESSAGE(far.bind.dep_tests <= 8, "dependencies tested: ", far.bind.dep_tests);
-				CHECK_MESSAGE(near.restyled <= 3, "restyled: ", near.restyled);
-				CHECK_MESSAGE(near.relaid <= 6, "relaid: ", near.relaid);
+				CHECK_MESSAGE(near_row.bind.evaluations == 1, "evaluations: ", near_row.bind.evaluations);
+				CHECK_MESSAGE(near_row.bind.candidates <= 8, "bindings looked at (the six of the row and the list's own): ", near_row.bind.candidates);
+				CHECK_MESSAGE(near_row.bind.dep_tests <= 8, "dependencies tested: ", near_row.bind.dep_tests);
+				CHECK_MESSAGE(far_row.bind.evaluations == 2, "evaluations of hp (the class and the number): ", far_row.bind.evaluations);
+				CHECK_MESSAGE(far_row.bind.candidates <= 8, "bindings looked at: ", far_row.bind.candidates);
+				CHECK_MESSAGE(far_row.bind.dep_tests <= 8, "dependencies tested: ", far_row.bind.dep_tests);
+				CHECK_MESSAGE(near_row.restyled <= 3, "restyled: ", near_row.restyled);
+				CHECK_MESSAGE(near_row.relaid <= 6, "relaid: ", near_row.relaid);
 			} else {
 				// Proof that the counts can fail: every binding of every row was a candidate.
-				CHECK_MESSAGE(near.bind.candidates >= 12000, "the old way looked at ", near.bind.candidates);
+				CHECK_MESSAGE(near_row.bind.candidates >= 12000, "the old way looked at ", near_row.bind.candidates);
 			}
 		}
 		ViewBindings::test_old_lists = false;

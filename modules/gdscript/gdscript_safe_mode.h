@@ -169,14 +169,14 @@ public:
 			if (unlikely(entered)) {
 				--budget.depth;
 				if (unlikely(started)) {
-					_leave();
+					_exit_call();
 				}
 			}
 		}
 
 	private:
 		void _start(int64_t p_budget, GDScriptSafeGuard *p_guard);
-		void _leave();
+		void _exit_call();
 		static bool _too_deep();
 	};
 

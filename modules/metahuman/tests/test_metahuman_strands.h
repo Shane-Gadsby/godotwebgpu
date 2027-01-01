@@ -363,8 +363,8 @@ TEST_CASE("[SceneTree][MetaHuman] The strand pass switches with the head's size 
 	const Variant mode_before = settings->get_setting("rendering/hair/strand_switch");
 	const Variant size_before = settings->get_setting("rendering/hair/strand_switch_screen_size");
 	settings->set_setting("rendering/hair/strand_switch_screen_size", 0.1);
-	const float near = 0.5f;
-	const float far = 0.01f;
+	const float near_share = 0.5f;
+	const float far_share = 0.01f;
 	// Long enough for any fade to end.
 	const float long_time = 10.0f;
 
@@ -374,7 +374,7 @@ TEST_CASE("[SceneTree][MetaHuman] The strand pass switches with the head's size 
 		settings->set_setting("rendering/hair/strand_switch", mode);
 		for (int side = 0; side < 2; side++) {
 			hair->set_strand_pass_active(false);
-			hair->update_switch(side ? far : near, 0.0f);
+			hair->update_switch(side ? far_share : near_share, 0.0f);
 			CHECK_MESSAGE(hair->is_strand_pass_active() == expected[mode][side], "Mode ", mode, ", side ", side, ", at once.");
 			CHECK(ribbons->is_visible() == true);
 			CHECK((ribbons->get_cast_shadows_setting() == GeometryInstance3D::SHADOW_CASTING_SETTING_SHADOWS_ONLY) == expected[mode][side]);
@@ -399,14 +399,14 @@ TEST_CASE("[SceneTree][MetaHuman] The strand pass switches with the head's size 
 	CHECK(hair->is_strand_pass_active());
 
 	// The change takes its time: the ribbons come in under strands still solid, then the strands go.
-	hair->update_switch(far, 0.1f);
+	hair->update_switch(far_share, 0.1f);
 	CHECK(hair->get_strand_coverage() == doctest::Approx(1.0f));
 	CHECK(hair->get_strand_fade() == doctest::Approx(0.8f));
 	CHECK(ribbons->get_cast_shadows_setting() == GeometryInstance3D::SHADOW_CASTING_SETTING_ON);
-	hair->update_switch(far, 0.3f);
+	hair->update_switch(far_share, 0.3f);
 	CHECK(hair->get_strand_coverage() == doctest::Approx(0.4f));
 	CHECK(hair->is_strand_pass_active());
-	hair->update_switch(far, 0.3f);
+	hair->update_switch(far_share, 0.3f);
 	CHECK_FALSE(hair->is_strand_pass_active());
 
 	settings->set_setting("rendering/hair/strand_switch", mode_before);

@@ -1597,7 +1597,7 @@ TEST_CASE("[HtmlUI][Parse] CSS: building the delimiter strings prints no error")
 	css_build_delimiter_strings(chars);
 	CHECK_EQ(count.errors, 0);
 	CHECK_EQ(chars[0], String::chr(0xFFFD));
-	CHECK_EQ(chars['.'], String("."));
+	CHECK_EQ(chars[int('.')], String("."));
 	CHECK_EQ(chars[127], String::chr(127));
 }
 

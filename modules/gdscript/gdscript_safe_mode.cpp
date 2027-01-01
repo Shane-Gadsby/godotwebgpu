@@ -740,7 +740,7 @@ void GDScriptSafeMode::leave_host(int p_previous) {
 	budget.host_depth = p_previous;
 }
 
-void GDScriptSafeMode::Entry::_leave() {
+void GDScriptSafeMode::Entry::_exit_call() {
 	Budget &b = budget;
 	// A walk that ran out with no instruction after it to say so.
 	if (unlikely(Variant::walk_cut)) {
