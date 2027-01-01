@@ -1377,7 +1377,7 @@ Rect2 overflow_of_box(FlowCtx &p_ctx, BoxId p_box, LocalVector<BoxId> *r_scrolls
 						break;
 				}
 				for (const int side : { block_end, inline_end }) {
-					const float amount = (&pad.top)[side];
+					const float amount = pad[side];
 					switch (side) {
 						case 0:
 							inflow.position.y -= amount;

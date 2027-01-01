@@ -64,6 +64,10 @@ enum BoxType : uint8_t {
 
 struct EdgeSizes {
 	float top = 0, right = 0, bottom = 0, left = 0;
+
+	// By side, 0 to 3 in CSS order. Never (&top)[side]: indexing past a member is undefined, and the web build dropped the other three (task 1227).
+	float &operator[](int p_side) { return p_side == 0 ? top : (p_side == 1 ? right : (p_side == 2 ? bottom : left)); }
+	float operator[](int p_side) const { return p_side == 0 ? top : (p_side == 1 ? right : (p_side == 2 ? bottom : left)); }
 };
 
 // The fields of a TextFragment that only some fragments set: ruby, text-combine-upright, vertical text, text-overflow and ::first-line. Task 706

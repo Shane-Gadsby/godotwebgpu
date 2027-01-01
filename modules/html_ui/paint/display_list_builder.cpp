@@ -3770,7 +3770,7 @@ class Builder {
 		tmp.style = &p_style;
 		for (int i = 0; i < 4; i++) {
 			const float w = p_style.border_width[i];
-			(&tmp.border.top)[i] = w > 0.0f && p_style.border_style[i] != BORDER_NONE ? (w < 1.0f ? 1.0f : Math::floor(w)) : 0.0f;
+			tmp.border[i] = w > 0.0f && p_style.border_style[i] != BORDER_NONE ? (w < 1.0f ? 1.0f : Math::floor(w)) : 0.0f;
 		}
 		const RoundedRect border = make_border_shape(tmp, p_style);
 		const RoundedRect padding = inset_shape(border, tmp.border);
