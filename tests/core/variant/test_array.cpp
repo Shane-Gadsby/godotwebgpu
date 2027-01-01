@@ -613,11 +613,16 @@ TEST_CASE("[Array] Ordering nested arrays") {
 	CHECK_FALSE(low < low.duplicate(true));
 
 	// Walking each nested pair twice made this exponential in the depth.
+	const auto nest = [](const Array &p_inner) {
+		Array outer;
+		outer.push_back(p_inner); // Not `Array({ p_inner })`: clang takes that as a copy.
+		return outer;
+	};
 	Array deep_a = { 1 };
 	Array deep_b = { 2 };
 	for (int i = 0; i < 1000; i++) {
-		deep_a = Array({ deep_a });
-		deep_b = Array({ deep_b });
+		deep_a = nest(deep_a);
+		deep_b = nest(deep_b);
 	}
 	CHECK(deep_a < deep_b);
 	CHECK_FALSE(deep_b < deep_a);
@@ -625,8 +630,8 @@ TEST_CASE("[Array] Ordering nested arrays") {
 
 	// Deeper than the limit, which used to overflow the stack.
 	for (int i = 0; i < 100000; i++) {
-		deep_a = Array({ deep_a });
-		deep_b = Array({ deep_b });
+		deep_a = nest(deep_a);
+		deep_b = nest(deep_b);
 	}
 	ERR_PRINT_OFF;
 	CHECK_FALSE(deep_a < deep_b);
