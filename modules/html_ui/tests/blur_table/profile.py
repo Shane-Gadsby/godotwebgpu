@@ -54,8 +54,8 @@ def dot(img):
 def measure(folder):
     out = {}
     for r in RADII:
-        e = os.path.join(folder, "edge_%d.png" % r)
-        d = os.path.join(folder, "dot_%d.png" % r)
+        e = os.path.join(folder, f"edge_{r}.png")
+        d = os.path.join(folder, f"dot_{r}.png")
         if not (os.path.exists(e) and os.path.exists(d)):
             return None
         sigma, width = edge(ink(e))
@@ -142,12 +142,13 @@ def shape_check(folder, name, mutate):
     )
     bad = 0
     for r in SHAPE_RADII:
-        got = shape(sharp, ink(os.path.join(folder, "shape_%d.png" % r)), r)
+        got = shape(sharp, ink(os.path.join(folder, f"shape_{r}.png")), r)
         lim = [v * 0.1 for v in SHAPE_LIMITS[r]] if mutate else SHAPE_LIMITS[r]
         off = [n for n, v, top in zip(["dot", "anisotropy", "edge", "ripple"], got, lim) if v > top]
+        rms, anisotropy, edge_rms, ripple = got
+        verdict = "OFF: " + ", ".join(off) if off else "ok"
         print(
-            "   %3d px   %6.2f      %6.2f            %5.2f      %5.2f   %s"
-            % (r, *got, ("OFF: " + ", ".join(off)) if off else "ok")
+            f"   {r:3d} px   {rms:6.2f}      {anisotropy:6.2f}            {edge_rms:5.2f}      {ripple:5.2f}   {verdict}"
         )
         bad += bool(off)
     return bad
@@ -179,20 +180,10 @@ def main(argv):
                 off.append("width")
             if abs(da / r - 1) > tol_dot or abs(db / r - 1) > tol_dot:
                 off.append("dot")
+            verdict = "OFF: " + ", ".join(off) if off else "ok"
             print(
-                "   %3d px   %5.2f (%3.0f%%)   %6.2f (%3.0f%%)   %5.2f %5.2f (%3.0f%% %3.0f%%)  %s"
-                % (
-                    r,
-                    s,
-                    100 * s / r,
-                    w,
-                    100 * w / (2.563 * r),
-                    da,
-                    db,
-                    100 * da / r,
-                    100 * db / r,
-                    ("OFF: " + ", ".join(off)) if off else "ok",
-                )
+                f"   {r:3d} px   {s:5.2f} ({100 * s / r:3.0f}%)   {w:6.2f} ({100 * w / (2.563 * r):3.0f}%)   "
+                f"{da:5.2f} {db:5.2f} ({100 * da / r:3.0f}% {100 * db / r:3.0f}%)  {verdict}"
             )
             bad += bool(off)
         bad += shape_check(f, name, mutate)

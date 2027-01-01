@@ -17,10 +17,10 @@ def payload(path):
     body = data[12 + key_len :]
     if magic == 0x32434748:  # "HGC2": generation, count, sizes
         generation, count = struct.unpack_from("<II", body)
-        sizes = struct.unpack_from("<%dI" % count, body, 8)
+        sizes = struct.unpack_from(f"<{count}I", body, 8)
         packed = b""
         for i, size in enumerate(sizes):
-            part = open("%s.%x-%d.msdfcache" % (path[: -len(".msdfcache")], generation, i), "rb").read()
+            part = open(f"{path[: -len('.msdfcache')]}.{generation:x}-{i}.msdfcache", "rb").read()
             assert len(part) == size, "short part"
             packed += part
     else:
@@ -37,14 +37,7 @@ for d in sys.argv[1:]:
             continue  # a part
         key, out, stored, sizes = payload(f)
         print(
-            "%s %s unpacked %d sha256 %s stored %d parts %d largest %d"
-            % (
-                d,
-                os.path.basename(f).split("-", 1)[1],
-                len(out),
-                hashlib.sha256(out).hexdigest()[:16],
-                stored,
-                len(sizes),
-                max(sizes, default=stored),
-            )
+            f"{d} {os.path.basename(f).split('-', 1)[1]} unpacked {len(out)} "
+            f"sha256 {hashlib.sha256(out).hexdigest()[:16]} stored {stored} parts {len(sizes)} "
+            f"largest {max(sizes, default=stored)}"
         )
