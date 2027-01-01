@@ -140,9 +140,9 @@ TEST_CASE("[HtmlUI][Problems][Files] an unknown handler names the nearest method
 	const LangDiagnostic *typo = find_code(problems, "html.unknown-handler", 0);
 	REQUIRE(typo != nullptr);
 	CHECK(typo->message == "No script of the project has a method 'buy_itme'. Did you mean 'buy_item'?");
-	const LangDiagnostic *far = find_code(problems, "html.unknown-handler", 1);
-	REQUIRE(far != nullptr);
-	CHECK(far->message == "No script of the project has a method 'zzzzzz'.");
+	const LangDiagnostic *unknown = find_code(problems, "html.unknown-handler", 1);
+	REQUIRE(unknown != nullptr);
+	CHECK(unknown->message == "No script of the project has a method 'zzzzzz'.");
 }
 
 TEST_CASE("[HtmlUI][Problems][Files] a class with no rule can get its rule in a style sheet the page links") {

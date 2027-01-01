@@ -58,6 +58,7 @@ public:
 	// Each of these loads waits for all of them to have started, the first time it runs.
 	int gated = 0;
 	SafeNumeric<int> arrived;
+	SafeNumeric<int> met; // Gated loads that saw the others arrive.
 
 	Mutex mutex;
 	HashMap<String, int> runs;
@@ -77,6 +78,9 @@ public:
 			arrived.increment();
 			for (int i = 0; i < 5000 && arrived.get() < gated; i++) {
 				OS::get_singleton()->delay_usec(1000);
+			}
+			if (arrived.get() >= gated) {
+				met.increment();
 			}
 		}
 
@@ -252,7 +256,9 @@ TEST_CASE("[ResourceLoader][Threads] Two threads loading resources that need eac
 	CHECK(ResourceLoader::load_threaded_request(b) == OK);
 	REQUIRE_MESSAGE(wait_for_load(a, 10000), "The first of the two loads never finished.");
 	REQUIRE_MESSAGE(wait_for_load(b, 10000), "The second of the two loads never finished.");
-	CHECK(loader->runs[a] + loader->runs[b] == 3);
+	// With four cores or fewer the pool runs one such load at a time: the first then runs the second itself, and no load
+	// runs twice.
+	CHECK(loader->runs[a] + loader->runs[b] == (loader->met.get() == 2 ? 3 : 2));
 
 	Ref<Resource> results[] = { ResourceLoader::load_threaded_get(a), ResourceLoader::load_threaded_get(b) };
 	const String paths[] = { a, b };

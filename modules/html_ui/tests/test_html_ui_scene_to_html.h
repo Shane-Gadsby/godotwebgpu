@@ -686,8 +686,8 @@ TEST_CASE("[HtmlUI][EditorTools][SceneToHtml][SceneTree] the converted layout la
 		const Rect2 want = c->get_global_rect();
 		const Rect2 got = e->get_bounding_rect();
 		const String what = String(c->get_name()) + ": the engine has " + String(want) + ", the page " + String(got);
-		const bool near = Math::abs(want.position.x - got.position.x) <= 2.0 && Math::abs(want.position.y - got.position.y) <= 2.0 && Math::abs(want.size.x - got.size.x) <= 2.0 && Math::abs(want.size.y - got.size.y) <= 2.0;
-		CHECK_MESSAGE(near, what.utf8().get_data());
+		const bool matches = Math::abs(want.position.x - got.position.x) <= 2.0 && Math::abs(want.position.y - got.position.y) <= 2.0 && Math::abs(want.size.x - got.size.x) <= 2.0 && Math::abs(want.size.y - got.size.y) <= 2.0;
+		CHECK_MESSAGE(matches, what.utf8().get_data());
 		compared++;
 	}
 	CHECK(compared == 27);

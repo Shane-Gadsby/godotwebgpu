@@ -548,11 +548,11 @@ void HtmlUIEditor::build_commands(Vector<EditorCommand> &r_list) {
 			}
 			return e->designer->is_gesture_running() ? TTR("Finish the drag first.") : String();
 		};
-		for (int far = 0; far < 2; far++) {
+		for (int by_ten = 0; by_ten < 2; by_ten++) {
 			for (int i = 0; i < 4; i++) {
-				r_list.push_back(add(vformat("nudge_%s%s", ARROW_IDS[i], far ? "_far" : ""), far ? vformat(TTR("Nudge Selection %s by 10"), TTR(ARROW_NAMES[i])) : vformat(TTR("Nudge Selection %s"), TTR(ARROW_NAMES[i])), "Design", far ? int(KeyModifierMask::SHIFT | ARROWS[i]) : int(ARROWS[i]), CANVAS, 0, [](HtmlUIEditor *e, int p_arg) {
+				r_list.push_back(add(vformat("nudge_%s%s", ARROW_IDS[i], by_ten ? "_far" : ""), by_ten ? vformat(TTR("Nudge Selection %s by 10"), TTR(ARROW_NAMES[i])) : vformat(TTR("Nudge Selection %s"), TTR(ARROW_NAMES[i])), "Design", by_ten ? int(KeyModifierMask::SHIFT | ARROWS[i]) : int(ARROWS[i]), CANVAS, 0, [](HtmlUIEditor *e, int p_arg) {
 							const Vector2 directions[4] = { Vector2(-1, 0), Vector2(1, 0), Vector2(0, -1), Vector2(0, 1) };
-							e->designer->nudge_selection(directions[p_arg & 3], (p_arg & 4) != 0); }, nudgeable, i | (far ? 4 : 0)));
+							e->designer->nudge_selection(directions[p_arg & 3], (p_arg & 4) != 0); }, nudgeable, i | (by_ten ? 4 : 0)));
 			}
 		}
 		r_list.push_back(add("deselect", TTR("Cancel Drag or Deselect"), "Design", int(Key::ESCAPE), CANVAS, 0, [](HtmlUIEditor *e, int) { e->_cmd_escape(); }, [](const HtmlUIEditor *e, int) {
