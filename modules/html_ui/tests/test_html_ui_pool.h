@@ -41,8 +41,6 @@
 #include "scene/main/window.h"
 #include "tests/test_macros.h"
 
-#include <functional>
-
 #ifdef MODULE_GDSCRIPT_ENABLED
 #include "modules/gdscript/gdscript.h"
 #endif
@@ -540,7 +538,7 @@ static HtmlView *used() {
 // What makes a view refused by a rule: a name, and what to do to the view.
 struct Refusal {
 	const char *rule;
-	std::function<void(HtmlView *)> dirty;
+	void (*dirty)(HtmlView *); // not a std::function: a Vector moves its items as bytes, and MSVC's points into itself
 	const char *also = nullptr; // another rule the same act breaks (a pointer event also hovers an element)
 };
 

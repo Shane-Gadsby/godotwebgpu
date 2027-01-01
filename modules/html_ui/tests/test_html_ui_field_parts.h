@@ -901,7 +901,7 @@ TEST_CASE("[HtmlUI][FileInput][SaveFolder] a sandboxed page is given no path out
 }
 
 TEST_CASE("[SceneTree][HtmlUI][FileInput][SaveFolder] the dialog opens in the field's mode, in the first allowed root for a sandboxed page, and its answer is checked") {
-	const String root_dir = "/tmp";
+	const String root_dir = OS::get_singleton()->get_temp_path(); // /tmp is no absolute path on Windows
 	DirAccess::make_dir_recursive_absolute(root_dir + "/w644_mod");
 	HtmlView *view = make_view(String(FILE_PAGE) + "<input id='o' type='file'><input id='s' type='file' file-mode='save' style='top:40px'><input id='f' type='file' webkitdirectory style='top:80px'>");
 	Window *root = SceneTree::get_singleton()->get_root();
