@@ -25,9 +25,42 @@ env:
     webgpu=yes
 
 jobs:
+  # The Mac on the developer's PC if it is up, GitHub's otherwise. GitHub never falls back from an offline self-hosted runner by itself
+  # (the job would wait a day), so the PC refreshes MAC_RUNNER_HEARTBEAT (Unix time) every minute while its runner is online. `vars` is
+  # captured when the run is created, so the heartbeat's age is measured at that moment. A fork's pull request always goes to GitHub.
+  pick-mac:
+    name: Pick a Mac
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      runner: ${{ steps.pick.outputs.runner }}
+    steps:
+      - id: pick
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MAC_RUNNER: ${{ vars.MAC_RUNNER }}
+          HEARTBEAT: ${{ vars.MAC_RUNNER_HEARTBEAT }}
+          FORK: ${{ github.event.pull_request.head.repo.fork || false }}
+          HOSTED: macos-15
+        run: |
+          runner=$HOSTED
+          if [[ "$FORK" == true ]]; then
+            echo "A fork's pull request: GitHub's Mac."
+          elif [[ -z "$MAC_RUNNER" || ! "$HEARTBEAT" =~ ^[0-9]+$ ]]; then
+            echo "The Mac is not running: GitHub's."
+          else
+            started=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --jq .run_started_at) || started=now
+            started=$(date -d "$started" +%s)
+            age=$(( started - HEARTBEAT ))
+            if (( age <= 180 )); then runner=$MAC_RUNNER; echo "The Mac was online ${age}s before this run."
+            else echo "::warning::The Mac's last heartbeat was ${age}s before this run: GitHub's."; fi
+          fi
+          echo "runner=$runner" >> "$GITHUB_OUTPUT"
+
   build:
+    needs: pick-mac
     # macos-26 (upstream's image) had no arm64 runners to give from 2026-12-14 22:28 UTC; switch back once it does.
-    runs-on: macos-15
+    runs-on: ${{ needs.pick-mac.outputs.runner }}
     name: Editor (target=editor)
     timeout-minutes: 120
     steps:
