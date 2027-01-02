@@ -176,7 +176,25 @@ String EngineUpdateLabel::get_fork_release_commit(const Dictionary &p_release) {
 	if (_is_commit_sha(target)) {
 		return target.to_lower();
 	}
+	// GitHub renamed the tags of two releases to "untagged-..." while they were drafts, and no editor saw them. The
+	// workflow also writes the commit into the name: "Godot WebGPU 4.8.stable @ <sha>".
+	for (const String &word : String(p_release.get("name", "")).split(" ", false)) {
+		if (_is_commit_sha(word)) {
+			return word.to_lower();
+		}
+	}
 	return String();
+}
+
+Dictionary EngineUpdateLabel::find_fork_release(const Variant &p_releases, const String &p_commit) {
+	if (p_releases.get_type() == Variant::ARRAY && !p_commit.is_empty()) {
+		for (const Variant &release : Array(p_releases)) {
+			if (release.get_type() == Variant::DICTIONARY && !bool(Dictionary(release).get("draft", false)) && get_fork_release_commit(release) == p_commit.to_lower()) {
+				return release;
+			}
+		}
+	}
+	return Dictionary();
 }
 
 String EngineUpdateLabel::get_fork_release_engine_version(const Dictionary &p_release) {
@@ -200,8 +218,11 @@ String EngineUpdateLabel::get_fork_release_display_name(const Dictionary &p_rele
 	if (name.is_empty()) {
 		return p_release.get("tag_name", "");
 	}
-	if (name.begins_with("Godot WebGPU ") && name.length() > 13) {
-		name = name.substr(13);
+	for (const String prefix : { "Estragon ", "Godot WebGPU " }) { // The fork's name now, and until January 2027.
+		if (name.begins_with(prefix) && name.length() > prefix.length()) {
+			name = name.substr(prefix.length());
+			break;
+		}
 	}
 	return name;
 }

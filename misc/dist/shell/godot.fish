@@ -137,6 +137,7 @@ complete -c godot -l export-debug -d "Export the project in debug mode using the
 complete -c godot -l export-pack -d "Export the project data only as a PCK or ZIP file using the given preset and output path" -x
 complete -c godot -l export-patch -d "Export pack with changed files only, using the given preset and output path" -x
 complete -c godot -l patches -d "List of patches to use with --export-patch (comma-separated)" -x
+complete -c godot -l update-export-templates -d "Replace export templates from another build with the ones of this editor's release before exporting"
 complete -c godot -l install-android-build-template -d "Install the Android build template (use with --export-release or --export-debug)"
 complete -c godot -l convert-3to4 -d "Converts project from Godot 3.x to Godot 4.x"
 complete -c godot -l validate-conversion-3to4 -d "Shows what elements will be renamed when converting project from Godot 3.x to Godot 4.x"

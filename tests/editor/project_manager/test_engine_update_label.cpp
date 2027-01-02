@@ -42,6 +42,7 @@ TEST_FORCE_LINK(test_engine_update_label)
 #include "core/templates/pair.h"
 #include "editor/export/editor_export_platform.h"
 #include "editor/export/export_template_manager.h"
+#include "editor/export/export_template_updater.h"
 #include "editor/project_manager/engine_update_dialog.h"
 #include "editor/project_manager/engine_update_label.h"
 
@@ -432,6 +433,85 @@ TEST_CASE("[EngineUpdateLabel] Installing an update replaces the editor and its 
 		CHECK_FALSE(FileAccess::exists(executable + ".update-new"));
 		CHECK_FALSE(FileAccess::exists(dir.path_join("escape.update-new")));
 	}
+
+	remove_dir(dir);
+}
+
+// The releases of 23 December 2026 and 2 January 2027 went out with an "untagged-..." tag, and no editor found them.
+TEST_CASE("[EngineUpdateLabel] A release whose tag was lost is found by the commit in its name") {
+	const String commit = "e71f8c6e3276a206111fef92872845fc8392d904";
+	Dictionary lost;
+	lost["tag_name"] = "untagged-3806767f8aef29f8afb8";
+	lost["target_commitish"] = "main";
+	lost["name"] = "Godot WebGPU 4.8.stable.webgpu @ " + commit;
+	CHECK(EngineUpdateLabel::get_fork_release_commit(lost) == commit);
+
+	Dictionary other;
+	other["tag_name"] = "main-33f4cdbb4d8e0844a2af8dacf1d71c0165d6ac9a";
+	Array releases;
+	releases.push_back(other);
+	releases.push_back(lost);
+	CHECK(EngineUpdateLabel::find_fork_release(releases, commit) == lost);
+	CHECK(EngineUpdateLabel::find_fork_release(releases, String("f").repeat(40)).is_empty());
+	CHECK(EngineUpdateLabel::find_fork_release(Dictionary(), commit).is_empty());
+
+	// The fork's name is left out of the label, the old one and the new one.
+	CHECK(EngineUpdateLabel::get_fork_release_display_name(lost).begins_with("4.8.stable.webgpu @"));
+	lost["name"] = "Estragon 4.9.stable.webgpu";
+	CHECK(EngineUpdateLabel::get_fork_release_display_name(lost) == "4.9.stable.webgpu");
+
+	lost["name"] = "Godot WebGPU 4.8.stable.webgpu - hotfix";
+	CHECK(EngineUpdateLabel::get_fork_release_commit(lost).is_empty());
+}
+
+TEST_CASE("[ExportTemplateUpdater] Which installed templates are from another build") {
+	const String commit = "e71f8c6e3276a206111fef92872845fc8392d904";
+	const String older = "33f4cdbb4d8e0844a2af8dacf1d71c0165d6ac9a";
+	const String id = String(GODOT_SHADER_TOOLCHAIN_PREFIX) + String("0123456789abcdef").repeat(4);
+	// Longer than a scan chunk (4 MiB), with both marks laid across its end.
+	const String padding = String(" ").repeat(4 * 1024 * 1024 - 20);
+
+	const String dir = OS::get_singleton()->get_cache_path().path_join("godot_test_template_updater");
+	remove_dir(dir);
+	const String own = dir.path_join("4.8.stable.webgpu");
+	const String cache = dir.path_join("cache.cfg");
+	DirAccess::make_dir_recursive_absolute(own);
+	const auto store = [](const String &p_path, const String &p_text) {
+		Ref<FileAccess> f = FileAccess::open(p_path, FileAccess::WRITE);
+		REQUIRE(f.is_valid());
+		f->store_string(p_text);
+	};
+
+	store(own.path_join("linux_release.x86_64"), padding + commit + " " + id);
+	store(own.path_join("linux_debug.x86_64"), padding + older + " " + id);
+	store(own.path_join("windows_release_x86_64_console.exe"), "a wrapper, without the engine");
+	write_template_zip(own.path_join("web_release.zip"), { { "godot.js", "script" }, { "godot.wasm", padding + id + commit } });
+	write_template_zip(own.path_join("web_debug.zip"), { { "godot.js", "script" }, { "godot.wasm", padding + id + older } });
+	write_template_zip(own.path_join("android_source.zip"), { { "libs/godot-lib.aar", "nested" } });
+
+	const ExportTemplateUpdater::TemplateBuild across = ExportTemplateUpdater::read_template_build(own.path_join("linux_release.x86_64"), commit);
+	CHECK(across.has_commit);
+	CHECK(across.toolchain_id == id);
+
+	for (int i = 0; i < 2; i++) { // The second time from the cache.
+		const ExportTemplateUpdater::OutdatedTemplates outdated = ExportTemplateUpdater::find_outdated(dir, "4.8.stable.webgpu", commit, cache);
+		CHECK(outdated.version == "4.8.stable.webgpu");
+		CHECK(outdated.files == PackedStringArray({ "linux_debug.x86_64", "web_debug.zip", "android_source.zip" }));
+	}
+
+	// Another version whose folder is empty takes its list from the last one of this fork, not from stock Godot's.
+	const String stock = dir.path_join("4.9.stable");
+	DirAccess::make_dir_recursive_absolute(stock);
+	store(stock.path_join("linux_release.x86_64"), "stock, no toolchain id");
+	const ExportTemplateUpdater::OutdatedTemplates moved = ExportTemplateUpdater::find_outdated(dir, "4.9.stable.webgpu", older, cache);
+	CHECK(moved.version == "4.8.stable.webgpu");
+	CHECK(moved.files.size() == 6);
+	CHECK(ExportTemplateUpdater::find_outdated(dir, "5.0.stable.webgpu", older, cache).files.is_empty());
+
+	// All from this build: nothing to do, and the Android sources are not offered on their own.
+	DirAccess::remove_absolute(own.path_join("linux_debug.x86_64"));
+	DirAccess::remove_absolute(own.path_join("web_debug.zip"));
+	CHECK(ExportTemplateUpdater::find_outdated(dir, "4.8.stable.webgpu", commit, cache).files.is_empty());
 
 	remove_dir(dir);
 }

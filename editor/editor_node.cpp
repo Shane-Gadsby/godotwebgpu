@@ -76,6 +76,7 @@
 #include "editor/export/dlss_export_plugin.h"
 #include "editor/export/editor_export.h"
 #include "editor/export/export_template_manager.h"
+#include "editor/export/export_template_updater.h"
 #include "editor/export/gdextension_export_plugin.h"
 #include "editor/export/project_export.h"
 #include "editor/export/project_zip_packer.h"
@@ -445,7 +446,7 @@ void EditorNode::_update_title() {
 		// Display the "modified" mark before anything else so that it can always be seen in the OS task bar.
 		title = vformat("(*) %s", title);
 	}
-	DisplayServer::get_singleton()->window_set_title(title + String(" - ") + GODOT_VERSION_NAME);
+	DisplayServer::get_singleton()->window_set_title(title + String(" - ") + GODOT_FORK_NAME);
 	if (project_title) {
 		project_title->set_text(title);
 	}
@@ -1439,6 +1440,13 @@ void EditorNode::_fs_changed() {
 	Error err = OK;
 	// It's important to wait for the first scan to finish; otherwise, scripts or resources might not be imported.
 	if (!export_defer.preset.is_empty() && !EditorFileSystem::get_singleton()->is_scanning()) {
+		if (export_defer.update_templates) {
+			// WebGPU fork: comes back here when it is done. This function can be called again in between.
+			if (!export_template_updater->is_busy()) {
+				export_template_updater->update_for_command_line(callable_mp(this, &EditorNode::_command_line_templates_updated));
+			}
+			return;
+		}
 		String preset_name = export_defer.preset;
 		// Ensures export_project does not loop infinitely, because notifications may
 		// come during the export.
@@ -1527,6 +1535,16 @@ void EditorNode::_fs_changed() {
 		}
 		_exit_editor(EXIT_SUCCESS);
 	}
+}
+
+void EditorNode::_command_line_templates_updated(bool p_success) {
+	if (!p_success) {
+		ERR_PRINT("Nothing was exported, because --update-export-templates could not update the export templates.");
+		_exit_editor(EXIT_FAILURE);
+		return;
+	}
+	export_defer.update_templates = false;
+	_fs_changed();
 }
 
 void EditorNode::_resources_reimporting(const Vector<String> &p_resources) {
@@ -1651,6 +1669,11 @@ void EditorNode::_sources_changed(bool p_exist) {
 		RenderingServer::get_singleton()->global_shader_parameters_load_settings(true);
 
 		_load_editor_layout();
+
+		// WebGPU fork: export templates from another build than this editor.
+		if (!cmdline_mode && !DisplayServer::get_singleton()->get_name().contains("headless")) {
+			callable_mp(export_template_updater, &ExportTemplateUpdater::check_at_editor_start).call_deferred();
+		}
 
 		if (!defer_load_scene.is_empty()) {
 			OS::get_singleton()->benchmark_begin_measure("Editor", "Load Scene");
@@ -4300,14 +4323,14 @@ void EditorNode::_menu_option_confirm(int p_option, bool p_confirmed) {
 			OS::get_singleton()->shell_open("https://forum.godotengine.org/");
 		} break;
 		case HELP_REPORT_A_BUG: {
-			OS::get_singleton()->shell_open("https://github.com/godotengine/godot/issues");
+			OS::get_singleton()->shell_open("https://github.com/Shane-Gadsby/godotwebgpu/issues");
 		} break;
 		case HELP_COPY_SYSTEM_INFO: {
 			String info = _get_system_info();
 			DisplayServer::get_singleton()->clipboard_set(info);
 		} break;
 		case HELP_SUGGEST_A_FEATURE: {
-			OS::get_singleton()->shell_open("https://github.com/godotengine/godot-proposals#readme");
+			OS::get_singleton()->shell_open("https://github.com/Shane-Gadsby/godotwebgpu/issues");
 		} break;
 		case HELP_SEND_DOCS_FEEDBACK: {
 			OS::get_singleton()->shell_open("https://github.com/godotengine/godot-docs/issues");
@@ -6704,7 +6727,7 @@ void EditorNode::_begin_first_scan() {
 	requested_first_scan = true;
 }
 
-Error EditorNode::export_preset(const String &p_preset, const String &p_path, bool p_debug, bool p_pack_only, bool p_android_build_template, bool p_patch, const Vector<String> &p_patches) {
+Error EditorNode::export_preset(const String &p_preset, const String &p_path, bool p_debug, bool p_pack_only, bool p_android_build_template, bool p_patch, const Vector<String> &p_patches, bool p_update_templates) {
 	export_defer.preset = p_preset;
 	export_defer.path = p_path;
 	export_defer.debug = p_debug;
@@ -6712,6 +6735,7 @@ Error EditorNode::export_preset(const String &p_preset, const String &p_path, bo
 	export_defer.android_build_template = p_android_build_template;
 	export_defer.patch = p_patch;
 	export_defer.patches = p_patches;
+	export_defer.update_templates = p_update_templates;
 	cmdline_mode = true;
 	return OK;
 }
@@ -9454,6 +9478,9 @@ EditorNode::EditorNode() {
 	export_template_manager = memnew(ExportTemplateManager);
 	gui_base->add_child(export_template_manager);
 
+	export_template_updater = memnew(ExportTemplateUpdater); // WebGPU fork.
+	gui_base->add_child(export_template_updater);
+
 	feature_profile_manager = memnew(EditorFeatureProfileManager);
 	gui_base->add_child(feature_profile_manager);
 
@@ -9560,7 +9587,7 @@ EditorNode::EditorNode() {
 	ED_SHORTCUT_AND_COMMAND("editor/report_a_bug", TTRC("Report a Bug"));
 	ED_SHORTCUT_AND_COMMAND("editor/suggest_a_feature", TTRC("Suggest a Feature"));
 	ED_SHORTCUT_AND_COMMAND("editor/send_docs_feedback", TTRC("Send Docs Feedback"));
-	ED_SHORTCUT_AND_COMMAND("editor/about", TTRC("About Godot..."));
+	ED_SHORTCUT_AND_COMMAND("editor/about", TTRC("About Estragon..."));
 	ED_SHORTCUT_AND_COMMAND("editor/support_development", TTRC("Support Godot Development"));
 
 	// Use the Ctrl modifier so F2 can be used to rename nodes in the scene tree dock.

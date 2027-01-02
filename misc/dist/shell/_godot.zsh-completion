@@ -110,6 +110,7 @@ _arguments \
   '--export-pack[export the project data only as a PCK or ZIP file using the given preset and output path]:export preset name: :path to output file:_files' \
   '--export-patch[export pack with changed files only, using the given preset and output path]:export preset name: :path to output file:_files' \
   '--patches[list of patches to use with --export-patch (comma-separated)]:comma-separated list of patches' \
+  '--update-export-templates[replace export templates from another build with the ones of this editor release before exporting]' \
   '--install-android-build-template[install the Android build template (use with --export-release or --export-debug)]' \
   '--convert-3to4[converts project from Godot 3.x to Godot 4.x]::maximum file size in KB: ::maximum line size: ' \
   '--validate-conversion-3to4[shows what elements will be renamed when converting project from Godot 3.x to Godot 4.x]::maximum file size in KB: ::maximum line size: ' \

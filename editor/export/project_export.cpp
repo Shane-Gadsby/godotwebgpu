@@ -38,6 +38,7 @@
 #include "editor/editor_node.h"
 #include "editor/editor_string_names.h"
 #include "editor/export/editor_export.h"
+#include "editor/export/export_template_updater.h"
 #include "editor/export/texture_format_export_plugin.h"
 #include "editor/file_system/editor_file_system.h"
 #include "editor/gui/editor_file_dialog.h"
@@ -1516,6 +1517,31 @@ void ProjectExportDialog::_open_export_template_manager() {
 	EditorNode::get_singleton()->open_export_template_manager();
 }
 
+// WebGPU fork: a template whose baked shaders would not load still exports, with a warning (templates "missing" on a valid
+// configuration, see EditorExportPlatformWeb::has_valid_export_configuration()).
+static bool _has_mismatched_templates(const Ref<EditorExportPreset> &p_preset) {
+	String error;
+	bool needs_templates = false;
+	return p_preset.is_valid() && p_preset->get_platform().is_valid() && p_preset->get_platform()->can_export(p_preset, error, needs_templates) && needs_templates;
+}
+
+void ProjectExportDialog::_check_templates_and_export() {
+	if (_has_mismatched_templates(get_current_preset())) {
+		template_updater->update_before_export(callable_mp(this, &ProjectExportDialog::_templates_checked).bind(false, false));
+		return;
+	}
+	_export_project();
+}
+
+void ProjectExportDialog::_templates_checked(bool p_all, bool p_debug) {
+	_update_current_preset(); // The warning goes away with the old templates.
+	if (p_all) {
+		_export_all(p_debug);
+	} else {
+		_export_project();
+	}
+}
+
 void ProjectExportDialog::_export_project() {
 	Ref<EditorExportPreset> current = get_current_preset();
 	ERR_FAIL_COND(current.is_null());
@@ -1587,7 +1613,14 @@ void ProjectExportDialog::_export_all_dialog() {
 void ProjectExportDialog::_export_all_dialog_action(const String &p_str) {
 	export_all_dialog->hide();
 
-	_export_all(p_str != "release");
+	const bool debug = p_str != "release";
+	for (int i = 0; i < EditorExport::get_singleton()->get_export_preset_count(); i++) {
+		if (_has_mismatched_templates(EditorExport::get_singleton()->get_export_preset(i))) {
+			template_updater->update_before_export(callable_mp(this, &ProjectExportDialog::_templates_checked).bind(true, debug));
+			return;
+		}
+	}
+	_export_all(debug);
 }
 
 void ProjectExportDialog::_export_all(bool p_debug) {
@@ -2088,7 +2121,7 @@ ProjectExportDialog::ProjectExportDialog() {
 
 	export_button = add_button(TTRC("Export Project..."), !DisplayServer::get_singleton()->get_swap_cancel_ok(), "export");
 	export_button->set_tooltip_text(TTRC("Export the project as a playable build (Godot executable and project data) for the selected preset."));
-	export_button->connect(SceneStringName(pressed), callable_mp(this, &ProjectExportDialog::_export_project));
+	export_button->connect(SceneStringName(pressed), callable_mp(this, &ProjectExportDialog::_check_templates_and_export));
 	// Disable initially before we select a valid preset.
 	export_button->set_disabled(true);
 
@@ -2115,6 +2148,9 @@ ProjectExportDialog::ProjectExportDialog() {
 	export_pck_zip->connect("file_selected", callable_mp(this, &ProjectExportDialog::_export_pck_zip_selected));
 
 	// Export warnings and errors bottom section.
+
+	template_updater = memnew(ExportTemplateUpdater); // WebGPU fork.
+	add_child(template_updater);
 
 	export_texture_format_error = memnew(ProjectExportTextureFormatError(this));
 	main_vb->add_child(export_texture_format_error);

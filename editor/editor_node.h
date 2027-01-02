@@ -98,6 +98,7 @@ class EditorSelectionHistory;
 class EditorSettingsDialog;
 class EditorTitleBar;
 class ExportTemplateManager;
+class ExportTemplateUpdater;
 class EditorQuickOpenDialog;
 class FBXImporterManager;
 class FileSystemDock;
@@ -264,6 +265,7 @@ private:
 		bool android_build_template = false;
 		bool patch = false;
 		Vector<String> patches;
+		bool update_templates = false; // WebGPU fork: --update-export-templates.
 	} export_defer;
 
 	static EditorNode *singleton;
@@ -419,6 +421,8 @@ private:
 	EditorFileDialog *file = nullptr;
 	int file_default_folder_category = -1; // EditorDefaultFolders::Category offered by `file`'s check box.
 	ExportTemplateManager *export_template_manager = nullptr;
+	ExportTemplateUpdater *export_template_updater = nullptr;
+	void _command_line_templates_updated(bool p_success);
 	EditorFeatureProfileManager *feature_profile_manager = nullptr;
 	EditorBuildProfileManager *build_profile_manager = nullptr;
 	EditorFileDialog *file_templates = nullptr;
@@ -1032,7 +1036,7 @@ public:
 
 	void _copy_warning(const String &p_str);
 
-	Error export_preset(const String &p_preset, const String &p_path, bool p_debug, bool p_pack_only, bool p_android_build_template, bool p_patch, const Vector<String> &p_patches);
+	Error export_preset(const String &p_preset, const String &p_path, bool p_debug, bool p_pack_only, bool p_android_build_template, bool p_patch, const Vector<String> &p_patches, bool p_update_templates = false);
 	bool is_project_exporting() const;
 
 	Control *get_gui_base() { return gui_base; }

@@ -61,6 +61,8 @@ public:
 	static int pick_fork_release(const Array &p_releases, UpdateMode p_mode, int p_major, int p_minor);
 	// The commit a release was built from: its `main-<sha>` tag, else a full SHA in target_commitish, else "".
 	static String get_fork_release_commit(const Dictionary &p_release);
+	// The published release built from p_commit, or an empty dictionary.
+	static Dictionary find_fork_release(const Variant &p_releases, const String &p_commit);
 	// The engine version a release's assets are named with (godot-webgpu-export-templates-4.8.dev.tpz,
 	// godot-webgpu-editor-4.8.dev-linux.zip), e.g. "4.8.dev", or "" when none is.
 	static String get_fork_release_engine_version(const Dictionary &p_release);

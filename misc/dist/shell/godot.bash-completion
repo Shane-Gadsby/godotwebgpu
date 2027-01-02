@@ -111,6 +111,7 @@ _complete_godot_options() {
 --export-pack
 --export-patch
 --patches
+--update-export-templates
 --install-android-build-template
 --convert-3to4
 --validate-conversion-3to4

@@ -38,6 +38,7 @@ class CheckBox;
 class CheckButton;
 class HSplitContainer;
 class EditorFileDialog;
+class ExportTemplateUpdater;
 class EditorFileSystemDirectory;
 class EditorInspector;
 class EditorPropertyPath;
@@ -109,6 +110,7 @@ class ProjectExportDialog : public ConfirmationDialog {
 	MarginContainer *include_margin = nullptr;
 
 	Button *export_button = nullptr;
+	ExportTemplateUpdater *template_updater = nullptr;
 	Button *export_all_button = nullptr;
 	AcceptDialog *export_all_dialog = nullptr;
 
@@ -212,6 +214,8 @@ class ProjectExportDialog : public ConfirmationDialog {
 	void _export_pck_zip();
 	void _export_pck_zip_selected(const String &p_path);
 
+	void _check_templates_and_export();
+	void _templates_checked(bool p_all, bool p_debug);
 	void _export_project();
 	void _export_project_to_path(const String &p_path);
 	void _export_all_dialog();

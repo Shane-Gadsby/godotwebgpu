@@ -227,6 +227,7 @@ class ExportTemplateManager : public AcceptDialog {
 	EditorFileDialog *tpz_selection_dialog = nullptr;
 
 	// WebGPU fork: templates come from this fork's GitHub release built from this editor's own commit.
+	bool looking_in_release_list = false;
 	String fork_release_page_url;
 	void _fork_release_request_completed(int p_result, int p_response_code, const PackedByteArray &p_body);
 

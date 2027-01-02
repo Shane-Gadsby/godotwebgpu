@@ -69,6 +69,7 @@ void ExportTemplateManager::_request_mirrors() {
 	mirrors_list->clear();
 	mirrors_empty = true;
 	fork_release_page_url = String();
+	looking_in_release_list = false;
 	_update_install_button();
 
 	// WebGPU fork: stock Godot's templates have no WebGPU driver and bake no WGSL, so this fork's editor
@@ -147,13 +148,22 @@ Array ExportTemplateManager::get_fork_release_mirrors(const Dictionary &p_releas
 	return mirrors;
 }
 
+static const char *NO_RELEASE_TEXT = TTRC("No release of this fork was built from this editor's commit, so there are no matching templates to download. Build them from the same commit (build-linux.sh) or install a release's editor and templates together.");
+
 void ExportTemplateManager::_fork_release_request_completed(int p_result, int p_response_code, const PackedByteArray &p_body) {
 	mirrors_list->clear();
 	_set_empty_mirror_list();
 
+	if (p_result == HTTPRequest::RESULT_SUCCESS && p_response_code == HTTPClient::RESPONSE_NOT_FOUND && !looking_in_release_list) {
+		// Published under another tag, perhaps: its name can still say the commit.
+		looking_in_release_list = true;
+		PackedStringArray headers = { "Accept: application/vnd.github+json", "X-GitHub-Api-Version: 2022-11-28" };
+		mirrors_requester->request(vformat("https://api.github.com/repos/%s/releases?per_page=30", EngineUpdateLabel::FORK_RELEASES_REPO), headers);
+		return;
+	}
 	if (p_result == HTTPRequest::RESULT_SUCCESS && p_response_code == HTTPClient::RESPONSE_NOT_FOUND) {
 		// The usual case for a local build: no release was made from its commit. Not worth a popup.
-		mirrors_list->set_tooltip_text(TTRC("No release of this fork was built from this editor's commit, so there are no matching templates to download. Build them from the same commit (build-linux.sh) or install a release's editor and templates together."));
+		mirrors_list->set_tooltip_text(NO_RELEASE_TEXT);
 		return;
 	}
 	if (p_result != HTTPRequest::RESULT_SUCCESS || p_response_code != HTTPClient::RESPONSE_OK) {
@@ -162,11 +172,23 @@ void ExportTemplateManager::_fork_release_request_completed(int p_result, int p_
 	}
 
 	JSON json;
-	if (json.parse(String::utf8((const char *)p_body.ptr(), p_body.size())) != OK || json.get_data().get_type() != Variant::DICTIONARY) {
+	if (json.parse(String::utf8((const char *)p_body.ptr(), p_body.size())) != OK || json.get_data().get_type() != (looking_in_release_list ? Variant::ARRAY : Variant::DICTIONARY)) {
 		mirrors_list->set_tooltip_text(TTRC("GitHub's answer about this editor's release could not be read."));
 		return;
 	}
-	const Dictionary release = json.get_data();
+	Dictionary release;
+	if (looking_in_release_list) {
+		String own_hash;
+		int64_t own_timestamp = 0;
+		EngineUpdateLabel::get_own_build(own_hash, own_timestamp);
+		release = EngineUpdateLabel::find_fork_release(json.get_data(), own_hash);
+		if (release.is_empty()) {
+			mirrors_list->set_tooltip_text(NO_RELEASE_TEXT);
+			return;
+		}
+	} else {
+		release = json.get_data();
+	}
 	const Array mirrors = get_fork_release_mirrors(release, GODOT_VERSION_FULL_CONFIG);
 	if (mirrors.is_empty()) {
 		mirrors_list->set_tooltip_text(vformat(TTR("This editor's release has no export templates for %s."), GODOT_VERSION_FULL_CONFIG));

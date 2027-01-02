@@ -1,0 +1,42 @@
+name: 🏷️ Release tag
+on:
+  release:
+    types: [published, edited]
+  # The releases that are already out, by hand.
+  workflow_dispatch:
+
+# Every editor finds its updates and its export templates through the release's tag, main-<commit> (EngineUpdateLabel). A draft
+# is made with that tag, but the releases of 23 December 2026 and 2 January 2027 were published as "untagged-<hash>", and no
+# editor saw them. This puts the tag back.
+permissions:
+  contents: write
+
+concurrency:
+  group: release-tag
+
+jobs:
+  tag:
+    name: The release has the tag editors look for
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check the newest releases and repair their tags
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$REPO/releases?per_page=5" --jq '.[] | select(.draft | not) | [.id, .tag_name] | @tsv' |
+          while IFS=$'\t' read -r id tag; do
+            if [[ "$tag" =~ ^main-[0-9a-f]{40}$ ]]; then
+              echo "$tag: fine"
+              continue
+            fi
+            if [[ ! "$tag" =~ ^untagged- ]]; then
+              echo "::warning::Release $id has the tag '$tag', which no editor looks for. Left alone: somebody chose it."
+              continue
+            fi
+            commit="$(gh api "repos/$REPO/commits/$tag" --jq .sha)"
+            gh api -X PATCH "repos/$REPO/releases/$id" -f tag_name="main-$commit" -f target_commitish="$commit" --jq .tag_name
+            echo "::notice::Release $id was published as '$tag'. It is main-$commit now."
+          done
