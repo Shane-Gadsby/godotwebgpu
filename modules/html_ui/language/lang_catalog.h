@@ -83,7 +83,7 @@ public:
 	// Units commonly written in a bind:style.<property>.<unit> suffix: any CSS unit is appended as written, and `pct` means `%`.
 	static const Vector<String> &get_style_binding_units();
 
-	// The documentation's wiki, and the full address of one of its pages (`HTML-CSS-UI-CSS-Support#godot-extensions`).
+	// The full address of a page of the manual (`tutorials/ui/html_ui/supported_css.html#godot-properties`).
 	static String get_docs_url(const String &p_page);
 	// The page that says what the bind: attributes, on: handlers and components are.
 	static String get_binding_docs_url();

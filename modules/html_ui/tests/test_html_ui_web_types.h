@@ -201,7 +201,7 @@ TEST_CASE("[HtmlUI][WebTypes] every -godot-* property the engine supports is a C
 		const String description = p["description"];
 		CHECK(description.contains("Initial value: `"));
 		CHECK(description.contains("Inherited: "));
-		CHECK(String(p["doc-url"]).contains("HTML-CSS-UI-CSS-Support"));
+		CHECK(String(p["doc-url"]).contains("/tutorials/ui/html_ui/supported_css.html"));
 	}
 	// And nothing else with that prefix: a property that is not in the engine's table is not offered.
 	for (const String &name : names_of(properties)) {

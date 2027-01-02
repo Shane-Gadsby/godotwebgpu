@@ -259,7 +259,7 @@ LangDialect LangDialect::build(const Ref<ProjectIndexSnapshot> &p_snapshot) {
 		if (!facts.is_empty()) {
 			item.description += " " + facts;
 		}
-		item.doc_url = d.doc_url.is_empty() ? LangCatalog::get_docs_url("HTML-CSS-UI-CSS-Support#godot-extensions") : d.doc_url;
+		item.doc_url = d.doc_url.is_empty() ? LangCatalog::get_docs_url("tutorials/ui/html_ui/supported_css.html#godot-properties") : d.doc_url;
 		out.properties.push_back(item);
 	}
 	for (const LangNameDoc &family : LangCatalog::get_custom_property_families()) {

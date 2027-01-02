@@ -95,7 +95,7 @@ struct LangHoverCard {
 	String support_note;
 	String problem; // What the language service found wrong with exactly this: the declaration is ignored, nothing declares it ...
 	Vector<String> places; // "res://ui/menu.html:12": where a name is declared and used.
-	String doc_url; // The wiki page.
+	String doc_url; // The manual page.
 
 	bool is_empty() const { return kind == LANG_HOVER_NONE; }
 	// The value of a fact by label, "" when there is none.
@@ -122,7 +122,7 @@ public:
 	// (ids, classes and attributes and pseudo-classes, types and pseudo-elements) of the selector text p_selector; false when it does not parse.
 	static bool get_specificity(const String &p_selector, int r_parts[3]);
 	static String format_specificity(const int p_parts[3]);
-	// The wiki page of the hover documentation.
+	// The manual page of the hover documentation.
 	static String get_docs_url();
 
 private:

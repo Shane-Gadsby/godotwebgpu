@@ -7,8 +7,8 @@ For an AI coding agent that imports an Epic MetaHuman export into an Estragon pr
 - **Last checked against:** commit `283b19100ab` (editor build `661bade8a`), 2026-12-22. No MetaHuman export ships in the repo, so the
   checker proves the class API, the option names, and the examples that need no export; the importer's output itself is
   checked only by `webgpu_tests/metahuman/run.sh <export.zip>` against a real export.
-- **Human docs:** wiki [MetaHuman Importer](https://github.com/Shane-Gadsby/godotwebgpu/wiki/Engine-Additions-MetaHuman-Importer);
-  docs site <https://shane-gadsby.github.io/estragon-docs/> ("Importing MetaHumans"); `webgpu_notes/TASKS.md` section 2.33 holds the
+- **Human docs:** [Importing MetaHumans](https://shane-gadsby.github.io/estragon-docs/tutorials/assets_pipeline/importing_3d_scenes/importing_metahumans.html);
+  background: wiki [MetaHumans](https://github.com/Shane-Gadsby/godotwebgpu/wiki/MetaHumans); `webgpu_notes/TASKS.md` section 2.33 holds the
   formats, the measured numbers and why each choice was made.
 - **Tests in the repo:** `webgpu_tests/metahuman/run.sh <export.zip> [--shots] [--export]` (`verify.gd`, `nan_check.gd`).
 

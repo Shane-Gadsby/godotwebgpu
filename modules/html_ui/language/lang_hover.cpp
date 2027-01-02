@@ -158,7 +158,7 @@ String LangHoverCard::to_plain() const {
 }
 
 String LangHover::get_docs_url() {
-	return LangCatalog::get_docs_url("HTML-CSS-UI-CSS-Support");
+	return LangCatalog::get_docs_url("tutorials/ui/html_ui/supported_css.html");
 }
 
 // ---- Specificity ----
@@ -545,7 +545,7 @@ static LangHoverCard symbol_card(const Ref<LangDocument> &p_doc, const LangSymbo
 		case SYMBOL_KEYFRAMES: {
 			set_card(card, LANG_HOVER_KEYFRAMES, "Keyframes", p_symbol.name, p_range);
 			card.description = "The name of a `@keyframes` rule: the steps of an animation, played by `animation-name` or the `animation` shorthand.";
-			card.doc_url = LangCatalog::get_docs_url("HTML-CSS-UI-CSS-Support#transitions-and-animations");
+			card.doc_url = LangCatalog::get_docs_url("tutorials/ui/html_ui/supported_css.html#properties");
 			add_project_facts(card, p_doc, p_context, SYMBOL_KEYFRAMES, p_symbol.name, "no `@keyframes` rule");
 		} break;
 		case SYMBOL_FONT_FAMILY: {
@@ -957,7 +957,7 @@ LangHoverCard LangHover::_build(const Ref<LangDocument> &p_document, int p_offse
 					e.syntax = feature->syntax;
 					e.description = feature->description;
 					e.support = feature->name.begins_with("-godot-") || feature->name == "input" ? LANG_SUPPORT_EXTENSION : LANG_SUPPORT_SUPPORTED;
-					e.doc_url = LangCatalog::get_docs_url("HTML-CSS-UI-CSS-Support#at-rules");
+					e.doc_url = LangCatalog::get_docs_url("tutorials/ui/html_ui/supported_css.html#at-rules");
 				}
 				LangHoverCard card;
 				set_card(card, LANG_HOVER_MEDIA_FEATURE, "Media feature", text.to_lower(), range);

@@ -8,10 +8,9 @@ For an AI coding agent that drives the fork's editor (windowed or headless) or e
 - **Last checked against:** commit `283b19100ab` (editor build `661bade8a`), 2026-12-22. The checker greps the source for every
   setting, option, and string named in a `check:source` list and checks the `check:api` and `check:settings` lists against the
   running editor.
-- **Human docs:** wiki [Editor Default Folders](https://github.com/Shane-Gadsby/godotwebgpu/wiki/Engine-Additions-Editor-Default-Folders),
-  [Drag and Drop onto Lists](https://github.com/Shane-Gadsby/godotwebgpu/wiki/Engine-Additions-Drag-and-Drop-onto-Lists),
-  [Script Editor Input](https://github.com/Shane-Gadsby/godotwebgpu/wiki/Engine-Additions-Script-Editor-Input),
-  [HTML + CSS UI Editor](https://github.com/Shane-Gadsby/godotwebgpu/wiki/HTML-CSS-UI-Editor); docs site
+- **Human docs:** the manual's [Default folders](https://shane-gadsby.github.io/estragon-docs/tutorials/editor/default_folders.html),
+  [Dropping onto lists](https://shane-gadsby.github.io/estragon-docs/tutorials/editor/dropping_onto_lists.html), and
+  [HTML UI editor](https://shane-gadsby.github.io/estragon-docs/tutorials/ui/html_ui/editor.html), and
   <https://shane-gadsby.github.io/estragon-docs/> ("Differences from official Godot", "Default folders", "Exporting projects").
 - **Tests in the repo:** `tests/editor_drop/run.sh`, `tests/default_folders/run.sh`, `tests/html_ui_designer/run.sh` (all windowed,
   under Xvfb), `tests/braced_gdscript/script_dialog/run.sh`, `webgpu_tests/CATALOGUE.md` for the rest.

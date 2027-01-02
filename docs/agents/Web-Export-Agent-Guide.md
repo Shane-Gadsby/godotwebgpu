@@ -7,7 +7,7 @@ default target; WebGL 2 (Compatibility) is the fallback. It is complete enough t
 - **Checked by:** `docs/agents/tests/check_rendering_guides.sh`: the `gdscript check` blocks run, every name in backticks exists
   (`ClassDB`, `ProjectSettings`, the export plugin's option list), and the defaults in section 12 match the engine.
 - **When sources disagree**, trust: the engine and `platform/web/export/export_plugin.cpp`, then `doc/classes`, then this guide, then
-  the docs site and wiki.
+  the docs site.
 - Human docs: https://shane-gadsby.github.io/estragon-docs/tutorials/export/exporting_for_web.html,
   https://shane-gadsby.github.io/estragon-docs/tutorials/platform/web/rendering_on_the_web.html and
   https://shane-gadsby.github.io/estragon-docs/tutorials/export/shader_baking.html. Engine notes: `platform/web/CLAUDE.md`,

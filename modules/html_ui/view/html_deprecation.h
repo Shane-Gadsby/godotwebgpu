@@ -32,7 +32,7 @@
 
 #include "core/typedefs.h"
 
-// Old names kept as deprecated aliases until 2.0 (the wiki's "Deprecation policy"): each warns once per run when it is used.
+// Old names kept as deprecated aliases until 2.0 (the manual's `tutorials/ui/html_ui/migrating.rst`): each warns once per run when it is used.
 // Binding: the new name binds the C++ function, the old one a `_deprecated_*` wrapper that warns and forwards.
 
 namespace HtmlUI {

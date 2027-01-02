@@ -6,13 +6,14 @@ For an AI coding agent that reads, writes, converts, or formats `.gdb` files. A 
   work. The GDScript language itself (types, signals, `await`, annotations) is official Godot's and is not repeated.
 - **Last checked against:** commit `283b19100ab` (editor build `661bade8a`, braced syntax version 1), 2026-12-22.
   `docs/agents/tests/check_engine_guides.sh` runs the examples below.
-- **Human docs:** wiki [Braced GDScript](https://github.com/Shane-Gadsby/godotwebgpu/wiki/Braced-GDScript),
-  [Language](https://github.com/Shane-Gadsby/godotwebgpu/wiki/Braced-GDScript-Language),
-  [Formatting, and Conversion](https://github.com/Shane-Gadsby/godotwebgpu/wiki/Braced-GDScript-Formatting-and-Conversion),
-  [Editors](https://github.com/Shane-Gadsby/godotwebgpu/wiki/Braced-GDScript-Editors),
-  [Mixing, and Exporting](https://github.com/Shane-Gadsby/godotwebgpu/wiki/Braced-GDScript-Mixing-and-Exporting),
-  [FAQ](https://github.com/Shane-Gadsby/godotwebgpu/wiki/Braced-GDScript-FAQ); docs site
-  <https://shane-gadsby.github.io/estragon-docs/> ("Braced GDScript", "GDScript formatting"); developer reference
+- **Human docs:** the manual's [Braced GDScript](https://shane-gadsby.github.io/estragon-docs/tutorials/scripting/gdscript/braced_gdscript.html),
+  [Language](https://shane-gadsby.github.io/estragon-docs/tutorials/scripting/gdscript/braced_gdscript_language.html),
+  [Formatting](https://shane-gadsby.github.io/estragon-docs/tutorials/scripting/gdscript/gdscript_formatting.html),
+  [Converting](https://shane-gadsby.github.io/estragon-docs/tutorials/scripting/gdscript/braced_gdscript_converting.html),
+  [Editors](https://shane-gadsby.github.io/estragon-docs/tutorials/scripting/gdscript/braced_gdscript_editors.html),
+  [Mixing and exporting](https://shane-gadsby.github.io/estragon-docs/tutorials/scripting/gdscript/braced_gdscript_mixing_and_exporting.html), and
+  [FAQ](https://shane-gadsby.github.io/estragon-docs/tutorials/scripting/gdscript/braced_gdscript_faq.html); background: wiki
+  [Braced GDScript](https://github.com/Shane-Gadsby/godotwebgpu/wiki/Braced-GDScript); developer reference
   `docs/braced_gdscript/` (start with `internals.md`).
 - **Tests in the repo:** `tests/braced_gdscript/run.sh` (`--quick` for two minutes), `modules/gdscript/tests/scripts/braces/`,
   the web smoketest `webgpu_tests/braced_gdscript/fixture_project`.

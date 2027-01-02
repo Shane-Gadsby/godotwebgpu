@@ -430,4 +430,4 @@ rendering/2d/lighting/directional_lights_use_item_mask = false
 - Design and rationale: `webgpu_site/LIGHTING_2D_DESIGN.md`. Status and measurements: `webgpu_notes/TASKS.md` §2.93 and §4.152 and
   §4.155 (shapes and occluders).
 - Class reference: `doc/classes/PointLight2D.xml`, `Light2D.xml`, `LightingEnvironment2D.xml`, `CanvasItem.xml`, `CanvasTexture.xml`.
-- Wiki: the Engine Additions pages at https://github.com/Shane-Gadsby/godotwebgpu/wiki.
+- Why it was added and what it costs: https://github.com/Shane-Gadsby/godotwebgpu/wiki/2D-Lighting.

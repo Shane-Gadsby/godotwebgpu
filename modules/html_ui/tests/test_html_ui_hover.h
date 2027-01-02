@@ -224,7 +224,7 @@ TEST_CASE("[HtmlUI][EditorTools][Hover] a property card: words, syntax, initial 
 	CHECK_FALSE(display.get_fact("Animation").is_empty());
 	CHECK(display.has_support);
 	CHECK_EQ(display.support, LANG_SUPPORT_SUPPORTED);
-	CHECK(display.doc_url.contains("HTML-CSS-UI-CSS-Support"));
+	CHECK(display.doc_url.contains("/tutorials/ui/html_ui/supported_css.html"));
 	CHECK_EQ(display.range, LangRange(at(css, "display"), at(css, "display") + 7));
 	CHECK(display.to_plain().contains("Initial value: `inline`"));
 	CHECK(display.to_bbcode().contains("[b]display[/b]"));

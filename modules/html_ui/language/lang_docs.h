@@ -71,7 +71,7 @@ struct LangDocEntry {
 	String description;
 	LangSupport support = LANG_SUPPORT_SUPPORTED;
 	String support_note; // What is missing, for PARTIAL and UNSUPPORTED.
-	String doc_url; // The wiki page of the topic.
+	String doc_url; // The manual page of the topic.
 	// Properties only.
 	String alias_of; // The property an alias (`word-wrap`) stands for.
 	String initial;
@@ -116,7 +116,7 @@ public:
 	static LangDocEntry get_element(const String &p_tag);
 	// An attribute, with the element it is on when that matters (`value` of an `li` is not that of an `input`).
 	static LangDocEntry get_attribute(const String &p_tag, const String &p_name);
-	// The wiki's page for a category of property.
+	// The section of the manual's CSS page for a category of property.
 	static String get_property_doc_url(LangDocCategory p_category);
 	static String get_property_anchor(LangDocCategory p_category);
 

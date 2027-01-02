@@ -33,7 +33,7 @@ about official Godot, are wrong or incomplete for everything listed here.
 
 - The manual and class reference: https://shane-gadsby.github.io/estragon-docs/. Its "Differences from official Godot" and
   "Moving from official Godot" pages list every difference.
-- The wiki: https://github.com/Shane-Gadsby/godotwebgpu/wiki.
+- The wiki, for why each thing exists and what was measured: https://github.com/Shane-Gadsby/godotwebgpu/wiki.
 
 ## Checking the guides
 
@@ -45,5 +45,5 @@ Run after changing a guide or the API it describes. Each takes seconds and needs
 | `docs/agents/tests/check_engine_guides.sh [editor]` | the Box3D, braced GDScript, MetaHuman, engine additions, editor, and dialogue guides (`--self-test` proves it can fail) |
 | `modules/html_ui/tests/agent_guide/run.sh` | the HTML UI guide |
 
-A change a game author could notice updates the guide for its area in the same commit, as well as the class XML, the
-manual, and the wiki (the root `CLAUDE.md`, "Keep the docs current").
+A change a game author could notice updates the guide for its area in the same commit, as well as the class XML and the
+manual (the root `CLAUDE.md`, "Keep the docs current").

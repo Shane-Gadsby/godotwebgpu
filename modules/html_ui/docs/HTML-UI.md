@@ -130,7 +130,7 @@ restyles without a restart. Script changes still need a restart, as for any scen
 | Page | Contents |
 | --- | --- |
 | [Agent Guide](HTML-UI-Agent-Guide) | One file with the rules, a complete example, the dialect, what CSS does not work, costs, and traps. Run against the engine by a test |
-| [Manual](https://github.com/Shane-Gadsby/godotwebgpu/wiki/HTML-CSS-UI-Manual) (wiki) | Step by step tutorials for building menus, HUDs, settings screens, and more |
+| [Manual](https://shane-gadsby.github.io/estragon-docs/tutorials/ui/html_ui/index.html) | Step by step tutorials for building menus, HUDs, settings screens, and more |
 | [Scripting](HTML-UI-Scripting) | `HtmlView`, `HtmlElement` and `HtmlEvent`, `on:<event>` attributes, listeners, capture, and bubble |
 | [CSS Support](HTML-UI-CSS-Support) | Selectors, properties, units and at-rules that work, what does not yet, and the Godot extensions |
 | [Jam Cheatsheet](HTML-UI-Jam-Cheatsheet) | Ten snippets for the things a game UI needs most |

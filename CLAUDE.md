@@ -28,7 +28,8 @@ done until the docs that describe it say so. Update them as part of the same pie
   page the change belongs to, plus the migration and differences pages when it differs from official Godot. Commit there locally
   (its `origin` is upstream's), then run `./godot-webgpu-site.sh all` once the class XML is committed: it rebuilds and publishes.
 - **The wiki** (`../godotwebgpu.wiki`) is the background: what a technology is, why it was added, what it gives you, and what was
-  measured. Instructions and reference belong in the manual. Older wiki pages still hold both (board task "Wiki: background only").
+  measured. Instructions and reference belong in the
+  manual, never here. A new measurement of something the wiki covers updates its `Measurements` page.
 - **The HTML UI agent guide** (`modules/html_ui/docs/HTML-UI-Agent-Guide.md`): any `modules/html_ui` change, in the same commit.
 
 ## Read before you touch

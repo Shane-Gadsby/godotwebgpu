@@ -30,6 +30,8 @@
 
 #include "lang_catalog.h"
 
+#include "core/version.h"
+
 namespace HtmlUI {
 
 static LangBindingKind kind(const char *p_name, const char *p_syntax, const char *p_description, bool p_suffix = false, bool p_optional = false) {
@@ -120,22 +122,20 @@ String LangCatalog::get_event_description(const String &p_event) {
 	return vformat("Calls the method the value names when the element gets a `%s` event. The method may take the event (`HtmlEvent`) or nothing.", p_event);
 }
 
-static const char *const DOCS_BASE_URL = "https://github.com/Shane-Gadsby/godotwebgpu/wiki/";
-
 String LangCatalog::get_docs_url(const String &p_page) {
-	return String(DOCS_BASE_URL) + p_page;
+	return String(GODOT_VERSION_DOCS_URL "/") + p_page;
 }
 
 String LangCatalog::get_binding_docs_url() {
-	return get_docs_url("HTML-CSS-UI-Class-HtmlView");
+	return get_docs_url("classes/class_htmlview.html");
 }
 
 String LangCatalog::get_event_docs_url() {
-	return get_docs_url("HTML-CSS-UI-Scripting");
+	return get_docs_url("tutorials/ui/html_ui/events_and_input.html");
 }
 
 String LangCatalog::get_component_docs_url() {
-	return get_docs_url("HTML-CSS-UI-Manual-Components");
+	return get_docs_url("tutorials/ui/html_ui/components.html");
 }
 
 static LangNameDoc doc(const char *p_name, const char *p_description, const String &p_url = String(), bool p_flag = false) {
@@ -150,18 +150,17 @@ static LangNameDoc doc(const char *p_name, const char *p_description, const Stri
 const Vector<LangElementInfo> &LangCatalog::get_elements() {
 	static Vector<LangElementInfo> elements;
 	if (elements.is_empty()) {
-		const String css_page = "HTML-CSS-UI-CSS-Support";
 		LangElementInfo slot;
 		slot.name = "godot-slot";
 		slot.description = "Reserves a box in the page for a Godot `Control`. Add the Control as a child of the `HtmlView` with the same node name as the slot's `name`; the view sizes it to the slot and moves it with the page.";
-		slot.doc_url = get_docs_url(css_page + "#godot-slot");
+		slot.doc_url = get_docs_url("tutorials/ui/html_ui/hosting_nodes.html");
 		slot.attributes.push_back(doc("name", "The name of the child Control of the `HtmlView` that fills this slot.", slot.doc_url));
 		elements.push_back(slot);
 
 		LangElementInfo input;
 		input.name = "godot-input";
 		input.description = "Draws the key, mouse button or gamepad button an input action is bound to, on the device the player used last. It follows device changes, remaps and the language.";
-		input.doc_url = get_docs_url("HTML-CSS-UI-Class-Reference");
+		input.doc_url = get_docs_url("tutorials/ui/html_ui/gamepad_and_focus.html");
 		input.attributes.push_back(doc("action", "The `InputMap` action to show, such as `ui_accept`.", input.doc_url));
 		input.attributes.push_back(doc("device", "Pins the prompt to one device (`keyboard`, `gamepad` or `touch`) instead of the one in use.", input.doc_url));
 		input.attributes.push_back(doc("family", "Pins the prompt to one gamepad family (`xbox`, `playstation`, `switch` or `generic`).", input.doc_url));
@@ -171,7 +170,7 @@ const Vector<LangElementInfo> &LangCatalog::get_elements() {
 		LangElementInfo lottie;
 		lottie.name = "lottie";
 		lottie.description = "Plays a Lottie animation (a `.json` file, or a dotLottie `.lottie`). An `<img>` whose `src` ends in `.json` plays one too.";
-		lottie.doc_url = get_docs_url(css_page);
+		lottie.doc_url = get_docs_url("tutorials/ui/html_ui/images_svg_lottie.html");
 		lottie.attributes.push_back(doc("src", "The Lottie `.json` file.", lottie.doc_url));
 		lottie.attributes.push_back(doc("loop", "Play again from the start when it ends.", lottie.doc_url, true));
 		lottie.attributes.push_back(doc("autoplay", "Start playing as soon as it is in the page.", lottie.doc_url, true));
@@ -184,8 +183,8 @@ const Vector<LangElementInfo> &LangCatalog::get_elements() {
 const Vector<LangNameDoc> &LangCatalog::get_global_attributes() {
 	static Vector<LangNameDoc> attributes;
 	if (attributes.is_empty()) {
-		attributes.push_back(doc("file-mode", "On `<input type=file>`: `open` (the default), `save` (a path to write to, which need not exist) or `folder` (a folder, as `webkitdirectory` asks).", get_docs_url("HTML-CSS-UI-Class-HtmlView")));
-		attributes.push_back(doc("hold-duration", "Makes the element hold to confirm, as `-godot-hold-duration` does: it takes the time to hold (`0.8s`).", get_docs_url("HTML-CSS-UI-Class-HtmlView")));
+		attributes.push_back(doc("file-mode", "On `<input type=file>`: `open` (the default), `save` (a path to write to, which need not exist) or `folder` (a folder, as `webkitdirectory` asks).", get_docs_url("classes/class_htmlview.html")));
+		attributes.push_back(doc("hold-duration", "Makes the element hold to confirm, as `-godot-hold-duration` does: it takes the time to hold (`0.8s`).", get_docs_url("classes/class_htmlview.html")));
 	}
 	return attributes;
 }
@@ -197,57 +196,57 @@ struct CssDocEntry {
 };
 
 static const CssDocEntry property_docs[] = {
-	{ "-godot-text-rendering", "Which glyphs draw the element's text: `auto` (the view's setting), `bitmap` (hinted atlas glyphs, crisp at small sizes) or `msdf` (distance field glyphs, sharp at any scale). Layout does not change.", "#-godot-text-rendering" },
-	{ "-godot-stylebox", "Draws a Godot `StyleBox` resource (`url(res://...)`) between the element's background and its border.", "#godot-extensions" },
-	{ "-godot-material", "Draws the element and what is inside it through a Godot `ShaderMaterial` resource (`url(res://...)`).", "#godot-extensions" },
-	{ "-godot-shader-params", "Values for the uniforms of the shader of `-godot-material`. A value set from script with `set_shader_parameter()` wins.", "#godot-extensions" },
-	{ "-godot-material-margin", "How far past the element's border box a `-godot-material` layer draws, so an effect that spills out is not cut off.", "#godot-extensions" },
-	{ "-godot-edge-color", "A 1px ring drawn on the border box edge, over the background and under the content. The built-in form control look uses it.", "#godot-extensions" },
-	{ "-godot-focus-wrap", "`wrap` makes gamepad and keyboard focus wrap round at the edges of this container.", "#godot-extensions" },
-	{ "-godot-layer", "Which rectangle an element in the top layer (a popover, a dialog, a picker, a menu, a tooltip) is laid out in: `view` is the view, so it is cut off at the view's edge; `viewport` is the whole viewport, so it may leave the view, flipping and clamping at the screen. `auto` (the default) is `viewport` for the built-in pickers, menus and tooltips and for popovers placed against an anchor, `view` for the rest.", "#godot-extensions" },
-	{ "-godot-scroll-follow", "`end` keeps a scroll container at its end as content is added (a log, a chat), until the user scrolls away from the end; scrolling back to the end follows it again.", "#godot-extensions" },
-	{ "-godot-focus-group", "Keeps the arrow keys and D-pad inside this container, leaving only by the directions listed (`group [left] [right] [up] [down]`), and remembers its last focused child.", "#godot-extensions" },
-	{ "-godot-hold-duration", "Makes the element hold to confirm: the time the player has to hold it. Raises `holdstart`, `holdprogress`, `holdcomplete` and `holdcancel`, and sets `--hold-progress` from 0 to 1.", "#godot-extensions" },
-	{ "-godot-haptic", "A haptic preset (`tick`, `light`, `medium`, `heavy` or `rumble`) played on the gamepad when the element is activated.", "#godot-extensions" },
-	{ "-godot-sound-hover", "The UI sound played when the pointer moves onto the element: a name from the sound theme, or `url(res://...)`.", "#godot-extensions" },
-	{ "-godot-sound-press", "The UI sound played when the element is pressed: a name from the sound theme, or `url(res://...)`.", "#godot-extensions" },
-	{ "-godot-sound-focus", "The UI sound played when the element gets focus: a name from the sound theme, or `url(res://...)`.", "#godot-extensions" },
-	{ "-godot-sound-open", "The UI sound played for the `open` cue: a name from the sound theme, or `url(res://...)`.", "#godot-extensions" },
-	{ "-godot-sound-close", "The UI sound played for the `close` cue: a name from the sound theme, or `url(res://...)`.", "#godot-extensions" },
-	{ "-godot-sound-change", "The UI sound played when the element's value changes: a name from the sound theme, or `url(res://...)`.", "#godot-extensions" },
-	{ "-godot-sound-drag", "The UI sound played for the `drag` cue: a name from the sound theme, or `url(res://...)`.", "#godot-extensions" },
-	{ "-godot-sound-drop", "The UI sound played for the `drop` cue: a name from the sound theme, or `url(res://...)`.", "#godot-extensions" },
-	{ "-godot-sound-error", "The UI sound played for the `error` cue: a name from the sound theme, or `url(res://...)`.", "#godot-extensions" },
-	{ "-godot-sound-type", "The UI sound played for the `type` cue (the typewriter): a name from the sound theme, or `url(res://...)`.", "#godot-extensions" },
-	{ "-godot-text-effect", "Animates each glyph of the element's text with a preset (`wave`, `shake`, `jitter`, `tornado`, `pulse`, `rainbow`, `fade-in`, `pop`) or with an expression of your own. Several can be listed.", "#godot-extensions" },
-	{ "-godot-effect", "A built-in shader effect on the element and what is inside it, drawn through the same layer as `-godot-material`: `glow(4px #fc0)`, `dissolve(0.4)`, `shine(0.5)`, `colorize(0.5)` (0 is greyscale), `crt(1)`. A shorthand for `-godot-material`, `-godot-shader-params` and `-godot-material-margin`, so the values animate and transition.", "#godot-extensions" },
-	{ "-godot-outline", "A ring round the glyphs of the text and the raster pictures (`<img>`, canvas, video) of the element and what is inside it: `-godot-outline: 1px #000`. Drawn in one pass, with no filter group. The width and the colour animate.", "#godot-extensions" },
-	{ "-godot-typewriter", "Reveals the element's text over time, one grapheme, word or line at a time: the pace is a time per unit or characters per second (`40cps`). The text of `::before` and `::after` is typed in its place, and an element inside with a `-godot-typewriter` of its own is typed by it when this one gets to it.", "#godot-extensions" },
-	{ "-godot-typewriter-pauses", "Extra waits of the typewriter after certain characters: pairs of a string of characters and a time, such as `\".,\" 0.2s`.", "#godot-extensions" },
-	{ "-godot-typewriter-speed", "A factor on the speed of the typewriter inside the element: 2 is twice as fast, 0.5 half. It inherits.", "#godot-extensions" },
-	{ "-godot-sound-volume", "A multiplier for the volume of the element's UI sounds.", "#godot-extensions" },
-	{ "-godot-sound-pitch", "A multiplier for the pitch of the element's UI sounds.", "#godot-extensions" },
+	{ "-godot-text-rendering", "Which glyphs draw the element's text: `auto` (the view's setting), `bitmap` (hinted atlas glyphs, crisp at small sizes) or `msdf` (distance field glyphs, sharp at any scale). Layout does not change.", "#text-rendering" },
+	{ "-godot-stylebox", "Draws a Godot `StyleBox` resource (`url(res://...)`) between the element's background and its border.", "#godot-properties" },
+	{ "-godot-material", "Draws the element and what is inside it through a Godot `ShaderMaterial` resource (`url(res://...)`).", "#godot-properties" },
+	{ "-godot-shader-params", "Values for the uniforms of the shader of `-godot-material`. A value set from script with `set_shader_parameter()` wins.", "#godot-properties" },
+	{ "-godot-material-margin", "How far past the element's border box a `-godot-material` layer draws, so an effect that spills out is not cut off.", "#godot-properties" },
+	{ "-godot-edge-color", "A 1px ring drawn on the border box edge, over the background and under the content. The built-in form control look uses it.", "#godot-properties" },
+	{ "-godot-focus-wrap", "`wrap` makes gamepad and keyboard focus wrap round at the edges of this container.", "#godot-properties" },
+	{ "-godot-layer", "Which rectangle an element in the top layer (a popover, a dialog, a picker, a menu, a tooltip) is laid out in: `view` is the view, so it is cut off at the view's edge; `viewport` is the whole viewport, so it may leave the view, flipping and clamping at the screen. `auto` (the default) is `viewport` for the built-in pickers, menus and tooltips and for popovers placed against an anchor, `view` for the rest.", "#godot-properties" },
+	{ "-godot-scroll-follow", "`end` keeps a scroll container at its end as content is added (a log, a chat), until the user scrolls away from the end; scrolling back to the end follows it again.", "#godot-properties" },
+	{ "-godot-focus-group", "Keeps the arrow keys and D-pad inside this container, leaving only by the directions listed (`group [left] [right] [up] [down]`), and remembers its last focused child.", "#godot-properties" },
+	{ "-godot-hold-duration", "Makes the element hold to confirm: the time the player has to hold it. Raises `holdstart`, `holdprogress`, `holdcomplete` and `holdcancel`, and sets `--hold-progress` from 0 to 1.", "#godot-properties" },
+	{ "-godot-haptic", "A haptic preset (`tick`, `light`, `medium`, `heavy` or `rumble`) played on the gamepad when the element is activated.", "#godot-properties" },
+	{ "-godot-sound-hover", "The UI sound played when the pointer moves onto the element: a name from the sound theme, or `url(res://...)`.", "#godot-properties" },
+	{ "-godot-sound-press", "The UI sound played when the element is pressed: a name from the sound theme, or `url(res://...)`.", "#godot-properties" },
+	{ "-godot-sound-focus", "The UI sound played when the element gets focus: a name from the sound theme, or `url(res://...)`.", "#godot-properties" },
+	{ "-godot-sound-open", "The UI sound played for the `open` cue: a name from the sound theme, or `url(res://...)`.", "#godot-properties" },
+	{ "-godot-sound-close", "The UI sound played for the `close` cue: a name from the sound theme, or `url(res://...)`.", "#godot-properties" },
+	{ "-godot-sound-change", "The UI sound played when the element's value changes: a name from the sound theme, or `url(res://...)`.", "#godot-properties" },
+	{ "-godot-sound-drag", "The UI sound played for the `drag` cue: a name from the sound theme, or `url(res://...)`.", "#godot-properties" },
+	{ "-godot-sound-drop", "The UI sound played for the `drop` cue: a name from the sound theme, or `url(res://...)`.", "#godot-properties" },
+	{ "-godot-sound-error", "The UI sound played for the `error` cue: a name from the sound theme, or `url(res://...)`.", "#godot-properties" },
+	{ "-godot-sound-type", "The UI sound played for the `type` cue (the typewriter): a name from the sound theme, or `url(res://...)`.", "#godot-properties" },
+	{ "-godot-text-effect", "Animates each glyph of the element's text with a preset (`wave`, `shake`, `jitter`, `tornado`, `pulse`, `rainbow`, `fade-in`, `pop`) or with an expression of your own. Several can be listed.", "#godot-properties" },
+	{ "-godot-effect", "A built-in shader effect on the element and what is inside it, drawn through the same layer as `-godot-material`: `glow(4px #fc0)`, `dissolve(0.4)`, `shine(0.5)`, `colorize(0.5)` (0 is greyscale), `crt(1)`. A shorthand for `-godot-material`, `-godot-shader-params` and `-godot-material-margin`, so the values animate and transition.", "#godot-properties" },
+	{ "-godot-outline", "A ring round the glyphs of the text and the raster pictures (`<img>`, canvas, video) of the element and what is inside it: `-godot-outline: 1px #000`. Drawn in one pass, with no filter group. The width and the colour animate.", "#godot-properties" },
+	{ "-godot-typewriter", "Reveals the element's text over time, one grapheme, word or line at a time: the pace is a time per unit or characters per second (`40cps`). The text of `::before` and `::after` is typed in its place, and an element inside with a `-godot-typewriter` of its own is typed by it when this one gets to it.", "#godot-properties" },
+	{ "-godot-typewriter-pauses", "Extra waits of the typewriter after certain characters: pairs of a string of characters and a time, such as `\".,\" 0.2s`.", "#godot-properties" },
+	{ "-godot-typewriter-speed", "A factor on the speed of the typewriter inside the element: 2 is twice as fast, 0.5 half. It inherits.", "#godot-properties" },
+	{ "-godot-sound-volume", "A multiplier for the volume of the element's UI sounds.", "#godot-properties" },
+	{ "-godot-sound-pitch", "A multiplier for the pitch of the element's UI sounds.", "#godot-properties" },
 };
 
 static const CssDocEntry pseudo_class_docs[] = {
-	{ "-godot-gamepad", "Matches the focused element when focus was moved by gamepad navigation. Give it something obvious, since a controller has no pointer.", "#-godot-gamepad" },
-	{ "-godot-dragging", "Matches the element being dragged.", "#godot-extensions" },
-	{ "-godot-drop-target", "Matches the element that accepted a drop by cancelling `dragover`.", "#godot-extensions" },
-	{ "-godot-drag-image", "Matches the dragged element while its drag image is captured, so a style sheet can restyle the image.", "#godot-extensions" },
-	{ "-godot-inert", "Matches an element the `inert` attribute, a modal dialog or a covered screen took out of focus, hit testing and events.", "#godot-extensions" },
-	{ "-godot-modal", "Matches a `<dialog>` that was opened as a modal (the same as `:modal`).", "#godot-extensions" },
-	{ "-godot-holding", "Matches an element while the player is holding it to confirm (`-godot-hold-duration`).", "#godot-extensions" },
-	{ "-godot-device", "Matches while the player's last device is the argument: `keyboard`, `mouse`, `gamepad`, `touch`, or the pad in use (`xbox`, `playstation`, `switch`, `generic`). Matches the document element, so write it as an ancestor: `:-godot-device(gamepad) .hint`.", "#godot-extensions" },
-	{ "-godot-native", "In the user agent style sheet: the browser's native look of a control, dropped by `appearance: none`.", "#godot-extensions" },
-	{ "-godot-native-auto", "In the user agent style sheet: the native look of the classic (`appearance: auto`) control only.", "#godot-extensions" },
-	{ "-godot-native-base", "In the user agent style sheet: the native look of the customisable (`appearance: base-select`) control only.", "#godot-extensions" },
-	{ "-godot-vertical-lr", "In the user agent style sheet: the same as -godot-vertical, for vertical-lr only.", "#godot-extensions" },
-	{ "-godot-vertical", "In the user agent style sheet: a pseudo-element or part whose control runs down the page (a vertical writing mode).", "#godot-extensions" },
-	{ "-godot-themed", "In the user agent style sheet: the part of the native look an author border or background takes away.", "#godot-extensions" },
-	{ "-godot-top-layer", "Matches an element that is in the top layer of the view (a modal dialog, a popover, a full-screen video).", "#godot-extensions" },
-	{ "-godot-selected", "In the built-in date picker: the selected day.", "#godot-extensions" },
-	{ "-godot-today", "In the built-in date picker: today's date.", "#godot-extensions" },
-	{ "-godot-outside", "In the built-in date picker: a day that is outside the month shown.", "#godot-extensions" },
+	{ "-godot-gamepad", "Matches the focused element when focus was moved by gamepad navigation. Give it something obvious, since a controller has no pointer.", "#godot-selectors" },
+	{ "-godot-dragging", "Matches the element being dragged.", "#godot-properties" },
+	{ "-godot-drop-target", "Matches the element that accepted a drop by cancelling `dragover`.", "#godot-properties" },
+	{ "-godot-drag-image", "Matches the dragged element while its drag image is captured, so a style sheet can restyle the image.", "#godot-properties" },
+	{ "-godot-inert", "Matches an element the `inert` attribute, a modal dialog or a covered screen took out of focus, hit testing and events.", "#godot-properties" },
+	{ "-godot-modal", "Matches a `<dialog>` that was opened as a modal (the same as `:modal`).", "#godot-properties" },
+	{ "-godot-holding", "Matches an element while the player is holding it to confirm (`-godot-hold-duration`).", "#godot-properties" },
+	{ "-godot-device", "Matches while the player's last device is the argument: `keyboard`, `mouse`, `gamepad`, `touch`, or the pad in use (`xbox`, `playstation`, `switch`, `generic`). Matches the document element, so write it as an ancestor: `:-godot-device(gamepad) .hint`.", "#godot-properties" },
+	{ "-godot-native", "In the user agent style sheet: the browser's native look of a control, dropped by `appearance: none`.", "#godot-properties" },
+	{ "-godot-native-auto", "In the user agent style sheet: the native look of the classic (`appearance: auto`) control only.", "#godot-properties" },
+	{ "-godot-native-base", "In the user agent style sheet: the native look of the customisable (`appearance: base-select`) control only.", "#godot-properties" },
+	{ "-godot-vertical-lr", "In the user agent style sheet: the same as -godot-vertical, for vertical-lr only.", "#godot-properties" },
+	{ "-godot-vertical", "In the user agent style sheet: a pseudo-element or part whose control runs down the page (a vertical writing mode).", "#godot-properties" },
+	{ "-godot-themed", "In the user agent style sheet: the part of the native look an author border or background takes away.", "#godot-properties" },
+	{ "-godot-top-layer", "Matches an element that is in the top layer of the view (a modal dialog, a popover, a full-screen video).", "#godot-properties" },
+	{ "-godot-selected", "In the built-in date picker: the selected day.", "#godot-properties" },
+	{ "-godot-today", "In the built-in date picker: today's date.", "#godot-properties" },
+	{ "-godot-outside", "In the built-in date picker: a day that is outside the month shown.", "#godot-properties" },
 };
 
 struct PartGroup {
@@ -283,7 +282,7 @@ LangNameDoc LangCatalog::get_css_doc(LangCssKind p_kind, const String &p_name) {
 	for (int i = 0; i < count; i++) {
 		if (p_name == table[i].name) {
 			result.description = table[i].description;
-			result.doc_url = get_docs_url(String("HTML-CSS-UI-CSS-Support") + table[i].anchor);
+			result.doc_url = get_docs_url(String("tutorials/ui/html_ui/supported_css.html") + table[i].anchor);
 			return result;
 		}
 	}
@@ -296,7 +295,7 @@ LangNameDoc LangCatalog::get_css_doc(LangCssKind p_kind, const String &p_name) {
 				break;
 			}
 		}
-		result.doc_url = get_docs_url("HTML-CSS-UI-CSS-Support#godot-extensions");
+		result.doc_url = get_docs_url("tutorials/ui/html_ui/supported_css.html#godot-properties");
 	}
 	return result;
 }
@@ -304,7 +303,7 @@ LangNameDoc LangCatalog::get_css_doc(LangCssKind p_kind, const String &p_name) {
 const Vector<LangNameDoc> &LangCatalog::get_custom_property_families() {
 	static Vector<LangNameDoc> families;
 	if (families.is_empty()) {
-		families.push_back(doc("--theme-", "An item of the `Theme` that styles the view, read as `var(--theme-<Type>-<item>)`, for example `var(--theme-Button-font_color)`. A colour is a colour, a constant or a font size is in px.", get_docs_url("HTML-CSS-UI-Manual-Styling-and-Theming")));
+		families.push_back(doc("--theme-", "An item of the `Theme` that styles the view, read as `var(--theme-<Type>-<item>)`, for example `var(--theme-Button-font_color)`. A colour is a colour, a constant or a font size is in px.", get_docs_url("tutorials/ui/theme_stylesheets.html")));
 	}
 	return families;
 }

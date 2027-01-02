@@ -1,6 +1,6 @@
 # Braced GDScript (`.gdb`)
 
-> The user documentation is the wiki's [Braced GDScript](https://github.com/Shane-Gadsby/godotwebgpu/wiki/Braced-GDScript)
+> The user documentation is the manual's [Braced GDScript](https://shane-gadsby.github.io/estragon-docs/tutorials/scripting/gdscript/braced_gdscript.html)
 > section. These pages are the reference it was written from, kept beside the code.
 
 Braced GDScript is GDScript written with `{ }` blocks instead of indentation, in files named `*.gdb`. It is the same

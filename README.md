@@ -47,7 +47,8 @@ shaders. Shaders are converted when you export, so players don't wait for them a
 It runs in Chrome and Edge on the desktop, Chrome on Android, and Firefox on the desktop. Safari is untested. An export can
 carry a WebGL 2 build too, for browsers without WebGPU.
 
-[Exporting with WebGPU](https://github.com/Shane-Gadsby/godotwebgpu/wiki/Engine-Additions-WebGPU-Export) ·
+[Exporting for the web](https://shane-gadsby.github.io/estragon-docs/tutorials/export/exporting_for_web.html) ·
+[How it works, and why](https://github.com/Shane-Gadsby/godotwebgpu/wiki/WebGPU-Renderer) ·
 [Feature by feature comparison, browser support, and performance](webgpu_site/FEATURE_COMPARISON.md)
 
 ### Game UI in HTML and CSS
@@ -56,7 +57,8 @@ An `HtmlView` node draws a page with flexbox, grid, transitions, forms, and game
 engine does the layout and the drawing, so it works the same on the desktop and on the web. The editor has a **UI** screen
 with a live preview, and you script pages from GDScript.
 
-[HTML and CSS UI](https://github.com/Shane-Gadsby/godotwebgpu/wiki/HTML-CSS-UI)
+[HTML UI in the manual](https://shane-gadsby.github.io/estragon-docs/tutorials/ui/html_ui/index.html) ·
+[Why it exists, and how fast it is](https://github.com/Shane-Gadsby/godotwebgpu/wiki/HTML-CSS-UI)
 
 ### Dialogue
 
@@ -80,7 +82,8 @@ node start {
 It comes with six UI templates, translation and voice-over, lip sync, one-off barks, and a tester that plays a conversation
 many times and tells you which lines nobody can reach. It imports Dialogic, Yarn Spinner, Ink, and articy:draft.
 
-[Dialogue](https://github.com/Shane-Gadsby/godotwebgpu/wiki/Dialogue)
+[Dialogue in the manual](https://shane-gadsby.github.io/estragon-docs/tutorials/dialogue/index.html) ·
+[How it was designed](https://github.com/Shane-Gadsby/godotwebgpu/wiki/Dialogue)
 
 ### Box3D physics
 
@@ -88,7 +91,8 @@ many times and tells you which lines nobody can reach. It imports Dialogic, Yarn
 without changes. It has no soft bodies or 6DOF joint, and it warns you when a project asks for something it can't do. You
 can switch back to Jolt in **Project Settings > Physics > 3D**.
 
-[Box3D physics](https://github.com/Shane-Gadsby/godotwebgpu/wiki/Box3D-Physics)
+[Using Box3D physics](https://shane-gadsby.github.io/estragon-docs/tutorials/physics/using_box3d_physics.html) ·
+[Why Box3D](https://github.com/Shane-Gadsby/godotwebgpu/wiki/Box3D-Physics)
 
 ### GDScript with braces
 
@@ -108,7 +112,8 @@ func chase(delta: float) -> float {
 
 The editor converts scripts both ways. There are plugins for Rider and VS Code.
 
-[Braced GDScript](https://github.com/Shane-Gadsby/godotwebgpu/wiki/Braced-GDScript)
+[Braced GDScript in the manual](https://shane-gadsby.github.io/estragon-docs/tutorials/scripting/gdscript/braced_gdscript.html) ·
+[Why braces](https://github.com/Shane-Gadsby/godotwebgpu/wiki/Braced-GDScript)
 
 ### Worlds, light, and people
 
@@ -127,7 +132,8 @@ The editor converts scripts both ways. There are plugins for Rider and VS Code.
 - Player settings (volumes, full screen, language) that save themselves.
 - Hover, click, and drag on any `Node2D`.
 
-The full list, with examples: [Engine additions](https://github.com/Shane-Gadsby/godotwebgpu/wiki/Engine-Additions).
+The full list: [every difference from Godot](https://shane-gadsby.github.io/estragon-docs/about/differences_from_official_godot.html).
+The reasons behind them, and what they cost: [the wiki](https://github.com/Shane-Gadsby/godotwebgpu/wiki).
 
 ## Getting started
 
@@ -159,8 +165,8 @@ Open Anyway**.
 scons platform=linuxbsd target=editor
 ```
 
-Web templates need Emscripten 6.0.12. The details are on the wiki, under
-[Building](https://github.com/Shane-Gadsby/godotwebgpu/wiki/Engine-Additions-Building). If you want to know how the WebGPU
+Web templates need Emscripten 6.0.12. The details are in the manual, under
+[Using the build scripts](https://shane-gadsby.github.io/estragon-docs/engine_details/development/compiling/using_the_build_scripts.html). If you want to know how the WebGPU
 driver works, start with [Architecture and design](webgpu_site/ARCHITECTURE_AND_DESIGN.md).
 
 ## Thanks and licence

@@ -7,11 +7,8 @@ physics engine, or debug a body that falls through, jitters, or never collides.
   nodes. 2D physics is stock Godot. Water buoyancy is in the water guide, not here.
 - **Last checked against:** commit `283b19100ab` (editor build `661bade8a`), 2026-12-22. `docs/agents/tests/check_engine_guides.sh`
   runs every example below and checks every name and default in the lists marked `check:`.
-- **Human docs:** wiki [Box3D Physics](https://github.com/Shane-Gadsby/godotwebgpu/wiki/Box3D-Physics),
-  [Feature Support](https://github.com/Shane-Gadsby/godotwebgpu/wiki/Box3D-Feature-Support),
-  [Differences from Jolt](https://github.com/Shane-Gadsby/godotwebgpu/wiki/Box3D-Differences-from-Jolt),
-  [Project Settings](https://github.com/Shane-Gadsby/godotwebgpu/wiki/Box3D-Project-Settings);
-  docs site <https://shane-gadsby.github.io/estragon-docs/> (search "Using Box3D physics").
+- **Human docs:** [Using Box3D physics](https://shane-gadsby.github.io/estragon-docs/tutorials/physics/using_box3d_physics.html) in the manual;
+  background: wiki [Box3D Physics](https://github.com/Shane-Gadsby/godotwebgpu/wiki/Box3D-Physics).
 - **Tests in the repo:** `webgpu_tests/box3d_backface/run.sh` (two-sided trimeshes, rays from inside),
   `webgpu_tests/box3d_concurrent_queries/run.sh`, `webgpu_tests/buoyancy/run.sh`, and this guide's checker.
 
@@ -241,7 +238,7 @@ equivalent: a non-default value prints the unsupported warning.
 | `PhysicsServer3D.custom_shape_create()` | Returns an invalid RID with an error. | |
 | `hit_back_faces` on ray queries | Not read. | |
 
-Everything else in the wiki's Feature Support table (rigid, kinematic and static bodies, `AnimatableBody3D`, areas with
+Everything else in the manual's list of supported features (rigid, kinematic and static bodies, `AnimatableBody3D`, areas with
 gravity and damping overrides, contact monitoring, custom integrators, constant forces, collision exceptions, axis locks,
 `CharacterBody3D` floors and moving platforms, `RayCast3D`, `ShapeCast3D`) works as in Godot.
 
@@ -250,8 +247,8 @@ gravity and damping overrides, contact monitoring, custom integrators, constant 
 - **A concave shape on a body that moves is unreliable.** Box3D only makes contacts for triangle meshes and height maps
   on static bodies, and warns `Triangle mesh collision on a moving body`. Measured here: a dynamic trimesh box dropped
   from 3 m onto a box floor stopped on it, the same body started 0.5 m above the floor fell for ever (y=-67), and a ball
-  rested on an `AnimatableBody3D` trimesh. The wiki says a moving body's trimesh "collides with nothing"; that is stricter than
-  what was measured, but do not depend on either. Decompose to convex shapes (`MeshInstance3D.create_multiple_convex_collisions()`, or the
+  rested on an `AnimatableBody3D` trimesh. Do not
+  depend on either. Decompose to convex shapes (`MeshInstance3D.create_multiple_convex_collisions()`, or the
   editor's **Mesh > Create Collision Shape** with **Multiple Convex Shapes**).
 - **`ConvexPolygonShape3D` limits:** at most 128 vertices, faces, and edges. Flat or collinear point sets get 0.01 m of
   thickness on each side (warning `Flat convex polygon shape`).

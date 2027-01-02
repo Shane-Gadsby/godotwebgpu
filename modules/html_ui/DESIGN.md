@@ -451,8 +451,8 @@ substituted value (`css_values.h`), 256 sheets loaded by `@import` (`html_view_l
 An+B numbers clamped to +-INT32_MAX and matched in 64 bits (`selectors.cpp`). Fuzzing:
 `tests/fuzz/` (`html_ui_fuzz=yes`, four libFuzzer targets; `corpus/regression` replays in `[HtmlUI][Fuzz]`). Experimental
 API is marked `experimental=""` in the class reference. The deprecation policy (experimental may change with no alias;
-everything else keeps a deprecated alias that warns until 2.0, `view/html_deprecation.{h,cpp}`) is in the wiki
-(HTML-CSS-UI-Deprecation-Policy) and the docs site (`tutorials/ui/html_ui/migrating.rst`). Times in script and in project
+everything else keeps a deprecated alias that warns until 2.0, `view/html_deprecation.{h,cpp}`) is in the
+manual (`tutorials/ui/html_ui/migrating.rst`). Times in script and in project
 settings are milliseconds.
 
 **Recording (task 664).** `HtmlUIRecorder` (`view/html_ui_recorder.{h,cpp}`, in the build only with `html_ui_tester`) writes a play session as an

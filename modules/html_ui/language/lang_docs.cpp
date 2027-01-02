@@ -58,7 +58,7 @@ static String lower(const String &p_text) {
 }
 
 static String doc_url_for(const String &p_anchor = String()) {
-	return LangCatalog::get_docs_url(String("HTML-CSS-UI-CSS-Support") + p_anchor);
+	return LangCatalog::get_docs_url(String("tutorials/ui/html_ui/supported_css.html") + p_anchor);
 }
 
 String LangDocs::support_label(LangSupport p_support) {
@@ -78,19 +78,19 @@ String LangDocs::support_label(LangSupport p_support) {
 String LangDocs::get_property_anchor(LangDocCategory p_category) {
 	switch (p_category) {
 		case LANG_CATEGORY_LAYOUT:
-			return "#box-model-and-layout";
+			return "#properties";
 		case LANG_CATEGORY_FLEX_GRID:
-			return "#flex-and-grid";
+			return "#properties";
 		case LANG_CATEGORY_PAINTING:
-			return "#painting";
+			return "#properties";
 		case LANG_CATEGORY_TEXT:
-			return "#text";
+			return "#properties";
 		case LANG_CATEGORY_COUNTERS:
 			return "#counters-and-list-numbering";
 		case LANG_CATEGORY_ANIMATION:
-			return "#transitions-and-animations";
+			return "#properties";
 		case LANG_CATEGORY_GODOT:
-			return "#godot-extensions";
+			return "#godot-properties";
 		default:
 			return String();
 	}
@@ -286,7 +286,7 @@ LangDocEntry LangDocs::get_pseudo_class(const String &p_name) {
 		e.name = name;
 		e.description = doc.description.is_empty() ? String("A state of this engine's own, not part of CSS.") : doc.description;
 		e.support = LANG_SUPPORT_EXTENSION;
-		e.doc_url = doc.doc_url.is_empty() ? doc_url_for("#godot-extensions") : doc.doc_url;
+		e.doc_url = doc.doc_url.is_empty() ? doc_url_for("#godot-properties") : doc.doc_url;
 		if (name == "-godot-device") {
 			e.syntax = ":-godot-device( keyboard | mouse | gamepad | touch | xbox | playstation | switch | generic )";
 		}
@@ -385,7 +385,7 @@ LangDocEntry LangDocs::get_element(const String &p_tag) {
 		}
 	}
 	const LangDocsData::NameRow *row = find_row(LangDocsData::element_rows, tag, true);
-	return row ? entry_from_row(*row, doc_url_for("#html-elements")) : LangDocEntry();
+	return row ? entry_from_row(*row, LangCatalog::get_docs_url("tutorials/ui/html_ui/supported_html.html")) : LangDocEntry();
 }
 
 LangDocEntry LangDocs::get_attribute(const String &p_tag, const String &p_name) {
@@ -428,7 +428,7 @@ LangDocEntry LangDocs::get_attribute(const String &p_tag, const String &p_name) 
 	if (!row) {
 		return LangDocEntry();
 	}
-	LangDocEntry e = entry_from_row(*row, doc_url_for("#html-elements"));
+	LangDocEntry e = entry_from_row(*row, LangCatalog::get_docs_url("tutorials/ui/html_ui/supported_html.html"));
 	if (name.begins_with("data-") || name.begins_with("aria-")) {
 		e.name = name;
 	}

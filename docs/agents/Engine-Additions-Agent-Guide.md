@@ -11,9 +11,7 @@ instead of writing the same thing by hand: each one replaces a few dozen lines o
   (`HtmlView`), Box3D, braced GDScript, MetaHuman, and the editor have their own guides in this folder.
 - **Last checked against:** commit `283b19100ab` (editor build `661bade8a`), 2026-12-22.
   `docs/agents/tests/check_engine_guides.sh` runs the examples marked with a `res://run/` path and checks every name in the lists.
-- **Human docs:** wiki [Engine Additions](https://github.com/Shane-Gadsby/godotwebgpu/wiki/Engine-Additions) (one page each:
-  Moving-and-Effects, Walking, Floating-Text, Scene-Transitions, Spotlight, Player-Settings, Audio-One-Shots,
-  Node2D-Size-and-Alignment, Node2D-Pointer-Input); docs site <https://shane-gadsby.github.io/estragon-docs/> (search "Moving and effects",
+- **Human docs:** the manual <https://shane-gadsby.github.io/estragon-docs/> (search "Moving and effects",
   "Player settings", "Spatial audio", "Node2D pointer input", "DropZone2D"); the class reference has a page for every class here.
 - **Tests in the repo:** `--test --test-case="*Pointer input*,*Clicks follow z_index*,*Focus moves between*"` and `"*AudioOneShot*"`
   (engine unit tests), `webgpu_tests/audio_rays/` (spatial audio rays), and this guide's checker.
@@ -54,7 +52,7 @@ singleton), `DropZone2D`, `SectionStreamer`, `NamedColorSource`, `AtmosphereTime
 and `AudioOneShotSettings` can. `SceneTransition`, `Spotlight`, `FloatingText`, `Walk2D`, and `CanvasItemMotion` cannot: they are
 handles or static helpers. Their instances still come from `get_tree().transition_to_scene()`, `walk_to()` and
 `translate_to()`, but **`FloatingText.pop()` and `Spotlight.start()` become unreachable if your project declares those
-names**. The wiki says `ClassDB.instantiate("SceneTransition")` reaches the engine's class; it does not (it errors with "cannot
+names**. `ClassDB.instantiate("SceneTransition")` does not reach the engine's class (it errors with "cannot
 be instantiated"). If you need both, name your own class differently.
 
 ## A complete example
