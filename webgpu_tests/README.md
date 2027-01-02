@@ -412,8 +412,8 @@ investigation they feed is `webgpu_notes/TASKS.md` §2.34, and §1 "Experiments 
 cd webgpu_tests/benchmark
 ./run_ramp.sh                                   # every leg, every ramp, 2 runs -> results_ramp/<date>/ (~1 h)
 ./run_ramp.sh --legs webgpu_fp,webgl --ramps draws --repeat 1   # narrow it while iterating
-python3 readme_perf_table.py results_ramp/<date>            # print the README performance table
-python3 readme_perf_table.py results_ramp/<date> --write    # replace it between the perf-table markers in README.md
+python3 readme_perf_table.py results_ramp/<date>            # print the performance table
+python3 readme_perf_table.py results_ramp/<date> --write    # replace it between the perf-table markers in webgpu_site/FEATURE_COMPARISON.md
 ```
 
 Each ramp grows one kind of content until the frame rate falls to the target (`--target-fps`, default 20), and

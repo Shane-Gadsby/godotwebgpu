@@ -1,7 +1,7 @@
 ; html_ui context menu example: a right click (or the Menu key, or Y on a gamepad) opens a popover menu at the pointer, with a
 ; submenu popover, driven from the mouse, the keyboard and the gamepad alike. The menu is built from the popover attribute and
 ; CSS anchor positioning, and flips at the edges of the view; see menu.html and theme.css.
-; Open this folder with the Godot WebGPU editor (the html_ui module is part of the fork). `-- --drive` plays a scripted session.
+; Open this folder with the Estragon editor (the html_ui module is part of the fork). `-- --drive` plays a scripted session.
 
 config_version=5
 

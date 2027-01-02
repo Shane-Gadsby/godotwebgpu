@@ -58,6 +58,18 @@ Comment: Linux AppStream Metadata File
 Copyright: 2017-2022, Rémi Verschelde
 License: CC0-1.0
 
+Files: misc/logo/estragon_*
+ editor/icons/Godot.svg
+ editor/icons/Logo.svg
+ editor/icons/TitleBarLogo.svg
+ main/app_icon.png
+ misc/dist/macos_tools.app/Contents/Resources/GodotLG.icns
+ platform/windows/godot.ico
+ platform/windows/godot_console.ico
+Comment: Estragon logo and icon
+Copyright: 2027, Shane Gadsby
+License: Expat
+
 Files: misc/logo/*
 Comment: Godot Engine logo
 Copyright: 2017, Andrea Calabró

@@ -1,5 +1,5 @@
 ; html_ui drag and drop example: an inventory grid whose items drag between slots and onto a Control, a list you reorder
-; by dragging and a map you pinch to zoom. Open this folder with the Godot WebGPU editor, or run it with
+; by dragging and a map you pinch to zoom. Open this folder with the Estragon editor, or run it with
 ; `--path . -- --demo` to watch it play itself with synthetic input.
 
 config_version=5

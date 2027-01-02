@@ -48,11 +48,11 @@ Patches:
 - `0003-storage-format-fix.patch` ([GH-119342](https://github.com/godotengine/godot/pull/119342))
 - `0004-remove-unused-srv-binding.patch` ([GH-84976](https://github.com/godotengine/godot/pull/84976))
 - `0005-missing-force16-includes.patch` ([GH-125150](https://github.com/godotengine/godot/pull/125150))
-- `0006-webgpu-no-image-atomics.patch` (Godot WebGPU fork only: `NO_IMAGE_ATOMICS`
+- `0006-webgpu-no-image-atomics.patch` (this fork only: `NO_IMAGE_ATOMICS`
   storage-buffer forms of the SPD global atomic and the reconstructed previous
   depth, `SPD_NO_WAVE_OPERATIONS`, and a fixed `rgba16f` upscaled output, since
   WGSL has neither texture atomics nor formatless storage textures)
-- `0007-godot-reactive-mask-from-alpha.patch` (Godot WebGPU fork only:
+- `0007-godot-reactive-mask-from-alpha.patch` (this fork only:
   `FFX_FSR2_OPTION_GODOT_REACTIVE_MASK_FROM_ALPHA` makes `LoadReactiveMask()` read the
   reactivity from the alpha of the color buffer Godot binds, instead of `.r` through
   an alpha-swizzled view, since WebGPU texture views cannot swizzle)

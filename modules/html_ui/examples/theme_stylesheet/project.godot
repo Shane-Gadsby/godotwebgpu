@@ -1,6 +1,6 @@
 ; One style sheet (style.css) styles the project's Theme, so the native Controls, and an HtmlView page, share it.
 ; theme.tres is the project theme (gui/theme/custom); its `stylesheet` is style.css. Edit style.css and save: the editor's
-; Theme editor, this scene in the editor and a running game all follow it. Open this folder with the Godot WebGPU editor.
+; Theme editor, this scene in the editor and a running game all follow it. Open this folder with the Estragon editor.
 
 config_version=5
 

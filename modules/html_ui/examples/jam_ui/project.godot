@@ -1,5 +1,5 @@
 ; html_ui jam UI example: menu, HUD, inventory, options and leaderboard built with HtmlView.
-; Open this folder with the Godot WebGPU editor (the html_ui module is part of the fork).
+; Open this folder with the Estragon editor (the html_ui module is part of the fork).
 
 config_version=5
 

@@ -1000,7 +1000,7 @@
 			<description>
 				Sets what the canvas item does in 2D global illumination (see [member ProjectSettings.rendering/2d/gi/enabled]): [constant CANVAS_ITEM_GI_MODE_NONE] (the default) leaves it out, [constant CANVAS_ITEM_GI_MODE_EMITTER] makes it send out light (its [code]EMISSION[/code], see [CanvasTexture] and canvas item shaders) without blocking any, [constant CANVAS_ITEM_GI_MODE_OCCLUDER] makes it block light by its alpha and send back a little of its color (see [member ProjectSettings.rendering/2d/gi/occluder_bounce]), and [constant CANVAS_ITEM_GI_MODE_BOTH] does both. Every canvas item takes the resulting indirect light (see [member LightingEnvironment2D.gi_enabled]), whatever its mode. Equivalent to [member CanvasItem.gi_mode].
 				Items that are clipped (by [member CanvasItem.clip_children] or a clipping parent), in a [CanvasGroup], or that read the screen texture are left out of the capture.
-				[b]Note:[/b] 2D global illumination is specific to Godot WebGPU. On the [b]Compatibility[/b] renderer it needs floating point color buffers and does nothing without them.
+				[b]Note:[/b] 2D global illumination is specific to Estragon. On the [b]Compatibility[/b] renderer it needs floating point color buffers and does nothing without them.
 			</description>
 		</method>
 		<method name="canvas_item_set_instance_shader_parameter">

@@ -1,6 +1,6 @@
 ; One style sheet (style.css), several looks: @media (prefers-color-scheme: dark) and [data-theme="..."] blocks are theme variants, switched with
 ; ThemeDB.set_theme_variant() for the native Controls and every HtmlView together; ThemeDB.set_root_font_scale() scales every rem.
-; Project > Tools > Preview Theme Variant shows each one in the editor. Open this folder with the Godot WebGPU editor.
+; Project > Tools > Preview Theme Variant shows each one in the editor. Open this folder with the Estragon editor.
 
 config_version=5
 

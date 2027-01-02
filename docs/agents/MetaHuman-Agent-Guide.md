@@ -1,6 +1,6 @@
 # MetaHuman importer: agent guide
 
-For an AI coding agent that imports an Epic MetaHuman export into a Godot WebGPU project, drives its face and body, or tunes its hair.
+For an AI coding agent that imports an Epic MetaHuman export into an Estragon project, drives its face and body, or tunes its hair.
 
 - **Scope:** the importer (`modules/metahuman/`), its import options and its four runtime classes. How to light or render the
   character is in the rendering guide. The licence of the character is Epic's, not ours: tell the user to read it before they ship one.

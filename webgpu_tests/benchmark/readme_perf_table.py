@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Turn a load-ramp result (run_ramp.sh) into the README's performance table.
+"""Turn a load-ramp result (run_ramp.sh) into the performance table of webgpu_site/FEATURE_COMPARISON.md.
 
     python3 readme_perf_table.py <results_ramp/<date> dir> [--write] [--readme PATH]
 
 Prints the Markdown by default. --write replaces the text between `<!-- perf-table:begin -->` and
-`<!-- perf-table:end -->` in README.md (the repo root's, or --readme) and leaves everything outside the markers alone.
+`<!-- perf-table:end -->` in webgpu_site/FEATURE_COMPARISON.md (or --readme) and leaves everything outside the markers alone.
 """
 
 import os
@@ -106,7 +106,9 @@ def table(result_dir):
 def main(argv):
     write = "--write" in argv
     argv = [a for a in argv if a != "--write"]
-    readme = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "README.md")
+    readme = os.path.join(
+        os.path.dirname(os.path.abspath(__file__)), "..", "..", "webgpu_site", "FEATURE_COMPARISON.md"
+    )
     if "--readme" in argv:
         i = argv.index("--readme")
         readme = argv[i + 1]

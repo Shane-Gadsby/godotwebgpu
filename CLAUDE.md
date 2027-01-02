@@ -6,7 +6,7 @@ you read it yourself.
 
 ## Project
 
-[Godot WebGPU](https://github.com/Shane-Gadsby/godotwebgpu): a fork of Godot Engine with a WebGPU rendering driver
+[Estragon](https://github.com/Shane-Gadsby/godotwebgpu): a fork of Godot Engine with a WebGPU rendering driver
 (`drivers/webgpu/`) as a browser export target. It targets **Forward+ (Clustered)** through Emscripten and the `emdawnwebgpu` port.
 The fork also adds Box3D physics (the default 3D engine), braced GDScript (`.gdb`), HTML and CSS UI, a MetaHuman importer and more.
 

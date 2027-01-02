@@ -1,6 +1,6 @@
 ; One variable, --accent, drives the native Controls, an HtmlView page, a 2D sprite, a shader uniform, particles, a 3D material and a
 ; light. The button cycles it with ThemeDB.set_style_variable("--accent", colour); everything that reads it follows in the same call.
-; Open this folder with the Godot WebGPU editor. The links are made in the inspector (the small button at the right of a colour or
+; Open this folder with the Estragon editor. The links are made in the inspector (the small button at the right of a colour or
 ; number row) or from script (ThemeDB.link_property); they are stored in the scene as `metadata/_stylesheet_links`.
 
 config_version=5

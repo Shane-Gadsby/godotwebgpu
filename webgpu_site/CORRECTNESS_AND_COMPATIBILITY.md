@@ -1,4 +1,4 @@
-# Godot WebGPU Backend: Correctness & Compatibility
+# Estragon WebGPU Backend: Correctness & Compatibility
 
 ## Ship-Readiness Summary
 

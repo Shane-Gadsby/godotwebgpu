@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Load-ramp benchmark: the source of the README's performance table (readme_perf_table.py turns a result into it).
+# Load-ramp benchmark: the source of webgpu_site/FEATURE_COMPARISON.md's performance table (readme_perf_table.py turns a result into it).
 #
 # Each ramp grows one kind of content until the frame rate falls to the target (default 20 fps) and reports how much
 # content that took (N). Comparing N across legs gives "WebGPU carried 3.2x the draw-call load of WebGL at 20 fps",
@@ -295,6 +295,6 @@ echo "total $(( $(date +%s) - T_ALL )) s"
 
 python3 "$HERE/summarize_ramp.py" --note "$NOTE" "$OUT" >"$OUT/ramp_summary.md"
 echo "summary: $OUT/ramp_summary.md"
-echo "README table: python3 $HERE/readme_perf_table.py $OUT [--write]"
+echo "Performance table: python3 $HERE/readme_perf_table.py $OUT [--write]"
 [[ -n "$ABORT" ]] && exit 3
 exit 0

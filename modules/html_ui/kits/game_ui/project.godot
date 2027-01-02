@@ -1,4 +1,4 @@
-; The game UI kit's demo project: every screen of ui_kit/ wired to a small fake game. Open it with the Godot WebGPU editor (the
+; The game UI kit's demo project: every screen of ui_kit/ wired to a small fake game. Open it with the Estragon editor (the
 ; html_ui module is part of the fork). The UI kit is the ui_kit/ folder: copy it into a project, or use Project > Tools > Add UI Kit.
 
 config_version=5

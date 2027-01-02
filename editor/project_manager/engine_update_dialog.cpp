@@ -704,7 +704,7 @@ void EngineUpdateDialog::_notification(int p_what) {
 EngineUpdateDialog::EngineUpdateDialog() {
 	// EngineUpdateLabel, the parent, does not translate its own text.
 	set_auto_translate_mode(AUTO_TRANSLATE_MODE_ALWAYS);
-	set_title(TTRC("Update Godot WebGPU"));
+	set_title(TTRC("Update Estragon"));
 	set_hide_on_ok(false);
 	set_close_on_escape(false);
 

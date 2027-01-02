@@ -1,4 +1,4 @@
-# Copilot Instructions: Godot WebGPU Backend
+# Copilot Instructions: Estragon WebGPU Backend
 
 ## Project Goal
 

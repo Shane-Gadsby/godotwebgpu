@@ -1,6 +1,6 @@
 ; html_ui screens and input example: a pause menu with a modal confirm dialog, a settings screen pushed on a
 ; HtmlScreenStack, and an action bar of <godot-input> prompts that follow the device in use.
-; Open this folder with the Godot WebGPU editor (the html_ui module is part of the fork).
+; Open this folder with the Estragon editor (the html_ui module is part of the fork).
 
 config_version=5
 

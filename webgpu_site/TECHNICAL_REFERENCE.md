@@ -1,4 +1,4 @@
-# Godot WebGPU Backend: Technical Reference
+# Estragon WebGPU Backend: Technical Reference
 
 ## 1. Driver Core: Object Model & Resource Management
 

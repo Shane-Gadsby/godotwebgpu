@@ -1,4 +1,4 @@
-# Agent guides for the Godot WebGPU fork
+# Agent guides for the Estragon fork
 
 Guides for coding agents that build games with this fork, or change it. Each one covers an area where the fork differs
 from official Godot or adds something official Godot does not have. Each guide gives:

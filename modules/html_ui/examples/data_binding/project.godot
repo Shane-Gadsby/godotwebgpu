@@ -1,5 +1,5 @@
 ; html_ui data binding example: a health bar and an inventory list that read a GDScript model through bind:* attributes.
-; Open this folder with the Godot WebGPU editor (the html_ui module is part of the fork).
+; Open this folder with the Estragon editor (the html_ui module is part of the fork).
 
 config_version=5
 

@@ -1,4 +1,4 @@
-# Godot WebGPU: Frequently Asked Questions
+# Estragon: Frequently Asked Questions
 
 ## General / Getting Started
 
@@ -64,7 +64,7 @@ WebGPU provides an asynchronous GPU API, which prevents the frame-stalling pipel
 
 ### 7. How does WebGPU performance compare to native?
 
-The current measurement is the load-ramp benchmark (2026-10-26, `webgpu_tests/benchmark/run_ramp.sh`, `README.md`'s performance table): each leg adds one kind of content until it falls to 20 fps. On an RTX 4080 SUPER in Chrome, WebGPU Forward+ carries 0.45x native Vulkan's draw calls, 0.75x its moving nodes, 0.67x its full-screen fill, 0.99x its shadowed PBR spheres and 0.31x its particle emitters; against stock WebGL it carries 1.23x the draw calls, 1.61x the moving nodes and 1.50x the particle emitters, but 0.67x the fill (`webgpu_notes/TASKS.md` §2.30 lists the open questions). Earlier fps comparisons with WebGL were held at the display's refresh rate and could not separate the two.
+The current measurement is the load-ramp benchmark (2026-10-26, `webgpu_tests/benchmark/run_ramp.sh`, the performance table in [Feature comparison](FEATURE_COMPARISON.md)): each leg adds one kind of content until it falls to 20 fps. On an RTX 4080 SUPER in Chrome, WebGPU Forward+ carries 0.45x native Vulkan's draw calls, 0.75x its moving nodes, 0.67x its full-screen fill, 0.99x its shadowed PBR spheres and 0.31x its particle emitters; against stock WebGL it carries 1.23x the draw calls, 1.61x the moving nodes and 1.50x the particle emitters, but 0.67x the fill (`webgpu_notes/TASKS.md` §2.30 lists the open questions). Earlier fps comparisons with WebGL were held at the display's refresh rate and could not separate the two.
 
 The history, measured on Forward Mobile scenes before the Forward+ port, where the problem was call overhead:
 - Initial unoptimized: 3.25x slower than native

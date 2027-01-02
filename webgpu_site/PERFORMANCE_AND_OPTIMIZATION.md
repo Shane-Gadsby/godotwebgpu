@@ -1,6 +1,6 @@
-# Godot WebGPU Backend: Performance & Optimisation
+# Estragon WebGPU Backend: Performance & Optimisation
 
-> **Current cross-platform numbers:** the load-ramp benchmark (2026-10-26, section below; `README.md`'s performance
+> **Current cross-platform numbers:** the load-ramp benchmark (2026-10-26, section below; `FEATURE_COMPARISON.md`'s performance
 > table is generated from it). The older fps matrix (`benchmark/run_matrix.sh`, `webgpu_notes/TASKS.md` §2.17) could not
 > compare WebGPU with WebGL: every web column, WebGL's included, sat at the 165 Hz display cap.
 

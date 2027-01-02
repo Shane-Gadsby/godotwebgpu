@@ -1,6 +1,6 @@
 ; html_ui data binding example, part two: handler arguments from the row (on:click="select(item.id)"), {{ }} interpolation,
 ; two-way rows (a field of the row, and a bare row variable), bind:html and case-preserving class names.
-; Open this folder with the Godot WebGPU editor (the html_ui module is part of the fork).
+; Open this folder with the Estragon editor (the html_ui module is part of the fork).
 
 config_version=5
 

@@ -223,7 +223,7 @@ jobs:
           tag_name: main-${{ github.sha }}
           # The version leads, so two drafts from different engine versions cannot be
           # told apart only by their commit hashes.
-          name: Godot WebGPU ${{ steps.version.outputs.version }} @ ${{ github.sha }}
+          name: Estragon ${{ steps.version.outputs.version }} @ ${{ github.sha }}
           draft: true
           body: |
             ${{ steps.apple.outputs.note }}Editors for Linux, macOS (universal) and Windows, the export templates as one `.tpz`

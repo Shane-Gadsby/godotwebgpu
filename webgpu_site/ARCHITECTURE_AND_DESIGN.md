@@ -1,8 +1,8 @@
-# Godot WebGPU Backend: Architecture & Design
+# Estragon WebGPU Backend: Architecture & Design
 
 ## Executive Summary
 
-The Godot WebGPU backend is a complete implementation of Godot's `RenderingDeviceDriver` interface targeting the browser's WebGPU API. It enables Godot 4.8 games to run in the browser with the Forward+ (Clustered) renderer, at parity with native Vulkan on every Forward+ feature WebGPU can express (82 matrix arms, `webgpu_notes/TASKS.md` §4.39), despite WebGPU's fundamentally different execution model. Adapters with fewer than 48 sampled textures per stage fall back to Forward Mobile, the renderer this backend first shipped with on Godot 4.6.2.
+Estragon's WebGPU backend is a complete implementation of Godot's `RenderingDeviceDriver` interface targeting the browser's WebGPU API. It enables Godot 4.8 games to run in the browser with the Forward+ (Clustered) renderer, at parity with native Vulkan on every Forward+ feature WebGPU can express (82 matrix arms, `webgpu_notes/TASKS.md` §4.39), despite WebGPU's fundamentally different execution model. Adapters with fewer than 48 sampled textures per stage fall back to Forward Mobile, the renderer this backend first shipped with on Godot 4.6.2.
 
 The implementation spans ~11,000 lines of driver-specific code across 8 files under `drivers/webgpu/`, plus ~6,000 lines of C++ SPIR-V preprocessing and SPIRV-Cross's WGSL backend (vendored and patched locally) linked directly into the engine WASM, ~1,200 lines of rendering server modifications, and ~400 lines of platform/web integration. It achieves functional parity with the Mobile renderer path while working within WebGPU's constraints: no push constants, no combined image-samplers, async-only buffer mapping, no explicit barriers, and limited format support.
 

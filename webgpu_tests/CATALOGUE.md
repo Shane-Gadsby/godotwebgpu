@@ -856,9 +856,9 @@ webgpu_tests/water_fog/run.sh
 # not (npm install once; ~5 min; AUDIO_RAYS_THREADS=<n> for the scaling sweep). The source of SPATIAL_AUDIO_DESIGN.md §2:
 webgpu_tests/audio_rays/run.sh
 
-# Load-ramp benchmark -- the source of README.md's performance table: each ramp adds content until 20 fps, on native
+# Load-ramp benchmark -- the source of webgpu_site/FEATURE_COMPARISON.md's performance table: each ramp adds content until 20 fps, on native
 # Vulkan/Compatibility, stock WebGL 4.7.2, WebGPU Mobile/Forward+ and Firefox (~63 min, needs an idle real GPU), then
-# regenerate the table between README.md's perf-table markers (never hand-edit it):
+# regenerate the table between that page's perf-table markers (never hand-edit it):
 cd webgpu_tests/benchmark && ./run_ramp.sh && python3 readme_perf_table.py results_ramp/<date> --write
 
 # Release preflight, once before a pull request to main (task 666; building.md "Release preflight"): in pool worktrees through bq on
