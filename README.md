@@ -4,7 +4,7 @@
 
 <p align="center">
   <b>Godot 4.8 with the extras built in.</b><br>
-  Forward+ in the browser, game UI in HTML and CSS, a dialogue system, Box3D physics, water, weather and a real camera.
+  Forward+ in the browser, game UI in HTML and CSS, a dialogue system, Box3D physics, water, weather, and a real camera.
 </p>
 
 <p align="center">
@@ -15,13 +15,13 @@
 </p>
 
 Estragon is a fork of [Godot Engine](https://godotengine.org). It's the editor you know, with the same nodes, the same
-GDScript and the same project files, plus a set of systems you'd otherwise build yourself or piece together from add-ons.
+GDScript, and the same project files, plus a set of systems you'd otherwise build yourself or piece together from add-ons.
 
 It started as **Godot WebGPU**, a fork that brought Godot's desktop renderer to the browser. It still does that, but most of
 what's in it now has nothing to do with the web, so it has a new name. In the play, Estragon is one of the two friends who
 wait for Godot. (It's also French for tarragon, hence the sprig in the hat.)
 
-> The repository, the downloads and some pages still say `godotwebgpu`. It's the same project.
+> The repository, the downloads, and some pages still say `godotwebgpu`. It's the same project.
 
 ## What you get over stock Godot
 
@@ -29,11 +29,11 @@ wait for Godot. (It's also French for tarragon, hence the sprig in the hat.)
 | --- | --- | --- |
 | **3D on the web** | Compatibility renderer, on WebGL 2 | Forward+ or Mobile on WebGPU, with WebGL 2 as an optional fallback |
 | **Game UI** | Control nodes | Control nodes, or pages in HTML and CSS |
-| **Dialogue** | Add-ons | Built in: a text format, a graph editor, voice-over, translation and testing |
+| **Dialogue** | Add-ons | Built in: a text format, a graph editor, voice-over, translation, and testing |
 | **3D physics** | Jolt in new projects | Box3D in new projects; Jolt and Godot Physics are still there |
 | **GDScript** | Indentation | Indentation, or `{ }` blocks in `.gdb` files. Mix them freely |
 | **Water, terrain, weather** | Add-ons | Nodes for all three |
-| **Camera** | Exposure and depth of field | Lens, film grain, LUTs, white balance, motion blur, metering and more |
+| **Camera** | Exposure and depth of field | Lens, film grain, LUTs, white balance, motion blur, metering, and more |
 | **Updates** | Download by hand | **Update and Restart** swaps the editor and its export templates together |
 
 ## The systems
@@ -41,18 +41,18 @@ wait for Godot. (It's also French for tarragon, hence the sprig in the hat.)
 ### Forward+ in the browser
 
 Stock Godot can only use its simplest renderer on the web. Estragon has a WebGPU driver, so a web export runs the same
-renderer as your desktop build: SDFGI, VoxelGI, volumetric fog, screen-space reflections, TAA, GPU particles and compute
+renderer as your desktop build: SDFGI, VoxelGI, volumetric fog, screen-space reflections, TAA, GPU particles, and compute
 shaders. Shaders are converted when you export, so players don't wait for them at the first start.
 
 It runs in Chrome and Edge on the desktop, Chrome on Android, and Firefox on the desktop. Safari is untested. An export can
 carry a WebGL 2 build too, for browsers without WebGPU.
 
 [Exporting with WebGPU](https://github.com/Shane-Gadsby/godotwebgpu/wiki/Engine-Additions-WebGPU-Export) ·
-[Feature by feature comparison, browser support and performance](webgpu_site/FEATURE_COMPARISON.md)
+[Feature by feature comparison, browser support, and performance](webgpu_site/FEATURE_COMPARISON.md)
 
 ### Game UI in HTML and CSS
 
-An `HtmlView` node draws a page with flexbox, grid, transitions, forms and gamepad focus. There's no browser inside: the
+An `HtmlView` node draws a page with flexbox, grid, transitions, forms, and gamepad focus. There's no browser inside: the
 engine does the layout and the drawing, so it works the same on the desktop and on the web. The editor has a **UI** screen
 with a live preview, and you script pages from GDScript.
 
@@ -78,13 +78,13 @@ node start {
 ```
 
 It comes with six UI templates, translation and voice-over, lip sync, one-off barks, and a tester that plays a conversation
-many times and tells you which lines nobody can reach. It imports Dialogic, Yarn Spinner, Ink and articy:draft.
+many times and tells you which lines nobody can reach. It imports Dialogic, Yarn Spinner, Ink, and articy:draft.
 
 [Dialogue](https://github.com/Shane-Gadsby/godotwebgpu/wiki/Dialogue)
 
 ### Box3D physics
 
-[Box3D](https://github.com/erincatto/box3d) is the 3D engine by the author of Box2D. Your bodies, areas and joints use it
+[Box3D](https://github.com/erincatto/box3d) is the 3D engine by the author of Box2D. Your bodies, areas, and joints use it
 without changes. It has no soft bodies or 6DOF joint, and it warns you when a project asks for something it can't do. You
 can switch back to Jolt in **Project Settings > Physics > 3D**.
 
@@ -110,28 +110,28 @@ The editor converts scripts both ways. There are plugins for Rider and VS Code.
 
 [Braced GDScript](https://github.com/Shane-Gadsby/godotwebgpu/wiki/Braced-GDScript)
 
-### Worlds, light and people
+### Worlds, light, and people
 
-- **Water, terrain, weather and sky:** water surfaces with buoyancy, heightmap terrain, and rain that leaves things wet.
-- **2D lighting:** light shapes, soft shadows, emission, global illumination and more than 15 lights on one object.
-- **The camera:** it behaves like a real one, from sensor size and bokeh shape to film grain, LUTs and white balance.
-- **Materials:** sheen, iridescence, tinted volume and layered clear coat.
+- **Water, terrain, weather, and sky:** water surfaces with buoyancy, heightmap terrain, and rain that leaves things wet.
+- **2D lighting:** light shapes, soft shadows, emission, global illumination, and more than 15 lights on one object.
+- **The camera:** it behaves like a real one, from sensor size and bokeh shape to film grain, LUTs, and white balance.
+- **Materials:** sheen, iridescence, tinted volume, and layered clear coat.
 - **Sound:** 3D sound that finds its way round corners and through doorways.
-- **MetaHumans** (experimental): import one with its face rig, clothing and hair.
+- **MetaHumans** (experimental): import one with its face rig, clothing, and hair.
 
 ### Small things you'd miss
 
 - Drop several files or nodes onto an array at once.
-- Give new scripts, scenes and materials default folders, per project.
-- Floating damage numbers, scene transitions, tutorial spotlights and click-to-walk, in one call each.
+- Give new scripts, scenes, and materials default folders, per project.
+- Floating damage numbers, scene transitions, tutorial spotlights, and click-to-walk, in one call each.
 - Player settings (volumes, full screen, language) that save themselves.
-- Hover, click and drag on any `Node2D`.
+- Hover, click, and drag on any `Node2D`.
 
 The full list, with examples: [Engine additions](https://github.com/Shane-Gadsby/godotwebgpu/wiki/Engine-Additions).
 
 ## Getting started
 
-1. Download the editor for Linux, Windows or macOS from the
+1. Download the editor for Linux, Windows, or macOS from the
    **[latest release](https://github.com/Shane-Gadsby/godotwebgpu/releases/latest)**, and unpack it.
 2. Open your project. **Make a copy first**, or commit it: some defaults differ, and
    [moving from official Godot](https://apps.gakkle.com/godot-docs/tutorials/migrating/moving_from_official_godot.html) says which.
@@ -147,7 +147,7 @@ Open Anyway**.
   applies to everything that isn't listed as different.
 - **You can go back.** A project that doesn't use the extras opens in stock Godot again. One that uses them needs those
   parts replaced first.
-- **It's a small project.** Linux with an NVIDIA card gets the most testing. macOS, Windows and Safari get less, so please
+- **It's a small project.** Linux with an NVIDIA card gets the most testing. macOS, Windows, and Safari get less, so please
   [report what breaks](https://github.com/Shane-Gadsby/godotwebgpu/issues).
 
 ## Building it yourself

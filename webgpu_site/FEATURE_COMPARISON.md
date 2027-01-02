@@ -1,7 +1,7 @@
-# Feature comparison: native, WebGL and WebGPU
+# Feature comparison: native, WebGL, and WebGPU
 
 What a web export made with Estragon can do, next to a desktop build and to stock Godot's web export: browsers, rendering
-features, performance and audio. In short, and for everything else Estragon adds, see the [README](../README.md).
+features, performance, and audio. In short, and for everything else Estragon adds, see the [README](../README.md).
 
 ## Browser support
 
@@ -20,16 +20,16 @@ an export does about that:
 | --- | --- | --- |
 | **WebGPU** (the default) | The project's own renderer, Forward+ or Mobile, on WebGPU. A browser without WebGPU shows an error. | `web*` |
 | **WebGL 2 (Compatibility)** | The Compatibility renderer on WebGL 2, whatever the project's web renderer says. No shader baking, no shader packs; VRAM compression as in stock Godot. | `web_webgl*` |
-| **WebGPU with WebGL 2 fallback** | Both builds in one export with one main `.pck`. The page asks for a WebGPU adapter and runs WebGPU on a hardware one; with no WebGPU, no adapter, a software ("fallback") adapter or a device that cannot be created, it runs the WebGL 2 build with Compatibility, and prints one console line saying which renderer and why. | both |
+| **WebGPU with WebGL 2 fallback** | Both builds in one export with one main `.pck`. The page asks for a WebGPU adapter and runs WebGPU on a hardware one; with no WebGPU, no adapter, a software ("fallback") adapter, or a device that cannot be created, it runs the WebGL 2 build with Compatibility, and prints one console line saying which renderer and why. | both |
 
 The WebGL 2 templates are separate builds of the engine (`webgpu=no opengl3=yes`), so a WebGPU export carries no GLES3 code
 and a WebGL 2 export no WebGPU driver. In a fallback export the WebGPU shader packs are downloaded only on the WebGPU path,
 and the texture pack (BC or ETC2/ASTC) is chosen from the formats of whichever renderer runs. Compatibility lacks Forward+
-features such as VoxelGI, SDFGI, screen-space reflections and ambient occlusion, volumetric fog, TAA and compute shaders in
+features such as VoxelGI, SDFGI, screen-space reflections and ambient occlusion, volumetric fog, TAA, and compute shaders in
 scripts; the export warns about the ones the project uses. `?godot_renderer=webgl` or `?godot_renderer=webgpu` in the
 page's address forces one renderer of a fallback export.
 
-## Compatibility: native, WebGL and WebGPU
+## Compatibility: native, WebGL, and WebGPU
 
 "WebGL 2" is stock Godot's web export (Compatibility renderer). "WebGPU" is this fork's web export.
 
@@ -62,7 +62,7 @@ column is the Compatibility renderer, from Godot's
 | Feature | Native (Vulkan) | WebGL 2 (stock Godot) | WebGPU (this fork) |
 | --- | :---: | :---: | :---: |
 | **Lights and shadows** | | | |
-| Directional, omni and spot lights, negative lights, specular | ✔ | ✔ | ✔ |
+| Directional, omni, and spot lights, negative lights, specular | ✔ | ✔ | ✔ |
 | Directional shadows, CSM splits, shadow blur | ✔ | ✔ | ✔ |
 | Omni shadows (cube and dual paraboloid), spot shadows | ✔ | ✔ | ✔ |
 | Soft shadows (PCSS) | ✔ | ✘ | ✔ |
@@ -79,11 +79,11 @@ column is the Compatibility renderer, from Godot's
 | Ambient and sky light, procedural sky | ✔ | ✔ | ✔ |
 | Tonemapping, exposure, adjustments, colour correction LUT | ✔ | ✔ | ✔ |
 | Depth fog, height fog, aerial perspective | ✔ | ✔ | ✔ |
-| Volumetric fog, FogVolume nodes and fog shaders | ✔ | ✘ | ✔ |
+| Volumetric fog, FogVolume nodes, and fog shaders | ✔ | ✘ | ✔ |
 | Glow, glow map | ✔ | ✔ | ✔ |
 | SSAO | ✔ | ✔ | ✔ |
 | SSR | ✔ | ✘ | ✔ |
-| **Post-processing, antialiasing and scaling** | | | |
+| **Post-processing, antialiasing, and scaling** | | | |
 | Depth of field (near and far) | ✔ | ✘ | ✔ |
 | Auto exposure | ✔ | ✘ | ✔ |
 | TAA | ✔ | ✘ | ✔ |
@@ -96,8 +96,8 @@ column is the Compatibility renderer, from Godot's
 | **Materials** | | | |
 | Normal maps, emission, rim, clearcoat, anisotropy, backlight | ✔ | ✔ | ✔ |
 | Height maps (parallax), triplanar mapping | ✔ | ✔ | ✔ |
-| Alpha blend, scissor and hash, proximity and distance fade | ✔ | ✔ | ✔ |
-| Refraction, `DEPTH_TEXTURE` and screen textures | ✔ | ✔ | ✔ |
+| Alpha blend, scissor, and hash, proximity and distance fade | ✔ | ✔ | ✔ |
+| Refraction, `DEPTH_TEXTURE`, and screen textures | ✔ | ✔ | ✔ |
 | Subsurface scattering | ✔ | ✘ | ✔ |
 | Stencil modes (outline, x-ray), bent normal maps | ✔ | ✔ | ✔ |
 | Texture arrays indexed at run time | ✔ | ✔ | ✔ |
@@ -111,9 +111,9 @@ column is the Compatibility renderer, from Godot's
 | Wireframe debug draw | ✔ | ✘ | ✘ (draws filled) |
 
 The matrix leaves out only what WebGPU itself lacks: multiview (XR), variable rate shading, and MSAA 2x and 8x. It
-also covers this fork's camera white balance, and a single NaN pixel fed through depth of field, glow, SSR and auto
+also covers this fork's camera white balance, and a single NaN pixel fed through depth of field, glow, SSR, and auto
 exposure: in this fork each of those effects counts a non-finite colour as black, natively and on the web, where stock
-Godot spreads one bad pixel into a black bokeh shape, a glow blob or a blank frame.
+Godot spreads one bad pixel into a black bokeh shape, a glow blob, or a blank frame.
 
 ## Performance
 
@@ -158,12 +158,12 @@ driver. Tests compare it sample by sample with ports of the native code, and end
 | --- | :---: | :---: | :---: |
 | 5.1 and 7.1 volume vectors | ✔ | ✔ | ✔ |
 | Loop modes (forward, ping-pong, backward) | ✔ | ✔ | ✔ |
-| Volume ramps, fades on pause, resume and stop | ✔ | ✔ | ✔ |
+| Volume ramps, fades on pause, resume, and stop | ✔ | ✔ | ✔ |
 | Bus routing (solo, mute, sends, moving buses) | ✔ | ✔ | ✔ |
 | 3D attenuation and the high-shelf filter | ✔ | ✔ | ✔ |
 | Pitch scale, including polyphonic streams | ✔ | ✔ | ✔ |
-| Playback position after loops, seeks and pauses | ✔ | ✔ | ✔ |
-| Bus effects (reverb, EQ, compressor and others) | ✔ | ✔ | ✘ (warns) |
+| Playback position after loops, seeks, and pauses | ✔ | ✔ | ✔ |
+| Bus effects (reverb, EQ, compressor, and others) | ✔ | ✔ | ✘ (warns) |
 | Capture and spectrum analysis | ✔ | ✔ | ✘ |
 | Streaming long files | ✔ | ✔ | ✘ (decoded whole; warns over 30 s) |
 | Generators, microphone, script streams | ✔ | ✔ | Uses Stream |
