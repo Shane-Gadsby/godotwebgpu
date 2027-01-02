@@ -71,7 +71,7 @@
 		<signal name="finished">
 			<param index="0" name="arrived" type="bool" />
 			<description>
-				Emitted once, at the end. [param arrived] is [code]false[/code] if there was no way there, or if it was cancelled, sent elsewhere or freed. [method get_status] tells which.
+				Emitted once, at the end. [param arrived] is [code]false[/code] if there was no way there, or if it was cancelled, sent elsewhere, or freed. [method get_status] tells which.
 			</description>
 		</signal>
 	</signals>

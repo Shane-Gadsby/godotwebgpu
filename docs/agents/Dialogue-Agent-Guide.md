@@ -4,13 +4,13 @@ For an AI coding agent writing a game on this fork. Read it before you write or 
 from code, show one in an `HtmlView`, or build an editor or tool that edits dialogue.
 
 - **Scope:** the dialogue module (`modules/dialogue/`): `.talk` and `.cast` files, `DialogueResource`, `DialogueRunner`, the script
-  editor support, the graph editor, the checker, barks (`DialogueBarks`, `DialogueActor`, section 9), translations and voice-over
+  editor support, the graph editor, the checker, barks (`DialogueBarks`, `DialogueActor`, section 9), translations, and voice-over
   (section 10), default staging (`DialogueStaging`, section 11), lip sync (`DialogueLipSync`, section 12), the review tools (the
-  fuzzer and coverage, the choice analytics signal and the story diff, section 13), importers for Dialogic, Yarn, Ink and articy:draft
+  fuzzer and coverage, the choice analytics signal and the story diff, section 13), importers for Dialogic, Yarn, Ink, and articy:draft
   files (section 14) and the kit's six dialogue templates (`modules/html_ui/kits/game_ui/ui_kit/screens/talk*.*`, section 4).
 - **Human docs:** the class reference (`DialogueResource`, `DialogueRunner`, `DialogueBarks`, `DialogueActor`, `DialogueVoiceBank`,
   `DialogueLocalisation`, `DialogueStaging`, `DialogueLipSync`, `DialogueLipSyncTrack`, `DialogueFuzzer`, `DialogueDiff`, `DialogueImporter`). Design:
-  `webgpu_notes/pending/757.md`, `758.md`, `759.md`, `760.md`, `762.md`, `763.md`, `764.md`, `765.md`, `766.md` and `767.md` until they are folded in.
+  `webgpu_notes/pending/757.md`, `758.md`, `759.md`, `760.md`, `762.md`, `763.md`, `764.md`, `765.md`, `766.md`, and `767.md` until they are folded in.
 - **Tests:** `bin/godot.linuxbsd.editor.x86_64 --headless --test --test-case="*[Dialogue]*"`, the kit's `talk` tests
   (`modules/html_ui/kits/game_ui/tests/run.sh --only=talk`), and this guide's checker
   (`docs/agents/tests/check_engine_guides.sh` with `GUIDES=Dialogue-Agent-Guide.md`).
@@ -22,12 +22,12 @@ from code, show one in an `HtmlView`, or build an editor or tool that edits dial
 2. **Braces only.** A block is `{ ... }`. There is no indentation form. Indentation is four spaces, and the writer sets it.
 3. **Every line and choice gets an id**, `#id:abc-0001`. Translations and voice-over are keyed by it, and by it alone, so an ID is
    unique in the whole project, not only the file. `assign_line_ids()` makes the missing ones and never reuses a number (the file's
-   `//@next-id` footer remembers the highest). Editing a line's text, moving it or renaming the file never changes its ID.
+   `//@next-id` footer remembers the highest). Editing a line's text, moving it, or renaming the file never changes its ID.
 4. **A conversation reads the game through names.** `Quest.met_keeper` is the object `Quest` in the `context` you pass to `start()`
    (an Object, a Dictionary, or an Array of them), or an autoload. Unknown names are `null`, so an optional thing is falsy.
 5. **`cue` is the way a file talks to the game.** `cue camera close_up marra` emits `DialogueRunner.cue("camera", ["close_up", "marra"])`.
    Do not put game code in `do` for things a cue can say.
-6. **Do not edit `.talk` files by regex when you can use the edit API.** The writer keeps comments, notes, blank lines, ids and node
+6. **Do not edit `.talk` files by regex when you can use the edit API.** The writer keeps comments, notes, blank lines, ids, and node
    positions; a regex does not know a `{` in a line of text from a block.
 7. **Never leave a runner without a node.** `start()` returns an `Error`; check it. A file with syntax errors does not play.
 
@@ -95,7 +95,7 @@ pool marra_greeting  [cooldown 20s] {
 - **Files:** `file:node` names `file.talk` beside this file or in `res://dialogue/`. `use cast` loads speakers from a `.cast` file,
   which holds only `speaker` lines.
 - **Bark rules** (on a pool, or on a line in one): `[cooldown 20s]`, `[actor_cooldown 8s]`, `[priority 2]`, `[weight 3]`, `[interrupt]`, `[hold]`.
-  Section 9 says what each does. They mean nothing on a node, a choice or a line outside a pool (the checker warns: `bark.misplaced`).
+  Section 9 says what each does. They mean nothing on a node, a choice, or a line outside a pool (the checker warns: `bark.misplaced`).
 - **Memory:** `seen("node")` is how many times a node was entered. `[once]` lines and choices, and a pool's last line and cooldowns,
   are remembered by the runner and saved with it.
 
@@ -180,7 +180,7 @@ the kind of game; a conversation does not care which one is on screen.
 | Classic box with a portrait | `talk.gd` | RPGs and adventures | typewriter, portrait follows the mood |
 | Speech bubbles | `talk_bubbles.gd` | chatter in the world, 2D and 3D | `anchor_speaker(id, node)`, `reply_anchor`: the bubble follows the speaker (`follow()`) |
 | Visual novel | `talk_novel.gd` | sprites, a name plate | stage from the speaker's `side`, `sprite`, `sprite_<mood>`; cues `stage enter|exit|clear`; Auto, Skip, a backlog |
-| Choice wheel | `talk_wheel.gd` | radial replies, pad or mouse | 1 to 8 replies on a ring; the stick points at one (`point_toward()`) |
+| Choice wheel | `talk_wheel.gd` | radial replies, pad, or mouse | 1 to 8 replies on a ring; the stick points at one (`point_toward()`) |
 | Subtitles and cinematic bar | `talk_subtitles.gd` | barks, cutscenes, a timed choice | `auto` on, letterbox bars, a row of replies |
 | Chat log | `talk_chat.gd` | a messenger | typing dots, a scrolling history that follows the newest message |
 
@@ -196,7 +196,7 @@ box.cue.connect(func(name, args): ...)
 All six extend `screens/talk_base.gd`: `play()`, `play_file()`, `stop()`, `is_playing()`, `advance()`, `pick(index)`, the signals `finished`, `line_started`, `choice_made`,
 `cue` and `history_changed`, `dialogue` (the `DialogueRunner`), `history`, `dialogue_theme`, `auto` and `skip`, `choice_timeout` with `timeout_choice` (the time to answer; the
 `[fallback]` reply, or the first that can be taken, when it runs out). A page needs no script to show a conversation: `view.model = runner` and the page's own `advance()` and
-`choose(c.index)` handlers do it (the visual novel needs its script for the stage, Auto, Skip and the backlog; the chat for its typing and history).
+`choose(c.index)` handlers do it (the visual novel needs its script for the stage, Auto, Skip, and the backlog; the chat for its typing and history).
 
 Text speed is the player's `gameplay/text_speed` (`--dlg-cps`); reduced motion shows the whole line at once and stops every slide and fade; a line is read to a screen reader whole,
 once, from a `.dlg-sr` element, while the visible copy types itself out. A locked reply stays focusable with `aria-disabled="true"` and its reason in the button, so a pad and a screen
@@ -205,10 +205,10 @@ reader reach it; the runner refuses it. Input: click or tap the line or a reply,
 **To restyle** set `--dlg-*` variables (a theme file, or `.dlg { --dlg-accent: gold }`); the root carries `data-speaker` and `data-mood`, so a style can follow them
 (`.dlg[data-mood="afraid"] .dlg-text { color: #ff9a9a }`). **To replace a part,** copy the page and its script, keep the names it binds (`speaker`, `html`, `plain`, `portrait`,
 `color`, `choices`, `has_choices`, `can_advance`, `active`) and the handlers `advance()` and `choose(c.index)`, and change the markup. **To start from nothing,**
-copy `ui_kit/dialogue/starter/` (the least page that works, every part commented). The parts, every variable, the themes and the rest are on `ui_kit/dialogue/CUSTOMISING.md`;
+copy `ui_kit/dialogue/starter/` (the least page that works, every part commented). The parts, every variable, the themes, and the rest are on `ui_kit/dialogue/CUSTOMISING.md`;
 its variable list is checked against the CSS by the kit's tests, so it cannot drift.
 
-A speaker's own properties reach the page: `speaker marra "Marra" side:left sprite:res://a.png sprite_afraid:res://b.png` puts `side`, `sprite` and `sprite_afraid` in
+A speaker's own properties reach the page: `speaker marra "Marra" side:left sprite:res://a.png sprite_afraid:res://b.png` puts `side`, `sprite`, and `sprite_afraid` in
 `line_started`'s dictionary and `get_line()` (the visual novel reads them), and `portrait_<mood>` replaces `portrait` while a line has that mood.
 
 ## 5. The exact API
@@ -238,14 +238,14 @@ A speaker's own properties reach the page: `speaker marra "Marra" side:left spri
 `DialogueFuzzer` `fuzz` `fuzz_files` `get_findings` `get_coverage` `get_report` `get_text` `runs` `seed` `max_steps` `entries`
 `DialogueDiff` `compare` `compare_files` `compare_with_git` `to_text` `to_html` `change_title`
 
-`DialogueFuzzer`, `DialogueDiff` and `DialogueImporter` (and their command line options) are in the editor build only: an exported game does not have them.
+`DialogueFuzzer`, `DialogueDiff`, and `DialogueImporter` (and their command line options) are in the editor build only: an exported game does not have them.
 
 - `DialogueRunner.start(resource, node = "start", context = null) -> Error`. `OK`; `ERR_INVALID_PARAMETER` (null resource);
   `ERR_PARSE_ERROR` (the file has errors); `ERR_FILE_NOT_FOUND` (`file:node` with no such file); `ERR_DOES_NOT_EXIST` (no such node);
   `ERR_UNAVAILABLE` (every `when` of it failed).
 - `advance()` at a line; `choose(index)` at choices (returns `false` for a locked or missing one). Neither does anything in the other state.
 - `finish_reason`: `end`, `stopped`, `error`, `unavailable`, `no_line`.
-- `get_problems(check_other_files = true) -> Array` of `{file, line, column, severity, code, message}`; severity is `error`, `warning`
+- `get_problems(check_other_files = true) -> Array` of `{file, line, column, severity, code, message}`; severity is `error`, `warning`,
   or `info`. Codes: `parse.*` (syntax), `line.no_id` and `speaker.undeclared` and `node.empty` (warnings), `line.id_duplicate` (error), `node.unreachable`
   and `choice.dead_end` (info), `target.unknown`, `target.file`, `cast.file`, `expr.syntax`, `node.shadowed`. `speaker.undeclared` is silent while a
   `use cast` file cannot be read (the speaker might be in it).
@@ -258,13 +258,13 @@ A speaker's own properties reach the page: `speaker marra "Marra" side:left spri
   `expr`; `cond` is the `[if ...]` modifier of a line or choice**, so an `if` given only `cond` is written as `if  {` with no condition.
 - `get_line()` (and `line_started`'s dictionary) has `id`, `speaker` (the id), `speaker_name`, `text`, `plain`, `html`, `translated`, `mood`, `portrait`, `color`, `voice`, `tags`
   (a dictionary), `notes`, `file`, `line`, `node`, then the speaker's other properties under their own names. A choice (`choices`, `get_choices()`) has `index`, `id`, `text`, `plain`,
-  `html`, `enabled`, `available` (the same as `enabled`), `locked` (its opposite), `reason`, `translated`, `fallback`, `tags` and `line`. `speaker_name` (and the `speaker` property)
+  `html`, `enabled`, `available` (the same as `enabled`), `locked` (its opposite), `reason`, `translated`, `fallback`, `tags`, and `line`. `speaker_name` (and the `speaker` property)
   is the declared name, or the id through `String.capitalize()` when there is none (`old_man` gives `Old Man`), or `""` for a line with no speaker.
 - **A tag is one word.** `#key` or `#key:value`, with no space inside, and only at the end of the line. `#dir:soft and slow` is not read as a tag: it stays in the line's text,
   and so does every tag before it, `#id` included (the line then has no ID: `line.no_id`). Write `#dir:soft`, and put a longer direction in a `//:` note.
-- `DialogueImporter.convert(format, source, options)` returns `{ok, error, resource, source, report, errors, warnings}` (an unknown format gives a null `resource`, an empty `source` and
-  `ERR_INVALID_PARAMETER`); `convert_file(format, path, out_path, options)` returns `{ok, error, written, report, errors, warnings}` and has no `resource` or `source`.
-- Save: `get_save_state()` returns only numbers, strings, arrays and dictionaries (`var_to_str` and JSON are safe).
+- `DialogueImporter.convert(format, source, options)` returns `{ok, error, resource, source, report, errors, warnings}` (an unknown format gives a null `resource`, an empty `source`, and
+  `ERR_INVALID_PARAMETER`); `convert_file(format, path, out_path, options)` returns `{ok, error, written, report, errors, warnings}`, and has no `resource` or `source`.
+- Save: `get_save_state()` returns only numbers, strings, arrays, and dictionaries (`var_to_str` and JSON are safe).
   `set_save_state(state, resource, context)` replays the line or choices the player was at without counting them twice.
 
 ## 6. What does not work, and traps
@@ -273,7 +273,7 @@ A speaker's own properties reach the page: `speaker marra "Marra" side:left spri
   state was made from, even if the saved place would fit, and also when the file changed after the save and the saved place is gone. Store the file's `.talk` path with the save,
   pass `load(path)` as `resource`, and fall back to `start()` on an error.
 - **A node does nothing until it is in the tree.** `DialogueActor` registers with `DialogueBarks` and adds its `barks` when it enters the tree, `DialogueStaging` connects its
-  `runner` then, and `DialogueBarks`'s clock runs from a host node in the scene root. A `DialogueActor.new()` that is not yet added is not found by `trigger()`, shows no bubble and turns
+  `runner` then, and `DialogueBarks`'s clock runs from a host node in the scene root. A `DialogueActor.new()` that is not yet added is not found by `trigger()`, shows no bubble, and turns
   nothing. Call `add_child()` first, then play.
 - **A node name is not unique on purpose** (several nodes may share a name with different `when`), so `node.shadowed` is a warning only
   when an earlier node of the same name has no `when` (it would always start first).
@@ -283,14 +283,14 @@ A speaker's own properties reach the page: `speaker marra "Marra" side:left spri
   through `error_raised` (or prints it) and the conversation goes on.
 - **A `Dictionary` context must hold every key the file reads.** `Quest` missing from the context is `null` and falsy, but `Quest` present as a Dictionary with no `met_keeper` key is
   an error (`Invalid named index`, sent to `error_raised`): give every key a value, `false` and `0` included.
-- **A `//` after speech is text, not a comment.** `marra: Hi // note` says "Hi // note". A comment follows code (`set x = 1 // note`) or a line's modifier, tag or ID (`marra: Hi  #id:mar-0001 // note`), and a `}` line cannot take one. The edit API's `comment` key holds it; the writer puts the comment of a line it cannot place after a tail on a line above.
+- **A `//` after speech is text, not a comment.** `marra: Hi // note` says "Hi // note". A comment follows code (`set x = 1 // note`) or a line's modifier, tag, or ID (`marra: Hi  #id:mar-0001 // note`), and a `}` line cannot take one. The edit API's `comment` key holds it; the writer puts the comment of a line it cannot place after a tail on a line above.
 - **`RichTextLabel` BBCode:** `[b] [i] [u] [s] [color] [font_size]` and the like become HTML; `[pause=500]` becomes a typewriter pause, `[wait]` a pause until accept; `[speed=..]` is dropped. Use `plain` for a log or a screen reader.
 - **A template is a screen, not a node you place.** It needs the kit's tokens and `kit.css` (its own sheets are linked by the page); a project that does not use the kit
   copies a page and `ui_kit/dialogue/base.css` and styles them itself.
 - **A script that extends `talk_base.gd` must not name a member after a `Control` one**: `set_anchor()` is `Control`'s, which is why the bubbles' method is `anchor_speaker()`.
 - **The part classes are `dlg-*`** (`dlg-name`, `dlg-text`, `dlg-choice`); phase 1's `dlg-speaker` and `ui-talk` styles moved into `base.css` and `box.css`, and the older
   scripted `dialogue` screen's classes are now `ui-line-*`.
-- **`talk.stylesheets.append(sheet)` does nothing,** because the getter returns a copy: take the array, append and assign it back (`var sheets := talk.stylesheets; sheets.append(sheet); talk.stylesheets = sheets`).
+- **`talk.stylesheets.append(sheet)` does nothing,** because the getter returns a copy: take the array, append, and assign it back (`var sheets := talk.stylesheets; sheets.append(sheet); talk.stylesheets = sheets`).
   A template also rebuilds the array when it enters the tree, when `dialogue_theme` is set and when `kit.style_changed` fires, and that drops a sheet you added: add yours after those, and again from `kit.style_changed`
   (`ui_kit/dialogue/CUSTOMISING.md` has the snippet).
 - **A sheet a page links beats the view's stylesheets,** so a `--dlg-*` set on `:root` in such a sheet hides a theme: themes and variables go in `dialogue_theme` sheets, or in a rule for `.dlg`.
@@ -307,13 +307,13 @@ A `.talk` file opens on its own main screen, **Dialogue**, as text and as a node
 either side reaches the other (a typed edit after 0.3 s of rest; a graph edit at once, written into the text by patch, so the cursor and
 the scroll stay). Undo and redo are the editor's, by whole text, so a graph edit and a typed edit undo in one order. `.cast` files open there too (the speakers node and the text). **Node > Open in the script editor** opens the file as plain text there.
 
-- **Every kind of statement can be made, wired, edited and deleted from the graph alone**: node, pool, speaker, `use cast`, line (speaker,
+- **Every kind of statement can be made, wired, edited, and deleted from the graph alone**: node, pool, speaker, `use cast`, line (speaker,
   mood, text), choice (`once`, `if`, `locked` with its reason, `fallback`, cooldown, notes, tags), `if` and `else`, `set`, `do`, `cue`, `jump`,
   `call`, comment, a node's `when` guard. A wire from a jump or call to a node sets its target. The graph's operations (`DialogueGraphView::op_*`)
   mutate the tree in place, so they return statement numbers and can be chained in a test. Positions are saved in the `//@layout` footer; a
   file with none is laid out in columns from `start` and the layout is saved only once a node is moved or **Node > Tidy the graph** runs.
 - **Problems** (tab at the bottom, and a count in the toolbar) are the checker's, with a **Fix** button for an unknown target (makes the
-  node), an undeclared speaker, a missing line ID and a duplicate one. Clicking one moves the text and the graph there.
+  node), an undeclared speaker, a missing line ID, and a duplicate one. Clicking one moves the text and the graph there.
 - **Play** runs a `DialogueRunner` from the node under the cursor (or the node's own button), with a variables panel (type a value, see the
   visits). Every `Name.member` the file uses is a mock until the game sets it. The kit's talk box is not drawn in the preview.
 - **Find** searches every `.talk` file in the project, the open one as it is in the editor.
@@ -350,12 +350,12 @@ print(DialogueBarks.why_not("dockhand_passing"))                    # when nothi
 **Which line wins** (the order, for the lines that are still in): highest `[priority]`, then the most specific (the parts of its `[if]` joined
 by `and` or `&&`, plus one for `[once]`: `[if a and b]` beats `[if a]` beats no condition), then the one said longest ago, then a roll
 weighted by `[weight]` (default 1). The line said last is skipped when another could be said. A line is **out** when: its `[if]` is false;
-it is `[once]` and was said; its `[cooldown]` has not run out; its `[actor_cooldown]` has not for this actor; its pool's `when`, `[cooldown]`
+it is `[once]` and was said; its `[cooldown]` has not run out; its `[actor_cooldown]` has not for this actor; its pool's `when`, `[cooldown]`,
 or `[actor_cooldown]` closes the pool; or it is another speaker's (with `bark(actor, ...)`).
 
 **What a condition can read:** what the trigger passed (a `Dictionary`, an object or an array of them), then `DialogueBarks.context`, then autoloads;
 plus `concept`, `speaker`, `actor` (the `DialogueActor` or `null`), `mood` (the actor's), `time`, and `distance` from the actor to the trigger's
-`"listener"` (a `Node3D`, `Node2D`, `Vector3` or `Vector2`). `trigger()` weighs each speaker the pool has lines for with the actor of that id
+`"listener"` (a `Node3D`, `Node2D`, `Vector3`, or `Vector2`). `trigger()` weighs each speaker the pool has lines for with the actor of that id
 nearest the listener (or the first), so `distance` and `mood` are that actor's.
 
 **Cooldowns:** `[cooldown 20s]` on a line (that line, for everyone) or on a pool (the whole pool, for everyone); `[actor_cooldown 8s]` on a line or
@@ -377,13 +377,13 @@ and `DialogueBarks.stop_all()` end one as an interruption.
 
 | Part | Properties |
 |---|---|
-| Bubble | `bubble_mode` (`BUBBLE_NONE`, `BUBBLE_FLOATING_TEXT` the default, `BUBBLE_HTML`), `bubble_anchor` (a `Node3D`, `Node2D` or `Control`; the parent when empty), `bubble_offset` (3D, metres above the anchor), `bubble_offset_2d` (pixels), `bubble_time`, `bubble_style` (a `FloatingText.set_style` name), `bubble_page` (your own `.html`), `bubble_size`, `bubble_resolution`, `bubble_billboard` |
+| Bubble | `bubble_mode` (`BUBBLE_NONE`, `BUBBLE_FLOATING_TEXT` the default, `BUBBLE_HTML`), `bubble_anchor` (a `Node3D`, `Node2D`, or `Control`; the parent when empty), `bubble_offset` (3D, metres above the anchor), `bubble_offset_2d` (pixels), `bubble_time`, `bubble_style` (a `FloatingText.set_style` name), `bubble_page` (your own `.html`), `bubble_size`, `bubble_resolution`, `bubble_billboard` |
 | Voice | `voice_anchor`, `voice_bank` (else `DialogueBarks.voice_bank`), `voice_locale`, `voice_bus`, `voice_enabled`, `voice_auto_play`; `get_voice_position()`, `play_voice()`, `stop_voice()`; `voice_started`, `voice_finished`. A bark whose line has an id and a recording in the bank plays it from the anchor (section 10) |
 | Facing | `face_listener`, `face_node` (the `Node3D` that turns; the parent when empty), `face_speed` (degrees a second, 0 is at once); `facing_changed(direction)` for a 2D game that flips a sprite |
 
 `BUBBLE_FLOATING_TEXT` is `FloatingText.pop()` of the plain line: one line, no wrap, and it cannot be taken back, so an interrupted bark's words still
 fade out. `BUBBLE_HTML` is a built-in page in an `HtmlView3D` child of the anchor (bottom edge on the offset, tail down, facing the camera), over a 3D
-anchor only; the actor is the page's model, so your own `bubble_page` binds `bubble_html`, `speaker_name`, `bubble_color`, `bubble_mood` and `barking` (`<span bind:html="bubble_html">`).
+anchor only; the actor is the page's model, so your own `bubble_page` binds `bubble_html`, `speaker_name`, `bubble_color`, `bubble_mood`, and `barking` (`<span bind:html="bubble_html">`).
 `BUBBLE_NONE` draws nothing: listen to `bark_started(line)` and show it your way (a kit bubble, a subtitle). The kit's `talk_bubbles` template plays conversations, not barks.
 
 **Making them without text:** the graph editor's pool node has **Bark rules...** in its menu, and every line's **[ ]** button opens the same fields (cooldown,
@@ -394,7 +394,7 @@ Traps: a bark cooldown is kept per **file path and line id**, so an unsaved reso
 conversation `call pool` uses the same ranking (priority, specificity, cooldowns) but has no actor. `[cooldown]` on a pool is for everyone, not per actor. `trigger()` without
 an actor and with no actors in the scene still plays and fires `bark_started` with a `null` actor; nothing is shown. Added files stay added until `remove_resource()`.
 
-## 10. Line IDs, translations, voice-over and pseudo-localisation
+## 10. Line IDs, translations, voice-over, and pseudo-localisation
 
 **Line IDs.** `#id:mar-0001` on every line and choice. **Node > Add line IDs** (one file), **Translate > Add line IDs to every conversation**
 (the project) and `godot --headless --dialogue-check --fill-ids` (any files, from a script or CI) all call the same code: a file keeps the
@@ -409,7 +409,7 @@ never an empty box. The same goes for a choice, for a locked choice's reason (ke
 `runner.use_translations = false` shows the file. Nothing here changes `TranslationServer`'s own pseudolocalization setting.
 
 **Translation files.** `DialogueLocalisation.make_pot(files)` is a PO template (`msgctxt` is the ID, `msgid` the text, `#.` comments say who
-speaks, in which node, what came before, the translator's `//:` note and the `#dir:`). `make_csv(files, locales, {"existing": csv})` is
+speaks, in which node, what came before, the translator's `//:` note, and the `#dir:`). `make_csv(files, locales, {"existing": csv})` is
 what the CSV importer reads (`keys`, a column per locale, `_kind _speaker _node _context _notes _source _status` columns it ignores): it
 keeps what is translated, and `_status` says `new` or `changed` so a translator sees what to redo. Backslashes and line breaks are escaped
 the way the importer unescapes them. The editor writes both to `res://dialogue/translations/` from the **Translate** menu.
@@ -508,7 +508,7 @@ func _initialize() -> void:
 
 Cues are how a file talks to the game (rule 5). A `DialogueStaging` node is a game's opt-in set of answers to the ones nearly every game wants:
 two characters facing each other, the camera on whoever talks. **Nothing happens until the node is in the scene**, and each part can be replaced.
-There is **no new syntax**: these are ordinary `cue` lines, so the text, the graph editor's cue row and the writer already handle them.
+There is **no new syntax**: these are ordinary `cue` lines, so the text, the graph editor's cue row, and the writer already handle them.
 
 ```text
 node meeting {
@@ -580,9 +580,9 @@ $Marra/DialogueActor/DialogueLipSync.open_blend_shape = "jaw_open"              
   save one as `.tres` to avoid export filters (`*.tsv`, `*.xml` are not imported: add them to the export's non-resource files; `.json` is a resource of its own).
 - **Traps:** the mouth keeps its own clock from the moment the audio is handed over, a few frames off the sound at worst; it never reads the playing sound, so it behaves the same where audio is a web sample. The loudness of an `ogg` or `mp3` is
   measured by playing it into a buffer, which needs the audio server (a running game; not a headless test), and costs a few milliseconds a second of audio when the line starts; WAV data is read directly. Smoothing (`smoothing`, default 24 a second)
-  eases blend shapes only: the shape letter, the class and the sprite frame step.
+  eases blend shapes only: the shape letter, the class, and the sprite frame step.
 
-## 13. Review: the fuzzer, choice analytics and the story diff
+## 13. Review: the fuzzer, choice analytics, and the story diff
 
 **The fuzzer** plays conversations headless, many times, and says what a player could never reach or get stuck in. It runs the real
 `DialogueRunner`, so there is no second model of the language to drift from it.
@@ -599,7 +599,7 @@ print(fuzzer.get_text())                # file:line:column: severity: message [c
 - **Entry points** are `start` (or the first node when there is none) and every pool, in each file; `entries` names others. A node only
   another file jumps into is "unreached" when its file is fuzzed alone: pass both files.
 - **Made-up state:** the fuzzer reads the file's expressions. A name compared with a number gets that number, one more and one less, and
-  others; compared with a string, those strings; any other name is true, false or nothing. A name used in arithmetic or an ordering is always
+  others; compared with a string, those strings; any other name is true, false, or nothing. A name used in arithmetic or an ordering is always
   a number. So `[if Player.coins == 7]` is reached, and a path that needs two different values at once is reported.
 - **Not run:** `do` commands are skipped, and an expression that calls a method or indexes something (`Lighthouse.has_oil()`) is answered
   at random, because a tool has no game to call. A condition like that is never reported as never true. The fuzzer cannot tell you the game
@@ -607,8 +607,8 @@ print(fuzzer.get_text())                # file:line:column: severity: message [c
 - **Findings** (`severity`, `code`): `line.unreached`, `choice.never_shown`, `choice.always_locked`, `node.unreached`, `condition.never_true`
   (all warnings), `dead_end` (a jump to a node whose guards all fail, or a pool with nothing to say), `choices.none_available` (nothing could be
   picked in a group), `loop.no_exit` (a run still going after `max_steps`, or a loop of jumps that shows nothing for 200,000 steps),
-  `runtime.error` (an error, with the file, line and column of the statement; the conversation went on), and the information messages
-  `condition.never_false`, `choice.never_taken`, `fuzz.skipped` (a file with syntax errors). What hangs under an unreached condition, choice
+  `runtime.error` (an error, with the file, line, and column of the statement; the conversation went on), and the information messages
+  `condition.never_false`, `choice.never_taken`, `fuzz.skipped` (a file with syntax errors). What hangs under an unreached condition, choice,
   or node is not reported again. A condition is judged only when it was read 8 times or more.
 - **Coverage:** `get_coverage()[path]` has `lines` (source line to times said), `choices` (`{shown, enabled, taken}`), `conditions`
   (`{true, false, external}`), `nodes` (`{line, entered, lines_total, lines_reached}`). The lines are those of `DialogueResource.write()`.
@@ -644,8 +644,8 @@ print(DialogueDiff.to_text(diff))                                            # o
 
 - **How it matches:** nodes by name (a node renamed is found by the line IDs inside it); lines and choices by `#id`; the rest by what they
   say. So an edited line is one `changed` (`text: "old" -> "new"`), a line that went to another node is one `moved` (`from_node`), a node
-  or a choice is `added` or `removed`, and a changed condition, `set` value, `cue` argument, jump target, speaker name or node guard says what
-  it was and is. A line with no ID is matched by place, so an edit in place is still a change. Comments, blank lines and `//@layout` are
+  or a choice is `added` or `removed`, and a changed condition, `set` value, `cue` argument, jump target, speaker name, or node guard says what
+  it was and is. A line with no ID is matched by place, so an edit in place is still a change. Comments, blank lines, and `//@layout` are
   not changes. Put IDs on every line first: without them a moved line is a removal and an addition.
 - `diff` is `{old_name, new_name, empty, summary, changes}`; each change is `{kind, what, node, id, old_line, new_line, old_text, new_text,
   context, from_node, details}`. `compare(old_text, new_text)`, `compare_files(a, b)`, `compare_with_git(path, revision = "HEAD", current_text)`
@@ -656,7 +656,7 @@ print(DialogueDiff.to_text(diff))                                            # o
 - **Editor:** **Review > Compare with the git version (HEAD)** or **Compare with another file...** fills the Changes tab (double-click a
   change to go to its line); **Save the changes as an HTML page** writes `res://dialogue/diffs/<name>.changes.html`.
 
-## 14. Importing from Dialogic, Yarn Spinner, Ink and articy:draft
+## 14. Importing from Dialogic, Yarn Spinner, Ink, and articy:draft
 
 `DialogueImporter` reads another tool's files and writes `.talk` through the edit API, so what it writes is what the writer writes. The formats:
 `dialogic` (`.dtl` timelines, Dialogic 2), `yarn` (`.yarn`), `ink` (Ink **source**, `.ink`; the compiled `.json` is not read) and `articy` (articy:draft's
@@ -667,7 +667,7 @@ JSON export). Three ways in: the Dialogue screen's **Node > Import dialogue...**
 **The report is the point.** Each importer returns a list of items `{file, line, severity, code, what, todo}`: the line is the source's (0 when the source
 has none, as in articy's JSON), `what` says what it was and what became of it, `todo` what a person should do. `error` means the result is not a valid file
 (nothing is written), `warning` means the meaning may differ or the game must provide something, `info` is a note. Nothing is dropped without an item: what has
-no equivalent is kept as a comment or a `cue` where that keeps the information. The importer also writes the result, reads it back and runs the checker over it:
+no equivalent is kept as a comment or a `cue` where that keeps the information. The importer also writes the result, reads it back, and runs the checker over it:
 an expression that does not parse or a jump to a node that is not there is an item at the source line it came from, and so is a line whose last words the
 reader would take for a tag (`#word`) or a modifier. **Read the warnings before you play the result.**
 
@@ -709,7 +709,7 @@ story.yarn:27: warning: There is no node or pool called `Shared` in this file. (
   `knot_label`. `*` is `[once]`, `+` is sticky; `* text [only the choice] after` is a choice whose body starts with `player: text after` (option `player`); `{cond}` before a choice
   is `[if]`; `* ->` is `[fallback]`; `**` is a choice inside the body. `-> k ->` is `call`, `-> END` and `-> DONE` are `-> END`. `{c: a | b}` as a line is an `if`; `{ c: ... - else: ... }`
   and the `{ - c1: ... - c2: ... }` forms are `if`/`else if`/`else`. `Name: text` is spoken by `name` (option `speaker_lines`). Not converted (reported): functions, `LIST`, threads
-  `<-`, knot parameters, `INCLUDE` (convert each file), sequences `{a|b|c}` and conditions inside a line (read as the first text), labels on choices.
+  `<-`, knot parameters, `INCLUDE` (convert each file), sequences `{a|b|c}`, and conditions inside a line (read as the first text), labels on choices.
 - **articy:draft.** From `Packages[].Models[]`: entities are speakers, a dialogue or flow fragment is a node, a dialogue fragment is a line (its `MenuText` makes it a choice whose
   body is its `Text`), a hub is a way out with several branches, a condition is an `if` (or the `[if]` of an option), an instruction is `set`/`do`, a jump is `-> node`. A merge (an
   object more than one connection leads to) or an object a jump names is a node of its own, so the graph is cut at the places it cannot be written as a tree. Stage directions are

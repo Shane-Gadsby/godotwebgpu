@@ -259,7 +259,7 @@
 			The [CameraAttributes] to use for this camera.
 		</member>
 		<member name="autofocus_collision_mask" type="int" setter="set_autofocus_collision_mask" getter="get_autofocus_collision_mask" default="1">
-			The physics layers the autofocus rays of [member autofocus_points] can hit. Use it to keep glass, triggers or the player's own body from taking focus.
+			The physics layers the autofocus rays of [member autofocus_points] can hit. Use it to keep glass, triggers, or the player's own body from taking focus.
 		</member>
 		<member name="autofocus_hunting" type="float" setter="set_autofocus_hunting" getter="get_autofocus_hunting" default="0.0">
 			The fraction by which the lens overshoots its target before settling, the back-and-forth "hunting" of contrast-detect autofocus. [code]0.0[/code] approaches the target smoothly without overshoot, as phase-detect autofocus does. The envelope of the motion still decays with [member autofocus_time_constant].
@@ -347,7 +347,7 @@
 			[b]Note:[/b] Only supported in the Forward+ and Mobile rendering methods, which have compute shaders, not Compatibility.
 		</member>
 		<member name="monitoring_histogram_mode" type="int" setter="set_monitoring_histogram_mode" getter="get_monitoring_histogram_mode" enum="Camera3D.MonitoringHistogramMode" default="0">
-			Whether [member monitoring_histogram_enabled] shows the luma histogram or the red, green and blue ones overlaid.
+			Whether [member monitoring_histogram_enabled] shows the luma histogram or the red, green, and blue ones overlaid.
 		</member>
 		<member name="monitoring_histogram_opacity" type="float" setter="set_monitoring_histogram_opacity" getter="get_monitoring_histogram_opacity" default="0.75">
 			The opacity of the histogram over the image.
@@ -406,7 +406,7 @@
 			Center frequency of the position shake per local axis, in hertz. Each axis's motion is band-limited noise spread over two octaves around it (half to twice the frequency).
 		</member>
 		<member name="shake_preset" type="int" setter="set_shake_preset" getter="get_shake_preset" enum="Camera3D.ShakePreset" default="0">
-			Fills in every shake setting ([member shake_rotation_amplitude], [member shake_rotation_frequency], [member shake_position_amplitude], [member shake_position_frequency], [member shake_breathing_amplitude], [member shake_breathing_frequency], [member shake_stabilization] and [member shake_scale_with_focal_length]) for a typical way of holding or mounting a camera; [member shake_seed] and [member shake_enabled] are left alone. Changing any of those settings afterwards switches this back to [constant SHAKE_PRESET_CUSTOM], keeping the values. Choosing [constant SHAKE_PRESET_CUSTOM] changes nothing.
+			Fills in every shake setting ([member shake_rotation_amplitude], [member shake_rotation_frequency], [member shake_position_amplitude], [member shake_position_frequency], [member shake_breathing_amplitude], [member shake_breathing_frequency], [member shake_stabilization], and [member shake_scale_with_focal_length]) for a typical way of holding or mounting a camera; [member shake_seed] and [member shake_enabled] are left alone. Changing any of those settings afterwards switches this back to [constant SHAKE_PRESET_CUSTOM], keeping the values. Choosing [constant SHAKE_PRESET_CUSTOM] changes nothing.
 			The values each preset writes are listed with its constant. They are drawn from measurements where they exist (the CIPA DC-X011 hand-shake band of about 1-10 Hz, postural sway, walking and running step frequencies, vehicle ride frequencies); the sources are cited in the engine's source code.
 		</member>
 		<member name="shake_rotation_amplitude" type="Vector3" setter="set_shake_rotation_amplitude" getter="get_shake_rotation_amplitude" default="Vector3(0.3, 0.3, 0.15)">
@@ -490,13 +490,13 @@
 			Hand-tuned values: choosing it changes nothing. A camera starts here, with the default values.
 		</constant>
 		<constant name="SHAKE_PRESET_HANDHELD" value="1" enum="ShakePreset">
-			Holding the camera still, as for a photograph: hand shake in the 1.5-6 Hz band (CIPA DC-X011), slow postural sway and resting breath. Rotation [code]Vector3(0.12, 0.12, 0.06)[/code] degrees at [code]Vector3(3, 3, 2.5)[/code] Hz, position [code]Vector3(0.001, 0.001, 0.0005)[/code] m at 0.5 Hz, breathing 0.1 degrees at 0.25 Hz, no stabilization. [member shake_scale_with_focal_length] on.
+			Holding the camera still, as for a photograph: hand shake in the 1.5-6 Hz band (CIPA DC-X011), slow postural sway, and resting breath. Rotation [code]Vector3(0.12, 0.12, 0.06)[/code] degrees at [code]Vector3(3, 3, 2.5)[/code] Hz, position [code]Vector3(0.001, 0.001, 0.0005)[/code] m at 0.5 Hz, breathing 0.1 degrees at 0.25 Hz, no stabilization. [member shake_scale_with_focal_length] on.
 		</constant>
 		<constant name="SHAKE_PRESET_HANDHELD_STABILIZED" value="2" enum="ShakePreset">
 			[constant SHAKE_PRESET_HANDHELD] with a lens or sensor-shift stabilizer: the same values with [member shake_stabilization] at 0.8, which reduces the hand-shake band to about a fifth. [member shake_scale_with_focal_length] on.
 		</constant>
 		<constant name="SHAKE_PRESET_HANDHELD_WALKING" value="3" enum="ShakePreset">
-			Walking with the camera in hand: pitch and vertical bob at the step frequency (2 Hz), yaw, roll and sideways sway at the stride frequency (1 Hz). Rotation [code]Vector3(0.8, 0.6, 0.5)[/code] degrees at [code]Vector3(2, 1, 1)[/code] Hz, position [code]Vector3(0.008, 0.012, 0.005)[/code] m at [code]Vector3(1, 2, 2)[/code] Hz, breathing 0.15 degrees at 0.4 Hz. [member shake_scale_with_focal_length] on.
+			Walking with the camera in hand: pitch and vertical bob at the step frequency (2 Hz), yaw, roll, and sideways sway at the stride frequency (1 Hz). Rotation [code]Vector3(0.8, 0.6, 0.5)[/code] degrees at [code]Vector3(2, 1, 1)[/code] Hz, position [code]Vector3(0.008, 0.012, 0.005)[/code] m at [code]Vector3(1, 2, 2)[/code] Hz, breathing 0.15 degrees at 0.4 Hz. [member shake_scale_with_focal_length] on.
 		</constant>
 		<constant name="SHAKE_PRESET_RUNNING" value="4" enum="ShakePreset">
 			Running or action: the walking pattern at a running step frequency (2.8 Hz) and larger. Rotation [code]Vector3(2, 1.5, 1.5)[/code] degrees at [code]Vector3(2.8, 1.4, 1.4)[/code] Hz, position [code]Vector3(0.015, 0.03, 0.01)[/code] m at [code]Vector3(1.4, 2.8, 2.8)[/code] Hz, breathing 0.3 degrees at 0.7 Hz. [member shake_scale_with_focal_length] on.
@@ -511,7 +511,7 @@
 			A tripod in a light wind: no operator, a small vibration at the tripod's resonance. Rotation [code]Vector3(0.03, 0.03, 0.01)[/code] degrees and position [code]Vector3(0.0002, 0.0002, 0.0001)[/code] m, both at 10 Hz, no breathing. Most visible on long lenses. [member shake_scale_with_focal_length] on.
 		</constant>
 		<constant name="SHAKE_PRESET_VEHICLE_MOUNT" value="8" enum="ShakePreset">
-			A camera hard-mounted on a car: body bounce, pitch and roll at the suspension's ride frequency (1-1.2 Hz) and a yaw buzz from the wheels (8 Hz). Rotation [code]Vector3(0.3, 0.1, 0.3)[/code] degrees at [code]Vector3(1.2, 8, 1)[/code] Hz, position [code]Vector3(0.003, 0.01, 0.003)[/code] m at [code]Vector3(1, 1.2, 1.2)[/code] Hz, no breathing. [member shake_scale_with_focal_length] on.
+			A camera hard-mounted on a car: body bounce, pitch, and roll at the suspension's ride frequency (1-1.2 Hz) and a yaw buzz from the wheels (8 Hz). Rotation [code]Vector3(0.3, 0.1, 0.3)[/code] degrees at [code]Vector3(1.2, 8, 1)[/code] Hz, position [code]Vector3(0.003, 0.01, 0.003)[/code] m at [code]Vector3(1, 1.2, 1.2)[/code] Hz, no breathing. [member shake_scale_with_focal_length] on.
 		</constant>
 		<constant name="SHAKE_PRESET_MAX" value="9" enum="ShakePreset">
 			Represents the size of the [enum ShakePreset] enum.
@@ -520,7 +520,7 @@
 			The histogram shows Rec. 709 luma.
 		</constant>
 		<constant name="MONITORING_HISTOGRAM_RGB" value="1" enum="MonitoringHistogramMode">
-			The histogram shows the red, green and blue channels overlaid.
+			The histogram shows the red, green, and blue channels overlaid.
 		</constant>
 		<constant name="MONITORING_HISTOGRAM_TOP_LEFT" value="0" enum="MonitoringHistogramPosition">
 			The histogram is drawn in the top left corner.

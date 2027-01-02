@@ -124,7 +124,7 @@
 			The folder with a sub-folder per locale. A new bank starts with the project setting [member ProjectSettings.dialogue/voice/folder].
 		</member>
 		<member name="lipsync_extensions" type="PackedStringArray" setter="set_lipsync_extensions" getter="get_lipsync_extensions" default="PackedStringArray(&quot;tsv&quot;, &quot;json&quot;, &quot;xml&quot;)">
-			The file types looked for next to the audio, best first. Rhubarb writes TSV, JSON and XML.
+			The file types looked for next to the audio, best first. Rhubarb writes TSV, JSON, and XML.
 		</member>
 		<member name="lipsync_tracks" type="Dictionary" setter="set_lipsync_tracks" getter="get_lipsync_tracks" default="{}">
 			Tracks that are not in files: locale to a dictionary of line id to [DialogueLipSyncTrack]. They win over files.

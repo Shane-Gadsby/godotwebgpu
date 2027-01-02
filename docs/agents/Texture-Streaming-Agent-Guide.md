@@ -10,7 +10,7 @@ is not virtual texturing, and it is experimental. The manual page is `tutorials/
 - **Two settings, both off by default.** `rendering/textures/streaming/enabled` runs the streaming.
   `rendering/textures/streaming/import_3d_textures_as_streamed` imports the textures used in 3D so they can be streamed.
   Both need a restart, and textures are reimported when the project is next opened or imported (`--import`).
-- **Only 3D materials ask for mipmaps.** A streamed texture used in 2D, the UI, a `Decal`, a light projector or a sky
+- **Only 3D materials ask for mipmaps.** A streamed texture used in 2D, the UI, a `Decal`, a light projector, or a sky
   gets no requests and stays at the coarsest allowed level. Set `streaming/never_stream` on such a file.
 - Forward+ and Mobile only. The Compatibility renderer ignores it.
 - A streamed texture is a `StreamedTexture2D`, not a `CompressedTexture2D`. Type a variable or an export as `Texture2D`.
@@ -38,7 +38,7 @@ editor does to a texture once it is used in 3D. No `.import` file changes import
 
 A file is left alone when it is HDR or SVG, has `streaming/never_stream`, or uses an option the streamed importer lacks
 (`process/size_limit`, `mipmaps/limit`, premultiplied alpha, inverted normal Y, a channel remap, alpha test coverage,
-the HDR and editor options).
+the HDR, and editor options).
 
 Per-file opt out, in the file's `.import` (or the Import dock):
 
@@ -98,4 +98,4 @@ different UV scales follow one decision.
 - The first frames after a level load are soft until the loads arrive, unless you flush.
 - Levels are read from disk while playing: slow disks sharpen slowly.
 - `textureSize()` in a shader returns the loaded size, not the image's.
-- Texture arrays, cubemaps, 3D textures, DDS and KTX files are not streamed.
+- Texture arrays, cubemaps, 3D textures, DDS, and KTX files are not streamed.

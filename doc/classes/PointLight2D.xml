@@ -5,7 +5,7 @@
 	</brief_description>
 	<description>
 		Casts light in a 2D environment. With the default [member shape], [constant SHAPE_TEXTURE], the light's shape is defined by a (usually grayscale) [member texture]. The other shapes need no texture: the node draws one for the light, a circle, a cone, a rectangle or a line, with a falloff you can shape with a [Curve].
-		A shaped light still reaches the renderer as an ordinary light texture, so it is lit, shadowed and blended exactly like a textured one, with every renderer and with normal maps, and it costs the same to draw. The node makes the texture when the shape changes, not every frame, and lights with the same parameters share one texture. A radial or spot light of any radius shares its texture with every other of the same softness.
+		A shaped light still reaches the renderer as an ordinary light texture, so it is lit, shadowed, and blended exactly like a textured one, with every renderer and with normal maps, and it costs the same to draw. The node makes the texture when the shape changes, not every frame, and lights with the same parameters share one texture. A radial or spot light of any radius shares its texture with every other of the same softness.
 		[codeblock]
 		var torch = PointLight2D.new()
 		torch.shape = PointLight2D.SHAPE_RADIAL
@@ -73,7 +73,7 @@
 			The [member texture]'s scale factor. It has no effect on a shaped light, whose size is given in pixels.
 		</member>
 		<member name="texture_size" type="int" setter="set_texture_size" getter="get_texture_size" enum="PointLight2D.TextureSize" default="1">
-			How many texels a shaped light's texture has along its long side, at most: 128, 224 or 480. A light smaller than that uses about one texel to the pixel instead. Larger textures keep a hard edge crisper and cost more memory. The numbers are just under 256 and 512 on purpose: the renderer packs every light texture into one atlas whose width is rounded up to a power of two, after a border of 32 pixels per texture, so a 256 texel texture would make the atlas 512 wide and cost about four times the memory of a 224 texel one. The texture is shared between all the lights that are alike.
+			How many texels a shaped light's texture has along its long side, at most: 128, 224, or 480. A light smaller than that uses about one texel to the pixel instead. Larger textures keep a hard edge crisper and cost more memory. The numbers are just under 256 and 512 on purpose: the renderer packs every light texture into one atlas whose width is rounded up to a power of two, after a border of 32 pixels per texture, so a 256 texel texture would make the atlas 512 wide and cost about four times the memory of a 224 texel one. The texture is shared between all the lights that are alike.
 		</member>
 		<member name="volumetric_intensity" type="float" setter="set_volumetric_intensity" getter="get_volumetric_intensity" default="0.0">
 			If above [code]0[/code] and the viewport has a [LightingEnvironment2D] with [member LightingEnvironment2D.volumetric_enabled], the light's own picture is also drawn over the scene as a beam: the light's [member texture] (with its [member Light2D.color]) added to the image, cut by occluders when [member Light2D.shadow_enabled] is on, and dimmed by the environment's dust. This value multiplies the beam's brightness. The beam does not follow [member Light2D.energy] unless [member volumetric_use_energy] is on.

@@ -46,7 +46,7 @@
 		<method name="get_steps" qualifiers="const">
 			<return type="Array" />
 			<description>
-				The steps recorded so far, as the script is made of them. Each is a [Dictionary] with a [code]type[/code] ([code]click[/code], [code]double_click[/code], [code]drag[/code], [code]type[/code], [code]key[/code], [code]action[/code], [code]scroll[/code], [code]wait_for[/code] or [code]wait_for_screen[/code]) and what the type needs: [code]target[/code] (a selector, or a [code]{"role", "name"}[/code] Dictionary), [code]to[/code], [code]text[/code], [code]key[/code], [code]shift[/code], [code]ctrl[/code], [code]alt[/code], [code]action[/code], [code]button[/code], [code]dx[/code], [code]dy[/code], [code]document[/code], and [code]fragile[/code]. A script can be made again from edited steps with [method steps_to_script].
+				The steps recorded so far, as the script is made of them. Each is a [Dictionary] with a [code]type[/code] ([code]click[/code], [code]double_click[/code], [code]drag[/code], [code]type[/code], [code]key[/code], [code]action[/code], [code]scroll[/code], [code]wait_for[/code], or [code]wait_for_screen[/code]) and what the type needs: [code]target[/code] (a selector, or a [code]{"role", "name"}[/code] Dictionary), [code]to[/code], [code]text[/code], [code]key[/code], [code]shift[/code], [code]ctrl[/code], [code]alt[/code], [code]action[/code], [code]button[/code], [code]dx[/code], [code]dy[/code], [code]document[/code], and [code]fragile[/code]. A script can be made again from edited steps with [method steps_to_script].
 			</description>
 		</method>
 		<method name="get_warnings" qualifiers="const">

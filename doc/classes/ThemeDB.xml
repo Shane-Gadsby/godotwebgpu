@@ -6,7 +6,7 @@
 	<description>
 		This singleton provides access to static information about [Theme] resources used by the engine and by your projects. You can fetch the default engine theme, as well as your project configured theme.
 		[ThemeDB] also contains fallback values for theme properties.
-		It is also where the style variables of a project meet: the custom properties ([code]--accent[/code]) of the style sheets of its [Theme]s, which a script reads and sets with [method get_style_variable] and [method set_style_variable], and which properties follow once linked with [method link_property], in the inspector or here. Changing [code]--accent[/code] updates native controls, [HtmlView] pages and anything else linked to it at once.
+		It is also where the style variables of a project meet: the custom properties ([code]--accent[/code]) of the style sheets of its [Theme]s, which a script reads and sets with [method get_style_variable] and [method set_style_variable], and which properties follow once linked with [method link_property], in the inspector or here. Changing [code]--accent[/code] updates native controls, [HtmlView] pages, and anything else linked to it at once.
 	</description>
 	<tutorials>
 	</tutorials>
@@ -72,7 +72,7 @@
 		<method name="get_theme_variants" qualifiers="const">
 			<return type="PackedStringArray" />
 			<description>
-				Returns the names of the variants the style sheets of the themes and the style sheets of the [HtmlView] pages on screen have rules for, sorted: the values of [code][data-theme="name"][/code] selectors, [code]dark[/code] and [code]light[/code] for [code]@media (prefers-color-scheme)[/code], [code]high-contrast[/code] and [code]low-contrast[/code] for [code]@media (prefers-contrast: more)[/code] and [code]less[/code]. Any name can be set with [member theme_variant], so a page's own [code]data-theme[/code] rules work without being listed; this is what a settings menu offers.
+				Returns the names of the variants the style sheets of the themes and the style sheets of the [HtmlView] pages on screen have rules for, sorted: the values of [code][data-theme="name"][/code] selectors, [code]dark[/code] and [code]light[/code] for [code]@media (prefers-color-scheme)[/code], [code]high-contrast[/code], and [code]low-contrast[/code] for [code]@media (prefers-contrast: more)[/code] and [code]less[/code]. Any name can be set with [member theme_variant], so a page's own [code]data-theme[/code] rules work without being listed; this is what a settings menu offers.
 			</description>
 		</method>
 		<method name="has_style_variable" qualifiers="const">
@@ -142,7 +142,7 @@
 			The fallback stylebox of every [Control] node and [Theme] resource. Used when no other value is available to the control.
 		</member>
 		<member name="follow_os_color_scheme" type="bool" setter="set_follow_os_color_scheme" getter="is_following_os_color_scheme">
-			Whether the operating system's dark mode picks the variant while [member theme_variant] is empty: [code]"dark"[/code] when it is on, [code]"light"[/code] when it is off, and again when the system changes it. The project setting [code]gui/theme/follow_os_color_scheme[/code] starts it on. The system tells the engine when the scheme changes on Linux (X11 and Wayland, through the desktop portal), Windows, macOS and Android; while it is followed the scheme is also read once a second, so a platform that tells nothing (the web, where it is the browser's [code]prefers-color-scheme[/code]) follows too. Where the display server cannot say at all (iOS, a headless run) the scheme stays light, and a script sets [member theme_variant] itself. The editor never follows the system: it previews through [b]Project &gt; Tools &gt; Preview Theme Variant[/b].
+			Whether the operating system's dark mode picks the variant while [member theme_variant] is empty: [code]"dark"[/code] when it is on, [code]"light"[/code] when it is off, and again when the system changes it. The project setting [code]gui/theme/follow_os_color_scheme[/code] starts it on. The system tells the engine when the scheme changes on Linux (X11 and Wayland, through the desktop portal), Windows, macOS, and Android; while it is followed the scheme is also read once a second, so a platform that tells nothing (the web, where it is the browser's [code]prefers-color-scheme[/code]) follows too. Where the display server cannot say at all (iOS, a headless run) the scheme stays light, and a script sets [member theme_variant] itself. The editor never follows the system: it previews through [b]Project &gt; Tools &gt; Preview Theme Variant[/b].
 		</member>
 		<member name="root_font_scale" type="float" setter="set_root_font_scale" getter="get_root_font_scale">
 			A factor for the root font size, [code]1rem[/code], and every font size the style sheets give, in the [Theme]s with a style sheet and in every [HtmlView], so native controls and pages grow together (an accessibility text size). It is the text size of a browser: [code]1rem[/code] and [code]em[/code] sizes follow it, and so do font sizes written in [code]px[/code]; a Theme's default font size becomes the project's default size times it when its sheet says none. Lengths that are not font sizes stay as they are, unless written in [code]rem[/code]. It is clamped to [code]0.25[/code] to [code]4[/code]; the project setting [code]gui/theme/root_font_scale[/code] sets the start. Controls of a [Theme] without a style sheet, and the editor's own, are not scaled.
@@ -170,7 +170,7 @@
 			<param index="0" name="name" type="String" />
 			<param index="1" name="theme" type="Theme" />
 			<description>
-				Emitted when a style variable took another value: [param name] with its dashes, and [param theme] the [Theme] it changed in ([code]null[/code] for a project-wide value, [method set_style_variable] and [method clear_style_variable]). It comes after the themes, the links and the [HtmlView] pages that read the variable took it, and once for each variable that changed with it (a variable a style sheet builds from it). A reload of a style sheet announces the variables that differ afterwards.
+				Emitted when a style variable took another value: [param name] with its dashes, and [param theme] the [Theme] it changed in ([code]null[/code] for a project-wide value, [method set_style_variable] and [method clear_style_variable]). It comes after the themes, the links, and the [HtmlView] pages that read the variable took it, and once for each variable that changed with it (a variable a style sheet builds from it). A reload of a style sheet announces the variables that differ afterwards.
 				[codeblock]
 				ThemeDB.style_variable_changed.connect(func(name, theme): print(name, " is now ", ThemeDB.get_style_variable(name)))
 				[/codeblock]

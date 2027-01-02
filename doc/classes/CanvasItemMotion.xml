@@ -64,7 +64,7 @@
 			<param index="0" name="name" type="StringName" />
 			<param index="1" name="effect" type="Callable" />
 			<description>
-				Adds an effect of the game's own for [method CanvasItem.play_effect], or replaces a built-in one. [param effect] is called with the time from [code]0.0[/code] to [code]1.0[/code], the strength and the direction, and returns a [Dictionary] with any of [code]position[/code], [code]rotation[/code], [code]scale[/code] and [code]modulate[/code]. They are added to how the thing is drawn.
+				Adds an effect of the game's own for [method CanvasItem.play_effect], or replaces a built-in one. [param effect] is called with the time from [code]0.0[/code] to [code]1.0[/code], the strength and the direction, and returns a [Dictionary] with any of [code]position[/code], [code]rotation[/code], [code]scale[/code], and [code]modulate[/code]. They are added to how the thing is drawn.
 				[codeblock]
 				CanvasItemMotion.register_effect("wobble", func(t, strength, _direction):
 					return { "rotation": sin(t * TAU * 3) * 0.2 * strength * (1 - t) })

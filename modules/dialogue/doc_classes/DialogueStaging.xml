@@ -58,7 +58,7 @@
 			<return type="void" />
 			<param index="0" name="runner" type="DialogueRunner" />
 			<description>
-				Listens to [param runner] (its [signal DialogueRunner.cue], [signal DialogueRunner.line_started] and [signal DialogueRunner.finished]) instead of the node [member runner] names.
+				Listens to [param runner] (its [signal DialogueRunner.cue], [signal DialogueRunner.line_started], and [signal DialogueRunner.finished]) instead of the node [member runner] names.
 			</description>
 		</method>
 		<method name="clear_cue_handler">
@@ -152,7 +152,7 @@
 			<param index="0" name="who" type="String" />
 			<param index="1" name="what" type="String" />
 			<description>
-				Turns the actor [param who] toward [param what]: an actor's speaker id, [code]speaker[/code], [code]listener[/code] or [code]camera[/code].
+				Turns the actor [param who] toward [param what]: an actor's speaker id, [code]speaker[/code], [code]listener[/code], or [code]camera[/code].
 			</description>
 		</method>
 		<method name="move_camera">
@@ -162,7 +162,7 @@
 			<param index="2" name="other" type="String" default="&quot;&quot;" />
 			<param index="3" name="time" type="float" default="-1.0" />
 			<description>
-				Moves the camera to [param framing] on [param actor] ([code]"speaker"[/code] by default) with [param other] as the other party, in [param time] seconds ([member camera_time] when negative, a cut when [code]0[/code]). Returns [code]false[/code] when the actor, the framing or the camera is missing.
+				Moves the camera to [param framing] on [param actor] ([code]"speaker"[/code] by default) with [param other] as the other party, in [param time] seconds ([member camera_time] when negative, a cut when [code]0[/code]). Returns [code]false[/code] when the actor, the framing, or the camera is missing.
 			</description>
 		</method>
 		<method name="play_shot">
@@ -208,7 +208,7 @@
 			If [code]true[/code], everyone who has spoken in the conversation turns toward whoever speaks now, and the speaker toward the person they talk to.
 		</member>
 		<member name="auto_framing" type="String" setter="set_auto_framing" getter="get_auto_framing" default="&quot;medium&quot;">
-			The framing [member auto_camera] puts the camera in at every line, one of [method get_framing_names] ([code]"medium"[/code] by default; [code]wide[/code], [code]close_up[/code], [code]over_shoulder[/code] and [code]two_shot[/code] are the others, plus any you add in [member framings]).
+			The framing [member auto_camera] puts the camera in at every line, one of [method get_framing_names] ([code]"medium"[/code] by default; [code]wide[/code], [code]close_up[/code], [code]over_shoulder[/code], and [code]two_shot[/code] are the others, plus any you add in [member framings]).
 		</member>
 		<member name="builtin_cues" type="bool" setter="set_builtin_cues" getter="get_builtin_cues_enabled" default="true">
 			If [code]false[/code], the built-in cues and the automatic staging do nothing, and every cue is left to your handlers and [method _handle_cue].

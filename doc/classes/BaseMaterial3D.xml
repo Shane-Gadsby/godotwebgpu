@@ -78,7 +78,7 @@
 		<member name="alpha_antialiasing_mode" type="int" setter="set_alpha_antialiasing" getter="get_alpha_antialiasing" enum="BaseMaterial3D.AlphaAntiAliasing">
 			The type of alpha antialiasing to apply. Coverage from alpha needs [member Viewport.msaa_3d]; without it, the soft edge is only blended.
 			While FSR 2 or FSR 3 upscales a viewport with an opaque background (Forward+ only), a material using Alpha Scissor or Alpha Hash is drawn as a plain cut-out instead: the upscaler smooths its edges over time, the surface gets motion vectors, and it is not treated as see-through, which made it flicker with a still camera. The same applies to a shader that writes both [code]ALPHA_ANTIALIASING_EDGE[/code] and [code]ALPHA_SCISSOR_THRESHOLD[/code] or [code]ALPHA_HASH_SCALE[/code], unless it reads the screen, depth or normal-roughness texture, or changes the depth test or depth drawing.
-			In Forward+, a cut-out with alpha antialiasing is in the depth pre-pass and receives SSAO, SSIL, screen-space reflections and contact shadows as an opaque surface does, unless it is fading out. A shader needs [code]render_mode alpha_to_coverage[/code] (or [code]alpha_to_coverage_and_one[/code]), [code]ALPHA_ANTIALIASING_EDGE[/code] and an alpha scissor or hash for this. Other transparent surfaces do not receive these effects.
+			In Forward+, a cut-out with alpha antialiasing is in the depth pre-pass and receives SSAO, SSIL, screen-space reflections, and contact shadows as an opaque surface does, unless it is fading out. A shader needs [code]render_mode alpha_to_coverage[/code] (or [code]alpha_to_coverage_and_one[/code]), [code]ALPHA_ANTIALIASING_EDGE[/code], and an alpha scissor or hash for this. Other transparent surfaces do not receive these effects.
 		</member>
 		<member name="alpha_hash_scale" type="float" setter="set_alpha_hash_scale" getter="get_alpha_hash_scale">
 			The hashing scale for Alpha Hash. Recommended values between [code]0[/code] and [code]2[/code].
@@ -216,7 +216,7 @@
 			If [code]true[/code], disables specular occlusion even if [member ProjectSettings.rendering/reflections/specular_occlusion/enabled] is [code]false[/code].
 		</member>
 		<member name="disable_wetness" type="bool" setter="set_flag" getter="get_flag" default="false">
-			If [code]true[/code], the weather's wetness (see [method RenderingServer.weather_set_parameter]) does not touch surfaces with this material: they are never darkened, made shinier or given puddles. For everything indoors, see [code skip-lint]WeatherExclusion3D[/code] instead. Same as [code]render_mode no_wetness;[/code] in a shader.
+			If [code]true[/code], the weather's wetness (see [method RenderingServer.weather_set_parameter]) does not touch surfaces with this material: they are never darkened, made shinier, or given puddles. For everything indoors, see [code skip-lint]WeatherExclusion3D[/code] instead. Same as [code]render_mode no_wetness;[/code] in a shader.
 		</member>
 		<member name="distance_fade_max_distance" type="float" setter="set_distance_fade_max_distance" getter="get_distance_fade_max_distance" default="10.0">
 			Distance at which the object appears fully opaque.
@@ -271,7 +271,7 @@
 			If [code]true[/code], uses parallax occlusion mapping to represent depth in the material instead of simple offset mapping (see [member heightmap_enabled]). This results in a more convincing depth effect, but is much more expensive on the GPU. Only enable this on materials where it makes a significant visual difference.
 		</member>
 		<member name="heightmap_depth_offset" type="bool" setter="set_heightmap_depth_offset" getter="is_heightmap_depth_offset_enabled" default="false">
-			If [code]true[/code], the depth buffer is written with the point found in the height field, instead of the flat surface, and decals are projected onto that point. Screen-space effects, intersections with other meshes and depth-based effects then follow the relief. Shadows cast by other objects are looked up where the ray from that point to the main directional light leaves the surface, so they bend with the relief without the surface shadowing itself. Shadows cast [i]by[/i] the mesh keep its flat shape.
+			If [code]true[/code], the depth buffer is written with the point found in the height field, instead of the flat surface, and decals are projected onto that point. Screen-space effects, intersections with other meshes, and depth-based effects then follow the relief. Shadows cast by other objects are looked up where the ray from that point to the main directional light leaves the surface, so they bend with the relief without the surface shadowing itself. Shadows cast [i]by[/i] the mesh keep its flat shape.
 			The world size of the relief is worked out on screen from [member heightmap_scale] and how densely the texture is mapped.
 			[b]Performance:[/b] A material which writes depth cannot be rejected by the early depth test, so hidden pixels of it are shaded as well.
 		</member>
@@ -320,7 +320,7 @@
 			The strength of the thin film, multiplied by the red channel of [member iridescence_texture].
 		</member>
 		<member name="iridescence_enabled" type="bool" setter="set_feature" getter="get_feature" default="false">
-			If [code]true[/code], a thin film lies over the surface, as on soap bubbles, oil, beetle shells and coated lenses. The color of its reflections changes with the viewing angle. It replaces the Fresnel term of direct lights and of reflections from the sky, reflection probes and screen-space or ray-traced reflections, and dims the diffuse part by what it reflects. The model is that of the glTF [code]KHR_materials_iridescence[/code] specification, after Belcour and Barla (2017).
+			If [code]true[/code], a thin film lies over the surface, as on soap bubbles, oil, beetle shells, and coated lenses. The color of its reflections changes with the viewing angle. It replaces the Fresnel term of direct lights and of reflections from the sky, reflection probes and screen-space or ray-traced reflections, and dims the diffuse part by what it reflects. The model is that of the glTF [code]KHR_materials_iridescence[/code] specification, after Belcour and Barla (2017).
 		</member>
 		<member name="iridescence_ior" type="float" setter="set_iridescence_ior" getter="get_iridescence_ior" default="1.3">
 			The index of refraction of the thin film. The further it is from the index of the surface under it, the stronger the colors.
@@ -456,7 +456,7 @@
 			The color the sheen reflects, multiplied by the color of [member sheen_texture]. White is the strongest; dark fabrics usually want a color close to the cloth's, a little lighter.
 		</member>
 		<member name="sheen_enabled" type="bool" setter="set_feature" getter="get_feature" default="false">
-			If [code]true[/code], adds a sheen lobe for cloth, velvet, moss and dust: fine fibres standing off the surface, which give it a soft bright edge that a highlight from [member roughness] cannot. The layers below are dimmed by what the sheen reflects, so the material never reflects more light than reaches it. The lobe is that of glTF's [code]KHR_materials_sheen[/code] extension (the "Charlie" distribution of Estevez and Kulla, with Neubelt's visibility term). Under [constant SHADING_MODE_PER_VERTEX] only ambient light reaches the sheen.
+			If [code]true[/code], adds a sheen lobe for cloth, velvet, moss, and dust: fine fibres standing off the surface, which give it a soft bright edge that a highlight from [member roughness] cannot. The layers below are dimmed by what the sheen reflects, so the material never reflects more light than reaches it. The lobe is that of glTF's [code]KHR_materials_sheen[/code] extension (the "Charlie" distribution of Estevez and Kulla, with Neubelt's visibility term). Under [constant SHADING_MODE_PER_VERTEX] only ambient light reaches the sheen.
 			[b]Note:[/b] Sheen is part of a light's specular reflection, so [member Light3D.light_specular] scales it. Unlike [member rim_enabled], which is an artistic effect, it is a reflection model.
 		</member>
 		<member name="sheen_roughness" type="float" setter="set_sheen_roughness" getter="get_sheen_roughness" default="0.5">
@@ -912,7 +912,7 @@
 			Uses a hard cut for lighting, with smoothing affected by roughness.
 		</constant>
 		<constant name="DIFFUSE_OREN_NAYAR" value="4" enum="DiffuseMode">
-			Rough matte surfaces such as plaster, concrete, dry earth or chalk: the energy preserving Oren-Nayar model (EON, Portsmouth, Kutz and Hill, 2025), driven by [member roughness]. A rough surface looks flatter and brighter toward its edges than with [constant DIFFUSE_BURLEY] or [constant DIFFUSE_LAMBERT], and no light is lost between its microfacets. At a roughness of [code]0[/code] it is the same as [constant DIFFUSE_LAMBERT]. Costs more shader work than either.
+			Rough matte surfaces such as plaster, concrete, dry earth, or chalk: the energy preserving Oren-Nayar model (EON, Portsmouth, Kutz and Hill, 2025), driven by [member roughness]. A rough surface looks flatter and brighter toward its edges than with [constant DIFFUSE_BURLEY] or [constant DIFFUSE_LAMBERT], and no light is lost between its microfacets. At a roughness of [code]0[/code] it is the same as [constant DIFFUSE_LAMBERT]. Costs more shader work than either.
 			[b]Note:[/b] With per-vertex shading, direct light is Lambert's. An area light's diffuse part is approximated.
 		</constant>
 		<constant name="SPECULAR_SCHLICK_GGX" value="0" enum="SpecularMode">

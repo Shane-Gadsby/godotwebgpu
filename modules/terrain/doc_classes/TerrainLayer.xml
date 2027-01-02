@@ -5,7 +5,7 @@
 	</brief_description>
 	<description>
 		A layer is a set of textures (albedo, normal, roughness, height) tiled over the terrain, and optionally rules that say where the terrain puts it by itself. [HeightmapTerrain3D] holds up to eight of them. Layer 0 is the base and takes whatever the other layers leave; when [member HeightmapTerrain3D.use_layer_rules] is on and no splat map is assigned, layers 1 to 7 take their share where their height and slope rules say so, the last layer first.
-		The normal texture uses the OpenGL convention (green up). Missing textures are replaced by white, a flat normal and a neutral height.
+		The normal texture uses the OpenGL convention (green up). Missing textures are replaced by white, a flat normal, and a neutral height.
 	</description>
 	<tutorials>
 	</tutorials>
@@ -16,7 +16,7 @@
 			<param index="1" name="slope_degrees" type="float" />
 			<param index="2" name="noise" type="float" />
 			<description>
-				Returns how much of this layer a point gets from its rules, from 0 to 1, for a [param height] in meters, a [param slope_degrees] and a [param noise] value from 0 to 1. Returns 0 while [member rule_enabled] is off.
+				Returns how much of this layer a point gets from its rules, from 0 to 1, for a [param height] in meters, a [param slope_degrees], and a [param noise] value from 0 to 1. Returns 0 while [member rule_enabled] is off.
 			</description>
 		</method>
 	</methods>

@@ -163,7 +163,7 @@
 				Plays [param stream] once, through a new [AudioStreamPlayer3D] that frees itself when the sound finishes, and returns that player (to stop it early, for instance). Only [param stream] is required:
 				- [param bus] is the name of the audio bus to play on. A bus that does not exist plays on [code]"Master"[/code], as with any player.
 				- [param position] is a [Vector3] in world coordinates, or [code]null[/code] for this node's [member global_position].
-				- [param settings] sets the volume, pitch, random variation, distance and more; [code]null[/code] uses the defaults. See [AudioOneShotSettings].
+				- [param settings] sets the volume, pitch, random variation, distance, and more; [code]null[/code] uses the defaults. See [AudioOneShotSettings].
 				[codeblock]
 				# The sound alone, from here:
 				play_audio_one_shot(preload("res://sfx/coin.ogg"))

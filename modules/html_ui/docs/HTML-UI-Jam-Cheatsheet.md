@@ -1,4 +1,4 @@
-> **Coding agent?** Work from `HTML-UI-Agent-Guide.md` in this folder: its code, its CSS lists and its API names are run against the engine by `tests/agent_guide/run.sh`. This page covers the same ground for people and is checked by hand; where they disagree, the guide wins.
+> **Coding agent?** Work from `HTML-UI-Agent-Guide.md` in this folder: its code, its CSS lists, and its API names are run against the engine by `tests/agent_guide/run.sh`. This page covers the same ground for people and is checked by hand; where they disagree, the guide wins.
 
 Ten things a game UI needs, as snippets to paste. Every one is used in the `jam_ui` example project
 (`modules/html_ui/examples/jam_ui/`), where you can see it working.
@@ -23,7 +23,7 @@ func _on_play() -> void:
 	get_tree().change_scene_to_file("res://level_1.tscn")
 ```
 
-Hover, keyboard focus and a gamepad all reach the same rule. Put the `transition` on the base rule so it plays both ways.
+Hover, keyboard focus, and a gamepad all reach the same rule. Put the `transition` on the base rule so it plays both ways.
 
 ## 2. A palette in one place
 
@@ -183,7 +183,7 @@ players_row.scroll_into_view()
 ```
 
 The two lines that make it scroll are `min-height: 0` (so a flex child may be shorter than its content) and `overflow-y:
-auto`. The mouse wheel, touch drag and the arrow keys then scroll it.
+auto`. The mouse wheel, touch drag, and the arrow keys then scroll it.
 
 ## Also useful
 

@@ -1,19 +1,19 @@
-> **Coding agent?** Work from `HTML-UI-Agent-Guide.md` in this folder: its code, its CSS lists and its API names are run against the engine by `tests/agent_guide/run.sh`. This page covers the same ground for people and is checked by hand; where they disagree, the guide wins.
+> **Coding agent?** Work from `HTML-UI-Agent-Guide.md` in this folder: its code, its CSS lists, and its API names are run against the engine by `tests/agent_guide/run.sh`. This page covers the same ground for people and is checked by hand; where they disagree, the guide wins.
 
 Build game UI in HTML and CSS, drawn and driven by the engine, with no browser inside it.
 
 `html_ui` is a module of this fork. An `HtmlView` node loads an `.html` file and its `.css` files, runs the style
 cascade and layout (block, inline, flex, grid, multi-column, floats, tables, positioning) itself, and paints the result as
-ordinary canvas items. Mouse, touch, keyboard and gamepad input go through a DOM-style event system, and GDScript talks to
+ordinary canvas items. Mouse, touch, keyboard, and gamepad input go through a DOM-style event system, and GDScript talks to
 the page through a small set of classes. There is no JavaScript and no web engine: the page is a layout and styling language for your UI, and
 your game logic stays in GDScript.
 
 ## Why
 
-- Menus, HUDs, inventories and settings screens are mostly boxes in rows and columns. Flex and grid describe that in a
+- Menus, HUDs, inventories, and settings screens are mostly boxes in rows and columns. Flex and grid describe that in a
   few lines, where Control containers need a node per box.
 - Hover, press and focus styles, transitions and animations are CSS rules, not code.
-- Text wraps, scrolls and resizes the way you expect, and one stylesheet can restyle every screen.
+- Text wraps, scrolls, and resizes the way you expect, and one stylesheet can restyle every screen.
 - You can write the layout in a text editor, save, and see it change in the running game (hot reload).
 
 ## What you get
@@ -119,8 +119,8 @@ restyles without a restart. Script changes still need a restart, as for any scen
 ## Limits worth knowing before a jam
 
 - There is no JavaScript. `<script>` elements do nothing, and `javascript:` links do nothing.
-- A short list of CSS is not supported (`zoom`, `shape-outside`, `@container style()` and a few others);
-  filters, 3D transforms, `:has()`, masks, multi-column layout and the rest of the modern list work. The full list is in
+- A short list of CSS is not supported (`zoom`, `shape-outside`, `@container style()`, and a few others);
+  filters, 3D transforms, `:has()`, masks, multi-column layout, and the rest of the modern list work. The full list is in
   [CSS Support](HTML-UI-CSS-Support#not-supported), so check it before you design around one.
 - Layout is not free. A screen with a few hundred elements is fine. A list of thousands of rows is not; page it, or only
   create the rows that are visible.
@@ -129,9 +129,9 @@ restyles without a restart. Script changes still need a restart, as for any scen
 
 | Page | Contents |
 | --- | --- |
-| [Agent Guide](HTML-UI-Agent-Guide) | One file with the rules, a complete example, the dialect, what CSS does not work, costs and traps. Run against the engine by a test |
-| [Manual](https://github.com/Shane-Gadsby/godotwebgpu/wiki/HTML-CSS-UI-Manual) (wiki) | Step by step tutorials for building menus, HUDs, settings screens and more |
-| [Scripting](HTML-UI-Scripting) | `HtmlView`, `HtmlElement` and `HtmlEvent`, `on:<event>` attributes, listeners, capture and bubble |
+| [Agent Guide](HTML-UI-Agent-Guide) | One file with the rules, a complete example, the dialect, what CSS does not work, costs, and traps. Run against the engine by a test |
+| [Manual](https://github.com/Shane-Gadsby/godotwebgpu/wiki/HTML-CSS-UI-Manual) (wiki) | Step by step tutorials for building menus, HUDs, settings screens, and more |
+| [Scripting](HTML-UI-Scripting) | `HtmlView`, `HtmlElement` and `HtmlEvent`, `on:<event>` attributes, listeners, capture, and bubble |
 | [CSS Support](HTML-UI-CSS-Support) | Selectors, properties, units and at-rules that work, what does not yet, and the Godot extensions |
 | [Jam Cheatsheet](HTML-UI-Jam-Cheatsheet) | Ten snippets for the things a game UI needs most |
 

@@ -4,7 +4,7 @@
 		The [StyleBox] a [member Theme.stylesheet] makes for a box that a [StyleBoxFlat] cannot show.
 	</brief_description>
 	<description>
-		A Theme style sheet makes a [StyleBoxFlat] for a box with a color, a border, rounded corners and one shadow. When the rule asks for more, it makes a [StyleBoxCss]: an [code]inset[/code] [code]box-shadow[/code], more than one [code]box-shadow[/code], and a [code]linear-gradient()[/code], [code]radial-gradient()[/code] or [code]url()[/code] background on a box that has a border, rounded corners or a shadow.
+		A Theme style sheet makes a [StyleBoxFlat] for a box with a color, a border, rounded corners, and one shadow. When the rule asks for more, it makes a [StyleBoxCss]: an [code]inset[/code] [code]box-shadow[/code], more than one [code]box-shadow[/code], and a [code]linear-gradient()[/code], [code]radial-gradient()[/code], or [code]url()[/code] background on a box that has a border, rounded corners or a shadow.
 		It draws, bottom first: the outer shadows (the last one in the rule first), the background color, the background layers, the inner shadows, the border. A shadow's blur is a Gaussian edge with a standard deviation of half the blur radius, as in CSS, approximated by eight rings of vertex colors. An outer shadow is cut out of the border box when the box is not opaque; an inner shadow is clipped to the padding box. It needs no material of its own, so any [Control] can draw it.
 		It is made by the style sheet and is not saved with a theme: the sheet makes it again on load.
 	</description>

@@ -8,7 +8,7 @@ you read it yourself.
 
 [Estragon](https://github.com/Shane-Gadsby/godotwebgpu): a fork of Godot Engine with a WebGPU rendering driver
 (`drivers/webgpu/`) as a browser export target. It targets **Forward+ (Clustered)** through Emscripten and the `emdawnwebgpu` port.
-The fork also adds Box3D physics (the default 3D engine), braced GDScript (`.gdb`), HTML and CSS UI, a MetaHuman importer and more.
+The fork also adds Box3D physics (the default 3D engine), braced GDScript (`.gdb`), HTML and CSS UI, a MetaHuman importer, and more.
 
 - **A software adapter runs Forward Mobile, not Forward+** (swiftshader, for example a `CI=1` run): `RendererCompositorRD::initialize()`
   falls back silently under 48 sampled textures per stage. It has caused wrong conclusions: `webgpu_notes/TASKS.md` §1, §3 trap 1.
@@ -75,7 +75,7 @@ scons platform=web target=template_release dlink_enabled=yes webgpu=yes opengl3=
 
 **Standing rule: test only what must be tested, run the full suites once at the end.** While work is being built (and
 above all in a large build-out with several workers), each change runs only the tests it adds and the existing tests and
-fixtures its change can affect, and proves once that each new test can fail. No full suite, full parity run, full matrix
+fixtures its change can affect, and proves once that each new test can fail. No full suite, full parity run, full matrix,
 or extra `werror`/`dev_mode` build per change or per merge; benchmarks likewise run only the rows a change can move. After
 everything is merged: one `werror` build, the full suites and the full benchmarks, then rerun only what failed. Put this
 in every worker brief from the start.
@@ -87,7 +87,7 @@ in every worker brief from the start.
 - Anything that opens a window runs on a hidden display: `xvfb-run -a -s "-screen 0 1920x1080x24" <command>`. A `--headless` editor
   has a 2x2 viewport and cannot be driven through its UI.
 - Every Playwright launch sets `headless` explicitly. Headless Chrome has no real WebGPU adapter.
-- Timing goes through the build queue, never by hand: `pb proc media-bench`. Counts, memory and profiles need no queue.
+- Timing goes through the build queue, never by hand: `pb proc media-bench`. Counts, memory, and profiles need no queue.
 - Judge renderer changes by parity with native Vulkan (`run_forward_plus.mjs --parity`), not by "the picture changed".
 - `webgpu_tests/shader_corpus/expected_failures.json` is the list of accepted conversion failures. CI fails only on others.
 - A new folder under `tests/` also goes into the tests unit in `scu_builders.py`.
@@ -99,7 +99,7 @@ adding them. clang-tidy is separate: `pre-commit run --hook-stage manual clang-t
 
 ## Rules that cross folders
 
-- A change to `rendering_device_driver.h`, `rendering_context_driver.h` or `rendering_shader_container.h` means checking every
+- A change to `rendering_device_driver.h`, `rendering_context_driver.h`, or `rendering_shader_container.h` means checking every
   override in `drivers/webgpu/`. Code shared by drivers asks `driver->api_trait_get(RDD::API_TRAIT_*)`, never `#ifdef WEBGPU_ENABLED`,
   and a new trait needs a default in `rendering_device_driver.cpp`.
 - On the web a synchronous `buffer_get_data()` or `texture_get_data()` returns an **empty array until the readback has arrived**. Treat
@@ -114,7 +114,7 @@ adding them. clang-tidy is separate: `pre-commit run --hook-stage manual clang-t
   merge. Anything that cost an hour and would again becomes a §3 trap.
 - `webgpu_site/ARCHITECTURE_AND_DESIGN.md`, `TECHNICAL_REFERENCE.md`, `PERFORMANCE_AND_OPTIMIZATION.md`, `CORRECTNESS_AND_COMPATIBILITY.md`: in-depth docs on the areas their names suggest.
 - `webgpu_site/RAY_TRACING_DESIGN.md`: ray and path tracing on WebGPU Forward+: software BVH traversal by necessity (WebGPU has no hardware RT), the hybrid tiers (RT AO and shadows first, desktop-class opt-in, off on mobile), and the full path tracer saved for later (§7). Measured by `webgpu_tests/raytracing_probe/` (desktop 1.9–2.3 Grays/s incoherent, Razr 60 19 Mrays/s); status in `webgpu_notes/TASKS.md` §2.34.
-- `webgpu_site/SPATIAL_AUDIO_DESIGN.md`: HRTF, dynamic occlusion and path-traced reverb for 3D sound: physics rays measured cheap enough on the web (Box3D ~1.2 µs a ray in a wasm export), a C++ tracer between physics steps on high-priority pool threads, both halves (AudioServer and the web Sample driver) kept in parity; status in `webgpu_notes/TASKS.md` §2.69.
+- `webgpu_site/SPATIAL_AUDIO_DESIGN.md`: HRTF, dynamic occlusion, and path-traced reverb for 3D sound: physics rays measured cheap enough on the web (Box3D ~1.2 µs a ray in a wasm export), a C++ tracer between physics steps on high-priority pool threads, both halves (AudioServer and the web Sample driver) kept in parity; status in `webgpu_notes/TASKS.md` §2.69.
 - `drivers/webgpu/README.md`: driver-local notes.
 - **Project Boards**, https://project-boards.shanegadsby.com/#/godotwebgpu: the live task board and every question for the user (the user's own server on 192.168.1.3, shared with other projects). CLI `/media/media-server-storage/servers/project-boards/bin/pb`; `pb inbox` for answers; `pb settings` for `maxSubagents` (never exceed it). Session instructions: https://project-boards.shanegadsby.com/onboard/godotwebgpu. See `webgpu_notes/work/README.md` "The board".
 - **The wiki**, https://github.com/Shane-Gadsby/godotwebgpu/wiki: the user documentation: Braced GDScript (7 pages), Box3D Physics (6), Engine Additions (12). Local clone `/mnt/109313D2109313D2/godot-editors/godotwebgpu.wiki`, a separate git repo (branch `master`) pushed on its own; the user allows pushing it, unlike this repo. User-facing docs for those three areas go there; `docs/braced_gdscript/` stays the developer reference. `README.md` links into it.

@@ -4,7 +4,7 @@
 		A script handle to one element of an [HtmlView].
 	</brief_description>
 	<description>
-		The same element always gives the same handle object while it is alive. Methods on a removed element print an error; the mutating ones ([method set_attribute], [method add_class], [method set_style] and similar) do nothing, so a timer that fires after its element was removed is harmless, and print one warning (about the first such call of each method, however often it repeats) that names the call and says to check [method is_valid] first. [method get_children] and the sibling methods list elements only.
+		The same element always gives the same handle object while it is alive. Methods on a removed element print an error; the mutating ones ([method set_attribute], [method add_class], [method set_style], and similar) do nothing, so a timer that fires after its element was removed is harmless, and print one warning (about the first such call of each method, however often it repeats) that names the call and says to check [method is_valid] first. [method get_children] and the sibling methods list elements only.
 	</description>
 	<tutorials>
 	</tutorials>
@@ -31,8 +31,8 @@
 			<param index="1" name="options" type="Variant" default="null" />
 			<description>
 				Starts an animation of CSS properties (Web Animations [code]element.animate()[/code]) and returns it; [code]null[/code] with an error when the keyframes or options are invalid.
-				[b]keyframes[/b] is an Array of Dictionaries, each a keyframe with CSS properties and optionally [code]offset[/code] (0 to 1, or [code]null[/code] to space the keyframes out), [code]easing[/code] and [code]composite[/code] ([code]"replace"[/code], [code]"add"[/code], [code]"accumulate"[/code]); or a Dictionary of Arrays ([code]{"opacity": [0, 1], "transform": ["none", "scale(2)"]}[/code]). Property names may be CSS ([code]background-color[/code]), camelCase or snake_case. A value is a CSS string, or a number (a bare number, px or deg, whichever the property takes), a [Color] or a [Vector2]. A keyframe that gives only some properties leaves the others alone, and a property missing at the start or end uses the value underneath.
-				[b]options[/b] is a duration in milliseconds, or a Dictionary of [code]duration[/code] (ms or [code]"auto"[/code]), [code]delay[/code], [code]endDelay[/code], [code]easing[/code] (any CSS easing: [code]"ease-out"[/code], [code]"cubic-bezier(...)"[/code], [code]"steps(4)"[/code], [code]"linear(...)"[/code]), [code]iterations[/code] (a number or [code]INF[/code]), [code]iterationStart[/code], [code]direction[/code], [code]fill[/code] ([code]"none"[/code] by default: the element goes back to its own style when the animation ends), [code]composite[/code] and [code]id[/code].
+				[b]keyframes[/b] is an Array of Dictionaries, each a keyframe with CSS properties and optionally [code]offset[/code] (0 to 1, or [code]null[/code] to space the keyframes out), [code]easing[/code], and [code]composite[/code] ([code]"replace"[/code], [code]"add"[/code], [code]"accumulate"[/code]); or a Dictionary of Arrays ([code]{"opacity": [0, 1], "transform": ["none", "scale(2)"]}[/code]). Property names may be CSS ([code]background-color[/code]), camelCase, or snake_case. A value is a CSS string, or a number (a bare number, px or deg, whichever the property takes), a [Color], or a [Vector2]. A keyframe that gives only some properties leaves the others alone, and a property missing at the start or end uses the value underneath.
+				[b]options[/b] is a duration in milliseconds, or a Dictionary of [code]duration[/code] (ms or [code]"auto"[/code]), [code]delay[/code], [code]endDelay[/code], [code]easing[/code] (any CSS easing: [code]"ease-out"[/code], [code]"cubic-bezier(...)"[/code], [code]"steps(4)"[/code], [code]"linear(...)"[/code]), [code]iterations[/code] (a number or [code]INF[/code]), [code]iterationStart[/code], [code]direction[/code], [code]fill[/code] ([code]"none"[/code] by default: the element goes back to its own style when the animation ends), [code]composite[/code], and [code]id[/code].
 				[codeblock]
 				var anim = menu.animate([
 					{"transform": "translateX(-100%)", "opacity": 0},
@@ -67,7 +67,7 @@
 				burst(preload("res://steam.tscn"))
 				[/codeblock]
 				[param look] is [code]"sparkle"[/code], [code]"confetti"[/code], [code]"puff"[/code] or [code]"coins"[/code], or a [PackedScene] with [CPUParticles2D] or [GPUParticles2D] nodes, each of which plays once.
-				For the built-in looks, [param options] can have [code]count[/code] (by default more for a larger area), [code]colors[/code] (a [PackedColorArray]), [code]texture[/code], [code]duration[/code] (milliseconds, or a string such as [code]"0.8s"[/code]), [code]strength[/code] and [code]size[/code] (factors), [code]direction[/code] and [code]spread[/code] (degrees).
+				For the built-in looks, [param options] can have [code]count[/code] (by default more for a larger area), [code]colors[/code] (a [PackedColorArray]), [code]texture[/code], [code]duration[/code] (milliseconds, or a string such as [code]"0.8s"[/code]), [code]strength[/code], and [code]size[/code] (factors), [code]direction[/code], and [code]spread[/code] (degrees).
 				Returns the node, which stays where it started, or [code]null[/code] if the user has asked their system for less motion.
 			</description>
 		</method>
@@ -129,7 +129,7 @@
 			<param index="0" name="target" type="Object" />
 			<param index="1" name="options" type="Dictionary" default="{}" />
 			<description>
-				Keeps this element on something in the world: a [Node2D], a [Node3D] as the camera sees it, a [Control] or another element. For name tags, speech bubbles, health bars and timers. It is placed after everything has moved, so it is never a frame behind.
+				Keeps this element on something in the world: a [Node2D], a [Node3D] as the camera sees it, a [Control], or another element. For name tags, speech bubbles, health bars, and timers. It is placed after everything has moved, so it is never a frame behind.
 				[codeblock]
 				var tag = view.create_element("div")
 				tag.text_content = player.name
@@ -303,13 +303,13 @@
 		<method name="get_markers" qualifiers="const" experimental="">
 			<return type="Dictionary[]" />
 			<description>
-				Returns the markers of the animation of a [code]&lt;lottie&gt;[/code] (or an [code]&lt;img&gt;[/code] of a [code].json[/code] Lottie file) as dictionaries with [code]name[/code], [code]begin[/code] and [code]end[/code] (frames). Empty when there are none.
+				Returns the markers of the animation of a [code]&lt;lottie&gt;[/code] (or an [code]&lt;img&gt;[/code] of a [code].json[/code] Lottie file) as dictionaries with [code]name[/code], [code]begin[/code], and [code]end[/code] (frames). Empty when there are none.
 			</description>
 		</method>
 		<method name="get_matched_declarations">
 			<return type="Dictionary[]" />
 			<description>
-				The declarations that matched this element, as dictionaries with [code]kind[/code] ("link", "style", "inline" or "ua"), [code]selector[/code], [code]sheet_path[/code], [code]style_index[/code], [code]rule_index[/code], [code]property[/code], [code skip-lint]value[/code], [code]important[/code], [code]overridden[/code], and where the declaration is: [code]file[/code], [code]line[/code] and [code]column[/code] (1-based; the document for a [code]&lt;style&gt;[/code] element or a style attribute), plus [code]sheet_index[/code] (into the sheets in cascade order, -1 for a style attribute or the user agent) and [code]declaration_index[/code], which with [code]rule_index[/code] name the declaration to edit. A rule that matches but has no declaration (all removed, or all commented out) has one entry of its own with [code]rule_only[/code] true, an empty [code]property[/code] and a [code]declaration_index[/code] of -1; so does a style attribute that holds none.
+				The declarations that matched this element, as dictionaries with [code]kind[/code] ("link", "style", "inline" or "ua"), [code]selector[/code], [code]sheet_path[/code], [code]style_index[/code], [code]rule_index[/code], [code]property[/code], [code skip-lint]value[/code], [code]important[/code], [code]overridden[/code], and where the declaration is: [code]file[/code], [code]line[/code], and [code]column[/code] (1-based; the document for a [code]&lt;style&gt;[/code] element or a style attribute), plus [code]sheet_index[/code] (into the sheets in cascade order, -1 for a style attribute or the user agent) and [code]declaration_index[/code], which with [code]rule_index[/code] name the declaration to edit. A rule that matches but has no declaration (all removed, or all commented out) has one entry of its own with [code]rule_only[/code] true, an empty [code]property[/code], and a [code]declaration_index[/code] of -1; so does a style attribute that holds none.
 				A declaration the cascade drops (an unknown property, a value that does not parse for it) is listed too, after the working ones, with [code]invalid[/code] [code]true[/code] and [code]invalid_reason[/code] ("Unknown property name." or "Invalid property value."), so a tool can show it struck out with a warning.
 			</description>
 		</method>
@@ -330,7 +330,7 @@
 			<param index="0" name="part" type="String" />
 			<param index="1" name="property" type="String" />
 			<description>
-				The computed value of [param property] for a scrollbar part of a scroll container. [param part] is [code]::-webkit-scrollbar[/code], [code]::-webkit-scrollbar-thumb[/code], [code]-track[/code], [code]-button[/code] or [code]-corner[/code], optionally followed by the states [code]:hover[/code], [code]:active[/code], [code]:vertical[/code], [code]:horizontal[/code], [code]:start[/code] and [code]:end[/code]. An empty string when no rule styles that part.
+				The computed value of [param property] for a scrollbar part of a scroll container. [param part] is [code]::-webkit-scrollbar[/code], [code]::-webkit-scrollbar-thumb[/code], [code]-track[/code], [code]-button[/code] or [code]-corner[/code], optionally followed by the states [code]:hover[/code], [code]:active[/code], [code]:vertical[/code], [code]:horizontal[/code], [code]:start[/code], and [code]:end[/code]. An empty string when no rule styles that part.
 			</description>
 		</method>
 		<method name="get_preserves_pitch" qualifiers="const" deprecated="Use [member preserves_pitch] instead.">
@@ -453,7 +453,7 @@
 		<method name="get_validity" qualifiers="const">
 			<return type="Dictionary" />
 			<description>
-				The validity state: the booleans [code]value_missing[/code], [code]type_mismatch[/code], [code]pattern_mismatch[/code], [code]too_long[/code], [code]too_short[/code], [code]range_underflow[/code], [code]range_overflow[/code], [code]step_mismatch[/code], [code]bad_input[/code], [code]custom_error[/code] and [code]valid[/code].
+				The validity state: the booleans [code]value_missing[/code], [code]type_mismatch[/code], [code]pattern_mismatch[/code], [code]too_long[/code], [code]too_short[/code], [code]range_underflow[/code], [code]range_overflow[/code], [code]step_mismatch[/code], [code]bad_input[/code], [code]custom_error[/code], and [code]valid[/code].
 			</description>
 		</method>
 		<method name="get_video_player" qualifiers="const" experimental="">
@@ -598,7 +598,7 @@
 			<return type="bool" />
 			<param index="0" name="id" type="String" />
 			<description>
-				Makes the state machine [param id] of the file the one a [code]&lt;lottie&gt;[/code] plays, replacing (and stopping) the one that ran. It does not start; see [method state_machine_start]. [code]false[/code] when the file has none of that name, or it is not one dotLottie can run (duplicate state names, a guard against an input that is not there and so on: the reason goes to the log). A machine is dotLottie's description of an interactive animation: states that play a marker, transitions that wait for input values or fired events, and interactions that read the pointer on named layers. It follows dotlottie-rs 0.1.x, as dotlottie-web plays it. While one runs it has the element's clock: [code]autoplay[/code], [code]loop[/code], [code]speed[/code], [code]segment[/code] and [code]marker[/code] stop applying until [method state_machine_stop] puts back what they said. The element's own mouse events feed it (the position over the picture, as drawn, is worked out from the box, undoing the scrolling and the CSS transforms of the element and everything above it), and it answers with the [code]statemachine*[/code] events: [code]statemachinestart[/code], [code]statemachinestop[/code], [code]statemachinetransition[/code] ([member HtmlEvent.old_state], [member HtmlEvent.new_state]), [code]statemachinestateenter[/code] ([member HtmlEvent.new_state]), [code]statemachinestateexit[/code] ([member HtmlEvent.old_state]), [code]statemachineinput[/code] ([member HtmlEvent.input_name], [member HtmlEvent.old_value], [member HtmlEvent.new_value]), [code]statemachinefired[/code], [code]statemachinecustom[/code], [code]statemachineerror[/code] and [code]statemachineinternal[/code] ([member HtmlEvent.message]).
+				Makes the state machine [param id] of the file the one a [code]&lt;lottie&gt;[/code] plays, replacing (and stopping) the one that ran. It does not start; see [method state_machine_start]. [code]false[/code] when the file has none of that name, or it is not one dotLottie can run (duplicate state names, a guard against an input that is not there and so on: the reason goes to the log). A machine is dotLottie's description of an interactive animation: states that play a marker, transitions that wait for input values or fired events, and interactions that read the pointer on named layers. It follows dotlottie-rs 0.1.x, as dotlottie-web plays it. While one runs it has the element's clock: [code]autoplay[/code], [code]loop[/code], [code]speed[/code], [code]segment[/code], and [code]marker[/code] stop applying until [method state_machine_stop] puts back what they said. The element's own mouse events feed it (the position over the picture, as drawn, is worked out from the box, undoing the scrolling and the CSS transforms of the element and everything above it), and it answers with the [code]statemachine*[/code] events: [code]statemachinestart[/code], [code]statemachinestop[/code], [code]statemachinetransition[/code] ([member HtmlEvent.old_state], [member HtmlEvent.new_state]), [code]statemachinestateenter[/code] ([member HtmlEvent.new_state]), [code]statemachinestateexit[/code] ([member HtmlEvent.old_state]), [code]statemachineinput[/code] ([member HtmlEvent.input_name], [member HtmlEvent.old_value], [member HtmlEvent.new_value]), [code]statemachinefired[/code], [code]statemachinecustom[/code], [code]statemachineerror[/code], and [code]statemachineinternal[/code] ([member HtmlEvent.message]).
 			</description>
 		</method>
 		<method name="load_state_machine_data">
@@ -640,7 +640,7 @@
 			<return type="void" />
 			<param index="0" name="callback" type="Callable" />
 			<description>
-				Draws inside this element: [param callback] is called with one argument, an [HtmlDrawContext] that has [CanvasItem]'s [code]draw_*[/code] calls, and what it draws is part of the page: over the element's background, under its border, text and children, in the page's stacking order, under the clips of the elements around it and in their layers. The origin is the top left of the element's border box. The callback is called when the page paints this element (the first time, after [method queue_draw], and again when the element moves, resizes or restyles). It draws what the state of the script is then, as [code]_draw()[/code] does, and does not change the page. Pass an empty [Callable] to take the drawing away. A view that has an element with a callback cannot be reused with [method HtmlView.release_to_pool]. A [code]&lt;godot-slot&gt;[/code] is the way to put a whole Control in the page; this is for drawing that must sit in the page's own order and clips.
+				Draws inside this element: [param callback] is called with one argument, an [HtmlDrawContext] that has [CanvasItem]'s [code]draw_*[/code] calls, and what it draws is part of the page: over the element's background, under its border, text and children, in the page's stacking order, under the clips of the elements around it and in their layers. The origin is the top left of the element's border box. The callback is called when the page paints this element (the first time, after [method queue_draw], and again when the element moves, resizes, or restyles). It draws what the state of the script is then, as [code]_draw()[/code] does, and does not change the page. Pass an empty [Callable] to take the drawing away. A view that has an element with a callback cannot be reused with [method HtmlView.release_to_pool]. A [code]&lt;godot-slot&gt;[/code] is the way to put a whole Control in the page; this is for drawing that must sit in the page's own order and clips.
 			</description>
 		</method>
 		<method name="override_state_machine_state">
@@ -777,14 +777,14 @@
 		<method name="reset_form">
 			<return type="void" />
 			<description>
-				Fires [code]reset[/code] on the form and, unless it is canceled, puts the values, the checked state and the selection of its controls back to what they were when the page loaded.
+				Fires [code]reset[/code] on the form and, unless it is canceled, puts the values, the checked state, and the selection of its controls back to what they were when the page loaded.
 			</description>
 		</method>
 		<method name="reset_state_machine_input">
 			<return type="void" />
 			<param index="0" name="name" type="String" />
 			<description>
-				Puts a Numeric, String or Boolean input back to the value the definition gave it.
+				Puts a Numeric, String, or Boolean input back to the value the definition gave it.
 			</description>
 		</method>
 		<method name="scroll_by" experimental="">
@@ -829,7 +829,7 @@
 			<return type="void" />
 			<param index="0" name="texture" type="Texture2D" />
 			<description>
-				Makes a [code]&lt;canvas&gt;[/code] show [param texture], live: a [ViewportTexture], an [ImageTexture] or anything else that is a [Texture2D]. The canvas is sized like a replaced element: its [code]width[/code] and [code]height[/code] attributes, else the texture's size, else 300x150; [code]object-fit[/code] and [code]object-position[/code] apply. Pass [code]null[/code] to empty it. Only valid on a [code]&lt;canvas&gt;[/code].
+				Makes a [code]&lt;canvas&gt;[/code] show [param texture], live: a [ViewportTexture], an [ImageTexture], or anything else that is a [Texture2D]. The canvas is sized like a replaced element: its [code]width[/code] and [code]height[/code] attributes, else the texture's size, else 300x150; [code]object-fit[/code] and [code]object-position[/code] apply. Pass [code]null[/code] to empty it. Only valid on a [code]&lt;canvas&gt;[/code].
 			</description>
 		</method>
 		<method name="set_canvas_viewport" experimental="">
@@ -913,7 +913,7 @@
 			<param index="0" name="name" type="String" />
 			<param index="1" name="value" type="Variant" />
 			<description>
-				Sets a uniform of the shader this element draws with through the CSS property [code]-godot-material[/code] or [code]-godot-effect[/code] (the uniforms of an effect are [code]radius[/code] and [code]glow_color[/code] for [code]glow[/code], [code skip-lint]progress[/code] and [code]edge_color[/code] for [code]dissolve[/code], [code]position[/code] and [code]shine_color[/code] for [code]shine[/code], [code]amount[/code] for [code]colorize[/code] and [code]strength[/code] for [code]crt[/code]), through [code]filter: url(...)[/code] or [code]filter: shader(...)[/code] with a shader or a ShaderMaterial, or through [code]background-image: shader(...)[/code]. The value wins over the same uniform set by [code]-godot-shader-params[/code], by the arguments of [code]shader()[/code], by the element's [code]--shader-*[/code] custom properties and by the material resource. A [Texture2D] works for a sampler uniform. Passing [code]null[/code] takes the script's value back, and the CSS or resource value applies again. Does nothing when the element has none of those.
+				Sets a uniform of the shader this element draws with through the CSS property [code]-godot-material[/code] or [code]-godot-effect[/code] (the uniforms of an effect are [code]radius[/code] and [code]glow_color[/code] for [code]glow[/code], [code skip-lint]progress[/code] and [code]edge_color[/code] for [code]dissolve[/code], [code]position[/code] and [code]shine_color[/code] for [code]shine[/code], [code]amount[/code] for [code]colorize[/code], and [code]strength[/code] for [code]crt[/code]), through [code]filter: url(...)[/code] or [code]filter: shader(...)[/code] with a shader or a ShaderMaterial, or through [code]background-image: shader(...)[/code]. The value wins over the same uniform set by [code]-godot-shader-params[/code], by the arguments of [code]shader()[/code], by the element's [code]--shader-*[/code] custom properties and by the material resource. A [Texture2D] works for a sampler uniform. Passing [code]null[/code] takes the script's value back, and the CSS or resource value applies again. Does nothing when the element has none of those.
 			</description>
 		</method>
 		<method name="set_state_machine_input">
@@ -929,7 +929,7 @@
 			<param index="0" name="whitelist" type="PackedStringArray" />
 			<param index="1" name="require_user_interaction" type="bool" default="true" />
 			<description>
-				Which URLs an [code]OpenUrl[/code] action of the state machine may open: [code]"*"[/code] for any, or patterns such as [code]"*.example.com/*"[/code]. Nothing is allowed until a list is given. With [param require_user_interaction] it only opens after a press or a click. An allowed address is opened with [method OS.shell_open], as dotlottie-web calls [code]window.open[/code] in a browser, and then no event is made; only [code]http[/code], [code]https[/code] and [code]mailto[/code] addresses are opened, and any other is reported as a [code]statemachineinternal[/code] event ([member HtmlEvent.message] is [code]"OpenUrl: &lt;url&gt;"[/code]) for the page to deal with. The action's target is not used.
+				Which URLs an [code]OpenUrl[/code] action of the state machine may open: [code]"*"[/code] for any, or patterns such as [code]"*.example.com/*"[/code]. Nothing is allowed until a list is given. With [param require_user_interaction] it only opens after a press or a click. An allowed address is opened with [method OS.shell_open], as dotlottie-web calls [code]window.open[/code] in a browser, and then no event is made; only [code]http[/code], [code]https[/code], and [code]mailto[/code] addresses are opened, and any other is reported as a [code]statemachineinternal[/code] event ([member HtmlEvent.message] is [code]"OpenUrl: &lt;url&gt;"[/code]) for the page to deal with. The action's target is not used.
 			</description>
 		</method>
 		<method name="set_style">
@@ -949,14 +949,14 @@
 		<method name="show_modal">
 			<return type="void" />
 			<description>
-				Opens a [code]&lt;dialog&gt;[/code] as a modal: everything outside it becomes inert (no focus, no hit testing, no events; [code]:-godot-inert[/code] matches, so a rule can dim it), Tab and the D-pad stay inside (the dialog wraps by default), and Escape, [code]ui_cancel[/code] and the back button close it. Modals stack: the last one opened is the active one. Modal dialogs are [code]position: fixed[/code] with a very high [code]z-index[/code] rather than in a top layer, so one inside an element with a [code]transform[/code] or [code]opacity[/code] is clipped and ordered by that element.
+				Opens a [code]&lt;dialog&gt;[/code] as a modal: everything outside it becomes inert (no focus, no hit testing, no events; [code]:-godot-inert[/code] matches, so a rule can dim it), Tab and the D-pad stay inside (the dialog wraps by default), and Escape, [code]ui_cancel[/code], and the back button close it. Modals stack: the last one opened is the active one. Modal dialogs are [code]position: fixed[/code] with a very high [code]z-index[/code] rather than in a top layer, so one inside an element with a [code]transform[/code] or [code]opacity[/code] is clipped and ordered by that element.
 			</description>
 		</method>
 		<method name="show_popover">
 			<return type="void" />
 			<param index="0" name="source" type="HtmlElement" default="null" />
 			<description>
-				Shows an element that has the [code skip-lint]popover[/code] attribute in the top layer, above the page whatever its ancestors clip, transform or stack. It fires a cancelable [code]beforetoggle[/code] ([member HtmlEvent.old_state] [code]"closed"[/code], [member HtmlEvent.new_state] [code]"open"[/code]), closes the [code]auto[/code] popovers it is not nested in, focuses its [code]autofocus[/code] element, and fires [code]toggle[/code] at the start of the next update. [param source] is the element that invoked it (what a [code]popovertarget[/code] button is): it keeps the popover open when it is inside another popover, and is the popover's implicit anchor for [code]position-area[/code] (and for [code]anchor()[/code] with [code]position-anchor: auto[/code]). Does nothing when the popover is already showing.
+				Shows an element that has the [code skip-lint]popover[/code] attribute in the top layer, above the page whatever its ancestors clip, transform, or stack. It fires a cancelable [code]beforetoggle[/code] ([member HtmlEvent.old_state] [code]"closed"[/code], [member HtmlEvent.new_state] [code]"open"[/code]), closes the [code]auto[/code] popovers it is not nested in, focuses its [code]autofocus[/code] element, and fires [code]toggle[/code] at the start of the next update. [param source] is the element that invoked it (what a [code]popovertarget[/code] button is): it keeps the popover open when it is inside another popover, and is the popover's implicit anchor for [code]position-area[/code] (and for [code]anchor()[/code] with [code]position-anchor: auto[/code]). Does nothing when the popover is already showing.
 			</description>
 		</method>
 		<method name="start_state_machine">
@@ -1053,7 +1053,7 @@
 		<method name="stop_state_machine">
 			<return type="void" />
 			<description>
-				Stops the state machine and puts back the loop, speed, mode and segment the element had. Fires [code]statemachinestop[/code].
+				Stops the state machine and puts back the loop, speed, mode, and segment the element had. Fires [code]statemachinestop[/code].
 			</description>
 		</method>
 		<method name="toggle_class">
@@ -1087,7 +1087,7 @@
 				- [code]delay[/code]: the time before it starts.
 				- [code]easing[/code]: a CSS easing ([code]"linear"[/code], [code]"ease-in"[/code], [code]"cubic-bezier(0.2, 0, 0, 1)"[/code]), a [Tween] transition such as [code]"ease-out-back"[/code] or [code]"ease-in-quad"[/code], a [Curve], or a [Callable] from [code]0.0[/code]-[code]1.0[/code] to a position on the way. The default is [code]"ease-in-out"[/code].
 				- [code]arc[/code]: how far the path bends, in pixels. Positive bends up.
-				- [code]scale[/code], [code]rotation[/code] (radians) and [code]opacity[/code]: what it has changed to when it arrives, relative to how it is now.
+				- [code]scale[/code], [code]rotation[/code] (radians), and [code]opacity[/code]: what it has changed to when it arrives, relative to how it is now.
 				- [code]from[/code]: a position or a thing to start from instead.
 				- [code]clone[/code]: [code]true[/code] moves a picture of it, above everything else in the window, and leaves the original alone. The picture takes no input and goes away when it arrives. It goes on even if the original is freed.
 				- [code]count[/code]: several pictures (up to 256), [code]stagger[/code] milliseconds apart, each straying up to [code]spread[/code] pixels from the path.
@@ -1162,7 +1162,7 @@
 			The HTML of the element itself, including its tag, its attributes, and its content, as text. Read-only.
 		</member>
 		<member name="playback_rate" type="float" setter="set_playback_rate" getter="get_playback_rate">
-			How fast a video, audio or Lottie element plays: [code]1[/code] is its own speed.
+			How fast a video, audio, or Lottie element plays: [code]1[/code] is its own speed.
 		</member>
 		<member name="popover" type="String" setter="set_popover" getter="get_popover">
 			The popover kind of the element: [code]"auto"[/code] (light dismiss, Escape or ui_cancel closes it, opening another unrelated one closes it), [code]"hint"[/code] (a tooltip: opening one closes the other hints, not the auto popovers), [code]"manual"[/code] (only the script closes it) or [code]""[/code] for none. Sets the [code skip-lint]popover[/code] attribute; an empty string or [code]"none"[/code] removes it.

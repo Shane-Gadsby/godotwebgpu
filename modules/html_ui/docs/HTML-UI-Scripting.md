@@ -1,12 +1,12 @@
-> **Coding agent?** Work from `HTML-UI-Agent-Guide.md` in this folder: its code, its CSS lists and its API names are run against the engine by `tests/agent_guide/run.sh`. This page covers the same ground for people and is checked by hand; where they disagree, the guide wins.
+> **Coding agent?** Work from `HTML-UI-Agent-Guide.md` in this folder: its code, its CSS lists, and its API names are run against the engine by `tests/agent_guide/run.sh`. This page covers the same ground for people and is checked by hand; where they disagree, the guide wins.
 
 How GDScript reads and changes an HTML UI: the `HtmlView`, the `HtmlElement` handles it gives you, and the events that
 come back.
 
 Names and behaviour follow the browser DOM where there is an equivalent, so DOM documentation answers most questions.
 Method names are `snake_case`, as in the rest of Godot. The tables here are the everyday members; the class reference
-(`HtmlView`, `HtmlElement`, `HtmlEvent`, `HtmlComponent`, `HtmlScreenStack`, `HtmlUITester` and the rest) lists them all, with
-units, defaults and what happens on failure.
+(`HtmlView`, `HtmlElement`, `HtmlEvent`, `HtmlComponent`, `HtmlScreenStack`, `HtmlUITester`, and the rest) lists them all, with
+units, defaults, and what happens on failure.
 
 ## HtmlView
 
@@ -20,7 +20,7 @@ units, defaults and what happens on failure.
 | `focus_on_click: bool` | Default `true`: clicking a focusable element focuses it |
 | `mouse_passthrough_empty: bool` | Default `true`: a point over nothing but a transparent root or body lets the mouse through to what is under the view, so a HUD does not block the game |
 | `model` | The object the page's data bindings read ([Data binding](#data-binding)) |
-| `notify_changed(path = "")`, `notify_list_changed(path)` | Tell the bindings that the data at a path changed, or that a list's entries came, went or moved |
+| `notify_changed(path = "")`, `notify_list_changed(path)` | Tell the bindings that the data at a path changed, or that a list's entries came, went, or moved |
 | `load_html_string(html, base_path = "")` | Load a page from a string. `base_path` is what relative links resolve against |
 | `add_stylesheet_string(css)` | Add a stylesheet from a string |
 | `clear_stylesheet_strings()` | Remove the ones added that way |
@@ -31,7 +31,7 @@ units, defaults and what happens on failure.
 | `query_selector_all(selectors)` | All matches, as `Array[HtmlElement]` |
 | `create_element(tag)` | A new element, not yet in the page. Add it with `append_child()` |
 | `element.get_computed_style(property)` | The resolved value as a string, as `getComputedStyle` gives it |
-| `get_css_warnings()` | Every declaration, rule or selector the engine dropped, with file, line and reason. Look at it after each edit |
+| `get_css_warnings()` | Every declaration, rule, or selector the engine dropped, with file, line, and reason. Look at it after each edit |
 | `update_now()` | Run style and layout now instead of at the end of the frame |
 | `focus_next_element(backward = false)` | Move focus like Tab (Shift+Tab with `true`) |
 | `move_focus(direction)` | Move focus spatially: the nearest focusable element up, down, left or right (`HtmlView.DIR_UP`, ...) |
@@ -41,7 +41,7 @@ units, defaults and what happens on failure.
 
 Style and layout run lazily: they happen once per frame, if something changed. Changing the page from script is cheap,
 and ten changes in a frame cost one layout. The exception is anything that reads layout straight after a change, such as
-`get_bounding_rect()`, `focus()` or `scroll_into_view()` on an element you have only just created. Call
+`get_bounding_rect()`, `focus()`, or `scroll_into_view()` on an element you have only just created. Call
 `update_now()` first.
 
 ```gdscript
@@ -61,7 +61,7 @@ element itself, which has some consequences:
   `is_valid()` tells you. Calling other methods on an invalid handle prints an error and does nothing, it never crashes.
 - Two handles for the same element are two different objects, so `a == b` is `false`. Compare something the elements
   share, such as an `id` or a `data-` attribute, or ask `a.matches("#save")`.
-- Handles are `RefCounted`. Store them in variables, arrays and dictionaries freely.
+- Handles are `RefCounted`. Store them in variables, arrays, and dictionaries freely.
 
 ### Reading and writing
 
@@ -128,8 +128,8 @@ gamepad.
 
 `input` (text, password, number, email, search, url, tel, checkbox, radio, range, button, submit, reset, date, time,
 datetime-local, month, week, color and file), `textarea`, `select` (a drop-down, or a list box with `multiple` or `size`),
-`datalist`, `progress` and `meter` are drawn by the view and styled by CSS ([Forms](HTML-UI-CSS-Support#forms)). Text
-fields have a caret, selection, clipboard (Ctrl+A, C, X, V), undo (Ctrl+Z, Ctrl+Y), the IME and the virtual keyboard on
+`datalist`, `progress`, and `meter` are drawn by the view and styled by CSS ([Forms](HTML-UI-CSS-Support#forms)). Text
+fields have a caret, selection, clipboard (Ctrl+A, C, X, V), undo (Ctrl+Z, Ctrl+Y), the IME, and the virtual keyboard on
 phones and the web. Constraint validation works as in a browser (`required`, `pattern`, `min`, `max`, `step`, the field's
 type): `check_validity()` and `set_custom_validity()` are on the element, `:invalid` and `:user-invalid` match, and a form
 with an invalid control is not submitted.
@@ -172,7 +172,7 @@ Event types: `click`, `dblclick`, `contextmenu`, `mousedown`, `mouseup`, `mousem
 `focusin`, `focusout`, `input`, `change`, `submit`, `scroll`, `scrollend`, `toggle`, `transitionend` and `animationend`,
 the drag events (`dragstart`, `dragover`, `drop`, ...), `cancel` and `close` of a `<dialog>`, and the game's own: `action`
 for an `InputMap` action (`on:action.jump`), `holdstart`, `holdprogress`, `holdcomplete` and `holdcancel`, and the touch
-gestures `-godot-swipe`, `-godot-pinch`, `-godot-rotate`, `-godot-long-press` and `-godot-doubletap`. The class reference
+gestures `-godot-swipe`, `-godot-pinch`, `-godot-rotate`, `-godot-long-press`, and `-godot-doubletap`. The class reference
 of `HtmlEvent` has the whole list and the extra members each one carries.
 
 ## Handling events
@@ -250,7 +250,7 @@ An event travels in three steps, as in a browser:
 2. **Target.** The element itself. Capture listeners run first, then the others, and the `on:` attribute counts as the
    first non-capture listener.
 3. **Bubble.** From the target's parent back up to the document, for events whose `bubbles` is `true` (most are; `focus`,
-   `blur`, `mouseenter` and `mouseleave` are not).
+   `blur`, `mouseenter`, and `mouseleave` are not).
 
 That makes one listener on a container enough for a whole list, which is how to handle a hundred slots without a hundred
 listeners:
@@ -280,7 +280,7 @@ Call `stop_propagation()` to keep an event from reaching the parents, `prevent_d
 ## Keyboard and gamepad
 
 Keyboard events go to the focused element, or to `<body>` when nothing is focused. Enter and Space on a focused button
-dispatch a `click`, so `on:click` handles the mouse, the keyboard and a gamepad's accept button with one attribute. The
+dispatch a `click`, so `on:click` handles the mouse, the keyboard, and a gamepad's accept button with one attribute. The
 arrow keys and the D-pad move the focus between focusable elements (an arrow key scrolls instead where the page can
 scroll), and the gamepad's bottom face button (A, Cross) activates the focused element.
 
@@ -328,7 +328,7 @@ Things to know:
 
 ## Data binding
 
-Instead of finding elements and writing `text_content`, give the view a `model` (an `Object`, `Resource`, `Dictionary` or
+Instead of finding elements and writing `text_content`, give the view a `model` (an `Object`, `Resource`, `Dictionary`, or
 `Array`) and bind the page to it, then announce what changed:
 
 ```html
@@ -353,10 +353,10 @@ func buy() -> void:
 ```
 
 `{{ expr }}` and `bind:text`, `bind:html`, `bind:attr.<name>`, `bind:class`, `bind:style.<property>`, `bind:if`, `bind:show`,
-`bind:for` (always with a `bind:key`), `bind:value` and `bind:checked` read the model. Expressions are Godot `Expression`s
+`bind:for` (always with a `bind:key`), `bind:value`, and `bind:checked` read the model. Expressions are Godot `Expression`s
 and may only read. Nothing updates if you forget `notify_changed()`, and `notify_changed("")` runs every binding. When
 entries of a list only came, went or moved, call `notify_list_changed("items")`, which costs the rows that changed and not
-every binding of every row. The table of attributes, the costs and the traps are in the
+every binding of every row. The table of attributes, the costs, and the traps are in the
 [Agent Guide](HTML-UI-Agent-Guide#bindings).
 
 ## Timers and the lifetime of a screen
@@ -419,7 +419,7 @@ are ordinary children of the element, so `query_selector` and CSS selectors from
 **Slots.** The element's own children move into the template's `<slot>`. A plain `<slot>` takes everything without a
 `slot` attribute; `<slot name="tip">` takes the children marked `slot="tip"`. Content inside a `<slot>` in the template
 is the fallback, shown when nothing was assigned. A child that no slot wants is removed. The moved children are the same
-elements as before, so ids, handles and listeners stay valid.
+elements as before, so ids, handles, and listeners stay valid.
 
 **Scoped styles.** The component's `<style>` only applies inside its own instances, so `.icon` here does not touch an
 `.icon` elsewhere on the page. `:host` is the component element itself, and `:host(.big)` or `:host(:hover)` narrows
@@ -464,7 +464,7 @@ $Grid.append_child(slot)           # expands here, _ready runs
 ```
 
 Setting `inner_html` on a component element replaces what the template put there. Component scripts run in a game, and in
-the editor only when they are `@tool`. In an export, make sure the `.html`, `.gd` and `.css` files of your components are
+the editor only when they are `@tool`. In an export, make sure the `.html`, `.gd`, and `.css` files of your components are
 included (export all resources, or add the folder to the include filters), because nothing references them by path.
 
 ## See also

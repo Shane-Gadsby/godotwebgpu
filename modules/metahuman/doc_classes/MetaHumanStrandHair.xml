@@ -46,7 +46,7 @@
 	</methods>
 	<members>
 		<member name="face_hair" type="bool" setter="set_face_hair" getter="is_face_hair" default="false">
-			A groom of the face (brows, lashes, beard, moustache or peach fuzz). Off with [member ProjectSettings.rendering/hair/strand_face_hair].
+			A groom of the face (brows, lashes, beard, moustache, or peach fuzz). Off with [member ProjectSettings.rendering/hair/strand_face_hair].
 		</member>
 		<member name="fallback_meshes" type="NodePath[]" setter="set_fallback_meshes" getter="get_fallback_meshes" default="[]">
 			The ribbon and shell meshes this groom replaces, relative to this node. While the pass is active, those that cast shadows cast shadows only, and the others are hidden.

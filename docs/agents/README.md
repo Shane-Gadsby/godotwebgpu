@@ -16,7 +16,7 @@ about official Godot, are wrong or incomplete for everything listed here.
 
 | Area | Guide | Read it before you |
 |---|---|---|
-| HTML and CSS UI | [`modules/html_ui/docs/HTML-UI-Agent-Guide.md`](../../modules/html_ui/docs/HTML-UI-Agent-Guide.md) | use `HtmlView`, `HtmlScreenStack`, `HtmlComponent` or `.html`/`.css` files |
+| HTML and CSS UI | [`modules/html_ui/docs/HTML-UI-Agent-Guide.md`](../../modules/html_ui/docs/HTML-UI-Agent-Guide.md) | use `HtmlView`, `HtmlScreenStack`, `HtmlComponent`, or `.html`/`.css` files |
 | Web export | [`Web-Export-Agent-Guide.md`](Web-Export-Agent-Guide.md) | export for the web, serve an export, read GPU data, test in a browser |
 | 2D lighting | [`2D-Lighting-Agent-Guide.md`](2D-Lighting-Agent-Guide.md) | use `PointLight2D` shapes, soft or contact shadows, emission, `LightingEnvironment2D`, more than 15 lights, 2D global illumination |
 | Water, terrain, weather, sky | [`Water-Terrain-Weather-Agent-Guide.md`](Water-Terrain-Weather-Agent-Guide.md) | use `WaterSurface3D`, `Buoyancy3D`, `HeightmapTerrain3D`, `Weather3D`, the atmosphere, `.cube` LUTs |
@@ -26,7 +26,7 @@ about official Godot, are wrong or incomplete for everything listed here.
 | Braced GDScript | [`Braced-GDScript-Agent-Guide.md`](Braced-GDScript-Agent-Guide.md) | read or write a `.gdb` file |
 | MetaHuman importer | [`MetaHuman-Agent-Guide.md`](MetaHuman-Agent-Guide.md) | import or drive a MetaHuman |
 | Dialogue | [`Dialogue-Agent-Guide.md`](Dialogue-Agent-Guide.md) | write or play a `.talk` file, use `DialogueRunner` or `DialogueResource`, show a conversation in an `HtmlView`, or edit dialogue by code |
-| Engine additions | [`Engine-Additions-Agent-Guide.md`](Engine-Additions-Agent-Guide.md) | use `CanvasItemMotion`, `FloatingText`, `SceneTransition`, `Spotlight`, `walk_to`, `DropZone2D`, `PlayerSettings`, audio one-shots, `SectionStreamer`, acoustics and other fork classes |
+| Engine additions | [`Engine-Additions-Agent-Guide.md`](Engine-Additions-Agent-Guide.md) | use `CanvasItemMotion`, `FloatingText`, `SceneTransition`, `Spotlight`, `walk_to`, `DropZone2D`, `PlayerSettings`, audio one-shots, `SectionStreamer`, acoustics, and other fork classes |
 | Editor changes | [`Editor-Changes-Agent-Guide.md`](Editor-Changes-Agent-Guide.md) | drive the editor, edit project or scene files by script, rely on editor defaults |
 
 ## For people
@@ -41,9 +41,9 @@ Run after changing a guide or the API it describes. Each takes seconds and needs
 
 | Command | What it checks |
 |---|---|
-| `docs/agents/tests/check_rendering_guides.sh [editor]` | the web, 2D lighting, water, rendering and texture streaming guides |
-| `docs/agents/tests/check_engine_guides.sh [editor]` | the Box3D, braced GDScript, MetaHuman, engine additions, editor and dialogue guides (`--self-test` proves it can fail) |
+| `docs/agents/tests/check_rendering_guides.sh [editor]` | the web, 2D lighting, water, rendering, and texture streaming guides |
+| `docs/agents/tests/check_engine_guides.sh [editor]` | the Box3D, braced GDScript, MetaHuman, engine additions, editor, and dialogue guides (`--self-test` proves it can fail) |
 | `modules/html_ui/tests/agent_guide/run.sh` | the HTML UI guide |
 
 A change a game author could notice updates the guide for its area in the same commit, as well as the class XML, the
-manual and the wiki (the root `CLAUDE.md`, "Keep the docs current").
+manual, and the wiki (the root `CLAUDE.md`, "Keep the docs current").

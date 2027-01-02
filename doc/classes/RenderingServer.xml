@@ -99,7 +99,7 @@
 			<param index="3" name="spot_point" type="Vector2" />
 			<param index="4" name="highlight_percentile" type="float" />
 			<description>
-				Sets how auto exposure meters the frame. [param mode] is the metering mode, [param spot_size] the spot's area in percent of the frame, [param spot_point] its center in UV coordinates and [param highlight_percentile] the percentile the highlight-weighted mode exposes to the clipping point. These take on the same meaning as the [code]auto_exposure_metering_*[/code] properties of [CameraAttributes].
+				Sets how auto exposure meters the frame. [param mode] is the metering mode, [param spot_size] the spot's area in percent of the frame, [param spot_point] its center in UV coordinates, and [param highlight_percentile] the percentile the highlight-weighted mode exposes to the clipping point. These take on the same meaning as the [code]auto_exposure_metering_*[/code] properties of [CameraAttributes].
 			</description>
 		</method>
 		<method name="camera_attributes_set_auto_exposure_metering_log_average">
@@ -250,7 +250,7 @@
 			<param index="4" name="size" type="float" />
 			<param index="5" name="sensitivity" type="float" />
 			<description>
-				Sets the grain of the camera attributes: whether it is enabled, its [param type], [param intensity] and [param size] multipliers, and the ISO [param sensitivity] of the film or sensor. These parameters take on the same meaning as [member CameraAttributes.grain_enabled], [member CameraAttributes.grain_type], [member CameraAttributes.grain_intensity], [member CameraAttributes.grain_size] and [member CameraAttributes.exposure_sensitivity].
+				Sets the grain of the camera attributes: whether it is enabled, its [param type], [param intensity] and [param size] multipliers, and the ISO [param sensitivity] of the film or sensor. These parameters take on the same meaning as [member CameraAttributes.grain_enabled], [member CameraAttributes.grain_type], [member CameraAttributes.grain_intensity], [member CameraAttributes.grain_size], and [member CameraAttributes.exposure_sensitivity].
 			</description>
 		</method>
 		<method name="camera_attributes_set_halation">
@@ -282,7 +282,7 @@
 			<param index="6" name="max_f_number" type="float" />
 			<param index="7" name="anamorphic_squeeze" type="float" />
 			<description>
-				Sets the physical lens of the camera attributes, which the lens effects derive from: the [param sensor_size] in millimeters, the [param focal_length] and the one that sets the field of view with focus breathing ([param fov_focal_length]), both in millimeters, the [param focus_distance] in meters, the [param f_number], the lens's [param max_f_number] and its [param anamorphic_squeeze]. A [param focal_length] of 0 means no physical lens. [CameraAttributesPhysical] sets this itself.
+				Sets the physical lens of the camera attributes, which the lens effects derive from: the [param sensor_size] in millimeters, the [param focal_length], and the one that sets the field of view with focus breathing ([param fov_focal_length]), both in millimeters, the [param focus_distance] in meters, the [param f_number], the lens's [param max_f_number], and its [param anamorphic_squeeze]. A [param focal_length] of 0 means no physical lens. [CameraAttributesPhysical] sets this itself.
 			</description>
 		</method>
 		<method name="camera_attributes_set_lens_distortion">
@@ -294,7 +294,7 @@
 			<param index="4" name="k2" type="float" />
 			<param index="5" name="auto_crop" type="bool" />
 			<description>
-				Sets the lens distortion of the camera attributes. The parameters take on the same meaning as [member CameraAttributes.distortion_enabled], [member CameraAttributes.distortion_automatic], [member CameraAttributes.distortion_k1], [member CameraAttributes.distortion_k2] and [member CameraAttributes.distortion_auto_crop].
+				Sets the lens distortion of the camera attributes. The parameters take on the same meaning as [member CameraAttributes.distortion_enabled], [member CameraAttributes.distortion_automatic], [member CameraAttributes.distortion_k1], [member CameraAttributes.distortion_k2], and [member CameraAttributes.distortion_auto_crop].
 			</description>
 		</method>
 		<method name="camera_attributes_set_local_exposure">
@@ -306,7 +306,7 @@
 			<param index="4" name="detail_strength" type="float" />
 			<param index="5" name="middle_gray_bias" type="float" />
 			<description>
-				Sets the local exposure of the camera attributes. The parameters take on the same meaning as [member CameraAttributes.local_exposure_enabled], [member CameraAttributes.local_exposure_highlight_contrast], [member CameraAttributes.local_exposure_shadow_contrast], [member CameraAttributes.local_exposure_detail_strength] and [member CameraAttributes.local_exposure_middle_gray_bias].
+				Sets the local exposure of the camera attributes. The parameters take on the same meaning as [member CameraAttributes.local_exposure_enabled], [member CameraAttributes.local_exposure_highlight_contrast], [member CameraAttributes.local_exposure_shadow_contrast], [member CameraAttributes.local_exposure_detail_strength], and [member CameraAttributes.local_exposure_middle_gray_bias].
 			</description>
 		</method>
 		<method name="camera_attributes_set_local_exposure_blurred_luminance">
@@ -335,7 +335,7 @@
 			<param index="3" name="input" type="int" enum="RenderingServer.CameraAttributesLUTInput" />
 			<param index="4" name="strength" type="float" />
 			<description>
-				Sets the LUT of the camera attributes: whether it is enabled, the 3D [param texture] (a [Texture3D]'s RID), what the LUT expects as its [param input], and its [param strength]. These parameters take on the same meaning as [member CameraAttributes.lut_enabled], [member CameraAttributes.lut_texture], [member CameraAttributes.lut_input] and [member CameraAttributes.lut_strength].
+				Sets the LUT of the camera attributes: whether it is enabled, the 3D [param texture] (a [Texture3D]'s RID), what the LUT expects as its [param input], and its [param strength]. These parameters take on the same meaning as [member CameraAttributes.lut_enabled], [member CameraAttributes.lut_texture], [member CameraAttributes.lut_input], and [member CameraAttributes.lut_strength].
 			</description>
 		</method>
 		<method name="camera_attributes_set_motion_blur">
@@ -347,7 +347,7 @@
 			<param index="4" name="strength" type="float" />
 			<param index="5" name="max_length" type="float" />
 			<description>
-				Sets the motion blur of the camera attributes: whether it is enabled, the [param shutter_angle] in degrees, the [param shutter_time] in seconds (when positive, it is used instead of the angle), the [param strength] multiplier and the [param max_length] as a fraction of the frame height. These take on the same meaning as [member CameraAttributes.motion_blur_enabled], [member CameraAttributes.exposure_shutter_angle], [member CameraAttributesPhysical.exposure_shutter_speed], [member CameraAttributes.motion_blur_strength] and [member CameraAttributes.motion_blur_max_length].
+				Sets the motion blur of the camera attributes: whether it is enabled, the [param shutter_angle] in degrees, the [param shutter_time] in seconds (when positive, it is used instead of the angle), the [param strength] multiplier, and the [param max_length] as a fraction of the frame height. These take on the same meaning as [member CameraAttributes.motion_blur_enabled], [member CameraAttributes.exposure_shutter_angle], [member CameraAttributesPhysical.exposure_shutter_speed], [member CameraAttributes.motion_blur_strength], and [member CameraAttributes.motion_blur_max_length].
 			</description>
 		</method>
 		<method name="camera_attributes_set_motion_blur_quality">
@@ -364,7 +364,7 @@
 			<param index="2" name="strength" type="float" />
 			<param index="3" name="chroma_only" type="bool" />
 			<description>
-				Sets the in-camera noise reduction of the [param camera_attributes]. See [member CameraAttributes.noise_reduction_enabled], [member CameraAttributes.noise_reduction_strength] and [member CameraAttributes.noise_reduction_chroma_only].
+				Sets the in-camera noise reduction of the [param camera_attributes]. See [member CameraAttributes.noise_reduction_enabled], [member CameraAttributes.noise_reduction_strength], and [member CameraAttributes.noise_reduction_chroma_only].
 			</description>
 		</method>
 		<method name="camera_attributes_set_panini">
@@ -374,7 +374,7 @@
 			<param index="2" name="distance" type="float" />
 			<param index="3" name="vertical_compression" type="float" />
 			<description>
-				Sets the Panini projection of the camera attributes. The parameters take on the same meaning as [member CameraAttributes.panini_enabled], [member CameraAttributes.panini_distance] and [member CameraAttributes.panini_vertical_compression].
+				Sets the Panini projection of the camera attributes. The parameters take on the same meaning as [member CameraAttributes.panini_enabled], [member CameraAttributes.panini_distance], and [member CameraAttributes.panini_vertical_compression].
 			</description>
 		</method>
 		<method name="camera_attributes_set_rolling_shutter">
@@ -394,7 +394,7 @@
 			<param index="3" name="radius" type="float" />
 			<param index="4" name="halo" type="float" />
 			<description>
-				Sets the in-camera sharpening of the [param camera_attributes]. [param radius] is in pixels of a 1080-line frame. See [member CameraAttributes.sharpening_enabled], [member CameraAttributes.sharpening_amount], [member CameraAttributes.sharpening_radius] and [member CameraAttributes.sharpening_halo].
+				Sets the in-camera sharpening of the [param camera_attributes]. [param radius] is in pixels of a 1080-line frame. See [member CameraAttributes.sharpening_enabled], [member CameraAttributes.sharpening_amount], [member CameraAttributes.sharpening_radius], and [member CameraAttributes.sharpening_halo].
 			</description>
 		</method>
 		<method name="camera_attributes_set_starburst">
@@ -423,7 +423,7 @@
 			<param index="2" name="strength" type="float" />
 			<param index="3" name="falloff" type="float" />
 			<description>
-				Sets the vignetting of the camera attributes. The parameters take on the same meaning as [member CameraAttributes.vignetting_enabled], [member CameraAttributes.vignetting_strength] and [member CameraAttributes.vignetting_falloff].
+				Sets the vignetting of the camera attributes. The parameters take on the same meaning as [member CameraAttributes.vignetting_enabled], [member CameraAttributes.vignetting_strength], and [member CameraAttributes.vignetting_falloff].
 			</description>
 		</method>
 		<method name="camera_attributes_set_white_balance">
@@ -506,7 +506,7 @@
 			<param index="0" name="camera" type="RID" />
 			<param index="1" name="texture" type="RID" />
 			<description>
-				While [param texture] is valid, the renderer copies every frame the camera renders into it before the monitoring overlays are drawn (and before 2D), replacing its contents, size and format with the viewport's. [param texture] must be a 2D texture created by the caller, for example with [method texture_2d_placeholder_create], and stays the caller's to free, after setting an invalid [RID] here. Setting an invalid [RID] frees the renderer's copy. See [member Camera3D.monitoring_clean_texture_enabled].
+				While [param texture] is valid, the renderer copies every frame the camera renders into it before the monitoring overlays are drawn (and before 2D), replacing its contents, size, and format with the viewport's. [param texture] must be a 2D texture created by the caller, for example with [method texture_2d_placeholder_create], and stays the caller's to free, after setting an invalid [RID] here. Setting an invalid [RID] frees the renderer's copy. See [member Camera3D.monitoring_clean_texture_enabled].
 			</description>
 		</method>
 		<method name="camera_set_monitoring_false_color">
@@ -1520,7 +1520,7 @@
 			<param index="1" name="channel" type="int" enum="RenderingServer.CanvasTextureChannel" />
 			<param index="2" name="texture" type="RID" />
 			<description>
-				Sets the [param channel]'s [param texture] for the canvas texture specified by the [param canvas_texture] RID. Equivalent to [member CanvasTexture.diffuse_texture], [member CanvasTexture.normal_texture], [member CanvasTexture.specular_texture] and [member CanvasTexture.emission_texture].
+				Sets the [param channel]'s [param texture] for the canvas texture specified by the [param canvas_texture] RID. Equivalent to [member CanvasTexture.diffuse_texture], [member CanvasTexture.normal_texture], [member CanvasTexture.specular_texture], and [member CanvasTexture.emission_texture].
 			</description>
 		</method>
 		<method name="canvas_texture_set_emission_energy">
@@ -1798,7 +1798,7 @@
 			<param index="6" name="intensity" type="float" />
 			<param index="7" name="sun_disc_intensity" type="float" />
 			<description>
-				Sets the planet and the overall look of the physically based atmosphere of the environment. This is what [member Environment.atmosphere_enabled], [member Environment.atmosphere_planet_radius], [member Environment.atmosphere_height], [member Environment.atmosphere_ground_altitude], [member Environment.atmosphere_ground_albedo], [member Environment.atmosphere_intensity] and [member Environment.atmosphere_sun_disc_intensity] call. Radius, height and altitude are in meters.
+				Sets the planet and the overall look of the physically based atmosphere of the environment. This is what [member Environment.atmosphere_enabled], [member Environment.atmosphere_planet_radius], [member Environment.atmosphere_height], [member Environment.atmosphere_ground_altitude], [member Environment.atmosphere_ground_albedo], [member Environment.atmosphere_intensity], and [member Environment.atmosphere_sun_disc_intensity] call. Radius, height, and altitude are in meters.
 			</description>
 		</method>
 		<method name="environment_set_atmosphere_look">
@@ -1808,7 +1808,7 @@
 			<param index="2" name="aerial_color" type="Color" />
 			<param index="3" name="aerial_color_mix" type="float" />
 			<description>
-				Sets whether the atmosphere draws over the sky, and an art-directed hue for its aerial perspective haze. See [member Environment.atmosphere_affects_sky], [member Environment.atmosphere_aerial_color] and [member Environment.atmosphere_aerial_color_mix].
+				Sets whether the atmosphere draws over the sky, and an art-directed hue for its aerial perspective haze. See [member Environment.atmosphere_affects_sky], [member Environment.atmosphere_aerial_color], and [member Environment.atmosphere_aerial_color_mix].
 			</description>
 		</method>
 		<method name="environment_set_atmosphere_medium">
@@ -1819,7 +1819,7 @@
 			<param index="3" name="rayleigh_scale_height" type="float" />
 			<param index="4" name="mie_scale_height" type="float" />
 			<description>
-				Sets the colors of the aerosol scattering and of the ozone layer's absorption, and the scale heights (in meters) of the air and the aerosols. See [member Environment.atmosphere_mie_color], [member Environment.atmosphere_ozone_absorption], [member Environment.atmosphere_rayleigh_scale_height] and [member Environment.atmosphere_mie_scale_height].
+				Sets the colors of the aerosol scattering and of the ozone layer's absorption, and the scale heights (in meters) of the air and the aerosols. See [member Environment.atmosphere_mie_color], [member Environment.atmosphere_ozone_absorption], [member Environment.atmosphere_rayleigh_scale_height], and [member Environment.atmosphere_mie_scale_height].
 			</description>
 		</method>
 		<method name="environment_set_atmosphere_night">
@@ -1831,7 +1831,7 @@
 			<param index="4" name="milky_way_intensity" type="float" />
 			<param index="5" name="stars_rotation" type="Basis" />
 			<description>
-				Sets the moon, the stars and the Milky Way of the atmosphere. See [member Environment.atmosphere_moon_enabled], [member Environment.atmosphere_moon_disc_intensity], [member Environment.atmosphere_stars_intensity], [member Environment.atmosphere_milky_way_intensity] and [member Environment.atmosphere_stars_rotation].
+				Sets the moon, the stars, and the Milky Way of the atmosphere. See [member Environment.atmosphere_moon_enabled], [member Environment.atmosphere_moon_disc_intensity], [member Environment.atmosphere_stars_intensity], [member Environment.atmosphere_milky_way_intensity], and [member Environment.atmosphere_stars_rotation].
 			</description>
 		</method>
 		<method name="environment_set_atmosphere_overcast">
@@ -1861,7 +1861,7 @@
 			<param index="6" name="aerial_perspective" type="float" />
 			<param index="7" name="aerial_distance_scale" type="float" />
 			<description>
-				Sets the air of the physically based atmosphere of the environment and how much haze it puts on the scene. This is what [member Environment.atmosphere_rayleigh_scattering], [member Environment.atmosphere_rayleigh_density], [member Environment.atmosphere_mie_density], [member Environment.atmosphere_mie_anisotropy], [member Environment.atmosphere_ozone_density], [member Environment.atmosphere_aerial_perspective] and [member Environment.atmosphere_aerial_distance_scale] call.
+				Sets the air of the physically based atmosphere of the environment and how much haze it puts on the scene. This is what [member Environment.atmosphere_rayleigh_scattering], [member Environment.atmosphere_rayleigh_density], [member Environment.atmosphere_mie_density], [member Environment.atmosphere_mie_anisotropy], [member Environment.atmosphere_ozone_density], [member Environment.atmosphere_aerial_perspective], and [member Environment.atmosphere_aerial_distance_scale] call.
 			</description>
 		</method>
 		<method name="environment_set_atmosphere_sun">
@@ -1873,7 +1873,7 @@
 			<param index="4" name="corona_size" type="float" />
 			<param index="5" name="shafts" type="float" />
 			<description>
-				Sets the sun's disc (its size in degrees, limb darkening and corona) and the strength of light shafts in the aerial perspective haze. See [member Environment.atmosphere_sun_angular_size], [member Environment.atmosphere_sun_limb_darkening], [member Environment.atmosphere_sun_corona], [member Environment.atmosphere_sun_corona_size] and [member Environment.atmosphere_shafts].
+				Sets the sun's disc (its size in degrees, limb darkening, and corona) and the strength of light shafts in the aerial perspective haze. See [member Environment.atmosphere_sun_angular_size], [member Environment.atmosphere_sun_limb_darkening], [member Environment.atmosphere_sun_corona], [member Environment.atmosphere_sun_corona_size], and [member Environment.atmosphere_shafts].
 			</description>
 		</method>
 		<method name="environment_set_background">
@@ -1928,7 +1928,7 @@
 			<param index="6" name="gamma" type="Color" />
 			<param index="7" name="gain" type="Color" />
 			<description>
-				Sets the color grading of the environment: whether it is enabled, the color filter, hue shift (degrees) and vibrance, and lift, gamma and gain. See [member Environment.grading_enabled] and the other [code]grading_*[/code] properties of [Environment] for what each does.
+				Sets the color grading of the environment: whether it is enabled, the color filter, hue shift (degrees) and vibrance, and lift, gamma, and gain. See [member Environment.grading_enabled] and the other [code]grading_*[/code] properties of [Environment] for what each does.
 			</description>
 		</method>
 		<method name="environment_set_color_grading_channel_mixer">
@@ -1938,7 +1938,7 @@
 			<param index="2" name="green" type="Vector3" />
 			<param index="3" name="blue" type="Vector3" />
 			<description>
-				Sets the channel mixer of the environment's color grading: each output channel as a weighted sum of the input red, green and blue. See [member Environment.grading_channel_mixer_red].
+				Sets the channel mixer of the environment's color grading: each output channel as a weighted sum of the input red, green, and blue. See [member Environment.grading_channel_mixer_red].
 			</description>
 		</method>
 		<method name="environment_set_color_grading_curves">
@@ -1967,7 +1967,7 @@
 			<param index="6" name="highlights_start" type="float" />
 			<param index="7" name="highlights_end" type="float" />
 			<description>
-				Sets the shadows, midtones and highlights tints of the environment's color grading and the luminance ranges of shadows and highlights. See [member Environment.grading_shadows].
+				Sets the shadows, midtones, and highlights tints of the environment's color grading and the luminance ranges of shadows and highlights. See [member Environment.grading_shadows].
 			</description>
 		</method>
 		<method name="environment_set_color_grading_split_toning">
@@ -2046,7 +2046,7 @@
 			<param index="5" name="halo_intensity" type="float" />
 			<param index="6" name="chromatic_aberration" type="float" />
 			<description>
-				Sets the lens flare of the environment: whether it is enabled, the ghosts' [param intensity], the [param threshold] above which light makes flare, the [param ghost_count], the [param halo_intensity] and the ghosts' [param chromatic_aberration]. See [member Environment.lens_flare_enabled].
+				Sets the lens flare of the environment: whether it is enabled, the ghosts' [param intensity], the [param threshold] above which light makes flare, the [param ghost_count], the [param halo_intensity], and the ghosts' [param chromatic_aberration]. See [member Environment.lens_flare_enabled].
 			</description>
 		</method>
 		<method name="environment_set_light_shafts">
@@ -2084,7 +2084,7 @@
 			<param index="2" name="shadows_max" type="float" />
 			<param index="3" name="highlights_min" type="float" />
 			<description>
-				Sets whether the environment's scene grade is on and the luminances that split it into shadows, midtones and highlights. See [member Environment.scene_grading_enabled].
+				Sets whether the environment's scene grade is on and the luminances that split it into shadows, midtones, and highlights. See [member Environment.scene_grading_enabled].
 			</description>
 		</method>
 		<method name="environment_set_scene_grading_range">
@@ -2097,7 +2097,7 @@
 			<param index="5" name="gain" type="Color" />
 			<param index="6" name="offset" type="Vector3" />
 			<description>
-				Sets the scene grade of one [param range] of the environment: [param saturation], [param contrast], [param gamma], [param gain] and [param offset]. See [member Environment.scene_grading_enabled].
+				Sets the scene grade of one [param range] of the environment: [param saturation], [param contrast], [param gamma], [param gain], and [param offset]. See [member Environment.scene_grading_enabled].
 			</description>
 		</method>
 		<method name="environment_set_sdfgi">
@@ -2261,7 +2261,7 @@
 			<param index="4" name="black_clip" type="float" />
 			<param index="5" name="white_clip" type="float" />
 			<description>
-				Sets the curve of the [constant ENV_TONE_MAPPER_CUSTOM] tonemapper. See [member Environment.tonemap_custom_slope], [member Environment.tonemap_custom_toe], [member Environment.tonemap_custom_shoulder], [member Environment.tonemap_custom_black_clip] and [member Environment.tonemap_custom_white_clip] for more details.
+				Sets the curve of the [constant ENV_TONE_MAPPER_CUSTOM] tonemapper. See [member Environment.tonemap_custom_slope], [member Environment.tonemap_custom_toe], [member Environment.tonemap_custom_shoulder], [member Environment.tonemap_custom_black_clip], and [member Environment.tonemap_custom_white_clip] for more details.
 			</description>
 		</method>
 		<method name="environment_set_tonemap_custom_grade">
@@ -2274,7 +2274,7 @@
 			<param index="5" name="reference_glow" type="bool" />
 			<param index="6" name="red_modifier" type="bool" />
 			<description>
-				Sets the working space of the [constant ENV_TONE_MAPPER_CUSTOM] curve and, in ACEScg, its saturation, blue correction and ACES sweeteners. See [member Environment.tonemap_custom_working_space] and the [code]tonemap_custom_*[/code] properties after it.
+				Sets the working space of the [constant ENV_TONE_MAPPER_CUSTOM] curve and, in ACEScg, its saturation, blue correction, and ACES sweeteners. See [member Environment.tonemap_custom_working_space] and the [code]tonemap_custom_*[/code] properties after it.
 			</description>
 		</method>
 		<method name="environment_set_veiling_glare">
@@ -2311,7 +2311,7 @@
 			<param index="5" name="aerial_perspective" type="float" />
 			<param index="6" name="sun_energy" type="float" />
 			<description>
-				Sets how the clouds of [param env] are lit: their [param albedo], where the ambient light comes from ([param ambient_source], with [param ambient_color] times [param ambient_energy] when it is the color), how much of the atmosphere's haze they take ([param aerial_perspective], [code]0.0[/code] to [code]1.0[/code]) and a multiplier on the sun's light on them ([param sun_energy]). This is the equivalent of [member Environment.volumetric_clouds_albedo], [member Environment.volumetric_clouds_ambient_source], [member Environment.volumetric_clouds_ambient_color], [member Environment.volumetric_clouds_ambient_energy], [member Environment.volumetric_clouds_aerial_perspective] and [member Environment.volumetric_clouds_sun_energy].
+				Sets how the clouds of [param env] are lit: their [param albedo], where the ambient light comes from ([param ambient_source], with [param ambient_color] times [param ambient_energy] when it is the color), how much of the atmosphere's haze they take ([param aerial_perspective], [code]0.0[/code] to [code]1.0[/code]) and a multiplier on the sun's light on them ([param sun_energy]). This is the equivalent of [member Environment.volumetric_clouds_albedo], [member Environment.volumetric_clouds_ambient_source], [member Environment.volumetric_clouds_ambient_color], [member Environment.volumetric_clouds_ambient_energy], [member Environment.volumetric_clouds_aerial_perspective], and [member Environment.volumetric_clouds_sun_energy].
 			</description>
 		</method>
 		<method name="environment_set_volumetric_clouds_look">
@@ -2426,7 +2426,7 @@
 		<method name="get_async_compute_statistics" qualifiers="const">
 			<return type="Dictionary" />
 			<description>
-				Returns what async compute is doing, for tests and for a debug overlay. The keys are [code]supported[/code] ([method is_async_compute_supported]), [code]enabled[/code] ([method is_async_compute_enabled]), [code]last_frame_async_compute_lists[/code] (how many compute lists the renderer offered the compute queue in the last frame), [code]last_frame_command_buffers[/code] (how many command buffers that frame was split into, [code]0[/code] when it was not split), [code]frames_split[/code] and [code]frames_total[/code] (frames submitted on two queues, and frames in all, since the game started). Every value is [code]false[/code] or [code]0[/code] when async compute is not supported.
+				Returns what async compute is doing, for tests and for a debug overlay. The keys are [code]supported[/code] ([method is_async_compute_supported]), [code]enabled[/code] ([method is_async_compute_enabled]), [code]last_frame_async_compute_lists[/code] (how many compute lists the renderer offered the compute queue in the last frame), [code]last_frame_command_buffers[/code] (how many command buffers that frame was split into, [code]0[/code] when it was not split), [code]frames_split[/code], and [code]frames_total[/code] (frames submitted on two queues, and frames in all, since the game started). Every value is [code]false[/code] or [code]0[/code] when async compute is not supported.
 			</description>
 		</method>
 		<method name="get_current_rendering_driver_name" qualifiers="const">
@@ -2485,8 +2485,8 @@
 			<return type="Dictionary" />
 			<description>
 				Returns what the last 240 frames looked like, to show in a debug overlay or to measure what the mode gained. Keys, all in milliseconds unless noted:
-				[code]mode[/code] and [code]backend[/code] (see [enum LowLatencyMode] and [enum LowLatencyBackend]), [code]frames[/code] (how many frames the averages cover), [code]frame_interval_ms[/code], [code]frame_interval_stddev_ms[/code] and [code]frame_interval_max_ms[/code] (frame start to frame start: how even the pacing is), [code]cpu_ms[/code] (the frame's work, without waiting), [code]blocked_ms[/code] (time the CPU sat waiting for the GPU or the display), [code]delay_ms[/code] (time the mode slept before sampling input) and [code]poll_to_present_ms[/code] (the frame starting until the present call returned).
-				With [constant LOW_LATENCY_BACKEND_NVIDIA_REFLEX] the driver adds its own timestamps of the last 64 finished frames: [code]reflex_sim_ms[/code], [code]reflex_render_submit_ms[/code], [code]reflex_present_ms[/code], [code]reflex_gpu_ms[/code], [code]reflex_input_to_present_ms[/code], [code]reflex_input_to_gpu_end_ms[/code] and [code]reflex_sim_start_to_gpu_end_ms[/code] (input sampled, or the simulation starting, until the GPU finished the frame), and [code]reflex_frames[/code]. Empty values are left out; the dictionary has only [code]mode[/code] and [code]backend[/code] before the first frames have been counted.
+				[code]mode[/code] and [code]backend[/code] (see [enum LowLatencyMode] and [enum LowLatencyBackend]), [code]frames[/code] (how many frames the averages cover), [code]frame_interval_ms[/code], [code]frame_interval_stddev_ms[/code], and [code]frame_interval_max_ms[/code] (frame start to frame start: how even the pacing is), [code]cpu_ms[/code] (the frame's work, without waiting), [code]blocked_ms[/code] (time the CPU sat waiting for the GPU or the display), [code]delay_ms[/code] (time the mode slept before sampling input) and [code]poll_to_present_ms[/code] (the frame starting until the present call returned).
+				With [constant LOW_LATENCY_BACKEND_NVIDIA_REFLEX] the driver adds its own timestamps of the last 64 finished frames: [code]reflex_sim_ms[/code], [code]reflex_render_submit_ms[/code], [code]reflex_present_ms[/code], [code]reflex_gpu_ms[/code], [code]reflex_input_to_present_ms[/code], [code]reflex_input_to_gpu_end_ms[/code], and [code]reflex_sim_start_to_gpu_end_ms[/code] (input sampled, or the simulation starting, until the GPU finished the frame), and [code]reflex_frames[/code]. Empty values are left out; the dictionary has only [code]mode[/code] and [code]backend[/code] before the first frames have been counted.
 			</description>
 		</method>
 		<method name="get_rendering_device" qualifiers="const">
@@ -2975,7 +2975,7 @@
 		<method name="is_dof_blur_supported" qualifiers="const">
 			<return type="bool" />
 			<description>
-				Returns [code]true[/code] if the renderer in use draws depth of field ([CameraAttributes]): Forward+, Mobile or Compatibility. When it returns [code]false[/code] (a headless or dummy renderer), the depth of field settings do nothing.
+				Returns [code]true[/code] if the renderer in use draws depth of field ([CameraAttributes]): Forward+, Mobile, or Compatibility. When it returns [code]false[/code] (a headless or dummy renderer), the depth of field settings do nothing.
 			</description>
 		</method>
 		<method name="is_fsr3_frame_generation_supported" qualifiers="const">
@@ -2987,7 +2987,7 @@
 		<method name="is_fsr3_supported" qualifiers="const">
 			<return type="bool" />
 			<description>
-				Returns [code]true[/code] if FSR 3 upscaling can run: the Forward+ renderer is on a device with 32 bit image atomics (the Vulkan, Direct3D 12 and Metal drivers; WebGPU has none). It needs no library beside the engine: FSR 3 is part of it. A viewport that asks for [constant VIEWPORT_SCALING_3D_MODE_FSR3] where this is [code]false[/code] renders with [constant VIEWPORT_SCALING_3D_MODE_FSR2] in Forward+, and with [constant VIEWPORT_SCALING_3D_MODE_BILINEAR] in Mobile and Compatibility.
+				Returns [code]true[/code] if FSR 3 upscaling can run: the Forward+ renderer is on a device with 32 bit image atomics (the Vulkan, Direct3D 12, and Metal drivers; WebGPU has none). It needs no library beside the engine: FSR 3 is part of it. A viewport that asks for [constant VIEWPORT_SCALING_3D_MODE_FSR3] where this is [code]false[/code] renders with [constant VIEWPORT_SCALING_3D_MODE_FSR2] in Forward+, and with [constant VIEWPORT_SCALING_3D_MODE_BILINEAR] in Mobile and Compatibility.
 			</description>
 		</method>
 		<method name="is_gpu_driven_supported" qualifiers="const">
@@ -3017,7 +3017,7 @@
 		<method name="is_pipeline_precompile_supported" qualifiers="const">
 			<return type="bool" />
 			<description>
-				Returns [code]true[/code] if [method precompile_pipelines] does something: the renderer is Forward+ and the driver compiles pipelines on worker threads (Vulkan, Metal and Direct3D 12; not WebGPU, where a compile stalls the frame that asks for it). Use it to skip a "preparing graphics" step on other renderers. When it returns [code]false[/code], [method precompile_pipelines] does nothing.
+				Returns [code]true[/code] if [method precompile_pipelines] does something: the renderer is Forward+ and the driver compiles pipelines on worker threads (Vulkan, Metal, and Direct3D 12; not WebGPU, where a compile stalls the frame that asks for it). Use it to skip a "preparing graphics" step on other renderers. When it returns [code]false[/code], [method precompile_pipelines] does nothing.
 			</description>
 		</method>
 		<method name="is_raytracing_supported" qualifiers="const">
@@ -4345,7 +4345,7 @@
 			<param index="3" name="energy" type="float" />
 			<param index="4" name="color" type="Color" />
 			<description>
-				Sets how many lights the particles make ([param count], 0 for none), their range in meters, their energy and their color. Equivalent to the [code]particle_lights_*[/code] properties of [GPUParticles3D].
+				Sets how many lights the particles make ([param count], 0 for none), their range in meters, their energy, and their color. Equivalent to the [code]particle_lights_*[/code] properties of [GPUParticles3D].
 			</description>
 		</method>
 		<method name="particles_set_mode">
@@ -4677,7 +4677,7 @@
 			<return type="void" />
 			<param index="0" name="enabled" type="bool" />
 			<description>
-				Turns running independent compute passes (screen space ambient occlusion and indirect lighting, ray traced effects, volumetric fog, SDFGI and [VoxelGI] updates) on the compute queue on or off, from the next frame. The queue and the way every buffer and texture is shared with it are decided when the game starts, so this can only switch off and on again what [member ProjectSettings.rendering/rendering_device/async_compute/enabled] prepared; without that setting, or where [method is_async_compute_supported] is [code]false[/code], nothing happens (and a warning says so once).
+				Turns running independent compute passes (screen space ambient occlusion and indirect lighting, ray traced effects, volumetric fog, SDFGI, and [VoxelGI] updates) on the compute queue on or off, from the next frame. The queue and the way every buffer and texture is shared with it are decided when the game starts, so this can only switch off and on again what [member ProjectSettings.rendering/rendering_device/async_compute/enabled] prepared; without that setting, or where [method is_async_compute_supported] is [code]false[/code], nothing happens (and a warning says so once).
 				[b]Note:[/b] It makes the GPU time of a frame shorter only where the GPU has room to spare while it draws the shadow maps and the depth pre-pass, and most of all when the passes are expensive: on the NVIDIA RTX 4080 SUPER it recovered about 2 to 3 percent of a frame in a test scene with the heaviest settings of all four effects. The rendered image is the same either way.
 			</description>
 		</method>
@@ -4721,7 +4721,7 @@
 			<param index="0" name="mode" type="int" enum="RenderingServer.LowLatencyMode" />
 			<description>
 				Turns low latency mode on or off. With it on, the engine keeps the CPU from running a frame or two ahead of the GPU and the display, so the input a frame was simulated with is on screen as soon after it was sampled as the machine allows. It costs no frame rate when the game is CPU bound, and a little when the GPU has less slack than a frame time varies by. It is most worth having when the game is GPU bound or its frames are queued up behind V-Sync, and with [member Viewport.dlss_frame_generation], which holds each real frame back for half a frame time.
-				On an NVIDIA GPU with [code]VK_NV_low_latency2[/code] the driver does the work (NVIDIA Reflex: it says when to start the next frame and times every stage). Elsewhere a limiter in the engine measures how long the CPU waited for the GPU and the display each frame, and sleeps that long before sampling input instead. The limiter works with any V-Sync mode and any renderer that uses a rendering device. [constant LOW_LATENCY_ON_BOOST] adds NVIDIA Reflex Boost (the GPU clocks stay up) or, in the limiter, a tighter margin and a spin for the last stretch of the sleep.
+				On an NVIDIA GPU with [code]VK_NV_low_latency2[/code] the driver does the work (NVIDIA Reflex: it says when to start the next frame and times every stage). Elsewhere a limiter in the engine measures how long the CPU waited for the GPU and the display each frame, and sleeps that long before sampling input instead. The limiter works with any V-Sync mode and any renderer that uses a rendering device. [constant LOW_LATENCY_ON_BOOST] adds NVIDIA Reflex Boost (the GPU clocks stay up) or, in the limiter, a tighter margin, and a spin for the last stretch of the sleep.
 				The default comes from [member ProjectSettings.rendering/low_latency/mode]. Check [method is_low_latency_supported] before offering it, and [method get_low_latency_statistics] to see what it did. It applies to the main window.
 			</description>
 		</method>
@@ -4934,7 +4934,7 @@
 		<method name="streaming_is_supported" qualifiers="const">
 			<return type="bool" />
 			<description>
-				Returns [code]true[/code] if the streaming budgets do something on this renderer. They need the Vulkan, Direct3D 12, Metal or WebGPU driver; with the Compatibility renderer, and in a web export without thread support (which loads on the main thread), they have no effect and this returns [code]false[/code]. Use it to hide the option in a graphics menu.
+				Returns [code]true[/code] if the streaming budgets do something on this renderer. They need the Vulkan, Direct3D 12, Metal, or WebGPU driver; with the Compatibility renderer, and in a web export without thread support (which loads on the main thread), they have no effect and this returns [code]false[/code]. Use it to hide the option in a graphics menu.
 				[b]Note:[/b] It is only known once the rendering device exists, so ask after the first frame.
 			</description>
 		</method>
@@ -5402,7 +5402,7 @@
 			<return type="Dictionary" />
 			<param index="0" name="viewport" type="RID" />
 			<description>
-				Returns what the shadow clipmaps of [param viewport] did in the last frame they were used, or an empty dictionary when they are off. Keys: [code]levels[/code], [code]layers[/code] (levels and the dynamic layers of the nearest ones), [code]dynamic_levels[/code], [code]near_levels[/code] (levels finer than 16 meters, high and ultra), [code]near_levels_active[/code] (how many of them are being drawn, because something on screen is near enough to use them), [code]resolution[/code] and [code]page_texels[/code] (of the far levels), [code]max_range[/code] (meters), [code]texel_sizes[/code] and [code]radii[/code] (meters, one per level), [code]memory_bytes[/code], and the frame's work: [code]passes[/code], [code]pages_rendered[/code] (static pages drawn), [code]pages_dynamic_drawn[/code] (dynamic pages drawn), [code]pages_strip[/code] (pages that scrolled in), [code]pages_budget[/code] (pages drawn from the background budget), [code]pages_invalid[/code] (pages not drawn yet), [code]casters_drawn[/code], [code]dynamic_casters[/code], [code]light_resets[/code].
+				Returns what the shadow clipmaps of [param viewport] did in the last frame they were used, or an empty dictionary when they are off. Keys: [code]levels[/code], [code]layers[/code] (levels and the dynamic layers of the nearest ones), [code]dynamic_levels[/code], [code]near_levels[/code] (levels finer than 16 meters, high and ultra), [code]near_levels_active[/code] (how many of them are being drawn, because something on screen is near enough to use them), [code]resolution[/code], and [code]page_texels[/code] (of the far levels), [code]max_range[/code] (meters), [code]texel_sizes[/code], and [code]radii[/code] (meters, one per level), [code]memory_bytes[/code], and the frame's work: [code]passes[/code], [code]pages_rendered[/code] (static pages drawn), [code]pages_dynamic_drawn[/code] (dynamic pages drawn), [code]pages_strip[/code] (pages that scrolled in), [code]pages_budget[/code] (pages drawn from the background budget), [code]pages_invalid[/code] (pages not drawn yet), [code]casters_drawn[/code], [code]dynamic_casters[/code], [code]light_resets[/code].
 			</description>
 		</method>
 		<method name="viewport_get_texture" qualifiers="const">
@@ -5467,7 +5467,7 @@
 			<param index="0" name="viewport" type="RID" />
 			<param index="1" name="settings" type="Dictionary" />
 			<description>
-				Sets the scene-wide 2D lighting settings of the viewport, which [LightingEnvironment2D] does for you. [param settings] holds the keys named like the node's properties: [code]ambient_occlusion_enabled[/code] ([bool]), [code]ambient_occlusion_radius[/code], [code]ambient_occlusion_intensity[/code], [code]ambient_occlusion_power[/code] ([float]), [code]volumetric_enabled[/code] ([bool]) and [code]gi_enabled[/code] ([bool], 2D global illumination for this viewport, see [member ProjectSettings.rendering/2d/gi/enabled]), [code]gi_bounce_strength[/code] ([float], default [code]1.0[/code]) and [code]gi_item_mask[/code] ([int], default [code]1[/code]). A missing key keeps its default (everything off) and an unknown key is ignored, so an empty dictionary turns every effect off.
+				Sets the scene-wide 2D lighting settings of the viewport, which [LightingEnvironment2D] does for you. [param settings] holds the keys named like the node's properties: [code]ambient_occlusion_enabled[/code] ([bool]), [code]ambient_occlusion_radius[/code], [code]ambient_occlusion_intensity[/code], [code]ambient_occlusion_power[/code] ([float]), [code]volumetric_enabled[/code] ([bool]), and [code]gi_enabled[/code] ([bool], 2D global illumination for this viewport, see [member ProjectSettings.rendering/2d/gi/enabled]), [code]gi_bounce_strength[/code] ([float], default [code]1.0[/code]), and [code]gi_item_mask[/code] ([int], default [code]1[/code]). A missing key keeps its default (everything off) and an unknown key is ignored, so an empty dictionary turns every effect off.
 				Ambient occlusion reads the viewport's 2D signed distance field (see [method viewport_set_sdf_oversize_and_scale]) and keeps it rendered while it is on. The [b]Compatibility[/b] renderer supports every setting.
 			</description>
 		</method>
@@ -5619,7 +5619,7 @@
 			<param index="1" name="enabled" type="bool" />
 			<description>
 				If [code]true[/code], the copy of this viewport's render target that a canvas item asks for with [method canvas_item_set_copy_to_backbuffer] (and that a shader reads as [code]hint_screen_texture[/code]) keeps its alpha as drawn. By default the copy has its alpha set to one, which is right for an opaque viewport but turns what a transparent viewport has not drawn on yet into opaque black. Turn this on for a viewport that is drawn offscreen and composited afterwards, when a shader needs to know where the viewport is empty (a blend mode, for example).
-				The setting is off by default, so nothing changes for a viewport that does not use it. It has an effect with the Forward+, Mobile and WebGPU renderers; the Compatibility renderer's copy already keeps alpha.
+				The setting is off by default, so nothing changes for a viewport that does not use it. It has an effect with the Forward+, Mobile, and WebGPU renderers; the Compatibility renderer's copy already keeps alpha.
 			</description>
 		</method>
 		<method name="viewport_set_measure_render_time">
@@ -5903,7 +5903,7 @@
 			<param index="2" name="error_threshold" type="float" />
 			<param index="3" name="shadow_error_threshold" type="float" default="2.0" />
 			<description>
-				Equivalent to setting [member Viewport.virtual_geometry_enabled], [member Viewport.virtual_geometry_error_threshold] and [member Viewport.virtual_geometry_shadow_error_threshold].
+				Equivalent to setting [member Viewport.virtual_geometry_enabled], [member Viewport.virtual_geometry_error_threshold], and [member Viewport.virtual_geometry_shadow_error_threshold].
 			</description>
 		</method>
 		<method name="viewport_set_vrs_mode">
@@ -6932,7 +6932,7 @@
 			The monitoring histogram shows Rec. 709 luma.
 		</constant>
 		<constant name="CAMERA_MONITORING_HISTOGRAM_RGB" value="1" enum="CameraMonitoringHistogramMode">
-			The monitoring histogram shows the red, green and blue channels overlaid.
+			The monitoring histogram shows the red, green, and blue channels overlaid.
 		</constant>
 		<constant name="CAMERA_MONITORING_HISTOGRAM_TOP_LEFT" value="0" enum="CameraMonitoringHistogramPosition">
 			The monitoring histogram is drawn in the top left corner.
@@ -6997,7 +6997,7 @@
 			The CPU is held back until its frame is needed, using NVIDIA Reflex where available and the engine's limiter otherwise.
 		</constant>
 		<constant name="LOW_LATENCY_ON_BOOST" value="2" enum="LowLatencyMode">
-			As [constant LOW_LATENCY_ON], and also NVIDIA Reflex Boost (the GPU does not clock down between frames) or, in the limiter, a tighter margin and a spin for the last stretch of the sleep. Costs power.
+			As [constant LOW_LATENCY_ON], and also NVIDIA Reflex Boost (the GPU does not clock down between frames) or, in the limiter, a tighter margin, and a spin for the last stretch of the sleep. Costs power.
 		</constant>
 		<constant name="LOW_LATENCY_BACKEND_NONE" value="0" enum="LowLatencyBackend">
 			Nothing runs: there is no rendering device.
@@ -7015,7 +7015,7 @@
 			Adds puddles on flat ground, from three octaves of noise.
 		</constant>
 		<constant name="WEATHER_QUALITY_HIGH" value="2" enum="WeatherQuality">
-			Adds ripples in the puddles under rain, a fourth octave of noise and the authored mask of [method weather_set_puddle_mask].
+			Adds ripples in the puddles under rain, a fourth octave of noise, and the authored mask of [method weather_set_puddle_mask].
 		</constant>
 		<constant name="WEATHER_PARAM_WETNESS" value="0" enum="WeatherParameter">
 			How wet every surface is, from [code]0[/code] to [code]1[/code].
@@ -7036,7 +7036,7 @@
 			Represents the size of the [enum WeatherParameter] enum.
 		</constant>
 		<constant name="WATER_QUALITY_LOW" value="0" enum="WaterQuality">
-			Two wave cascades of 128 by 128 texels, a coarse surface mesh and a short reflection search. The cheapest.
+			Two wave cascades of 128 by 128 texels, a coarse surface mesh, and a short reflection search. The cheapest.
 		</constant>
 		<constant name="WATER_QUALITY_MEDIUM" value="1" enum="WaterQuality">
 			Three cascades of 256 by 256 texels.
@@ -7045,7 +7045,7 @@
 			Four cascades of 256 by 256 texels, so the fine ripples have their own detail.
 		</constant>
 		<constant name="WATER_QUALITY_ULTRA" value="3" enum="WaterQuality">
-			Four cascades of 512 by 512 texels, the densest surface mesh and the longest reflection search.
+			Four cascades of 512 by 512 texels, the densest surface mesh, and the longest reflection search.
 		</constant>
 		<constant name="STREAMING_QUALITY_OFF" value="0" enum="StreamingQuality">
 			No budgets: loader threads upload as fast as they can, resources are freed all at once, and a [SectionStreamer] attaches up to 2 ms of nodes a frame. The stock behavior.
@@ -7060,7 +7060,7 @@
 			4 MB of uploads and 0.5 ms of freeing and of attaching nodes a frame. For a game running at 120 Hz or more; sections take the longest to arrive.
 		</constant>
 		<constant name="STREAMING_QUALITY_CUSTOM" value="4" enum="StreamingQuality">
-			The budgets were set one by one, with [method streaming_set_upload_budget_mb], [method streaming_set_free_budget_ms] or [method streaming_set_attach_budget_ms].
+			The budgets were set one by one, with [method streaming_set_upload_budget_mb], [method streaming_set_free_budget_ms], or [method streaming_set_attach_budget_ms].
 		</constant>
 		<constant name="VIEWPORT_DLSS_QUALITY_DLAA" value="0" enum="ViewportDLSSQuality">
 			DLAA: DLSS at the native resolution, as an anti-aliasing pass (render scale 1.0).
@@ -7625,7 +7625,7 @@
 			Uses an adjustable film-like tonemapping curve and desaturates bright values for a more realistic appearance. Better than other tonemappers at maintaining the hue of colors as they become brighter. The slowest tonemapping option.
 		</constant>
 		<constant name="ENV_TONE_MAPPER_CUSTOM" value="5" enum="EnvironmentToneMapper">
-			A film-like tonemapping curve with adjustable slope, toe, shoulder, black clip and white clip (the parameters of Unreal Engine's Film tonemapper), set with [method environment_set_tonemap_custom]. See [constant Environment.TONE_MAPPER_CUSTOM].
+			A film-like tonemapping curve with adjustable slope, toe, shoulder, black clip, and white clip (the parameters of Unreal Engine's Film tonemapper), set with [method environment_set_tonemap_custom]. See [constant Environment.TONE_MAPPER_CUSTOM].
 		</constant>
 		<constant name="ENV_TONEMAP_WORKING_SPACE_REC709" value="0" enum="EnvironmentTonemapWorkingSpace">
 			The custom tonemapping curve runs in linear Rec. 709. See [constant Environment.TONEMAP_WORKING_SPACE_REC709].

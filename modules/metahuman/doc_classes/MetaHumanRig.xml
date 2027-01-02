@@ -5,9 +5,9 @@
 	</brief_description>
 	<description>
 		Evaluates a MetaHuman's rigs with RigLogic, Epic's rig evaluator (from OpenRigLogic), and poses its [Skeleton3D] parent, after animation and before skinning.
-		The body rig adds the correctives (RBF, twist and swing helper joints) that the main joints' pose calls for: animate the skeleton's main joints as usual and the helpers follow. The face rig turns face controls into the face joints. Each rig writes only the joints that move at its current LOD, and skips its evaluation when its inputs did not change.
+		The body rig adds the correctives (RBF, twist, and swing helper joints) that the main joints' pose calls for: animate the skeleton's main joints as usual and the helpers follow. The face rig turns face controls into the face joints. Each rig writes only the joints that move at its current LOD, and skips its evaluation when its inputs did not change.
 		Face controls are properties under [code]expressions/[/code] (the raw [code]CTRL_expressions.*[/code] controls, which Unreal's face animation curves, ARKit and Live Link drive) and [code]face_board/[/code] (the face board controls), so animation tracks can key them. [member control_mode] decides which set drives the face.
-		On top of the face controls the rig can turn the eyes to a target ([member look_target]), blink ([method blink], [member auto_blink]) and add named expressions and mouth shapes ([method set_preset]). These never write the controls, so what the game or an animation set comes back unchanged. Each time the face is evaluated its values are built in this order:
+		On top of the face controls the rig can turn the eyes to a target ([member look_target]), blink ([method blink], [member auto_blink]), and add named expressions and mouth shapes ([method set_preset]). These never write the controls, so what the game or an animation set comes back unchanged. Each time the face is evaluated its values are built in this order:
 		1. The controls, as the game's code and then the [AnimationPlayer] left them (of two writers to one control, the last one wins). In face board mode, the expressions the face board gives.
 		2. The weighted presets are added. A preset never takes a control above [code]1[/code].
 		3. The gaze replaces the eye look controls by [member look_weight].
@@ -15,7 +15,7 @@
 		With no target, no blink and no preset weighted, the face gets exactly its controls.
 		The MetaHuman importer ([code].dna[/code] files) creates this node with both rigs set up.
 		While every mesh skinned to the skeleton is hidden ([member Node3D.visible], its own or an ancestor's), the rigs are not evaluated, and the face and helper joints keep their last pose. Blink timing carries on. Showing a mesh poses the character before it is drawn. A character that is only off screen, or only casts a shadow, is evaluated as usual.
-		A still character costs nothing: while no bone pose is written (by an animation or code), the controls, the gaze, the level of detail and any blink or swinging hair would give what was posed last, the skeleton does not run the rig, sends no bones to the renderer (so cached shadows stay as they are) and does not emit [signal Skeleton3D.skeleton_updated]. Connect to [signal SkeletonModifier3D.modification_processed] to have the rig run every frame.
+		A still character costs nothing: while no bone pose is written (by an animation or code), the controls, the gaze, the level of detail, and any blink or swinging hair would give what was posed last, the skeleton does not run the rig, sends no bones to the renderer (so cached shadows stay as they are) and does not emit [signal Skeleton3D.skeleton_updated]. Connect to [signal SkeletonModifier3D.modification_processed] to have the rig run every frame.
 	</description>
 	<tutorials>
 	</tutorials>
@@ -73,7 +73,7 @@
 			<return type="float" />
 			<param index="0" name="name" type="StringName" />
 			<description>
-				Returns the value the face rig was last evaluated with for the expression control [param name] ([code]CTRL_expressions.jawOpen[/code]): the control with the presets, the gaze and the blink on top. [method get_control] returns the control alone.
+				Returns the value the face rig was last evaluated with for the expression control [param name] ([code]CTRL_expressions.jawOpen[/code]): the control with the presets, the gaze, and the blink on top. [method get_control] returns the control alone.
 			</description>
 		</method>
 		<method name="get_preset" qualifiers="const">
@@ -164,7 +164,7 @@
 			The presets [method set_preset] takes. Without one, the built-in set of [method MetaHumanFacePresets.create_default].
 		</member>
 		<member name="lod_by_screen_size" type="bool" setter="set_lod_by_screen_size" getter="is_lod_by_screen_size" default="true">
-			Scales the LOD distances by how large things appear: they are meant for a 75 degree vertical lens in a view 1080 pixels high, so a narrower lens or a higher resolution switches LODs further away. The rig rescales the visibility ranges of the meshes under its skeleton (face, body and hair) to match, using the camera of its own viewport. Rig and meshes also switch with 10% of hysteresis, so a character standing on a threshold does not flicker between two LODs.
+			Scales the LOD distances by how large things appear: they are meant for a 75 degree vertical lens in a view 1080 pixels high, so a narrower lens or a higher resolution switches LODs further away. The rig rescales the visibility ranges of the meshes under its skeleton (face, body, and hair) to match, using the camera of its own viewport. Rig and meshes also switch with 10% of hysteresis, so a character standing on a threshold does not flicker between two LODs.
 		</member>
 		<member name="look_position" type="Vector3" setter="set_look_position" getter="get_look_position" default="Vector3(0, 0, 0)">
 			The global position the eyes look at when [member look_position_enabled] is on and there is no [member look_target].

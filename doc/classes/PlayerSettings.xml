@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8" ?>
 <class name="PlayerSettings" inherits="Object" api_type="core" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../class.xsd">
 	<brief_description>
-		The player's settings, such as volumes and full screen: applied, saved and loaded by themselves.
+		The player's settings, such as volumes and full screen: applied, saved, and loaded by themselves.
 	</brief_description>
 	<description>
 		Keeps what the player chose in an options menu. A changed setting is applied at once, saved to [code]user://player_settings.cfg[/code] shortly after, and applied again when the game starts, before the first scene.
@@ -49,7 +49,7 @@
 			<param index="0" name="control" type="Control" />
 			<param index="1" name="key" type="StringName" />
 			<description>
-				Makes [param control] show the setting and change it: a [Range] such as a slider, a toggle button such as a [CheckBox], an [OptionButton] or a [LineEdit].
+				Makes [param control] show the setting and change it: a [Range] such as a slider, a toggle button such as a [CheckBox], an [OptionButton], or a [LineEdit].
 				A volume fills the whole range of a slider, whatever its minimum and maximum. The items of an [OptionButton] stand for their metadata, or without it for their ID if the setting is an [int], or else for their text.
 			</description>
 		</method>
@@ -111,7 +111,7 @@
 			<param index="0" name="key" type="StringName" />
 			<param index="1" name="value" type="Variant" />
 			<description>
-				Changes a setting, applies it and saves it shortly after. A value equal to the default is not saved, so the setting follows its default again.
+				Changes a setting, applies it, and saves it shortly after. A value equal to the default is not saved, so the setting follows its default again.
 			</description>
 		</method>
 	</methods>

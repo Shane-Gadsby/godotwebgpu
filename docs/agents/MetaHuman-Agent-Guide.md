@@ -2,10 +2,10 @@
 
 For an AI coding agent that imports an Epic MetaHuman export into an Estragon project, drives its face and body, or tunes its hair.
 
-- **Scope:** the importer (`modules/metahuman/`), its import options and its four runtime classes. How to light or render the
+- **Scope:** the importer (`modules/metahuman/`), its import options, and its four runtime classes. How to light or render the
   character is in the rendering guide. The licence of the character is Epic's, not ours: tell the user to read it before they ship one.
 - **Last checked against:** commit `283b19100ab` (editor build `661bade8a`), 2026-12-22. No MetaHuman export ships in the repo, so the
-  checker proves the class API, the option names and the examples that need no export; the importer's output itself is
+  checker proves the class API, the option names, and the examples that need no export; the importer's output itself is
   checked only by `webgpu_tests/metahuman/run.sh <export.zip>` against a real export.
 - **Human docs:** wiki [MetaHuman Importer](https://github.com/Shane-Gadsby/godotwebgpu/wiki/Engine-Additions-MetaHuman-Importer);
   docs site <https://apps.gakkle.com/godot-docs/> ("Importing MetaHumans"); `webgpu_notes/TASKS.md` section 2.33 holds the
@@ -18,7 +18,7 @@ For an AI coding agent that imports an Epic MetaHuman export into an Estragon pr
    (`EditorSceneFormatImporterMetaHuman`): put the export folder in `res://` and Godot imports the `.dna` file into a
    `PackedScene`. `load("res://ava/head.dna")` returns it; you instance it like any scene.
 2. **Keep the export's folder structure.** The importer reads `CharacterAssemblyManifest.json` (clothing, textures, which skin
-   triangles the clothing hides), `Clothing/*.fbx`, `Grooms/*.abc` and the textures from beside the DNA file. Without the manifest
+   triangles the clothing hides), `Clothing/*.fbx`, `Grooms/*.abc`, and the textures from beside the DNA file. Without the manifest
    the rigs and meshes import with untextured materials.
 3. **Animate the main joints as usual, and the face through controls.** The importer adds one `Skeleton3D` and a `MetaHumanRig`
    (a `SkeletonModifier3D`) that runs after animation and before skinning. The body rig adds the corrective joints for you. The
@@ -140,7 +140,7 @@ Set in the **Import** dock (or the `.import` file's `[params]`) for `head.dna` a
 | `metahuman/lods/face_lod_count` | int 1-8 | `8` | Head LODs, switched by visibility ranges |
 | `metahuman/lods/body_lod_count` | int 1-4 | `4` | Body LODs |
 | `metahuman/lods/distance_scale` | float 0.1-10 | `1.0` | Scales the LOD switch distances |
-| `metahuman/materials/subsurface_scattering` | bool | `true` | Subsurface scattering in the skin material. The radius is in metres (the skin shader's `subsurface_radius`, 0.016, weighted by the Scatter map), the same at every distance whatever the project settings; Forward+ only. The blur is of the light only: the base colour is applied afterwards, so freckles and lip edges stay sharp. Light also comes through thin parts (`transmittance_color`, `transmittance_amount`; the light behind needs shadows). Highlights use two specular lobes (`specular_lobe_roughness`, `specular_lobe_mix`: Unreal's MetaHuman profile). Teeth, gums and tongue scatter too (the teeth shader's `subsurface_radius`, 0.002) |
+| `metahuman/materials/subsurface_scattering` | bool | `true` | Subsurface scattering in the skin material. The radius is in metres (the skin shader's `subsurface_radius`, 0.016, weighted by the Scatter map), the same at every distance whatever the project settings; Forward+ only. The blur is of the light only: the base colour is applied afterwards, so freckles and lip edges stay sharp. Light also comes through thin parts (`transmittance_color`, `transmittance_amount`; the light behind needs shadows). Highlights use two specular lobes (`specular_lobe_roughness`, `specular_lobe_mix`: Unreal's MetaHuman profile). Teeth, gums, and tongue scatter too (the teeth shader's `subsurface_radius`, 0.002) |
 | `metahuman/materials/eye_scatter` | bool | `true` | The white of the eye scatters light (the eye shader's `subsurface_radius`, 0.0015) in the skin's mode, so lid skin and white blend at the lid margin; the iris stays sharp. Needs `subsurface_scattering` and Forward+ |
 | `metahuman/materials/skin_detail_size` | float 0.002-0.05 m | `0.012` | Skin one repeat of the pore normal map covers; scaled to each mesh's UV density |
 | `metahuman/materials/wrinkle_masks` | folder | `res://metahuman_wrinkle_masks` | Unreal's ten wrinkle region masks. With them the face's LOD 0 creases and flushes as the rig moves; without them it does not (see "Wrinkle maps") |
@@ -154,15 +154,15 @@ Set in the **Import** dock (or the `.import` file's `[params]`) for `head.dna` a
 | `metahuman/hair/guide_points` | int 4-64 | `16` | Points per simulated guide |
 | `metahuman/hair/strand_pass` | bool | `false` | Also draws the scalp hair strand by strand at its true width in a running Forward+ game (below) |
 | `metahuman/hair/density_shadow` | bool | `true` | The hair shadows itself from each light, from a grid of how much hair is where ([Hair shadows](#hair-shadows)); off, one baked number per strand point |
-| `metahuman/hair/skin_occlusion` | bool | `true` | Skin and eye shells are darker near hair, brows and lashes |
+| `metahuman/hair/skin_occlusion` | bool | `true` | Skin and eye shells are darker near hair, brows, and lashes |
 | `metahuman/hair/skin_occlusion_density` | float 0-10 | `3.0` | How fast that darkening grows with the hair above |
 | `metahuman/hair/skin_occlusion_light` | float 0-1 | `0.7` | How much of it direct light takes too |
 | `metahuman/hair/scalp_mask` | bool | `true` | The head's skin is darker and less glossy where scalp and brow strands grow |
 | `metahuman/hair/eyebrows` | None, Strands | Strands | Eyebrow groom |
 | `metahuman/hair/eyelashes` | DNA Cards, Strands | Strands | The groom, or the DNA's cards |
 | `metahuman/hair/fuzz` | None, Strands | None | Fine facial hair groom: lit as the skin under it, so it shows mostly against the light. About 178,000 triangles a character, faded out from 0.6 to 0.9 m (for a 75 degree lens at 1080 lines: 1.3 to 1.9 m at 40 degrees) |
-| `metahuman/hair/beard` | None, Strands | Strands | Beards, moustaches and grooms of other names |
-| `metahuman/hair/strand_fraction` | float 0.05-1 | `1.0` | Fraction of eyebrow, eyelash and fuzz strands kept |
+| `metahuman/hair/beard` | None, Strands | Strands | Beards, moustaches, and grooms of other names |
+| `metahuman/hair/strand_fraction` | float 0.05-1 | `1.0` | Fraction of eyebrow, eyelash, and fuzz strands kept |
 | `metahuman/hair/shell_voxel_size_mm` | float 1-10 | `3.0` | Voxel size of the hair shell |
 | `metahuman/hair/shell_triangles` | int 500-100000 | `8000` | Triangles the shell is simplified to |
 | `metahuman/textures/configure_import` | bool | `true` | First use only: VRAM compressed, size limited, normal maps flagged and converted from DirectX. Your later changes are kept. |
@@ -200,9 +200,9 @@ reimport keeps its old `Skin`: copy it again.
 `SkeletonModifier3D`
 `EditorSceneFormatImporterMetaHuman`
 
-## Gaze, blinks and expressions
+## Gaze, blinks, and expressions
 
-`MetaHumanRig` turns the eyes to a target, blinks and adds named poses itself. Do not compute the eye look controls or time
+`MetaHumanRig` turns the eyes to a target, blinks, and adds named poses itself. Do not compute the eye look controls or time
 blinks in game code. None of it writes the controls, so it mixes with an `AnimationPlayer`; the face is built in this order:
 
 1. The controls, as your code and then animation left them.
@@ -234,7 +234,7 @@ func _initialize() -> void:
 	quit(failures)
 ```
 
-- Built-in presets: `smile`, `frown`, `surprise`, `anger`, `sadness` and 14 visemes `viseme_PP` FF TH DD kk CH SS nn RR aa E I O U
+- Built-in presets: `smile`, `frown`, `surprise`, `anger`, `sadness`, and 14 visemes `viseme_PP` FF TH DD kk CH SS nn RR aa E I O U
   (Oculus Lipsync's names). Key them in an `AnimationPlayer` as `preset_weights/<name>`. For your own, edit
   `MetaHumanFacePresets.create_default()` and assign it to `face_presets`.
 - The upper lids already follow the eyes: the DNA's eye look controls move them. Do not add lid controls for gaze. A target far
@@ -262,11 +262,11 @@ brings the grids back. You do not need to switch it off to hide a character. Rei
   lighter. The shadows-only shell still casts the hair's shadow on the skin and the room; strands look shadow maps up
   `shadow_receive_offset` (0.01 m) outside themselves so it doesn't black them out.
 - **Light scattered in the hair**: the same count drives dual scattering (Zinke et al. 2008): what comes through the hairs
-  in front keeps each one's colour, and the hairs behind send some back, so blond, red and grey hair get depth of colour
+  in front keeps each one's colour, and the hairs behind send some back, so blond, red, and grey hair get depth of colour
   and glow when lit from behind. `scatter` (0.35) on the hair's material scales the light sent back. With less than one
-  hair in the way the older stand-in term is used. Ribbons, shell and strand pass share one model
+  hair in the way the older stand-in term is used. Ribbons, shell, and strand pass share one model
   (`modules/metahuman/shaders/metahuman_hair_model_inc.glsl`), which never gives back more light than it receives. Reimport
-  the character to get it (the strand pass changes with the engine alone). Area lights light ribbons, shell and strands
+  the character to get it (the strand pass changes with the engine alone). Area lights light ribbons, shell, and strands
   with the same model (round highlight whatever the shape); reimport an older character.
 - **On the skin** (`skin_occlusion`): the same march from the skin along its bent normal, through a grid of every groom
   without the head. `hair_occlusion_density` and `hair_occlusion_light` are uniforms of the skin and eye shell materials.
@@ -277,14 +277,14 @@ brings the grids back. You do not need to switch it off to hide a character. Rei
 
 The grids are rigid with the head bone, so long hair lying on the shoulders is shadowed as if it moved with the head. A
 material you put on a hair or skin mesh gets the grid by itself if its shader declares `hair_density`,
-`hair_grid_origin` and `hair_grid_extent`.
+`hair_grid_origin`, and `hair_grid_extent`.
 
 ## The strand hair pass
 
 Off by default, twice: the import option writes the strands, and the project setting `rendering/hair/strand_pass`
 draws them. With the option on, the importer adds a `MetaHumanStrandHair` node per scalp groom under the skeleton,
 holding a `MetaHumanStrandData` resource (every strand and a density grid, `MetaHumanHairDensity`). Brows, lashes,
-beard, moustache and fuzz get one each (`rendering/hair/strand_face_hair`, on; reimport an older character; at true width
+beard, moustache, and fuzz get one each (`rendering/hair/strand_face_hair`, on; reimport an older character; at true width
 brows and lashes look paler than the ribbons, which make their coverage up. The importer widens a groom to the
 manifest's Hair Width, the widest strand in Unreal, when the file's strands are narrower, which Ava's brows are). `rendering/hair/strand_quality` is Ribbons (0, default on phones), Reduced
 (1: half resolution, half the strands) or Full (2, default). `rendering/hair/strand_shadows` (on) draws the sun's shadow of
@@ -299,10 +299,10 @@ leaves the ribbons casting shadows only. With the setting off, in the editor, un
 with the node hidden, the ribbons draw as before. Nothing has to be added to the scene.
 
 The strands are drawn after the opaque pass and the sky, before anything transparent, with motion vectors and, where they
-cover more than half a pixel, depth: depth of field, TAA, FSR 2, DLSS and materials that read the screen see them.
+cover more than half a pixel, depth: depth of field, TAA, FSR 2, DLSS, and materials that read the screen see them.
 
-Lights: the frame's directional, omni, spot and area lights with the scene's shadows (an area light's texture tints it),
-ambient light from the environment (sky included) or from the reflection probes around the hair, and depth, height and
+Lights: the frame's directional, omni, spot, and area lights with the scene's shadows (an area light's texture tints it),
+ambient light from the environment (sky included) or from the reflection probes around the hair, and depth, height, and
 volumetric fog. A probe's ambient mode counts, so hair indoors is not lit by the outdoor sky. An area light is taken as
 one direction with a size: its highlight is round whatever the light's shape (a tube does not stretch it), and the
 hair's own shadow is as sharp as a small light's. Scalp hair with `metahuman/hair/dynamic` sways with its
@@ -340,7 +340,7 @@ baker, so none compiles in the running game. With the setting off the export hol
 
 ## Costs
 
-- One character at the highest LOD with an animated face, arms and head and dynamic hair renders in about 1.5 ms a frame on an
+- One character at the highest LOD with an animated face, arms, and head and dynamic hair renders in about 1.5 ms a frame on an
   RTX 4080 SUPER in a WebGPU export. Nothing is measured on weaker hardware.
 - Hair is simulated on worker threads, in less detail past `lod_distance` (2.5 m), and not at all beyond
   `simulation_distance` (3.5 m; the importer sets about 7 m), outside the current camera's view (`cull_off_screen`), or once
@@ -354,7 +354,7 @@ baker, so none compiles in the running game. With the setting off the export hol
 - Garment materials (`cloth.gdshader`) follow Unreal's default MetaHuman T-shirt and shorts: the knit normal
   (`micro_scale`), roughness from the AO map's green channel, specular by the knit's height, a faint heather from the
   export's `macro_variation` map (`heather_strength`), and `fuzz_amount`/`fuzz_power`/`fuzz_exponent`, which lift the
-  color where the cloth turns away. Unreal's wrinkle, wear and pilling maps are not in an export.
+  color where the cloth turns away. Unreal's wrinkle, wear, and pilling maps are not in an export.
 - Textures come in at 2048 pixels, VRAM compressed, on first use. Maps no material binds (veins, the animated wrinkle maps,
   masks) are still imported by the editor: leave `Maps/` files you do not use out of the export preset's filter.
 - The DNA's head and body meshes are authored LODs, so the importer turns Godot's automatic mesh LODs off for them
@@ -386,7 +386,7 @@ skin uploading for good.
 
 - **Expression shading.** The face is moved by joints only, and a skinned normal only turns with its bones, so the head
   meshes carry `Mesh.ARRAY_FLAG_RECOMPUTE_SKINNED_NORMALS`: their normals and tangents are turned after skinning to follow
-  the posed triangles (Forward+, Mobile and Compatibility).
+  the posed triangles (Forward+, Mobile, and Compatibility).
   Keep the flag on a head mesh you rebuild or replace. A scene imported before this needs a Reimport of `head.dna`.
 - **Skin weights.** Head vertices have up to 12 joint influences and Godot keeps 8. The importer picks the head's LOD 0
   and 1 weights to follow all of them over the rig's face controls. Reimport `head.dna` to get this in an older project.
@@ -403,7 +403,7 @@ skin uploading for good.
 - **Not done:** the lips get pores (no lip mask exported), so the pore detail also covers the lips; no ARKit or Live Link input mapping (you drive the controls); HDF5 Alembic files.
 - **Scalp strands are opaque.** Use MSAA or TAA; `scalp_strand_coverage` Hashed needs TAA. Do not draw them with alpha to
   coverage: the material goes to the alpha pass and comes out see-through.
-- **Brows, lashes and fuzz receive shadows** (they cast none), so they go dark with the skin they lie on. Fuzz also takes
+- **Brows, lashes, and fuzz receive shadows** (they cast none), so they go dark with the skin they lie on. Fuzz also takes
   its normals from that skin (`surface_light` 1), has its true coverage (`coverage_exponent` 1) and no highlight
   (`specular` 0). Reimport to bring an older project up to date.
 - **Eyes** (`eye_ball` materials): the iris is refracted under the cornea (`cornea_ior` 1.41, `iris_depth` 2.5 mm), with a
@@ -415,12 +415,12 @@ skin uploading for good.
   Godot's lighting and no caustic. The eyeball's vertex colors green and blue hold its axis in tangent space, and
   `uv_per_meter` is measured from the mesh at import, so keep both if you edit the mesh.
 - **Vertex colors hold baked occlusion.** Red is the share of the surroundings a vertex sees: on the face (every head LOD),
-  the eyeball and the tear line (what the lids leave open) and the teeth mesh (the lips' shade). On the face,
+  the eyeball, and the tear line (what the lids leave open) and the teeth mesh (the lips' shade). On the face,
   green and blue are the tangent space XY of the bent normal (0.5 is none) and alpha 0 says so: a mesh without vertex colors
   reads as white and gets no bend. A replacement material should read them. The skin shader's `occlusion_power` (1.0),
-  `occlusion_floor` (0.2) and `occlusion_light_affect` (0.1) tune the face's.
+  `occlusion_floor` (0.2), and `occlusion_light_affect` (0.1) tune the face's.
 - **Hair shaders** share one source with `#define` variants; scalp strands and the shell are lit by a `light()` function
-  (after Marschner et al. 2003, Karis 2016 and Zinke et al. 2008), so `ALBEDO` there is only for ambient light. They branch on `IN_SHADOW_PASS` and
+  (after Marschner et al. 2003, Karis 2016, and Zinke et al. 2008), so `ALBEDO` there is only for ambient light. They branch on `IN_SHADOW_PASS` and
   `abs(PROJECTION_MATRIX[1][1])` (the projection may flip Y), and clamp `v_coverage` before `pow()`: lash tips have width 0
   and interpolate to -1e-9, which was NaN on NVIDIA and, spread by the bokeh DOF, a black hexagon over the face.
 - **Old `.import` files keep the old hair options.** Delete the `metahuman/hair/*` lines (or set them in the Import dock)

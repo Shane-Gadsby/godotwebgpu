@@ -1809,7 +1809,7 @@
 			<description>
 				Returns the [param screen]'s current orientation. See also [method screen_set_orientation]. Returns [constant SCREEN_LANDSCAPE] if [param screen] is invalid.
 				[b]Note:[/b] One of the following constants can be used as [param screen]: [constant SCREEN_OF_MAIN_WINDOW], [constant SCREEN_PRIMARY], [constant SCREEN_WITH_MOUSE_FOCUS], or [constant SCREEN_WITH_KEYBOARD_FOCUS].
-				[b]Note:[/b] This method is implemented on Android, iOS and Web. On other platforms, this method always returns [constant SCREEN_LANDSCAPE].
+				[b]Note:[/b] This method is implemented on Android, iOS, and Web. On other platforms, this method always returns [constant SCREEN_LANDSCAPE].
 			</description>
 		</method>
 		<method name="screen_get_pixel" qualifiers="const">
@@ -1902,7 +1902,7 @@
 			<description>
 				Sets the [param screen]'s [param orientation]. See also [method screen_get_orientation].
 				[b]Note:[/b] One of the following constants can be used as [param screen]: [constant SCREEN_OF_MAIN_WINDOW], [constant SCREEN_PRIMARY], [constant SCREEN_WITH_MOUSE_FOCUS], or [constant SCREEN_WITH_KEYBOARD_FOCUS].
-				[b]Note:[/b] This method is implemented on Android, iOS and Web.
+				[b]Note:[/b] This method is implemented on Android, iOS, and Web.
 				[b]Note:[/b] On Web, browsers only lock the orientation while the page is in fullscreen (or runs as an installed progressive web app), and desktop browsers not at all. The requested orientation is applied again every time the page enters fullscreen.
 				[b]Note:[/b] On iOS, this method has no effect if [member ProjectSettings.display/window/handheld/orientation] is not set to [constant SCREEN_SENSOR].
 			</description>

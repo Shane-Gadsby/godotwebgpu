@@ -5,7 +5,7 @@
 	</brief_description>
 	<description>
 		A set of face poses, each a name and the values of some face controls, which [method MetaHumanRig.set_preset] adds on top of the rig's controls.
-		[method create_default] gives the built-in set: the expressions [code]smile[/code], [code]frown[/code], [code]surprise[/code], [code]anger[/code] and [code]sadness[/code], and the mouth shapes of speech [code]viseme_PP[/code], [code]viseme_FF[/code], [code]viseme_TH[/code], [code]viseme_DD[/code], [code]viseme_kk[/code], [code]viseme_CH[/code], [code]viseme_SS[/code], [code]viseme_nn[/code], [code]viseme_RR[/code], [code]viseme_aa[/code], [code]viseme_E[/code], [code]viseme_I[/code], [code]viseme_O[/code] and [code]viseme_U[/code]. The visemes are named as in Oculus Lipsync's set of 15, without its silence.
+		[method create_default] gives the built-in set: the expressions [code]smile[/code], [code]frown[/code], [code]surprise[/code], [code]anger[/code] and [code]sadness[/code], and the mouth shapes of speech [code]viseme_PP[/code], [code]viseme_FF[/code], [code]viseme_TH[/code], [code]viseme_DD[/code], [code]viseme_kk[/code], [code]viseme_CH[/code], [code]viseme_SS[/code], [code]viseme_nn[/code], [code]viseme_RR[/code], [code]viseme_aa[/code], [code]viseme_E[/code], [code]viseme_I[/code], [code]viseme_O[/code], and [code]viseme_U[/code]. The visemes are named as in Oculus Lipsync's set of 15, without its silence.
 		To change one, edit a copy and give it to the rig:
 		[codeblock]
 		var presets := MetaHumanFacePresets.create_default()

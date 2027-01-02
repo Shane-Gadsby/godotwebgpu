@@ -1,10 +1,10 @@
 <?xml version="1.0" encoding="UTF-8" ?>
 <class name="FloatingText" inherits="Object" api_type="core" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../class.xsd">
 	<brief_description>
-		Words that pop up at a place, rise and fade.
+		Words that pop up at a place, rise, and fade.
 	</brief_description>
 	<description>
-		For damage, money earned, "Missed!" and the like. One call, no scene and no nodes of your own:
+		For damage, money earned, "Missed!" and the like. One call, no scene, and no nodes of your own:
 		[codeblock]
 		FloatingText.pop("+$5", $Register)
 		FloatingText.set_style("damage", { "color": Color.RED, "font_size": 32, "motion": "fall" })
@@ -30,10 +30,10 @@
 			<param index="1" name="at" type="Variant" />
 			<param index="2" name="options" type="Dictionary" default="{}" />
 			<description>
-				Shows [param text] at a place: a [Vector2] in the world, a [Vector3], a [CanvasItem], a [Node3D] or an [HtmlElement].
+				Shows [param text] at a place: a [Vector2] in the world, a [Vector3], a [CanvasItem], a [Node3D], or an [HtmlElement].
 				[param options] can have:
 				- [code]style[/code]: the name of a style from [method set_style]. The other options change it for this one.
-				- [code]color[/code], [code]font[/code], [code]font_size[/code] (24), [code]outline_color[/code] and [code]outline_size[/code] (6).
+				- [code]color[/code], [code]font[/code], [code]font_size[/code] (24), [code]outline_color[/code], and [code]outline_size[/code] (6).
 				- [code]motion[/code]: [code]"rise"[/code] (the default), [code]"pop"[/code], [code]"fall"[/code] or [code]"still"[/code].
 				- [code]duration[/code]: in milliseconds, or a string such as [code]"0.9s"[/code]. The default is 900.
 				- [code]distance[/code]: how far it moves, in pixels (48).

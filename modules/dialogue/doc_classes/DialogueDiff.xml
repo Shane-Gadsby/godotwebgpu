@@ -84,7 +84,7 @@
 			<return type="String" />
 			<param index="0" name="diff" type="Dictionary" />
 			<description>
-				A diff as plain text, grouped by node, a line for each change and an indented line for each detail.
+				A diff as plain text, grouped by node, a line for each change, and an indented line for each detail.
 			</description>
 		</method>
 	</methods>

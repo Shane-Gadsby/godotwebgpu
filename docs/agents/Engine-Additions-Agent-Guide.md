@@ -1,14 +1,14 @@
 # Engine additions (gameplay and engine classes): agent guide
 
 For an AI coding agent building a game on this fork. These classes and methods do not exist in official Godot. Use them
-instead of writing the same thing by hand: each one replaces a few dozen lines of tween, timer, pooling or scene code.
+instead of writing the same thing by hand: each one replaces a few dozen lines of tween, timer, pooling, or scene code.
 
 - **Scope:** `CanvasItemMotion` (`translate_to`, `play_effect`, `burst`, `follow`, camera `shake`, `hit_stop`), `Walk2D`
   (`walk_to`), `FloatingText`, `SceneTransition`, `Spotlight`, `PlayerSettings`, `AudioOneShotSettings`
   (`play_audio_one_shot`), `DropZone2D`, the `Node2D` size, anchors, pointer input and focus, `AcousticMaterial` and
   `AcousticSurface3D` with HRTF, occlusion and reverb, `SectionStreamer`, `NamedColorSource`, `DocumentOutlineProvider`, and a
   few smaller additions. Rendering (camera, lens, exposure, tonemapper, 2D lighting, atmosphere and clouds), web export, HTML UI
-  (`HtmlView`), Box3D, braced GDScript, MetaHuman and the editor have their own guides in this folder.
+  (`HtmlView`), Box3D, braced GDScript, MetaHuman, and the editor have their own guides in this folder.
 - **Last checked against:** commit `283b19100ab` (editor build `661bade8a`), 2026-12-22.
   `docs/agents/tests/check_engine_guides.sh` runs the examples marked with a `res://run/` path and checks every name in the lists.
 - **Human docs:** wiki [Engine Additions](https://github.com/Shane-Gadsby/godotwebgpu/wiki/Engine-Additions) (one page each:
@@ -25,16 +25,16 @@ instead of writing the same thing by hand: each one replaces a few dozen lines o
 2. **Every motion call returns a handle, and you may drop it.** `translate_to()` and `play_effect()` return a
    `CanvasItemMotion`; `walk_to()` a `Walk2D`; `transition_to_scene()` a `SceneTransition`; `Spotlight.start()` a `Spotlight`.
    They go on by themselves. `await handle.finished` ends with `true` when it completed and `false` when it was cancelled,
-   replaced or its node went away. `finished` never fires in the frame it starts, so awaiting at once is safe. Check
+   replaced, or its node went away. `finished` never fires in the frame it starts, so awaiting at once is safe. Check
    `is_running()` before awaiting a handle you kept: the signal fires once.
-3. **Every time here takes milliseconds**, as the HTML UI does: `translate_to()`, `play_effect()` and `burst()` (`duration`,
-   `delay`, `stagger`), `FloatingText`, `transition_to_scene`, camera `shake` and `hit_stop`. A string with a unit, such as
+3. **Every time here takes milliseconds**, as the HTML UI does: `translate_to()`, `play_effect()`, and `burst()` (`duration`,
+   `delay`, `stagger`), `FloatingText`, `transition_to_scene`, camera `shake`, and `hit_stop`. A string with a unit, such as
    `"500ms"` or `"0.5s"`, works for all of them. Passing seconds as a bare number (`0.8`) makes the motion all but instant. Easing names are CSS ones (`"ease-in-out"`, `"cubic-bezier(0.2, 0, 0, 1)"`)
-   or Tween transitions (`"ease-out-back"`, `"ease-in-quad"`), a `Curve` or a `Callable`.
+   or Tween transitions (`"ease-out-back"`, `"ease-in-quad"`), a `Curve`, or a `Callable`.
 4. **Less motion is honoured for you.** If the player asked the OS for less motion, things arrive in the next frame without
    flying, `FloatingText` shows nothing, `burst()` returns `null`, camera `shake()` does nothing, and `transition_to_scene`
    effects are fades. Signals still fire. Never branch on it yourself.
-5. **Settings the player changes go through `PlayerSettings`**, not your own `ConfigFile`. It applies, saves and loads them.
+5. **Settings the player changes go through `PlayerSettings`**, not your own `ConfigFile`. It applies, saves, and loads them.
 6. **Do not name your own class or autoload like one of ours without knowing what you lose.** See "Your own names win".
 7. **A one-shot sound is a call on any node:** `play_audio_one_shot(stream, bus, position, settings)`. Do not add an
    `AudioStreamPlayer` to the scene for a sound that plays once.
@@ -45,13 +45,13 @@ instead of writing the same thing by hand: each one replaces a few dozen lines o
 A global script class or an autoload with the same name as one of the fork's classes hides the engine's class in scripts,
 with one warning per name when the project loads. The names: `PlayerSettings`, `SceneTransition`, `Spotlight`, `FloatingText`,
 `Walk2D`, `CanvasItemMotion`, `DropZone2D`, `SectionStreamer`, `NamedColorSource`, `AtmosphereTimeOfDay`, `AtmospherePreset`,
-`AcousticSurface3D` and `AudioOneShotSettings`. Classes official Godot has keep official Godot's rule (`class_name Node` is
+`AcousticSurface3D`, and `AudioOneShotSettings`. Classes official Godot has keep official Godot's rule (`class_name Node` is
 still an error).
 
 The engine's class stays in `ClassDB` (`ClassDB.class_exists`), but **only some of them can be created from your hidden name**.
 Measured with `ClassDB.can_instantiate`: `PlayerSettings` (an object, and `Engine.get_singleton("PlayerSettings")` returns the
-singleton), `DropZone2D`, `SectionStreamer`, `NamedColorSource`, `AtmosphereTimeOfDay`, `AtmospherePreset`, `AcousticSurface3D`
-and `AudioOneShotSettings` can. `SceneTransition`, `Spotlight`, `FloatingText`, `Walk2D` and `CanvasItemMotion` cannot: they are
+singleton), `DropZone2D`, `SectionStreamer`, `NamedColorSource`, `AtmosphereTimeOfDay`, `AtmospherePreset`, `AcousticSurface3D`,
+and `AudioOneShotSettings` can. `SceneTransition`, `Spotlight`, `FloatingText`, `Walk2D`, and `CanvasItemMotion` cannot: they are
 handles or static helpers. Their instances still come from `get_tree().transition_to_scene()`, `walk_to()` and
 `translate_to()`, but **`FloatingText.pop()` and `Spotlight.start()` become unreachable if your project declares those
 names**. The wiki says `ClassDB.instantiate("SceneTransition")` reaches the engine's class; it does not (it errors with "cannot
@@ -141,7 +141,7 @@ func run() -> void:
 	quit(1 if failures else 0)
 ```
 
-A second script covers the classes that need a scene change, a thread, audio or the colour picker:
+A second script covers the classes that need a scene change, a thread, audio, or the colour picker:
 
 ```gdscript res://run/engine_world.gd
 extends SceneTree
@@ -249,7 +249,7 @@ class TeamColors extends NamedColorSource:
 
 ## Moving, effects, bursts, following, shaking
 
-On every `Node2D`, `Control` and `HtmlElement` (they are `CanvasItem`s):
+On every `Node2D`, `Control`, and `HtmlElement` (they are `CanvasItem`s):
 
 ```gdscript check
 extends Node2D
@@ -268,7 +268,7 @@ func _ready() -> void:
 ```
 
 - `translate_to(target, options)`: `target` is a `CanvasItem` (middle of a `Control`, origin of a `Node2D`), a `Node3D` as the
-  camera sees it, an `HtmlElement` or a `Vector2`. Options: `duration` (500 ms), `delay`, `easing` (`"ease-in-out"`), `arc` (pixels,
+  camera sees it, an `HtmlElement`, or a `Vector2`. Options: `duration` (500 ms), `delay`, `easing` (`"ease-in-out"`), `arc` (pixels,
   positive bends up), `scale`, `rotation`, `opacity` (what it changed to on arrival, relative), `from`, `clone` (a picture
   flies above everything and takes no input), `count` (up to 256), `stagger`, `spread`, `on_land` (called with each copy's number).
   A moving target is followed; a freed one is where it last was. A `Control` in a `Container` moves by its offset transform.
@@ -285,7 +285,7 @@ func _ready() -> void:
 - `Camera2D.shake(strength = 8.0, duration = 400)` pixels; `Camera3D.shake(strength = 1.0, duration = 400)` degrees, the duration in
   milliseconds (or `"0.4s"`). Knocks add up
   to at most twice the strongest, and no camera property changes. The player scales it with `PlayerSettings` `video/camera_shake`.
-- `get_tree().hit_stop(duration = 80, time_scale = 0.05)`: real milliseconds (or `"0.08s"`). `Engine.time_scale` is untouched; sound, HTML pages
+- `get_tree().hit_stop(duration = 80, time_scale = 0.05)`: real milliseconds (or `"0.08s"`). `Engine.time_scale` is untouched; sound, HTML pages,
   and timers or tweens that ignore the time scale go on.
 - A motion stands still while its node cannot process (a paused game). Control it with `pause()`, `resume()`, `finish()`
   (jumps to the end, `finished(true)`), `cancel()` (puts it back, `finished(false)`), `get_progress()`.
@@ -318,7 +318,7 @@ func serve(customer: Node2D, register: Node2D, grid: AStarGrid2D) -> void:
 
 ## Floating text
 
-`FloatingText.pop(text, at, options)`: `at` is a `Vector2` or `Vector3` in the world, a `CanvasItem`, a `Node3D` or an
+`FloatingText.pop(text, at, options)`: `at` is a `Vector2` or `Vector3` in the world, a `CanvasItem`, a `Node3D`, or an
 `HtmlElement`. Options: `style`, `color`, `font`, `font_size` (24), `outline_color`, `outline_size` (6), `motion`
 (`"rise"` default, `"pop"`, `"fall"`, `"still"`), `duration` (900 ms), `distance` (48 px), `offset`. `set_style(name, options)` keeps a set
 under a name; `clear()` removes everything showing. Words at the same place stack. One node above the UI draws all of them.
@@ -351,12 +351,12 @@ func replay() -> void:
 	print(Spotlight.was_seen("first_day"))
 ```
 
-A step has `target` (`HtmlElement`, `CanvasItem` or `Node3D`; none darkens everything), `text`, `until` (a `Signal` or a
+A step has `target` (`HtmlElement`, `CanvasItem`, or `Node3D`; none darkens everything), `text`, `until` (a `Signal` or a
 `Callable` returning true; without it the bubble has a Next button), `drag_to`, `shape` (`"rect"`, `"circle"`), `margin` (8),
 `block`. Options: `id` (shown once per player, remembered through `PlayerSettings`; when seen before nothing shows but
 `finished` still fires), `skip` (false removes the Skip button), `color`, `theme`, `next_text`, `skip_text`. `ui_cancel` skips.
 Signals `finished(completed)` (false if skipped) and `step_changed(step)`; methods `next()`, `skip()`, `get_step()`,
-`get_step_count()`, `is_running()`, static `forget(id)` and `was_seen(id)`.
+`get_step_count()`, `is_running()`, static `forget(id)`, and `was_seen(id)`.
 
 ## PlayerSettings
 
@@ -376,7 +376,7 @@ From the editor, your own saved value for a default you changed is dropped with 
 
 API: `add(key, default, apply = Callable())` (your own keys; for a ready-made key it changes the default), `get_value`, `set_value`,
 `get_default`, `has`, `is_changed`, `reset`, `reset_all`, `get_keys`, `save`, signal `changed(key, value)`, and
-`bind_control(control, key)` (a `Range`, `CheckBox` or other toggle button, `OptionButton` or `LineEdit`; a volume fills the whole
+`bind_control(control, key)` (a `Range`, `CheckBox` or other toggle button, `OptionButton`, or `LineEdit`; a volume fills the whole
 slider range). In an `HtmlView`: `bind:value="PlayerSettings.audio_music"`, `bind:checked="PlayerSettings.video_fullscreen"`
 (`_` in place of `/`). On the web full screen is not applied at start: browsers need a click first. A game that never touches
 `PlayerSettings` writes no file.
@@ -403,19 +403,19 @@ looping clip never ends, so keep the returned player and stop it. It runs while 
 
 ## DropZone2D
 
-A place in the 2D world that takes Godot drag and drop from a `Control`, a `Node2D` with `_get_drag_data` or a `draggable="true"` element
+A place in the 2D world that takes Godot drag and drop from a `Control`, a `Node2D` with `_get_drag_data`, or a `draggable="true"` element
 of an `HtmlView` (then `data` is an `HtmlDataTransfer`). Give it a `shape` (not physics), an `accept_check` callable (or override
 `_can_drop(data)`), connect `dropped(data, position)`. Also `drag_started`, `drag_entered`, `drag_exited`, `drag_ended`,
 `highlight` (a node shown while a fitting drag is on) with `highlight_when` (`HIGHLIGHT_WHEN_DRAGGING` or `HIGHLIGHT_WHEN_OVER`), `disabled`,
 `accepts(data)`, `is_drag_over()`, `is_drag_possible()`. It follows the camera, works by touch and gamepad, and is in the way
 only while something it takes is dragged. What is drawn in front of it (a panel) gets the drop first. No checks means it takes everything.
 
-## Node2D size, anchors, pointer input and focus
+## Node2D size, anchors, pointer input, and focus
 
 Every `Node2D` has a layout size and the pointer events of a `Control`. All of it is off or inert until you set it.
 
 - **Size:** `layout_width`, `layout_height`, `layout_size`, `layout_origin` (0 to 1 point of the box at the node's position),
-  `layout_box_size`, `get_layout_rect()`. A `Sprite2D`, `Polygon2D`, `Line2D` and similar already have the size of what they draw
+  `layout_box_size`, `get_layout_rect()`. A `Sprite2D`, `Polygon2D`, `Line2D`, and similar already have the size of what they draw
   (changing it scales the node); a plain `Node2D` is a box with no size until you set one. `layout_fit_children` makes the box the
   extent of its children (`layout_fit_pixel_perfect` for visible pixels only). A `Control` child of a `Node2D` anchors to the
   node's layout rectangle, not the viewport (different from official Godot).
@@ -427,8 +427,8 @@ Every `Node2D` has a layout size and the pointer events of a `Control`. All of i
   `_WIDTH_CONTROLS_HEIGHT`, `_HEIGHT_CONTROLS_WIDTH`) keeps a ratio; `Control` has it too.
 - **Pointer input:** set `pointer_filter` to `Control.MOUSE_FILTER_STOP` or `MOUSE_FILTER_PASS` (default `IGNORE`: no cost). Then
   `_pointer_input(event)` / signal `pointer_input`, `pointer_entered`, `pointer_exited`, `is_pointer_hovered()`,
-  `pointer_cursor_shape`, `pointer_tooltip_text` or `_get_pointer_tooltip(at)`, `_pointer_has_point(point)` for another shape,
-  `pointer_pixel_perfect` on `Sprite2D` and `AnimatedSprite2D`. The hit area is the layout rectangle (a plain `Node2D` needs a
+  `pointer_cursor_shape`, `pointer_tooltip_text`, or `_get_pointer_tooltip(at)`, `_pointer_has_point(point)` for another shape,
+  `pointer_pixel_perfect` on `Sprite2D`, and `AnimatedSprite2D`. The hit area is the layout rectangle (a plain `Node2D` needs a
   size). It competes with `Control` nodes by draw order; **Stop** keeps the event from `_unhandled_input` and physics picking.
   Drag and drop is the same three methods as a `Control` (`_get_drag_data`, `_can_drop_data`, `_drop_data`).
   `gui/common/input_follows_z_index` (editor-created projects have it on; a project from official Godot keeps tree order until
@@ -436,7 +436,7 @@ Every `Node2D` has a layout size and the pointer events of a `Control`. All of i
   clicks unless its mouse filter is Ignore.
 - **Focus:** `input_focus_mode` (click or all), `grab_input_focus()`, `release_input_focus()`, `has_input_focus()`,
   `focused_input` signal or `_focused_input(event)`, `input_focus_entered` and `_exited`, and `input_focus_neighbor_*`,
-  `input_focus_next` and `_previous`. The `ui_*` actions stay on one canvas unless you set a neighbour on purpose.
+  `input_focus_next`, and `_previous`. The `ui_*` actions stay on one canvas unless you set a neighbour on purpose.
 - **A scene that uses these opens in official Godot, which ignores them,** so anchored nodes stay where they were saved.
 
 ```gdscript check
@@ -469,7 +469,7 @@ echoes, one bounce, nearest `audio/acoustics/early_reflections_max_sounds` sound
 `AudioServer`: `hrtf_enabled`, `hrtf_quality`, `occlusion_enabled`, `occlusion_quality` (`OCCLUSION_QUALITY_LOW` one ray 15 times a
 second, `MEDIUM` five rays 30 times a second, `HIGH` nine rays 60 times a second), `occlusion_default_material`,
 `reverb_enabled`, `reverb_quality`, `reverb_bus`, `reverb_level_db`, `reverb_per_room`. Ask `is_hrtf_supported()`,
-`is_occlusion_supported()`, `is_reverb_supported()` and the `_active()` forms before showing an option; `get_occlusion_stats()` and
+`is_occlusion_supported()`, `is_reverb_supported()`, and the `_active()` forms before showing an option; `get_occlusion_stats()` and
 `get_reverb_stats()` report the tracer's work.
 
 - **HRTF** pans every `AudioStreamPlayer3D` per ear (headphones; stereo output only). A player opts out with `use_hrtf`. The same
@@ -481,7 +481,7 @@ second, `MEDIUM` five rays 30 times a second, `HIGH` nine rays 60 times a second
   `occlusion_default_material`.
 - **Reverb** traces paths from the listener through the same colliders (`absorption` for lows and mids,
   `high_frequency_absorption` above about 2 kHz) and builds an impulse response; with `reverb_per_room` a sound the listener
-  cannot see rings with its own room's tail. Quality `LOW`, `MEDIUM`, `HIGH` update once, twice and four times a second.
+  cannot see rings with its own room's tail. Quality `LOW`, `MEDIUM`, `HIGH` update once, twice, and four times a second.
 - `AcousticMaterial` defaults: `transmission` 0.3 (amplitude, not power: 0.1 is -20 dB), `cutoff_frequency` 1500 Hz, `absorption`
   0.2, `high_frequency_absorption` 0.3. Starting points: curtain 0.8 / 6000 / 0.35 / 0.6, glass 0.5 / 4000 / 0.05 / 0.03, wooden door
   0.35 / 2500 / 0.1 / 0.1, brick 0.1 / 800 / 0.03 / 0.05, concrete 0.03 / 400 / 0.01 / 0.03, vault door 0.0 / 100 / 0.02 / 0.02.
@@ -552,7 +552,7 @@ while quiet < 3:
 
 ## Traps
 
-- `FloatingText`, `Spotlight`, `Walk2D`, `SceneTransition` and `CanvasItemMotion` cannot be created with `.new()`; get them from
+- `FloatingText`, `Spotlight`, `Walk2D`, `SceneTransition`, and `CanvasItemMotion` cannot be created with `.new()`; get them from
   the call that returns them.
 - `await handle.finished` returns the `bool`. `if await walk.finished:` is the arrival test.
 - `walk_to()` ignores collisions. A walk on a grid needs the grid in global coordinates.

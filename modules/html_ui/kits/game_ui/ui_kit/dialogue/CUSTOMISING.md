@@ -57,7 +57,7 @@ dialogue with no theme follows the kit's style (clean, scifi, fantasy, neutral).
 
 | Group | Variables |
 | --- | --- |
-| Colour | `--dlg-bg` (a colour or a gradient), `--dlg-fg`, `--dlg-muted`, `--dlg-accent`, `--dlg-border`, `--dlg-scrim`, `--dlg-name-fg`, `--dlg-focus`, `--dlg-focus-ring` (the focus box-shadow of a reply, a tool and the advance prompt; `none` hides it), `--dlg-focus-ring-inset` (the log's, inside its edge) |
+| Colour | `--dlg-bg` (a colour or a gradient), `--dlg-fg`, `--dlg-muted`, `--dlg-accent`, `--dlg-border`, `--dlg-scrim`, `--dlg-name-fg`, `--dlg-focus`, `--dlg-focus-ring` (the focus box-shadow of a reply, a tool, and the advance prompt; `none` hides it), `--dlg-focus-ring-inset` (the log's, inside its edge) |
 | Replies | `--dlg-choice-bg`, `--dlg-choice-fg`, `--dlg-choice-hover-bg`, `--dlg-choice-border`, `--dlg-choice-radius`, `--dlg-choice-gap`, `--dlg-locked-opacity` |
 | Shape | `--dlg-radius`, `--dlg-border-width`, `--dlg-shadow`, `--dlg-clip` (a `clip-path`: cut corners), `--dlg-pad`, `--dlg-gap`, `--dlg-max-width`, `--dlg-margin`, `--dlg-margin-narrow` (on a phone or in portrait) |
 | Type | `--dlg-font`, `--dlg-name-font`, `--dlg-text-size`, `--dlg-name-size`, `--dlg-name-transform`, `--dlg-line-height` |
@@ -75,7 +75,7 @@ same name. Put yours in a theme file (below), or in a rule that names an element
 
 ## Themes
 
-`themes/light.css`, `dark.css`, `parchment.css` and `scifi.css` are style sheets of `--dlg-*` variables on `:root` and nothing else.
+`themes/light.css`, `dark.css`, `parchment.css`, and `scifi.css` are style sheets of `--dlg-*` variables on `:root` and nothing else.
 
 ```gdscript
 talk.dialogue_theme = "scifi"                     # one of the four
@@ -92,7 +92,7 @@ change values; a theme need not set them all.
    `.dlg[data-speaker="marra"] { --dlg-name-fg: #e6b450; }` and `.dlg[data-mood="afraid"] .dlg-text { color: #ff9a9a; }`
 3. **A rule for a part.** Add a sheet after the template's, or put a `<link>` in your copy of the page, and write
    `.dlg-box .dlg-portrait { border-radius: 0; }`. `stylesheets` is an array property and its getter returns a copy, so
-   `talk.stylesheets.append(sheet)` changes nothing. Take the array, add to it and assign it back:
+   `talk.stylesheets.append(sheet)` changes nothing. Take the array, add to it, and assign it back:
 
    ```gdscript
    func add_sheet(talk, sheet: CssStyleSheet) -> void:
@@ -125,25 +125,25 @@ and a screen reader can read why. The runner refuses it, so no check is needed i
 
 `starter/` holds the least page that works (`starter.html`, `starter.css`, `starter.gd`), each part with a note. Copy the three files, rename
 them, and grow it. Its script is `extends "../screens/talk_base.gd"` and one line naming the page: play, stop, accept, the number keys, themes,
-Auto, Skip, a timed reply and the history all come from `talk_base.gd`.
+Auto, Skip, a timed reply, and the history all come from `talk_base.gd`.
 
 ## What the script adds
 
 `talk_base.gd` (every screen script extends it): `play()` and `play_file()`, `stop()`, `is_playing()`, `advance()`, `pick(index)`, the signals
-`finished(reason)`, `line_started(line)`, `choice_made(choice)`, `cue(name, args)` and `history_changed`; `dialogue` (the `DialogueRunner`);
+`finished(reason)`, `line_started(line)`, `choice_made(choice)`, `cue(name, args)`, and `history_changed`; `dialogue` (the `DialogueRunner`);
 `dialogue_theme`; `auto` and `skip` (go on by themselves; skip stops at replies); `choice_timeout` and `timeout_choice` (a timed reply: the
 `[fallback]` reply, or the first that can be taken, when time runs out); `history` (every line and reply so far).
 
 Per template: `talk_bubbles.gd` has `anchor_speaker(id, node)`, `reply_anchor`, `bubble_offset`; `talk_novel.gd` has `stage` and reads a speaker's
-`side`, `sprite`, `sprite_<mood>` and the cues `stage enter|exit|clear`; `talk_wheel.gd` has `stick_axes` and `point_toward(direction)`;
-`talk_subtitles.gd` has `auto` on; `talk_chat.gd` has `typing_per_character`, `get_log_text()` and `scroll_to_newest()`.
+`side`, `sprite`, `sprite_<mood>`, and the cues `stage enter|exit|clear`; `talk_wheel.gd` has `stick_axes` and `point_toward(direction)`;
+`talk_subtitles.gd` has `auto` on; `talk_chat.gd` has `typing_per_character`, `get_log_text()`, and `scroll_to_newest()`.
 
-## Input, access and text
+## Input, access, and text
 
 - **Mouse and touch:** click or tap the line to finish it, then to go on; click or tap a reply. Targets are at least the kit's touch size.
 - **Keyboard:** the accept action finishes and goes on; `1` to `9` take a reply; Tab and the arrows move between replies. **Pad:** the D-pad moves
   the focus, accept takes it; the wheel also follows the left stick.
-- **Reduced motion** (the kit's Accessibility setting or the system's): the whole line shows at once, and nothing slides, fades or bounces.
+- **Reduced motion** (the kit's Accessibility setting or the system's): the whole line shows at once, and nothing slides, fades, or bounces.
 - **Screen readers:** the box is a dialog; the line is announced once, whole (`.dlg-sr`), not letter by letter; a locked reply says it is
   disabled and why; the chat log is a `role="log"`. The HTML UI's accessibility tree is the check: `godot --headless --html-check`.
 - **Text speed:** the player's `gameplay/text_speed` setting (slow, normal, fast, instant) sets `--dlg-cps`; `[pause=500]` and `[wait]` in a line work.

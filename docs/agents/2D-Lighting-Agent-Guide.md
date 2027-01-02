@@ -1,7 +1,7 @@
 # 2D lighting: agent guide
 
 For coding agents building 2D games with this fork's lighting: `PointLight2D` shapes, contact-hardening shadows, emission,
-`LightingEnvironment2D` (ambient occlusion, light beams, 2D global illumination), tiled lights and the lighting project settings. It
+`LightingEnvironment2D` (ambient occlusion, light beams, 2D global illumination), tiled lights, and the lighting project settings. It
 is complete enough to work from without the human docs. Official Godot has none of what is marked **fork** below; everything else
 is stock behavior.
 
@@ -10,7 +10,7 @@ is stock behavior.
   backticks against `ClassDB` and `ProjectSettings`, and checks each default in section 12 against the engine.
 - **When sources disagree**, trust in this order: the engine (section 12 is checked), `doc/classes/*.xml`, this guide, the docs site
   and the wiki, the design document. `webgpu_site/LIGHTING_2D_DESIGN.md` still says "designed, not started" at the top. Phases 0 to
-  6, tiled lights and 2D global illumination are built (`webgpu_notes/TASKS.md` §2.93); read the design for the why, not the status.
+  6, tiled lights, and 2D global illumination are built (`webgpu_notes/TASKS.md` §2.93); read the design for the why, not the status.
 - Human docs: https://apps.gakkle.com/godot-docs/tutorials/2d/2d_lights_and_shadows.html and
   https://apps.gakkle.com/godot-docs/tutorials/2d/2d_global_illumination.html. Tests: `webgpu_tests/lighting_2d/`,
   `webgpu_tests/lighting_2d_shapes/`, `webgpu_tests/lighting_2d_gi/`, `webgpu_tests/lighting_2d_occluders/`.
@@ -37,7 +37,7 @@ is stock behavior.
 ## 2. A complete scene to copy
 
 A dark room: a lamp that glows and lights its surroundings, a shadow-casting torch with a beam, a window of light, ambient
-occlusion and global illumination. Everything is built from code so it can be pasted into any `Node2D` scene. All of it works on every
+occlusion, and global illumination. Everything is built from code so it can be pasted into any `Node2D` scene. All of it works on every
 renderer, Compatibility and WebGL 2 included.
 
 ```gdscript check
@@ -125,13 +125,13 @@ The `gdscript check` marker is for the checker only; remove it when you copy the
 
 ## 3. Lights
 
-`PointLight2D` (fork: `shape`, the shaped-light properties and the volumetric ones) and `DirectionalLight2D` are the lights;
-`CanvasModulate` is the ambient color. A light's **color**, **energy**, **blend_mode** and the masks are stock.
+`PointLight2D` (fork: `shape`, the shaped-light properties, and the volumetric ones) and `DirectionalLight2D` are the lights;
+`CanvasModulate` is the ambient color. A light's **color**, **energy**, **blend_mode**, and the masks are stock.
 
 ### Shapes (fork)
 
 `PointLight2D.shape` chooses what gives the light its outline. Shaped lights draw a texture for you (white, the shape in its alpha),
-so they are lit, shadowed, blended and normal-mapped exactly like a textured light, and cost the same to draw. The texture is made
+so they are lit, shadowed, blended, and normal-mapped exactly like a textured light, and cost the same to draw. The texture is made
 when the shape changes, not each frame, and lights with the same parameters share one. A radial or spot light of any radius shares
 its texture with every other of the same softness, so a hundred torches cost one texture.
 
@@ -237,7 +237,7 @@ void fragment() {
 
 `LightingEnvironment2D` is a `Node`, the 2D counterpart of `WorldEnvironment`. Each viewport uses the **first one in the tree**; a
 second has no effect and shows a configuration warning. A `SubViewport` has its own or none. With none, or with its switches off
-(the defaults), nothing is drawn, computed or compiled.
+(the defaults), nothing is drawn, computed, or compiled.
 
 | Effect | Switch | Settings |
 | --- | --- | --- |
@@ -306,7 +306,7 @@ what it gives:
 | `rendering/2d/gi/allow_on_mobile` | `false` | phones only. Pair with resolution `3` (Eighth) |
 
 **Cost.** A fixed number of GPU passes a frame (one capture, about ten jump flood passes, one pass per cascade). It depends on the
-viewport size and these settings, **not** on the number of lights, emitters or occluders. Five 16-bit float textures of the capture's
+viewport size and these settings, **not** on the number of lights, emitters, or occluders. Five 16-bit float textures of the capture's
 size: about 21 MiB at 1080p Half, 5 MiB at Quarter. Turning it off frees them.
 
 | Resolution | GTX 1080, 1280 by 720 | RTX 4080 SUPER, 1080p, native | RTX 4080 SUPER, 1080p, Chrome |
@@ -316,21 +316,21 @@ size: about 21 MiB at 1080p Half, 5 MiB at Quarter. Turning it off frees them.
 | Half, High quality | 1.47 ms | 0.65 ms | 0.70 ms |
 | Full | 3.79 ms | 1.5 to 1.6 ms (6 cascades) | 1.62 ms (6 cascades) |
 
-Phone (Razr 60, Mali-G615, Chrome WebGPU, 1280 by 720): the engine's passes take 4.7 ms at Eighth, 7.6 ms at Quarter and 20.9 ms at
+Phone (Razr 60, Mali-G615, Chrome WebGPU, 1280 by 720): the engine's passes take 4.7 ms at Eighth, 7.6 ms at Quarter, and 20.9 ms at
 Half. That is more than a 60 fps game can spare even at Eighth: treat the opt-in as experimental and measure the target.
 
 **Limits (check before you promise it):**
 
 - **One canvas.** Only the last canvas drawn that has marked items is captured. Items on a `CanvasLayer` drawn after it still take
   light but give none. Keep glowing and blocking items on the main canvas.
-- **A light bounces only if `Light2D.gi_contribute` is on** (fork, off by default). Its color, energy, texture and shadows then
+- **A light bounces only if `Light2D.gi_contribute` is on** (fork, off by default). Its color, energy, texture, and shadows then
   go into the GI, with no item needed under it, as a source at the middle of its texture (the texture shrunk to a quarter of its
   size, 4 to 32 px from middle to edge); a bigger or brighter light bounces further. It is not limited by `range_item_cull_mask`; a `BLEND_MODE_SUB` light sends nothing and a `DirectionalLight2D` has no effect.
 - **Every `LightOccluder2D` blocks GI** (enabled, with an `occluder_light_mask` bit), whether or not any light casts shadows from
   it. `LightOccluder2D.gi_color` (default dark gray) is its surface: alpha is how much it blocks, `occluder_bounce` of the color
   comes back. Alpha `0` leaves it out of GI. `OccluderPolygon2D.cull_mode` does not apply to GI. Open polygons block as a band
   two GI pixels wide.
-- Items that clip children (`clip_children` or a clipping parent), sit in a `CanvasGroup` or read the screen texture give and block
+- Items that clip children (`clip_children` or a clipping parent), sit in a `CanvasGroup`, or read the screen texture give and block
   nothing, but still take light.
 - Light stops past the last cascade and comes only from what is on screen: an emitter off screen lights nothing.
 - A wall must be thicker than one GI pixel (two screen pixels at Half, four at Quarter) or light leaks through. Thicken it, raise
@@ -367,7 +367,7 @@ Half. That is more than a 60 fps game can spare even at Eighth: treat the opt-in
 
 - A look needs a window: `xvfb-run -a -s "-screen 0 1920x1080x24" godot --path <project> -s <script>`, then
   `await get_viewport().get_texture().get_image_awaitable()` and `save_png`. A `--headless` run draws nothing.
-- Compare renderers with `--rendering-method forward_plus`, `mobile` and `gl_compatibility`. The repo's tier does this:
+- Compare renderers with `--rendering-method forward_plus`, `mobile`, and `gl_compatibility`. The repo's tier does this:
   `webgpu_tests/lighting_2d/run_native.sh bin/godot.linuxbsd.editor.x86_64`, and on the web `webgpu_tests/lighting_2d/run_web.sh`.
 - Timing goes through the build queue (`pb proc media-bench`), never by hand.
 

@@ -1,4 +1,4 @@
-# Water, terrain, weather and sky: agent guide
+# Water, terrain, weather, and sky: agent guide
 
 For coding agents building outdoor 3D scenes with this fork: `WaterSurface3D` and the things that float and swim in it
 (`Buoyancy3D`, `ShipPropulsion3D`, `Swimmer3D`, `SandMaterial3D`), `HeightmapTerrain3D`, `Weather3D`, the physical atmosphere
@@ -18,11 +18,11 @@ exists in official Godot. It is complete enough to work from without the human d
 
 ## 1. The rules
 
-1. **Water, atmosphere, clouds and wet surfaces are Forward+ only.** On Mobile and Compatibility the atmosphere, clouds and wet
+1. **Water, atmosphere, clouds, and wet surfaces are Forward+ only.** On Mobile and Compatibility the atmosphere, clouds, and wet
    surfaces do nothing (the environment's own sky and fog are used) and `WaterSurface3D` draws a flat, simply shaded plane. All of
    them work in a **WebGPU web export** (Forward+), and on a software adapter (which runs Mobile) they do not: see
    `Web-Export-Agent-Guide.md`. Ask first with `RenderingServer.is_water_supported()`, `is_atmosphere_supported()`,
-   `is_weather_supported()`, `is_volumetric_clouds_supported()` and `is_terrain_supported()` before you offer an option.
+   `is_weather_supported()`, `is_volumetric_clouds_supported()`, and `is_terrain_supported()` before you offer an option.
 2. **Quality is a project-wide setting, not a node property.** `RenderingServer.water_set_quality()`,
    `terrain_set_quality()`, `environment_set_atmosphere_quality()`, `weather_set_quality()`. Changing water quality rebuilds the
    ocean and shows the flat plane for a few frames: set it from a menu, never every frame.
@@ -36,9 +36,9 @@ exists in official Godot. It is complete enough to work from without the human d
 5. **Only one of each per viewport matters.** The terrain follows the camera of its viewport. The weather draws in the viewport's
    camera (or `Weather3D.camera`). The environment has one atmosphere. Each `WaterSurface3D` runs its own simulation: several seas
    cost several simulations.
-6. **Do not name your own script class or autoload `AtmospherePreset`, `AtmosphereTimeOfDay` or `Spotlight`.** Yours wins in scripts
+6. **Do not name your own script class or autoload `AtmospherePreset`, `AtmosphereTimeOfDay`, or `Spotlight`.** Yours wins in scripts
    with a warning and hides the engine class; the engine's stays reachable through `ClassDB.instantiate()`.
-7. **Weather3D, WaterSurface3D and the terrain collision body do nothing in the editor.** Run the scene to see them.
+7. **Weather3D, WaterSurface3D, and the terrain collision body do nothing in the editor.** Run the scene to see them.
 
 ## 2. A complete outdoor scene to copy
 
@@ -149,7 +149,7 @@ Remove the `check` marker and the `check()` function when you copy the block.
 
 ## 3. Water
 
-`WaterSurface3D` is a sea that fills the horizon around the camera at the node's height (only its height is used: rotation, scale
+`WaterSurface3D` is a sea that fills the horizon around the camera at the node's height (only its height is used: rotation, scale,
 and sideways movement are ignored, and the waves are in world space). On Forward+ it simulates a wave spectrum on the GPU (an FFT
 ocean in cascades from swell to ripples), tints by depth, refracts and reflects, foams on crests and shores, and draws the sun's
 glitter as an anisotropic Gaussian that is stable under TAA.
@@ -172,7 +172,7 @@ glitter as an anisotropic Gaussian that is stable under TAA.
 | `foam_amount`, `foam_color`, `foam_persistence` | `1.0`, white, `1.5` s | crest foam |
 | `caustics`, `caustics_strength`, `caustics_scale`, `caustics_speed` | `1.0`, `0.8`, `0.4`, `1.0` | sun caustics on what lies under the water. Needs a directional light (`sun_path`, else the first visible one) |
 | `shore_waves`, `shore_foam`, `shore_wave_height`, `shore_wave_period` | `1.0`, `1.0`, `1.0`, `7.0` | waves that rise and break on a beach. `0` turns the shore (and its ground capture) off. Only near a coast; Low quality has no shore |
-| `underwater_effect`, `underwater_visibility` | `true`, `1.0` | fog, absorption and a split waterline when the camera is under. Also `rendering/water/underwater_effect` |
+| `underwater_effect`, `underwater_visibility` | `true`, `1.0` | fog, absorption, and a split waterline when the camera is under. Also `rendering/water/underwater_effect` |
 | `receive_fog` | `true` | turn off if the environment's fog washes the far sea out |
 | `view_distance` | `12000.0` | keep beyond the fog or the camera far plane |
 
@@ -195,15 +195,15 @@ GPU ocean or the flat plane is drawn. The `camera_submerged_changed` signal is f
 
 **Costs and limits.** Creating the sea compiles pipelines on first use: a few hundred ms on the first frames. The simulation needs
 compute shaders, 16 KiB of workgroup memory and 256 invocations per workgroup at Ultra; every WebGPU adapter has that, but a web
-export that fell back to Forward Mobile (a software adapter) draws the flat plane. Wakes, spray and bow waves are not part of it:
+export that fell back to Forward Mobile (a software adapter) draws the flat plane. Wakes, spray, and bow waves are not part of it:
 the simulation is read-only to the scene. On the web the waves bend the seabed about ten times less than natively in one measured
 scene (`webgpu_notes/TASKS.md` §4.172, open); judge refraction on a real GPU in Chrome, not by the native look.
 
-### Floating, steering and swimming
+### Floating, steering, and swimming
 
 | Node | Put it | Does |
 | --- | --- | --- |
-| `Buoyancy3D` | child of a `RigidBody3D` | floats it. `MODE_VOLUME` (default): a grid of sample points, a few microseconds, for debris, barrels, crates. `MODE_HULL`: cuts a closed low-poly `hull_mesh` (50 to 300 triangles) at the waterline, adds pressure, friction, bow pressure, stern suction and slams: a real boat |
+| `Buoyancy3D` | child of a `RigidBody3D` | floats it. `MODE_VOLUME` (default): a grid of sample points, a few microseconds, for debris, barrels, crates. `MODE_HULL`: cuts a closed low-poly `hull_mesh` (50 to 300 triangles) at the waterline, adds pressure, friction, bow pressure, stern suction, and slams: a real boat |
 | `ShipPropulsion3D` | at the propeller, a child of the floating body | `throttle` -1..1 and `rudder` -1..1 drive thrust and a rudder, as forces. Pair it with `Buoyancy3D` |
 | `Swimmer3D` | under a `CharacterBody3D`, origin at the feet | `get_state()` is `STATE_DRY`, `STATE_WADING`, `STATE_SWIMMING`, `STATE_SUBMERGED`; `compute_swim_velocity()` does a swim step; `state_changed` is where splash sounds go |
 | `SandMaterial3D` | material on a beach mesh | wet and dry sand from the sea's swash map; `wetness_override` wets it by hand |
@@ -211,9 +211,9 @@ scene (`webgpu_notes/TASKS.md` §4.172, open); judge refraction on a real GPU in
 - The body's `mass` and shape are its own: give a body a density by giving it a mass. `Buoyancy3D.get_total_volume()` divided into the mass
   gives the density; a body floats when it is under `fluid_density` (1025 for sea water).
 - A hull mesh may be wound either way; fewer triangles are cheaper and a smooth hull needs no more. `rebuild()` rebuilds on demand.
-- It only uses generic force calls, so it behaves the same on Box3D, Jolt and GodotPhysics3D.
+- It only uses generic force calls, so it behaves the same on Box3D, Jolt, and GodotPhysics3D.
 - A body that sleeps while floating stops reacting to waves: leave `keep_awake` on.
-- `Buoyancy3D.get_submerged_fraction()`, `is_in_water()` and `get_update_time_usec()` are the debugging handles.
+- `Buoyancy3D.get_submerged_fraction()`, `is_in_water()`, and `get_update_time_usec()` are the debugging handles.
 - `ShipPropulsion3D`: positive `rudder` turns to starboard; thrust is zero when the propeller is out of the water.
 
 ## 4. Terrain
@@ -232,7 +232,7 @@ runs** (not in the editor). The heightmap is centered on the node; only the node
   (`rule_enabled`, `rule_min_height`, `rule_max_height`, `rule_min_slope`, `rule_max_slope` with falloffs and noise) when
   `use_layer_rules` is on and no splat map is assigned. Or paint weights: `splat_map_a` (layers 0 to 3, RGBA) and `splat_map_b`
   (4 to 7); a splat map overrides the rules. The normal map is OpenGL convention (green up). Missing textures become white, a flat
-  normal and a neutral height. `height_blend` (0.25) is how far apart two layers may be and still show through each other.
+  normal, and a neutral height. `height_blend` (0.25) is how far apart two layers may be and still show through each other.
 - **Asking it**: `get_height_at(world_pos)` (same triangles as the mesh at full detail), `get_normal_at()`, `get_height_range()`,
   `get_terrain_size()`, `is_position_inside()`, `get_collision_body()`, `get_clipmap_info()`.
 - **Collision**: `collision_enabled` (true), `collision_downsample` (1 matches the mesh; 2 or 4 saves memory and physics time),
@@ -248,7 +248,7 @@ runs** (not in the editor). The heightmap is centered on the node; only the node
 
 ## 5. Weather and wet surfaces
 
-`Weather3D` puts rain, wind, lens drops and wet surfaces into a scene. Give it a `WeatherPreset` (a resource of numbers: `rain_intensity`
+`Weather3D` puts rain, wind, lens drops, and wet surfaces into a scene. Give it a `WeatherPreset` (a resource of numbers: `rain_intensity`
 0..1, `rain_brightness`, `wetness` 0..1, `puddles` 0..1, `wind` in m/s, `lens_drops` 0..1) or blend with
 `transition_to(preset, seconds)` (eased; `is_transitioning()`, `get_transition_progress()`, signal `transition_finished`). Read state back
 with `get_rain_intensity()`, `get_wetness()`, `get_puddles()`, `get_wind()`, `get_lens_drops()`.
@@ -263,7 +263,7 @@ with `get_rain_intensity()`, `get_wetness()`, `get_puddles()`, `get_wind()`, `ge
   puddle ripples and the authored `puddle_mask`. The project default is `rendering/environment/weather/quality` (1). Wetness itself
   costs 0.005 to 0.023 ms on a high-end GPU; the cost to watch is that smoother surfaces give SSR more pixels to trace.
   `rendering/environment/weather/enabled = false` turns wet surfaces off for the project (read at startup).
-- **Indoors: add a `WeatherExclusion3D` per room, porch or tunnel.** It is a box (`size`, turned and scaled with the node).
+- **Indoors: add a `WeatherExclusion3D` per room, porch, or tunnel.** It is a box (`size`, turned and scaled with the node).
   In it no rain is drawn (a streak that would cross it is dropped, so none pokes through a wall), surfaces stay dry and no
   drops land on a lens inside. Make it reach the middle of the walls, so inner faces are dry and outer faces wet, and a
   little below the floor. `edge_fade` (metres) softens the dry edge outside the box. At most 32 boxes a world, the nearest
@@ -271,7 +271,7 @@ with `get_rain_intensity()`, `get_wetness()`, `get_puddles()`, `get_wind()`, `ge
   Tell the game code with `has_point(position)` (rain sound, for example).
 - **Opt a surface out** with `BaseMaterial3D.disable_wetness` (a shader's `render_mode no_wetness;`), or a whole set of
   meshes with `Weather3D.dry_layers` (render layers).
-- **Your own shaders** can read the global shader parameters `weather_wind`, `weather_rain` and `weather_wetness`.
+- **Your own shaders** can read the global shader parameters `weather_wind`, `weather_rain`, and `weather_wetness`.
 - **Vehicle spray**: add a `VehicleSpray3D` (a `GPUParticles3D`) to each wheel; it emits by speed (`speed_threshold` 8 m/s, `full_speed`
   60 m/s) and by how wet the ground is. Call `set_vehicle_velocity()` when a physics engine moves the vehicle without moving the node.
 - **Limits**: skinned and translucent materials get no special wet look; no splashes where rain lands on dry ground; rain is not
@@ -281,13 +281,13 @@ with `get_rain_intensity()`, `get_wetness()`, `get_puddles()`, `get_wind()`, `ge
 
 - **Atmosphere** is on the `Environment`: `atmosphere_enabled`, with `background_mode = Environment.BG_SKY` and a
   `DirectionalLight3D` as the sun (a light whose sky mode is Light Only does not count; without a sun the sky is black). One
-  physical model gives the sky, the sunlight color and the distance haze together. Forward+ only; orthogonal and XR cameras use the
+  physical model gives the sky, the sunlight color, and the distance haze together. Forward+ only; orthogonal and XR cameras use the
   environment's own sky. One sun and one moon.
 - **Overcast and storms use the same sky.** `Environment.atmosphere_overcast` (0 to 1) turns the clear sky into a grey
-  dome, brighter overhead, that the clouds, the sky's ambient light and the haze take too. It is lit by the day, not by the
+  dome, brighter overhead, that the clouds, the sky's ambient light, and the haze take too. It is lit by the day, not by the
   sun's energy: with the sun at energy 0 it is still grey and lit, and it goes dark at night.
   `atmosphere_overcast_brightness` is about 1 for a bright cloudy day and 0.3 for a heavy storm. From fair to storm, move
-  `volumetric_clouds_coverage` to 1, `atmosphere_overcast` to 1, the brightness down and the sun's `light_energy` to 0
+  `volumetric_clouds_coverage` to 1, `atmosphere_overcast` to 1, the brightness down, and the sun's `light_energy` to 0
   together. Do not hide the sun light or set its sky mode to Light Only: its height is the time of day.
 - **`AtmospherePreset`** (a resource) holds what makes a planet's sky: radius, scattering colors, aerosols, ozone. Built in:
   `AtmospherePreset.PRESET_EARTH`, `PRESET_MARS_DUST`, `PRESET_ALIEN_GREEN`; `load_preset(preset)` fills it, then tweak; assign it
@@ -302,9 +302,9 @@ with `get_rain_intensity()`, `get_wetness()`, `get_puddles()`, `get_wind()`, `ge
   `RenderingServer.environment_set_atmosphere_quality()` at run time. Cost is low: 0.02 to 0.08 ms a frame on a high-end GPU, Low to
   Ultra; nothing recomputes when nothing moves.
 - **Volumetric clouds** are `Environment.volumetric_clouds_enabled` with `volumetric_clouds_coverage`, `_density`, `_altitude`,
-  `_thickness` and the rest; quality `rendering/environment/volumetric_clouds/quality` (default 2). Forward+ only. See the docs
+  `_thickness`, and the rest; quality `rendering/environment/volumetric_clouds/quality` (default 2). Forward+ only. See the docs
   site page `volumetric_clouds.html` and `Environment.xml`.
-- **On the web** the sky, sun, moon and stars always work. The distance haze, light shafts and the moon's volume need two more
+- **On the web** the sky, sun, moon, and stars always work. The distance haze, light shafts, and the moon's volume need two more
   textures in the scene shader, which the export adds only if its scan finds `atmosphere_enabled` or
   `RenderingServer.environment_set_atmosphere()` in the project. Switch the atmosphere on from a string-built name and you get a sky
   with no haze: add Aerial Perspective to `rendering/webgpu/scene_feature_textures` by hand.
@@ -332,7 +332,7 @@ reflection probes.
 ## 8. Spotlight: pointing things out to new players
 
 `Spotlight` is a UI help helper, not a light. It darkens the screen except for one target and explains it. The target is an
-`HtmlElement`, a `CanvasItem` or a `Node3D`; the hole follows it. `Spotlight.start(steps, options)` returns a `Spotlight`; its
+`HtmlElement`, a `CanvasItem`, or a `Node3D`; the hole follows it. `Spotlight.start(steps, options)` returns a `Spotlight`; its
 `finished` signal passes `false` when skipped.
 
 ```gdscript
@@ -353,7 +353,7 @@ it again with `Spotlight.forget(id)`; ask with `Spotlight.was_seen(id)`. The key
 
 - **`Weather3D.surface_quality` has no "use the project setting" value.** The class reference and the docs site page both say `-1`
   uses `rendering/environment/weather/quality` and call it the default. The setter clamps to 0..2, so `-1` becomes Low, and the real
-  default is 1 (Medium). Set an explicit 0, 1 or 2.
+  default is 1 (Medium). Set an explicit 0, 1, or 2.
 - **A wave property changed after `sea_state` flips it to `SEA_STATE_CUSTOM`.** Set the state first, then tune.
 - **Water that looks dead and flat** is the fallback plane: Mobile, Compatibility, a software adapter, the project setting off, or
   the first frames while pipelines compile. Check `is_simulation_active()`.
@@ -367,7 +367,7 @@ it again with `Spotlight.forget(id)`; ask with `Spotlight.was_seen(id)`. The key
 - **Atmosphere black sky**: no sun, or Background Mode is not Sky, or the renderer is not Forward+.
 - **A web build with a sky but no haze or dry rainy ground** means `rendering/webgpu/scene_feature_textures` missed the feature
   (see section 6), or a software adapter ran Mobile.
-- **Timing:** quality settings for water, terrain, atmosphere and weather are one project-wide value each. Offer them in a graphics
+- **Timing:** quality settings for water, terrain, atmosphere, and weather are one project-wide value each. Offer them in a graphics
   menu and apply with the `RenderingServer` setters.
 
 ## 10. API index and defaults

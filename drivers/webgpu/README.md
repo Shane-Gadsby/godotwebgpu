@@ -105,7 +105,7 @@ passes live in `spirv_opt_passes.cpp`, because they restructure control flow:
   (`SamplerLodBias`, set 1 binding 40) and added to implicit-LOD samples.
 - **What WGSL has no form for** (`lower_wgsl_unsupported_ops()`, named for
   Tint, which aborted on them): `isnan`/`isinf`, `textureQueryLod`,
-  `POINT_COORD` and `early_fragment_tests` used to crash the whole page from a
+  `POINT_COORD`, and `early_fragment_tests` used to crash the whole page from a
   material; they are rewritten into what the converter accepts.
   (`gl_PointCoord` becomes `vec2(0.5)`, which only the non-emulated branch
   reads: WebGPU has no point size, so `SUPPORTS_POINT_SIZE` is false and the
@@ -131,7 +131,7 @@ Three tiers, checked in order:
    - **The bake runs with the target's capabilities, not the editor's.**
      Engine code derives `#define`s and shader-group choices from
      `RenderingDevice::has_feature()`, so baking on the editor's Vulkan device
-     produced SDFGI, volumetric-fog and clustered variants the WebGPU runtime
+     produced SDFGI, volumetric-fog, and clustered variants the WebGPU runtime
      never asks for. The platform plugin installs the target's answers for the
      duration of the bake (`get_target_feature_overrides()`), and every group is
      baked rather than only the ones the editor happened to enable.
@@ -179,7 +179,7 @@ Three tiers, checked in order:
    matches what the table was generated from. `SCsub` re-bakes it when a
    preprocessing-pass source, an engine `.glsl`, anything under vendored
    SPIRV-Cross/SPIRV-Tools/`wgsl_cli`, the FSR 1/2 shader sources under
-   `thirdparty/amd-fsr{,2}`, `bin/wgsl_convert_cli` itself or glslang's
+   `thirdparty/amd-fsr{,2}`, `bin/wgsl_convert_cli` itself, or glslang's
    version changes (a fingerprint `Value`, ~30 ms per scons read);
    `./build-linux.sh --force-shader-rebake` deletes the header to force one.
    The bake runs glslangValidator and `wgsl_convert_cli --batch` across all
@@ -308,7 +308,7 @@ nothing":
   predating WGSL `override` support bakes shaders whose specialisation
   constants are frozen, which sends every specialised pipeline back down the
   legacy runtime-translation path. Rebuild it whenever anything under
-  `drivers/webgpu/spirv_preprocess.*`, `spirv_cross_wrapper.*` or
+  `drivers/webgpu/spirv_preprocess.*`, `spirv_cross_wrapper.*`, or
   `thirdparty/spirv-cross-wgsl` changes. An editor built before the rename
   (2026-10-25) looks for `tint_convert_cli` and finds nothing: it warns once
   and ships every shader unbaked (TASKS.md §3 trap 61).
@@ -343,7 +343,7 @@ SPIRV-Cross lowers every scalar `OpSpecConstantOp` Tint could; it cannot convert
 a spec composite used by runtime code or shuffled, nor a function-scope array
 sized by a spec constant (both stay frozen). `SMod` follows WGSL's truncated
 `%`. `freeze_spec_constant_ops()` evaluates `CompositeExtract`/`Insert`,
-`VectorShuffle` and component-wise vector ops on constant composites, and
+`VectorShuffle`, and component-wise vector ops on constant composites, and
 `SRem`/`SMod` with Vulkan's values; an op it cannot evaluate warns and becomes
 `OpConstantNull`, never a silent 0. `wgsl_convert_cli --spec-info <file.spv>`
 says which path a module takes; `webgpu_tests/spirv_cross_eval/run_spec_ops.sh`
@@ -362,7 +362,7 @@ stage's module through `_get_stage_module()`, never `stage_modules[]` directly.
 From ~120 frames after startup, `_prewarm_compute_pipelines()` compiles the deferred compute pipelines in the
 background with `createComputePipelineAsync()` (one per frame, two in flight), so an effect turned on later does not
 hitch; a pipeline bound first compiles synchronously and the late result is dropped. `godotWebGPUPipelineStats` in
-the page says how many were deferred, prewarmed and compiled on first use.
+the page says how many were deferred, prewarmed, and compiled on first use.
 
 ### Render pipelines compiled in the background are created asynchronously
 
@@ -509,7 +509,7 @@ item is a WebGPU spec limit or has a stated reason.
   `SharedArrayBuffer`.
 
   **Verified at the level stated and no further**: `threads=yes
-  dlink_enabled=yes` has been confirmed to boot, complete startup and run its
+  dlink_enabled=yes` has been confirmed to boot, complete startup, and run its
   own game scripts with **zero console errors**, headless over COOP/COEP,
   against a real GDExtension + thread-support project (2026-10-07). It has not
   been run on real hardware, nor profiled, nor checked for stability beyond

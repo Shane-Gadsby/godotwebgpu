@@ -63,14 +63,14 @@
 			<param index="1" name="options" type="Dictionary" default="{}" />
 			<description>
 				Starts a row of steps. Each step is a [Dictionary] with:
-				- [code]target[/code]: an [HtmlElement], a [CanvasItem] or a [Node3D]. Without it, the whole screen is dark and the words are in the middle.
+				- [code]target[/code]: an [HtmlElement], a [CanvasItem], or a [Node3D]. Without it, the whole screen is dark and the words are in the middle.
 				- [code]text[/code]: the words in the bubble.
 				- [code]until[/code]: a [Signal], or a [Callable] that returns [code]true[/code] when the player has done it. Without it, the bubble has a Next button.
 				- [code]drag_to[/code]: a second place that stays bright. A fingertip moves from the target to it.
 				- [code]shape[/code]: [code]"rect"[/code] or [code]"circle"[/code].
 				- [code]margin[/code]: the space around the target in pixels (8).
 				- [code]block[/code]: whether the target takes no clicks either. The default is [code]true[/code] for steps with a Next button.
-				[param options] can have [code skip-lint]id[/code] (the help is shown once for each player, remembered with [PlayerSettings]), [code skip-lint]skip[/code] ([code]false[/code] removes the Skip button), [code]color[/code] (of the dark), [code]theme[/code], [code]next_text[/code] and [code]skip_text[/code].
+				[param options] can have [code skip-lint]id[/code] (the help is shown once for each player, remembered with [PlayerSettings]), [code skip-lint]skip[/code] ([code]false[/code] removes the Skip button), [code]color[/code] (of the dark), [code]theme[/code], [code]next_text[/code], and [code]skip_text[/code].
 				If it was seen before, nothing is shown, and [signal finished] is still emitted, so the code after [code]await[/code] is the same.
 			</description>
 		</method>

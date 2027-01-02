@@ -41,10 +41,10 @@ func _ready() -> void {
 ```
 
 - **Indentation** of `.gdb` files comes from the braces: one level per block, plus a configurable number of levels
-  inside `( )`, `[ ]` and dictionaries when they span lines. In `.gd` files indentation is the block structure, so
+  inside `( )`, `[ ]`, and dictionaries when they span lines. In `.gd` files indentation is the block structure, so
   the formatter keeps it and only converts between tabs and spaces.
 - **Spacing**: around binary operators and `=`, after commas and `:` in type hints and dictionaries, none inside
-  `( )` and `[ ]`, and inside `{ }` dictionaries as the preset says. `->`, `:=` and unary operators are spaced as in
+  `( )` and `[ ]`, and inside `{ }` dictionaries as the preset says. `->`, `:=`, and unary operators are spaced as in
   the GDScript style guide.
 - **Braces**: `{` stays on the header line; `} else {` joins. Short blocks written on one line (`if i == 1 { continue }`,
   `func f() -> int { return 1 }`) stay on one line; anything else gets one statement per line.
@@ -53,11 +53,11 @@ func _ready() -> void {
   on the line (arguments, parameters, an array, a dictionary) gets one item per line, with the continuation indent,
   until every line fits or nothing more can be wrapped. Subscripts and grouping parentheses are left alone, and in
   `.gd` files so is a list that holds a lambda, whose body is indentation-sensitive.
-- **Trailing commas** after the last item of a list whose closing bracket is on its own line: arrays, dictionaries
+- **Trailing commas** after the last item of a list whose closing bracket is on its own line: arrays, dictionaries,
   and enums with the `godot` preset (as the style guide asks), every list with `js`.
 - **Alignment**, off unless you ask: the `=` of consecutive `var`/`const` lines, trailing comments, dictionary values,
   and the bodies of one-line `match` branches.
-- **Spellings**, when the style asks: `and`/`&&`, `or`/`||`, `not`/`!`, `#`/`//` comments and `elif`/`else if`.
+- **Spellings**, when the style asks: `and`/`&&`, `or`/`||`, `not`/`!`, `#`/`//` comments, and `elif`/`else if`.
 - **Line ends**: trailing whitespace removed, a final newline added, line endings as `.editorconfig` says.
 
 It never rebuilds code from the parse tree, so it cannot drop or reorder anything. Every result is checked before it

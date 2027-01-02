@@ -179,7 +179,7 @@
 	</methods>
 	<members>
 		<member name="context" type="Variant" setter="set_default_context" getter="get_default_context">
-			What every bark's conditions can read besides what its trigger passes: an [Object], a [Dictionary] or an [Array] of them (the quest and the player, for example).
+			What every bark's conditions can read besides what its trigger passes: an [Object], a [Dictionary], or an [Array] of them (the quest and the player, for example).
 		</member>
 		<member name="enabled" type="bool" setter="set_enabled" getter="is_enabled">
 			If [code]false[/code], no bark plays and the trace says [code]disabled[/code]. [code]true[/code] by default.

@@ -10,7 +10,7 @@ features, performance, and audio. In short, and for everything else Estragon add
 | Chrome / Edge, desktop | Supported and tested on every change (Linux, RTX 4080 SUPER). On Linux, start Chrome with `--enable-unsafe-webgpu --enable-features=Vulkan`. Windows was checked by hand in September 2026. |
 | Firefox, desktop | Supported. The Linux build is tested; it needs `dom.webgpu.enabled` and `gfx.webgpu.ignore-blocklist` in `about:config`. 69 of 71 Forward+ features match native; SDFGI differs on Firefox only. |
 | Chrome, Android | Supported and tested (Motorola Razr 60, Mali-G615). Forward+ runs; heavy scenes are GPU-bound. |
-| Safari, macOS and iOS | Untested. No Mac is available to this project. |
+| Safari, macOS, and iOS | Untested. No Mac is available to this project. |
 | Firefox, Android | Not supported. |
 
 A browser without WebGPU cannot run a WebGPU export. The Web preset's **Renderer** option (`variant/renderer`) decides what

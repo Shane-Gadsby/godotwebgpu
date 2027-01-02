@@ -2,14 +2,14 @@
 
 For coding agents making a game with this fork who need to know what its 3D and 2D rendering does that official Godot 4.8 does not,
 what it cannot do, and what to do about it. It is a map: each area gives the decision and the exact API, and points to the guide or
-doc that goes deeper. It covers Forward+ on the web, ray tracing, DLSS and FSR 3, virtual geometry and the other GPU-driven features,
+doc that goes deeper. It covers Forward+ on the web, ray tracing, DLSS and FSR 3, virtual geometry, and the other GPU-driven features,
 dynamic resolution, spatial audio, and performance. Keep to what you can act on.
 
 - **Last checked against:** commit `283b19100ab` (`webgpu-4.8`, 2026-12-22).
 - **Checked by:** `docs/agents/tests/check_rendering_guides.sh`: the `gdscript check` block runs, every name in backticks exists, and
   the defaults in section 12 match the engine.
 - **Other guides:** exporting and browser behavior in `Web-Export-Agent-Guide.md`; 2D lights in `2D-Lighting-Agent-Guide.md`; sea,
-  terrain, weather and sky in `Water-Terrain-Weather-Agent-Guide.md`.
+  terrain, weather, and sky in `Water-Terrain-Weather-Agent-Guide.md`.
 - Human docs: https://apps.gakkle.com/godot-docs/about/differences_from_official_godot.html (the full list),
   `tutorials/platform/web/rendering_on_the_web.html`, `tutorials/3d/dlss_and_fsr3.html`, `tutorials/3d/hardware_raytracing.html`,
   `tutorials/audio/spatial_audio.html`. Design docs: `webgpu_site/ARCHITECTURE_AND_DESIGN.md`, `webgpu_site/RAY_TRACING_DESIGN.md`,
@@ -128,7 +128,7 @@ func check() -> String:
 
 | What | Status |
 | --- | --- |
-| **Hardware ray tracing** (shadows, ambient occlusion, reflections, global illumination) | **Built, native only.** Forward+ on Vulkan with a GPU that has `VK_KHR_ray_query`. Off by default. Never on the web (WebGPU has no ray queries), Mobile, Compatibility or XR |
+| **Hardware ray tracing** (shadows, ambient occlusion, reflections, global illumination) | **Built, native only.** Forward+ on Vulkan with a GPU that has `VK_KHR_ray_query`. Off by default. Never on the web (WebGPU has no ray queries), Mobile, Compatibility, or XR |
 | **Software (BVH compute) ray tracing for the web** | **Not built.** `webgpu_site/RAY_TRACING_DESIGN.md` is a design with measurements (desktop 1.9 to 2.3 billion incoherent rays per second, a Razr 60 phone 19 million, so desktop-only and opt-in). The first tier would be RT ambient occlusion and shadows. Do not promise it and do not write code that depends on it |
 | **Path tracing** | Design only (`RAY_TRACING_DESIGN.md` §7), saved for later |
 
@@ -156,7 +156,7 @@ off screen. Two project settings:
 
 ## 5. DLSS and FSR 3
 
-Official Godot has nearest, bilinear, FSR 1 and FSR 2.2. This fork adds FSR 3.1 and DLSS. All are temporal: they replace TAA,
+Official Godot has nearest, bilinear, FSR 1, and FSR 2.2. This fork adds FSR 3.1 and DLSS. All are temporal: they replace TAA,
 cannot be combined with 3D MSAA, need motion vectors (the renderer stores them while one is on), and at scale 1.0 act as
 antialiasing (Native AA, DLAA).
 
@@ -181,7 +181,7 @@ antialiasing (Native AA, DLAA).
 - DLSS Ray Reconstruction (`Viewport.dlss_ray_reconstruction`) replaces the denoiser of the hardware ray traced effects.
 - **On the web** a viewport that asks for FSR 3 or DLSS renders with FSR 2 at the same quality's resolution, and frame generation
   does nothing. In Mobile and Compatibility such a viewport renders with bilinear scaling.
-- A Compatibility renderer ignores TAA, FSR 1 and FSR 2 (bilinear).
+- A Compatibility renderer ignores TAA, FSR 1, and FSR 2 (bilinear).
 - With FSR 2 or FSR 3 (Forward+, opaque viewport), alpha antialiasing on Alpha Scissor or Alpha Hash materials is drawn as a
   plain cut-out the upscaler antialiases, so foliage does not flicker.
   `rendering/scaling_3d/fsr3_accumulation_added_per_frame` defaults to 1.0 (AMD: 0.333).
@@ -190,7 +190,7 @@ antialiasing (Native AA, DLAA).
 - GTAO (`rendering/environment/ssao/method`) has `ssao/bent_normals` and `ssao/visibility_bitmask`, both off, small gain.
 - Frame generation holds each real frame back half a frame time: turn on low latency mode with it (`rendering/low_latency/mode`).
 
-## 6. Virtual geometry, GPU-driven culling and the other native-only GPU features
+## 6. Virtual geometry, GPU-driven culling, and the other native-only GPU features
 
 - **Virtual geometry** draws very dense meshes (scans, sculpts, kit-bashed props) with a triangle count that follows the screen:
   clusters with simplified versions, picked on the GPU. Make it from the scene importer's **Generate > Virtual Geometry** option or
@@ -269,7 +269,7 @@ Everything else you do not find in `about/differences_from_official_godot.rst` w
 ## 9. Performance: what an author can act on
 
 - **GPU-bound on a phone, CPU-bound on a desktop browser.** On a Mali-G615 phone in Chrome (WebGPU, Forward+), 90 percent of the
-  frame was GPU time (48.7 ms) and the main thread 29 percent busy; the debug template, dlink, threads and the separate render
+  frame was GPU time (48.7 ms) and the main thread 29 percent busy; the debug template, dlink, threads, and the separate render
   thread changed nothing.
 - **The 3D pixel count is almost the whole cost on a phone.** `rendering/scaling_3d/scale` 0.75 gave 30 fps from 20, 0.66 with cheaper
   shadows and depth of field gave 50, 0.5 gave the display's 60. Use `.web_android` and `.web_ios` setting overrides (a browser has

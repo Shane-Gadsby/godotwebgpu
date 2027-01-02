@@ -7,7 +7,7 @@ For people changing the engine side. The design record, with the decisions' hist
 
 `.gdb` is not a second language. GDScript's resource loader recognises it (`gdscript_resource_format.cpp`, along with
 `.gdbc`), so it loads as a `GDScript` resource and goes through the same parser,
-analyser and compiler. `GDScriptLanguage::is_gdscript_path()` replaces every `get_extension() == "gd"` comparison in
+analyser, and compiler. `GDScriptLanguage::is_gdscript_path()` replaces every `get_extension() == "gd"` comparison in
 the module; `GDScriptTokenizer::is_braced_path()` picks the tokenizer mode.
 
 **Tokenizer translation (D2).** In brace mode (`GDScriptTokenizerText::set_brace_mode()`,
@@ -22,11 +22,11 @@ scanner would have produced:
 | `x => ...`, `(a, b) => ...` | `FUNC ( params ) COLON`, then `RETURN` for an expression body |
 | `//`, `/* */` | comments; `///` and `/** */` lines are stored as `##` doc lines |
 
-Synthetic tokens carry the brace's line and column, so errors, warnings and breakpoints point at real source lines.
+Synthetic tokens carry the brace's line and column, so errors, warnings, and breakpoints point at real source lines.
 The parser is unchanged except for the hooks listed below.
 
 **Block or dictionary (D3).** `_brace_open()` classifies each `{` from the previous significant token and keeps one
-stack of `BLOCK`, `DICTIONARY` and `ENUM` entries with the paren depth each opened at. The table is in
+stack of `BLOCK`, `DICTIONARY`, and `ENUM` entries with the paren depth each opened at. The table is in
 [language.md](language.md#when--opens-a-block); `_brace_can_end_header()` is its "can end an expression" column.
 The Rider plugin's `GdbPsiLexer` implements the same table and must change with it.
 
@@ -36,7 +36,7 @@ of the file still parses.
 **Parser hooks.** Ternary `c ? a : b` is `parse_question_mark()`, in the rule table at `PREC_TERNARY`, active only when
 `braced_syntax` (from the script path) is set. Arrow bodies that call a void function are accepted by the analyser's
 `resolve_return()` for braced lambdas. The parser can record a block log (`set_block_log()`: each block's `:` and its
-end), the `?` positions and the arrow returns; the converter uses those.
+end), the `?` positions, and the arrow returns; the converter uses those.
 
 **Binary tokens (D8).** `GDScriptTokenizerBuffer::parse_code_string(..., p_braced)` encodes a `.gdb` file with
 virtual columns (block depth + 1) and a forced line entry after each synthetic `NEWLINE`, so the buffer replays as
@@ -46,8 +46,8 @@ tokenizer does. Exported `.gdb` files are written as `.gdbc` (D9); `canonicalize
 **Editor behavior (D10).** `EditorLanguage` (`core/object/editor_language.h`) gained per-path hooks:
 `get_comment_delimiters_for_path()`, `get_doc_comment_delimiters_for_path()`, `uses_brace_blocks()`,
 `format_code_for_path()` (Auto Indent), `can_reformat_code()` / `reformat_code()` (Reformat Code),
-`get_source_extensions()`, `get_new_script_extension()` and `adapt_template_for_path()`. `ScriptTextEditor`,
-`ScriptCreateDialog`, `CodeEdit` (`auto_unindent_closing_brackets`) and the highlighter call them. The FileSystem
+`get_source_extensions()`, `get_new_script_extension()`, and `adapt_template_for_path()`. `ScriptTextEditor`,
+`ScriptCreateDialog`, `CodeEdit` (`auto_unindent_closing_brackets`), and the highlighter call them. The FileSystem
 dock's convert actions are `modules/gdscript/editor/gdscript_braced_conversion.{h,cpp}`.
 
 **Formatter (D12).** `GDScriptFormatter` (`gdscript_formatter.{h,cpp}`) is the only implementation of formatting
@@ -70,11 +70,11 @@ output and refuse on any difference.
 Every change to upstream files carries a `// GDB` comment. `grep -rn "// GDB" --include=*.cpp --include=*.h .` lists
 them: about 110 lines in 39 files, mostly in `modules/gdscript/` (tokenizer, parser, analyser, resource format,
 language server, tests), plus `main/main.cpp` (CLI), `editor/script/` (script editor, create dialog),
-`editor/docks/filesystem_dock.*` (public `rename_file()`), `scene/gui/code_edit.*` and `core/object/editor_language.h`.
+`editor/docks/filesystem_dock.*` (public `rename_file()`), `scene/gui/code_edit.*`, and `core/object/editor_language.h`.
 New files are `gdscript_tokenizer_braces.cpp`, `gdscript_formatter.{h,cpp}`, `modules/gdscript/editor/gdscript_braced_conversion.*`,
 the tests below and this folder. `gdscript_braces=no` (`modules/gdscript/config.py`) builds without brace mode.
 
-## Versions, builds and CI
+## Versions, builds, and CI
 
 `GDScriptFormatter::BRACES_GRAMMAR_VERSION` (1; `get_braces_grammar_version()` returns 0 without brace mode, printed
 by `--gdscript-braces-version`) names the syntax. Bump it with any change to the block-or-dictionary table or to a
@@ -120,7 +120,7 @@ The test runner treats `.gdb` like `.gd` (`gdscript_test_runner.cpp`), and `--te
 
 ## Porting to a new upstream release
 
-1. Merge. Conflicts concentrate in `gdscript_tokenizer.cpp`, `gdscript_parser.cpp` and
+1. Merge. Conflicts concentrate in `gdscript_tokenizer.cpp`, `gdscript_parser.cpp`, and
    `gdscript_tokenizer_buffer.cpp`; `git rerere` replays repeated resolutions.
 2. Re-check every hook: `grep -rn "// GDB"`, and grep the module for new `get_extension() == "gd"` comparisons, which
    must become `is_gdscript_path()`.

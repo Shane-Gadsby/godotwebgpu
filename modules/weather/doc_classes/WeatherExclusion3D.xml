@@ -4,7 +4,7 @@
 		A box that rain and wetness stay out of.
 	</brief_description>
 	<description>
-		A [WeatherExclusion3D] is a box of [member size] around the node, turned and scaled with it. In it [Weather3D] draws no rain (a streak that would cross the box is not drawn, so none pokes through a wall), surfaces inside stay dry (on Forward+, where wet surfaces exist) and no drops land on a camera lens that is inside. Use one for each room, porch or tunnel.
+		A [WeatherExclusion3D] is a box of [member size] around the node, turned and scaled with it. In it [Weather3D] draws no rain (a streak that would cross the box is not drawn, so none pokes through a wall), surfaces inside stay dry (on Forward+, where wet surfaces exist) and no drops land on a camera lens that is inside. Use one for each room, porch, or tunnel.
 		Make the box reach the middle of the walls: the inner faces are then dry and the outer faces wet. A floor on the box's bottom face needs the box to reach a little below it.
 		[codeblock]
 		var room = WeatherExclusion3D.new()

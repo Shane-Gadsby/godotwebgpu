@@ -9,7 +9,7 @@
 		[b]Wet surfaces.[/b] The node drives [method RenderingServer.weather_set_parameter]. Every lit material darkens and gets smoother, with no per-material edits, and flat ground collects puddles that reflect through the screen-space or ray traced reflections and show ripples under rain. Only the Forward+ renderer has them, on every native driver and, on the web, in an export of a project that uses the weather; see [method RenderingServer.is_weather_supported]. Where it is not supported the rain and the lens still draw and the surfaces stay dry.
 		[b]The lens.[/b] Drops that grow, sit and run on the camera lens, streaked by the camera's speed.
 		[b]Rooms.[/b] Rain and wetness go through roofs unless you say otherwise: add a [WeatherExclusion3D] box for each room or porch. The rain keeps out of it, the surfaces inside stay dry and no drops land on a lens inside it.
-		The node also publishes [code]weather_wind[/code], [code]weather_rain[/code] and [code]weather_wetness[/code] as global shader parameters, for the game's own shaders. Add a [VehicleSpray3D] to each wheel of a fast vehicle for spray.
+		The node also publishes [code]weather_wind[/code], [code]weather_rain[/code], and [code]weather_wetness[/code] as global shader parameters, for the game's own shaders. Add a [VehicleSpray3D] to each wheel of a fast vehicle for spray.
 		[codeblock]
 		@onready var weather = $Weather3D
 		@export var storm: WeatherPreset
@@ -18,7 +18,7 @@
 		    weather.transition_to(storm, 30.0)
 		[/codeblock]
 		[b]Note:[/b] Rain and drops are drawn by the camera of the node's viewport (or [member camera]). The node does nothing in the editor.
-		A web export with [code]shader_baker/enabled[/code] also bakes the rain, lens and spray shaders when the project uses the weather, so the first rain of a session does not stall while they compile.
+		A web export with [code]shader_baker/enabled[/code] also bakes the rain, lens, and spray shaders when the project uses the weather, so the first rain of a session does not stall while they compile.
 	</description>
 	<tutorials>
 	</tutorials>
@@ -90,7 +90,7 @@
 			<param index="0" name="preset" type="WeatherPreset" />
 			<param index="1" name="duration" type="float" />
 			<description>
-				Blends every value of the current preset into those of [param preset] over [param duration] seconds, with an ease in and out. The rain, the wind and the lens follow the blend; the wetness and the puddles follow it at their own rates, so the ground dries after the rain has stopped. A transition begun during another one starts from where that one has got to. With a [param duration] of [code]0[/code] or less, the preset is applied at once. Emits [signal transition_finished].
+				Blends every value of the current preset into those of [param preset] over [param duration] seconds, with an ease in and out. The rain, the wind, and the lens follow the blend; the wetness and the puddles follow it at their own rates, so the ground dries after the rain has stopped. A transition begun during another one starts from where that one has got to. With a [param duration] of [code]0[/code] or less, the preset is applied at once. Emits [signal transition_finished].
 			</description>
 		</method>
 	</methods>

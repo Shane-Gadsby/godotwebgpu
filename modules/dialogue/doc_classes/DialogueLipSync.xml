@@ -7,7 +7,7 @@
 		Put a [DialogueLipSync] under a [DialogueActor] (or set [member actor]), or point [member runner] at a [DialogueRunner] for a portrait that speaks conversations. Whenever a line with a recording starts, the mouth follows it: by the line's track when the [DialogueVoiceBank] has one ([method DialogueVoiceBank.get_lipsync]: a Rhubarb file next to the audio, found by the line's id), else by the loudness of the recording ([member loudness_fallback]), and a line with no recording keeps the mouth shut. The mouth is shut again when the line ends, is interrupted or the conversation ends.
 		The shapes are Rhubarb's ([DialogueLipSyncTrack]). What moves is yours, and these work together:
 		[b]Blend shapes.[/b] [member mesh] is a [MeshInstance3D] and [member blend_shapes] maps a shape letter to a blend shape name, or to a [Dictionary] of names and how far each goes ([code]{"D": "viseme_aa", "C": {"viseme_E": 0.8, "jaw_open": 0.4}}[/code]). A face with a single jaw shape sets [member open_blend_shape]: it follows [member open], which a loudness track also fills continuously. Weights ease between shapes at [member smoothing].
-		[b]A sprite.[/b] [member sprite] is a [Sprite2D], [Sprite3D] or animated sprite; its [code]frame[/code] is set to the shape's place in a sheet laid out A to H then X, or to what [member frames] says.
+		[b]A sprite.[/b] [member sprite] is a [Sprite2D], [Sprite3D], or animated sprite; its [code]frame[/code] is set to the shape's place in a sheet laid out A to H then X, or to what [member frames] says.
 		[b]HTML.[/b] [member mouth_class] is [code]mouth-a[/code] to [code]mouth-x[/code], also on the [DialogueActor] and the [DialogueRunner] this node serves, so a portrait's markup is [code]&lt;img class="portrait" bind:class="mouth_class"&gt;[/code] and the CSS draws each mouth.
 		The mouth keeps its own clock from the moment the recording is handed over, so it can be a few frames off the audio; it does not depend on how the sound is played (a sample on the web, a stream elsewhere).
 		Moving a mouth from code (usually a node under the actor):
@@ -97,7 +97,7 @@
 		<method name="stop">
 			<return type="void" />
 			<description>
-				Stops the current line and shuts the mouth at once: the shape goes to [code]X[/code] (rest) and the blend shapes, sprite frame and [member mouth_class] follow in the same frame, and [signal line_finished] is emitted if a line was playing.
+				Stops the current line and shuts the mouth at once: the shape goes to [code]X[/code] (rest) and the blend shapes, sprite frame, and [member mouth_class] follow in the same frame, and [signal line_finished] is emitted if a line was playing.
 			</description>
 		</method>
 	</methods>
@@ -121,7 +121,7 @@
 			The [MeshInstance3D] whose blend shapes are moved.
 		</member>
 		<member name="mouth_class" type="String" setter="" getter="get_mouth_class" default="&quot;mouth-x&quot;">
-			The CSS class for the mouth now, [code]mouth-a[/code] to [code]mouth-h[/code] or [code]mouth-x[/code]. Read-only.
+			The CSS class for the mouth now, [code]mouth-a[/code] to [code]mouth-h[/code], or [code]mouth-x[/code]. Read-only.
 		</member>
 		<member name="open" type="float" setter="" getter="get_open" default="0.0">
 			How open the mouth is, [code]0.0[/code] to [code]1.0[/code]. Read-only.

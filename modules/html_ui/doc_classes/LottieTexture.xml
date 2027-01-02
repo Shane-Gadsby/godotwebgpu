@@ -4,7 +4,7 @@
 		A Lottie animation as a [Texture2D], for 2D and 3D, with no [HtmlView] needed.
 	</brief_description>
 	<description>
-		Plays a Lottie animation (a [code].json[/code] file, or a dotLottie [code].lottie[/code]) into a texture that a [Sprite2D], a [TextureRect], a [Sprite3D] or a material's albedo shows like any other. It draws through the same player a [code]&lt;lottie&gt;[/code] element uses, so a file looks the same in both, and it is rendered in software, on the CPU, only when the frame changes: a 30 fps file draws 30 pictures a second whatever the display's rate.
+		Plays a Lottie animation (a [code].json[/code] file, or a dotLottie [code].lottie[/code]) into a texture that a [Sprite2D], a [TextureRect], a [Sprite3D], or a material's albedo shows like any other. It draws through the same player a [code]&lt;lottie&gt;[/code] element uses, so a file looks the same in both, and it is rendered in software, on the CPU, only when the frame changes: a 30 fps file draws 30 pictures a second whatever the display's rate.
 		[codeblock]
 		var tex := LottieTexture.new()
 		tex.file = "res://ui/spinner.json"
@@ -169,7 +169,7 @@
 			<return type="void" />
 			<param index="0" name="name" type="String" />
 			<description>
-				Puts a Numeric, String or Boolean input back to the value the definition gave it.
+				Puts a Numeric, String, or Boolean input back to the value the definition gave it.
 			</description>
 		</method>
 		<method name="seek_frame" deprecated="Use [member frame] instead.">
@@ -221,13 +221,13 @@
 			<param index="0" name="whitelist" type="PackedStringArray" />
 			<param index="1" name="require_user_interaction" type="bool" default="true" />
 			<description>
-				Which URLs an [code]OpenUrl[/code] action may open: [code]"*"[/code] for any, or patterns such as [code]"*.example.com/*"[/code]. Nothing is allowed until a list is given. With [param require_user_interaction] the action only opens after a [code]"down"[/code] or [code]"click"[/code] pointer event. An allowed address is opened with [method OS.shell_open], and no signal is emitted; only [code]http[/code], [code]https[/code] and [code]mailto[/code] addresses are opened, and any other is reported by [signal internal_message]. The action's target is not used.
+				Which URLs an [code]OpenUrl[/code] action may open: [code]"*"[/code] for any, or patterns such as [code]"*.example.com/*"[/code]. Nothing is allowed until a list is given. With [param require_user_interaction] the action only opens after a [code]"down"[/code] or [code]"click"[/code] pointer event. An allowed address is opened with [method OS.shell_open], and no signal is emitted; only [code]http[/code], [code]https[/code], and [code]mailto[/code] addresses are opened, and any other is reported by [signal internal_message]. The action's target is not used.
 			</description>
 		</method>
 		<method name="start_state_machine">
 			<return type="bool" />
 			<description>
-				Starts the loaded state machine: the player takes the first state's settings and the machine takes the clock, so [member autoplay], [member loop] and [member playback_rate] stop applying until [method stop_state_machine], which puts them back. Emits [signal state_machine_started].
+				Starts the loaded state machine: the player takes the first state's settings and the machine takes the clock, so [member autoplay], [member loop], and [member playback_rate] stop applying until [method stop_state_machine], which puts them back. Emits [signal state_machine_started].
 			</description>
 		</method>
 		<method name="stop">
@@ -239,7 +239,7 @@
 		<method name="stop_state_machine">
 			<return type="void" />
 			<description>
-				Stops the state machine and puts back the loop, speed, mode and segment the texture had. Emits [signal state_machine_stopped].
+				Stops the state machine and puts back the loop, speed, mode, and segment the texture had. Emits [signal state_machine_stopped].
 			</description>
 		</method>
 	</methods>
@@ -273,10 +273,10 @@
 			The id of a state machine of the dotLottie file to load and start (see [method get_state_machine_ids]), so a scene can name it in the inspector. Empty stops the machine. A machine is dotLottie's way of describing an interactive animation: states that play segments, transitions between them that wait for inputs, and interactions that read the pointer on named layers. See [method post_pointer_event] and the [code]state_*[/code] signals.
 		</member>
 		<member name="theme" type="String" setter="set_theme" getter="get_theme" default="&quot;&quot;">
-			The id of the dotLottie theme to show. Empty is the manifest's initial theme, or the file's own colors when it names none; [code]"none"[/code] is the file's own colors whatever the manifest says. An unknown id also shows the file's own colors, with a warning. A theme replaces the slots of the animation it names (Color, Scalar, Vector, Position, Gradient, BezierPath, Text and Image rules). A state machine's [code]SetTheme[/code] action lays its theme over the values the last one left, as dotLottie's [code]setTheme()[/code] does, and changes this member to its id; a state's [code]backgroundColor[/code] draws a color behind the picture while the state is current.
+			The id of the dotLottie theme to show. Empty is the manifest's initial theme, or the file's own colors when it names none; [code]"none"[/code] is the file's own colors whatever the manifest says. An unknown id also shows the file's own colors, with a warning. A theme replaces the slots of the animation it names (Color, Scalar, Vector, Position, Gradient, BezierPath, Text, and Image rules). A state machine's [code]SetTheme[/code] action lays its theme over the values the last one left, as dotLottie's [code]setTheme()[/code] does, and changes this member to its id; a state's [code]backgroundColor[/code] draws a color behind the picture while the state is current.
 		</member>
 		<member name="use_manifest_playback" type="bool" setter="set_use_manifest_playback" getter="get_use_manifest_playback" default="true">
-			For a dotLottie: take [member loop], [member playback_rate] and [member autoplay] from the file's manifest when it states them, over this resource's own values. Turn it off to have the resource decide.
+			For a dotLottie: take [member loop], [member playback_rate], and [member autoplay] from the file's manifest when it states them, over this resource's own values. Turn it off to have the resource decide.
 		</member>
 	</members>
 	<signals>
@@ -296,7 +296,7 @@
 			<param index="1" name="old_value" type="Variant" />
 			<param index="2" name="new_value" type="Variant" />
 			<description>
-				Emitted when a Numeric, String or Boolean input of the state machine gets another value, from a script or from an action.
+				Emitted when a Numeric, String, or Boolean input of the state machine gets another value, from a script or from an action.
 			</description>
 		</signal>
 		<signal name="input_fired">
@@ -319,7 +319,7 @@
 		<signal name="open_url_requested">
 			<param index="0" name="message" type="String" />
 			<description>
-				Emitted when an [code]OpenUrl[/code] action runs, the policy ([method set_state_machine_open_url_policy]) allows it, and the address is not one the texture opens itself (not [code]http[/code], [code]https[/code] or [code]mailto[/code]): [code]"OpenUrl: &lt;url&gt;"[/code], or [code]"OpenUrl: &lt;url&gt; | Target: &lt;target&gt;"[/code]. What to do with it is the game's.
+				Emitted when an [code]OpenUrl[/code] action runs, the policy ([method set_state_machine_open_url_policy]) allows it, and the address is not one the texture opens itself (not [code]http[/code], [code]https[/code], or [code]mailto[/code]): [code]"OpenUrl: &lt;url&gt;"[/code], or [code]"OpenUrl: &lt;url&gt; | Target: &lt;target&gt;"[/code]. What to do with it is the game's.
 			</description>
 		</signal>
 		<signal name="state_changed">

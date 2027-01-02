@@ -22,7 +22,7 @@ default target; WebGL 2 (Compatibility) is the fallback. It is complete enough t
    `variant/renderer` = **WebGL 2 (Compatibility)** or the export stops with an error. Do not hand-edit around it: the page would
    stay black.
 3. **Never judge an export by a software adapter.** A software WebGPU adapter (swiftshader, a headless or CI browser) has fewer than
-   48 sampled textures per shader stage, so the engine **silently falls back to Forward Mobile**. Colors, shadows and every
+   48 sampled textures per shader stage, so the engine **silently falls back to Forward Mobile**. Colors, shadows, and every
    Forward+-only feature then differ, and you would be debugging the wrong renderer. Confirm with
    `RenderingServer.get_current_rendering_method()` (section 3) and test on a real GPU (section 8).
 4. **A synchronous GPU readback returns nothing on the web.** `Texture2D.get_image()` of a viewport or `Texture2DRD` returns `null`;
@@ -103,7 +103,7 @@ and compiles them behind itself at the next start (project setting `rendering/gl
 default; only where the browser has `KHR_parallel_shader_compile`).
 
 Also in the preset: `html/custom_html_shell`, `html/head_include`, `html/export_icon`, `html/orientation`, `html/embed_fullscreen/*`,
-`loading_screen/*`, `custom_template/*` and `html/experimental_virtual_keyboard`.
+`loading_screen/*`, `custom_template/*`, and `html/experimental_virtual_keyboard`.
 
 ### 2.2 Templates
 
@@ -145,7 +145,7 @@ drawn: the clear colour shows under the 2D until the file arrives (at most 30 se
 fails), rather than the page freezing to compile it.
 
 Variant pruning (`shader_baker/variant_pruning`) defers the advanced Forward+ group unless the project uses TAA, FSR 2,
-`LightmapGI`, `VoxelGI`, SDFGI, subsurface scattering, camera motion blur or a compositor effect that needs motion vectors. If a
+`LightmapGI`, `VoxelGI`, SDFGI, subsurface scattering, camera motion blur, or a compositor effect that needs motion vectors. If a
 script turns such a feature on in a way the export's scan cannot read, the engine warns once and converts the group in the
 browser.
 
@@ -153,7 +153,7 @@ browser.
 
 The 48 sampled textures a stage may use are shared. A few native-only features (the atmosphere's aerial perspective, cloud shadows,
 the weather's wetness mask, cached shadow clipmaps) each add one, so on the web the shader contains each only when the project
-uses it. The export scans project settings, scenes, resources and scripts and sets `rendering/webgpu/scene_feature_textures` for
+uses it. The export scans project settings, scenes, resources, and scripts and sets `rendering/webgpu/scene_feature_textures` for
 you. Set it by hand only for a feature switched on in a way the scan cannot see (a GDExtension, a name built from a string).
 Symptom of a miss: a sky with no haze, dry surfaces in the rain.
 
@@ -170,7 +170,7 @@ WebGL 2 when there is no WebGPU, no adapter, only a software ("fallback") adapte
 names the renderer and the reason, and the page dispatches a `godot-renderer` event on `window`. Force a path with
 `?godot_renderer=webgl` or `?godot_renderer=webgpu` on the page address. Make sure the project looks acceptable in Compatibility
 before you offer the fallback: VoxelGI, SDFGI, screen-space reflections, AO and indirect lighting, volumetric fog and
-`FogVolume`, TAA, FSR 1 and 2, compute shaders and a `RenderingDevice` do not exist there.
+`FogVolume`, TAA, FSR 1 and 2, compute shaders, and a `RenderingDevice` do not exist there.
 
 Detect it in the game, never by assumption:
 
@@ -206,7 +206,7 @@ In a custom HTML shell the same is available from the engine object's `getRender
 ## 4. Serving the export
 
 - **WebGPU needs a secure context:** HTTPS or `localhost`/`127.0.0.1`. A page opened from `file://` or a LAN IP over HTTP has no
-  `navigator.gpu`. The same holds for Screen Wake Lock, clipboard and others.
+  `navigator.gpu`. The same holds for Screen Wake Lock, clipboard, and others.
 - **A threaded export** (`variant/thread_support`, `variant/extensions_support`) needs `SharedArrayBuffer`, so the server must send
   `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: require-corp`. That rules out third-party embeds on
   the page. The PWA option can supply the headers through a service worker.
@@ -292,7 +292,7 @@ func check() -> String:
 | HDR output | the canvas is 8-bit sRGB |
 | XR, variable rate shading | not available |
 | Sampler border color, alpha to one, image atomics, subgroup operations | not available (clamp-to-edge, ignored, SDFGI slightly less exact, not in custom shaders) |
-| Texture formats | RGB8, RGB16F, RGB32F and luminance formats are expanded to 4 components on load |
+| Texture formats | RGB8, RGB16F, RGB32F, and luminance formats are expanded to 4 components on load |
 | Texture arrays | each element takes one of the stage's sampled-texture slots. An array that does not fit reads element 0 for the rest and warns once naming the shader |
 | Point size | emulated: each point is drawn as a quad |
 | Lost GPU device | the page must be reloaded. The default page shows a Reload button; a custom shell can use `onWebGPUDeviceLost` |
@@ -306,7 +306,7 @@ and prints one warning for each it finds, naming where.
 
 | Feature | On the web |
 | --- | --- |
-| Hardware ray tracing (`rendering/raytracing/*`) | needs ray queries, which WebGPU lacks. The viewport uses the Environment's SSAO, SSIL, SSR and shadow maps |
+| Hardware ray tracing (`rendering/raytracing/*`) | needs ray queries, which WebGPU lacks. The viewport uses the Environment's SSAO, SSIL, SSR, and shadow maps |
 | NVIDIA DLSS | renders with FSR 2 at the same quality's resolution. Not in released builds at all (NVIDIA's license) |
 | FSR 3 upscaling | needs 32-bit image atomics: renders with FSR 2. Frame generation does nothing |
 | Virtual geometry | draws as ordinary meshes at full detail, and still exports its data. For a web-only project turn off the `generate/virtual_geometry` import option to save download size |
@@ -315,7 +315,7 @@ and prints one warning for each it finds, naming where.
 | Streaming upload pacing | works only with thread support |
 | Software ray tracing | **not built**; it is a design (`webgpu_site/RAY_TRACING_DESIGN.md`) |
 
-Only the atmosphere, clouds, weather, water and 2D global illumination features run **on** WebGPU Forward+; see the other guides.
+Only the atmosphere, clouds, weather, water, and 2D global illumination features run **on** WebGPU Forward+; see the other guides.
 
 ## 8. Testing an export on a real GPU
 
@@ -361,7 +361,7 @@ for a feature's tier.
   bilinear below 1.0. Put the phone settings in `.web_android` and `.web_ios` overrides.
 - **Cheaper shadows** (2048 shadow maps, soft filter quality 1) buy about 10 percent on a phone. A cheaper depth of field buys 4:
   its cost is full-resolution bandwidth, not sample count.
-- **The debug vs release template, dlink, threads and the separate render thread do not change a GPU-bound phone.** Threads and the
+- **The debug vs release template, dlink, threads, and the separate render thread do not change a GPU-bound phone.** Threads and the
   render thread help when the CPU is the limit.
 - **Time to first frame:** keep shader baking on, keep the shader pack separate, put materials in resources, and keep the project's
   textures VRAM-compressed. The first frame uses few of the renderer's compute pipelines; the rest compile in the background, so an
@@ -400,7 +400,7 @@ for a feature's tier.
 | Chrome, Edge, desktop | supported |
 | Firefox, desktop | supported |
 | Chrome, Android | supported; heavy Forward+ scenes are limited by the phone's GPU, lower the 3D scale |
-| Safari, macOS and iOS | not tested |
+| Safari, macOS, and iOS | not tested |
 | Firefox, Android | not supported |
 
 A browser without WebGPU shows a message listing WebGPU among the missing features on a **WebGPU** export; use the fallback renderer

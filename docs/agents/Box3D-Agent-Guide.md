@@ -1,7 +1,7 @@
 # Box3D physics: agent guide
 
 For an AI coding agent writing a game on this fork. Read it before you write 3D physics code, pick or switch the 3D
-physics engine, or debug a body that falls through, jitters or never collides.
+physics engine, or debug a body that falls through, jitters, or never collides.
 
 - **Scope:** the Box3D 3D physics server (`modules/box3d_physics/`) and what an author sees through the ordinary physics
   nodes. 2D physics is stock Godot. Water buoyancy is in the water guide, not here.
@@ -19,10 +19,10 @@ physics engine, or debug a body that falls through, jitters or never collides.
 
 1. **Box3D is the default.** `physics/3d/physics_engine = DEFAULT` resolves to it, and a project the editor creates is
    written with `"Box3D Physics"`. Nothing in a scene or script changes: it is a `PhysicsServer3D`, not a new node set.
-   Use `RigidBody3D`, `CharacterBody3D`, `Area3D`, `PhysicsDirectSpaceState3D` and the joint nodes as in official Godot.
+   Use `RigidBody3D`, `CharacterBody3D`, `Area3D`, `PhysicsDirectSpaceState3D`, and the joint nodes as in official Godot.
 2. **Tell which engine runs with `--verbose`.** It prints `Box3D Physics 0.2.0 initialized (single precision, 4 simulation sub-steps).`
    Never guess the engine from behaviour.
-3. **Switch the engine in the project setting, not in code:** `DEFAULT`, `Jolt Physics`, `GodotPhysics3D`, `Box3D Physics`
+3. **Switch the engine in the project setting, not in code:** `DEFAULT`, `Jolt Physics`, `GodotPhysics3D`, `Box3D Physics`,
    or `Dummy` in `[physics] 3d/physics_engine=`. It needs a restart. A `project.godot` that already names an engine keeps it.
 4. **Use convex shapes on anything that moves.** Boxes, spheres, capsules, cylinders, `ConvexPolygonShape3D`. A
    `ConcavePolygonShape3D` or `HeightMapShape3D` belongs on a `StaticBody3D`.
@@ -31,7 +31,7 @@ physics engine, or debug a body that falls through, jitters or never collides.
 6. **Scale spheres and capsules uniformly.** A non-uniform scale is averaged (`(1, 2, 1)` on a radius 0.5 sphere gives
    radius 0.667) with a one-time warning. Stretch a box or a convex hull instead.
 7. **A one-time `WARNING: Box3D Physics: '...' is not fully supported.` is the engine telling you something is
-   approximated.** Read its `Attempted`, `Reason`, `Details` and `Workaround` lines and fix the scene. Do not silence it with
+   approximated.** Read its `Attempted`, `Reason`, `Details`, and `Workaround` lines and fix the scene. Do not silence it with
    `diagnostics/report_unsupported_features` unless the user accepted the approximation.
 8. **Compare with another engine before calling something a bug.** Switch the setting and rerun the same headless script.
    A result that differs from Jolt by the amounts in "Differences" is not a bug.
@@ -39,7 +39,7 @@ physics engine, or debug a body that falls through, jitters or never collides.
 ## A complete example (runs headless)
 
 This script builds a world in code, steps it 120 physics frames and checks what Box3D does with bodies, layers, ray
-queries and an area. The checker runs it, so every claim in its `check()` lines is measured.
+queries, and an area. The checker runs it, so every claim in its `check()` lines is measured.
 
 ```gdscript res://run/box3d_basics.gd
 extends SceneTree
@@ -209,7 +209,7 @@ the default 3D space is created at startup.
 | `simulation/continuous_collision` | Sweeps moving bodies against static geometry. A fast body against other moving bodies needs `RigidBody3D.continuous_cd`. | Restart |
 | `simulation/contact_hertz`, `contact_damping_ratio`, `contact_speed` | Contact softness and the speed overlapping bodies are pushed apart at (m/s). Raise hertz for stiffer contacts (more jitter risk). | Restart |
 | `simulation/bounce_velocity_threshold` | Approach speed below which nothing bounces, whatever `physics_material_override.bounce` says. | Restart |
-| `motion_queries/recovery_iterations`, `recovery_amount` | Depenetration of `move_and_collide`, `move_and_slide` and `body_test_motion`. | At once |
+| `motion_queries/recovery_iterations`, `recovery_amount` | Depenetration of `move_and_collide`, `move_and_slide`, and `body_test_motion`. | At once |
 | `collisions/cylinder_hull_sides` | Sides (8 to 32) of the prism that stands in for a `CylinderShape3D`. | Restart |
 | `limits/world_boundary_shape_size` | Size of the box that stands in for a `WorldBoundaryShape3D`. | Restart |
 | `limits/max_linear_velocity` | Speed cap of any body, m/s. Jolt's default is 500; there is no angular cap setting. | Restart |
@@ -231,13 +231,13 @@ equivalent: a non-default value prints the unsupported warning.
 | `ConcavePolygonShape3D` | Triangle mesh. Static only to be reliable. `backface_collision = true` builds a second mesh so both sides collide (as in Jolt). | See the trap below. |
 | Non-uniform scale on spheres and capsules | Averaged, with a warning. | Scale uniformly. |
 | `SoftBody3D` | Inert node, one warning. | Jolt, or fake it. |
-| `Generic6DOFJoint3D` | Mapped to weld, ball or prismatic by which axes are locked (locked = limit enabled with `lower == upper`). Two or three free linear axes: the joint is not created. Motors and springs are ignored. | Prefer `PinJoint3D`, `HingeJoint3D`, `SliderJoint3D`, `ConeTwistJoint3D`. |
+| `Generic6DOFJoint3D` | Mapped to weld, ball, or prismatic by which axes are locked (locked = limit enabled with `lower == upper`). Two or three free linear axes: the joint is not created. Motors and springs are ignored. | Prefer `PinJoint3D`, `HingeJoint3D`, `SliderJoint3D`, `ConeTwistJoint3D`. |
 | Hinge and slider limits | `lower == upper` becomes a weld. Hinge limits clamp to plus or minus 0.99 pi. Slider keeps only its linear limits. | |
 | Joint bias, softness, relaxation, damping | Ignored at non-default values. | |
 | `StaticBody3D.constant_angular_velocity` | Not supported (a turntable). `constant_linear_velocity` works (a conveyor belt). | Rotate an `AnimatableBody3D` instead. |
 | Debug contact points | Not drawn (shapes are). | |
 | Number of spaces | At most 128 (`World3D`, `SubViewport` with `own_world_3d`). | |
-| Query shapes | `intersect_shape`, `cast_motion`, `collide_shape`, `get_rest_info` and `ShapeCast3D` take convex shapes only. A concave, height map or world boundary query shape returns nothing, with a warning. | |
+| Query shapes | `intersect_shape`, `cast_motion`, `collide_shape`, `get_rest_info`, and `ShapeCast3D` take convex shapes only. A concave, height map, or world boundary query shape returns nothing, with a warning. | |
 | `PhysicsServer3D.custom_shape_create()` | Returns an invalid RID with an error. | |
 | `hit_back_faces` on ray queries | Not read. | |
 
@@ -253,11 +253,11 @@ gravity and damping overrides, contact monitoring, custom integrators, constant 
   rested on an `AnimatableBody3D` trimesh. The wiki says a moving body's trimesh "collides with nothing"; that is stricter than
   what was measured, but do not depend on either. Decompose to convex shapes (`MeshInstance3D.create_multiple_convex_collisions()`, or the
   editor's **Mesh > Create Collision Shape** with **Multiple Convex Shapes**).
-- **`ConvexPolygonShape3D` limits:** at most 128 vertices, faces and edges. Flat or collinear point sets get 0.01 m of
+- **`ConvexPolygonShape3D` limits:** at most 128 vertices, faces, and edges. Flat or collinear point sets get 0.01 m of
   thickness on each side (warning `Flat convex polygon shape`).
 - **Layers and masks are Godot's rule**, enforced in a custom filter: two bodies collide when either one's mask contains
   the other's layer. Do not "fix" a missing collision by setting both masks without checking the layers first.
-- **Changing shapes is deferred.** A change to a shape's transform, a body's scale or a shape being added or disabled is
+- **Changing shapes is deferred.** A change to a shape's transform, a body's scale, or a shape being added or disabled is
   applied at the next physics step or space query. Changing a shape resource's data rebuilds every owner at once. Query
   right after a change and you still get the right answer: queries flush first.
 - **Do not call physics queries from several threads while the scene changes, without the flush.** Every Box3D query entry

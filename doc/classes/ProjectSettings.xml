@@ -434,7 +434,7 @@
 			If [code]true[/code], the engine header is printed in the console on startup. This header describes the current version of the engine, as well as the renderer being used. This behavior can also be disabled on the command line with the [code]--no-header[/code] option.
 		</member>
 		<member name="audio/acoustics/collision_mask" type="int" setter="" getter="" default="4294967295">
-			The physics layers that sound is blocked by. A collider on a layer outside this mask is transparent to occlusion rays. It is read every physics frame, so [method ProjectSettings.set_setting] changes it at run time. Use it to keep characters, pickups and triggers from muffling sound.
+			The physics layers that sound is blocked by. A collider on a layer outside this mask is transparent to occlusion rays. It is read every physics frame, so [method ProjectSettings.set_setting] changes it at run time. Use it to keep characters, pickups, and triggers from muffling sound.
 		</member>
 		<member name="audio/acoustics/default_material" type="String" setter="" getter="" default="&quot;&quot;">
 			A path to an [AcousticMaterial] resource that colliders use when their physics layer has no entry in the table and they have no [AcousticSurface3D]. Empty uses a built-in material (transmission [code]0.3[/code], cutoff [code]1500[/code] Hz). See [member AudioServer.occlusion_default_material].
@@ -599,7 +599,7 @@
 			The filters are built into the engine and are the same on every platform, including web exports.
 		</member>
 		<member name="audio/general/3d_hrtf_quality" type="int" setter="" getter="" default="1">
-			The starting value of [member AudioServer.hrtf_quality]: [code]0[/code] is [constant AudioServer.HRTF_QUALITY_LOW], [code]1[/code] [constant AudioServer.HRTF_QUALITY_MEDIUM] and [code]2[/code] [constant AudioServer.HRTF_QUALITY_HIGH].
+			The starting value of [member AudioServer.hrtf_quality]: [code]0[/code] is [constant AudioServer.HRTF_QUALITY_LOW], [code]1[/code] [constant AudioServer.HRTF_QUALITY_MEDIUM], and [code]2[/code] [constant AudioServer.HRTF_QUALITY_HIGH].
 		</member>
 		<member name="audio/general/3d_occlusion" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], 3D sounds are made quieter and duller by the colliders between them and the listener when the game starts. See [member AudioServer.occlusion_enabled], which changes it at run time.
@@ -1297,7 +1297,7 @@
 			The folder new scripts are created in by default, e.g. [code]res://scripts[/code]. When empty (the default), new scripts are instead proposed next to the scene or resource they are created for. This is ignored when creating from a specific folder in the FileSystem dock, and if the folder does not exist. The create and save dialogs have a check box that makes the folder they save to the new default. Projects that set the former [code]editor/script/default_script_folder[/code] setting have it moved here when opened.
 		</member>
 		<member name="editor/default_folders/settings" type="String" setter="" getter="" default="&quot;&quot;">
-			The folder new configuration resources are saved in by default, e.g. [code]res://settings[/code]. These are [Environment], [CameraAttributes], [Compositor], [Theme], [AudioBusLayout], [Shortcut], [InputEvent] and [PhysicsMaterial] resources. When empty (the default), the Save Resource As dialog opens in the folder it was last used in. This is ignored when creating from a specific folder in the FileSystem dock, and if the folder does not exist. The create and save dialogs have a check box that makes the folder they save to the new default.
+			The folder new configuration resources are saved in by default, e.g. [code]res://settings[/code]. These are [Environment], [CameraAttributes], [Compositor], [Theme], [AudioBusLayout], [Shortcut], [InputEvent], and [PhysicsMaterial] resources. When empty (the default), the Save Resource As dialog opens in the folder it was last used in. This is ignored when creating from a specific folder in the FileSystem dock, and if the folder does not exist. The create and save dialogs have a check box that makes the folder they save to the new default.
 		</member>
 		<member name="editor/default_folders/shaders" type="String" setter="" getter="" default="&quot;&quot;">
 			The folder new shaders and shader includes are created in by default, e.g. [code]res://shaders[/code]. When empty (the default), new shaders are instead proposed next to the material or scene they are created for. This is ignored when creating from a specific folder in the FileSystem dock, and if the folder does not exist. The create and save dialogs have a check box that makes the folder they save to the new default.
@@ -1557,10 +1557,10 @@
 			The number of milliseconds every image takes to arrive. Use it on a machine whose files load at once to see how a page looks while images are pending. [code]0[/code] means no delay.
 		</member>
 		<member name="html_ui/debug/keep_source_spans" type="bool" setter="" getter="" default="true">
-			If [code]true[/code], every [HtmlView] remembers where each element, text node and attribute of its page came from in the source text. DevTools uses this to change the project's files, and warnings from bindings use it to name the line. Turn it off in a game that never opens these tools to save that memory: warnings then name the file and the element's path without a line, and DevTools cannot show source positions for the page or edit its HTML file through them. The page itself behaves the same. The editor's own previews always keep them. Read when an [HtmlView] is created.
+			If [code]true[/code], every [HtmlView] remembers where each element, text node, and attribute of its page came from in the source text. DevTools uses this to change the project's files, and warnings from bindings use it to name the line. Turn it off in a game that never opens these tools to save that memory: warnings then name the file and the element's path without a line, and DevTools cannot show source positions for the page or edit its HTML file through them. The page itself behaves the same. The editor's own previews always keep them. Read when an [HtmlView] is created.
 		</member>
 		<member name="html_ui/debug/warn_unnotified_changes" type="bool" setter="" getter="" default="true">
-			If [code]true[/code], a debug build checks a few bindings of every [HtmlView] each frame, and prints a warning naming the page, the line and the model path when the value one of them reads has changed without [method HtmlView.notify_changed] (or a model that announces its own changes, see [HtmlModel]) telling the page. The check evaluates the binding expressions again, so turn it off for a page whose bound expressions are costly or have side effects. Release builds never check.
+			If [code]true[/code], a debug build checks a few bindings of every [HtmlView] each frame, and prints a warning naming the page, the line, and the model path when the value one of them reads has changed without [method HtmlView.notify_changed] (or a model that announces its own changes, see [HtmlModel]) telling the page. The check evaluates the binding expressions again, so turn it off for a page whose bound expressions are costly or have side effects. Release builds never check.
 		</member>
 		<member name="html_ui/debug/warn_unsupported_css" type="bool" setter="" getter="" default="true">
 			If [code]true[/code], a warning is printed while a debugger is attached when a stylesheet uses a CSS property or value that [HtmlView] does not support.
@@ -1605,7 +1605,7 @@
 			If [code]true[/code], the Web-Types file at [member html_ui/editor/web_types/path] is written again every time the project's index of components changes, but only if its text differs.
 		</member>
 		<member name="html_ui/export/bake_shaders" type="int" setter="" getter="" default="0">
-			Whether a web export bakes the shaders that [HtmlView] builds from code, so they do not compile at run time: [code]0[/code] is Automatic (bake them when the project uses the HTML UI module; a [code]-godot-effect[/code] shader, about 55 KB of compressed download each, only if a [code].html[/code], [code].css[/code], script, scene or resource file that mentions the property names that effect), [code]1[/code] Always (all of them: choose it when the CSS that asks for an effect is loaded from outside the project), [code]2[/code] Never.
+			Whether a web export bakes the shaders that [HtmlView] builds from code, so they do not compile at run time: [code]0[/code] is Automatic (bake them when the project uses the HTML UI module; a [code]-godot-effect[/code] shader, about 55 KB of compressed download each, only if a [code].html[/code], [code].css[/code], script, scene, or resource file that mentions the property names that effect), [code]1[/code] Always (all of them: choose it when the CSS that asks for an effect is loaded from outside the project), [code]2[/code] Never.
 		</member>
 		<member name="html_ui/export/svg_files" type="int" setter="" getter="" default="0">
 			Which [code].svg[/code] files an export holds as source, so [HtmlView] can rasterize them at any size: [code]0[/code] is the ones the exported [code].html[/code] and [code].css[/code] files refer to, [code]1[/code] all of them, [code]2[/code] none.
@@ -1656,7 +1656,7 @@
 			How much memory, in megabytes, the pictures that [HtmlView] pages load may keep cached. A picture no view draws any more is dropped once the cache is over this size, least recently used first; pictures that a view still draws are always kept. A picture is also read again when its file changes on disk. [code]0[/code] keeps only the pictures in use.
 		</member>
 		<member name="html_ui/images/web_decode" type="bool" setter="" getter="" default="true">
-			If [code]true[/code], a web export without thread support has the browser decode the PNG, JPEG and WebP pictures of [HtmlView] pages on a worker (with [code]createImageBitmap[/code]) instead of decoding them on the main thread, which would take a few milliseconds of every frame while a page's pictures arrive. The pixels are the ones the engine's own decoders give. Imported pictures (a [code].ctex[/code] of lossless or lossy compression, which holds a PNG or WebP stream for the picture and one for each mipmap level) are decoded by the browser too: the engine then converts each stream to the format the [code].ctex[/code] records and joins the levels, as its own loader would, so the pixels are the same. A VRAM compressed or Basis Universal [code].ctex[/code], a texture the game has loaded already, other file types, and pictures the browser cannot decode are still decoded by the engine. Set it to [code]false[/code] to decode every picture in the engine. Has no effect on other platforms, on a web export with thread support (which decodes on a worker thread), or when [member html_ui/images/async_decode] is off.
+			If [code]true[/code], a web export without thread support has the browser decode the PNG, JPEG, and WebP pictures of [HtmlView] pages on a worker (with [code]createImageBitmap[/code]) instead of decoding them on the main thread, which would take a few milliseconds of every frame while a page's pictures arrive. The pixels are the ones the engine's own decoders give. Imported pictures (a [code].ctex[/code] of lossless or lossy compression, which holds a PNG or WebP stream for the picture and one for each mipmap level) are decoded by the browser too: the engine then converts each stream to the format the [code].ctex[/code] records and joins the levels, as its own loader would, so the pixels are the same. A VRAM compressed or Basis Universal [code].ctex[/code], a texture the game has loaded already, other file types, and pictures the browser cannot decode are still decoded by the engine. Set it to [code]false[/code] to decode every picture in the engine. Has no effect on other platforms, on a web export with thread support (which decodes on a worker thread), or when [member html_ui/images/async_decode] is off.
 		</member>
 		<member name="html_ui/input/device_switch/axis_engage" type="float" setter="" getter="" default="0.5">
 			How far, from [code]0.0[/code] to [code]1.0[/code], a gamepad stick or trigger must be pushed for [code]&lt;godot-input&gt;[/code] prompts to switch to showing the gamepad. The three [code]device_switch[/code] settings are read once and again when the project settings change, so one set while the game runs counts from the end of that frame.
@@ -1722,7 +1722,7 @@
 			Whether a web export may run the scripts of a mod under the policy [constant HtmlMods.SCRIPTS_FULL]. Off by default: a full script on the web can reach [code skip-lint]JavaScriptBridge.eval()[/code], which runs any JavaScript in the game's page, so the mod's scripts are not loaded. Other platforms are not affected.
 		</member>
 		<member name="html_ui/mods/default_script_policy" type="int" setter="" getter="" default="0">
-			What the scripts of a mod may do when [method HtmlMods.set_mod_policy], [method HtmlMods.set_source_policy] and [method HtmlMods.set_default_script_policy] have not said: [code]0[/code] None (scripts are not loaded), [code]1[/code] Sandboxed (GDScript's safe mode, with limits), [code]2[/code] Full (the game's own code, with engine access). A mod never sets its own policy.
+			What the scripts of a mod may do when [method HtmlMods.set_mod_policy], [method HtmlMods.set_source_policy], and [method HtmlMods.set_default_script_policy] have not said: [code]0[/code] None (scripts are not loaded), [code]1[/code] Sandboxed (GDScript's safe mode, with limits), [code]2[/code] Full (the game's own code, with engine access). A mod never sets its own policy.
 		</member>
 		<member name="html_ui/mods/folder" type="String" setter="" getter="" default="&quot;user://mods&quot;">
 			The folder [method HtmlMods.scan] looks in without an argument: one folder per mod, each with a [code]mod.json[/code].
@@ -1746,7 +1746,7 @@
 			The memory, in MiB, the variables of a sandboxed mod's scripts may hold, and one call may build up, both estimated. Above it the mod is switched off or the call refused.
 		</member>
 		<member name="html_ui/performance/idle_views_sleep" type="bool" setter="" getter="" default="true">
-			If [code]true[/code], an [HtmlView] with nothing changed and nothing timed for a few frames stops being processed. One check after each frame's processing brings an update in the same frame as a change to the page, its size or its focus. With 64 or more such views, a change that nothing reports to the view (a [member CanvasItem.material] or a [member CanvasItem.light_mask]) can take up to 4 frames to show, because only some of the views are looked at each frame. Turn it off to process every view every frame, if a page is ever seen to stop updating (and please report it).
+			If [code]true[/code], an [HtmlView] with nothing changed and nothing timed for a few frames stops being processed. One check after each frame's processing brings an update in the same frame as a change to the page, its size, or its focus. With 64 or more such views, a change that nothing reports to the view (a [member CanvasItem.material] or a [member CanvasItem.light_mask]) can take up to 4 frames to show, because only some of the views are looked at each frame. Turn it off to process every view every frame, if a page is ever seen to stop updating (and please report it).
 		</member>
 		<member name="html_ui/scrollbars/style" type="int" setter="" getter="" default="0">
 			Whether scrollbars take room beside the content or float over it: [code]0[/code] is Overlay (a slim thumb and nothing else), [code]1[/code] Classic (a track and a thumb). A view's [member HtmlView.scrollbar_style] takes precedence.
@@ -1764,7 +1764,7 @@
 			The autoload and engine singleton methods a [member html_ui/security/sandbox]ed page may call, as [code skip-lint]"GameState.add_coins"[/code], or [code skip-lint]"GameState"[/code] for every method of that object. Empty by default: a sandboxed page can call only the methods its own scripts define. An object a listed method returns is not trusted, and a [Callable] or [Signal] is never accepted as an argument. This is the default of [member HtmlView.sandbox_allowed_calls].
 		</member>
 		<member name="html_ui/security/sandbox_file_types" type="PackedStringArray" setter="" getter="" default="PackedStringArray(&quot;png&quot;, &quot;jpg&quot;, &quot;jpeg&quot;, &quot;webp&quot;, &quot;bmp&quot;, &quot;svg&quot;, &quot;ttf&quot;, &quot;otf&quot;, &quot;woff&quot;, &quot;woff2&quot;, &quot;wav&quot;, &quot;ogg&quot;, &quot;mp3&quot;, &quot;ogv&quot;, &quot;css&quot;, &quot;html&quot;, &quot;htm&quot;)">
-			The file extensions a [member html_ui/security/sandbox]ed page may load, in lower case without the dot. The default is the plain file types: images, fonts, sounds, video, style sheets and documents. They are read as bytes and decoded, never loaded as Godot resources, so a [code].tres[/code] or [code].tscn[/code] named here still does not run. This is the default of [member HtmlView.sandbox_file_types].
+			The file extensions a [member html_ui/security/sandbox]ed page may load, in lower case without the dot. The default is the plain file types: images, fonts, sounds, video, style sheets, and documents. They are read as bytes and decoded, never loaded as Godot resources, so a [code].tres[/code] or [code].tscn[/code] named here still does not run. This is the default of [member HtmlView.sandbox_file_types].
 		</member>
 		<member name="html_ui/text/emoji_font" type="String" setter="" getter="" default="&quot;&quot;">
 			The path to the font used to draw emoji. Empty uses the emoji font built into the engine, when it was built with one.
@@ -3148,7 +3148,7 @@
 		</member>
 		<member name="physics/3d/run_on_separate_thread" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], the 3D physics server runs on a separate thread, making better use of multi-core CPUs. If [code]false[/code], the 3D physics server runs on the main thread. Running the physics server on a separate thread can increase performance, but restricts API access to only physics process.
-			[b]Note:[/b] GodotPhysics3D, Jolt Physics and Box3D Physics all honor this setting. It has no effect in builds without thread support, such as a web export with thread support turned off.
+			[b]Note:[/b] GodotPhysics3D, Jolt Physics, and Box3D Physics all honor this setting. It has no effect in builds without thread support, such as a web export with thread support turned off.
 			[b]Note:[/b] When [member physics/3d/physics_engine] is set to [code]Jolt Physics[/code], enabling this setting will prevent the 3D physics server from being able to provide any context when reporting errors and warnings, and will instead always refer to nodes as [code]&lt;unknown&gt;[/code].
 		</member>
 		<member name="physics/3d/sleep_threshold_angular" type="float" setter="" getter="" default="0.13962634">
@@ -3189,7 +3189,7 @@
 			[b]Note:[/b] Box3D supports at most 32 sides.
 		</member>
 		<member name="physics/box3d_physics_3d/diagnostics/report_unsupported_features" type="bool" setter="" getter="" default="true">
-			If [code]true[/code], a warning is printed the first time that something is requested from the physics engine that Box3D cannot do exactly, such as a soft body, a 6DOF joint configuration or a non-uniform scale on a [SphereShape3D]. The warning explains what was requested and why it could not be done.
+			If [code]true[/code], a warning is printed the first time that something is requested from the physics engine that Box3D cannot do exactly, such as a soft body, a 6DOF joint configuration, or a non-uniform scale on a [SphereShape3D]. The warning explains what was requested and why it could not be done.
 		</member>
 		<member name="physics/box3d_physics_3d/limits/max_linear_velocity" type="float" setter="" getter="" default="400.0">
 			The maximum linear velocity that a body can have, in meters per second.
@@ -3403,7 +3403,7 @@
 			[b]Note:[/b] This setting is specific to Estragon.
 		</member>
 		<member name="rendering/2d/gi/resolution" type="int" setter="" getter="" default="1">
-			The resolution 2D global illumination is captured and traced at, as a fraction of the viewport's: [code]Full[/code], [code]Half[/code] (the default: 0.35 ms at 1080p on an RTX 4080 SUPER), [code]Quarter[/code] or [code]Eighth[/code] (the only setting that can fit a phone). Thin walls should be thicker than one GI pixel to block light.
+			The resolution 2D global illumination is captured and traced at, as a fraction of the viewport's: [code]Full[/code], [code]Half[/code] (the default: 0.35 ms at 1080p on an RTX 4080 SUPER), [code]Quarter[/code], or [code]Eighth[/code] (the only setting that can fit a phone). Thin walls should be thicker than one GI pixel to block light.
 			[b]Note:[/b] This setting is specific to Estragon.
 		</member>
 		<member name="rendering/2d/lighting/directional_lights_use_item_mask" type="bool" setter="" getter="" default="false">
@@ -3419,7 +3419,7 @@
 			[b]Note:[/b] This setting is specific to Estragon. It is read every frame, so it can be changed at run time.
 		</member>
 		<member name="rendering/2d/lighting/tiled_lights" type="bool" setter="" getter="" default="false">
-			If [code]true[/code], 2D lights are found per screen tile, not per canvas item, so a pixel can be lit by more than the 15 lights a canvas item draws. The engine cuts the screen into tiles of 16 by 16 pixels and lists the lights that touch each one (up to 64, the most important ones when more do); the canvas item shader reads its tile's list and still honors each light's [member Light2D.range_item_cull_mask], [member Light2D.range_z_min], [member Light2D.range_z_max] and [member Light2D.shadow_item_cull_mask]. How many lights a tile could not hold is counted in [constant RenderingServer.RENDERING_INFO_CANVAS_LIGHTS_DROPPED_IN_FRAME]. If [code]false[/code] (the default), each canvas item draws at most 15 lights, as in Godot 4.8 and before, and the scene renders as before.
+			If [code]true[/code], 2D lights are found per screen tile, not per canvas item, so a pixel can be lit by more than the 15 lights a canvas item draws. The engine cuts the screen into tiles of 16 by 16 pixels and lists the lights that touch each one (up to 64, the most important ones when more do); the canvas item shader reads its tile's list and still honors each light's [member Light2D.range_item_cull_mask], [member Light2D.range_z_min], [member Light2D.range_z_max], and [member Light2D.shadow_item_cull_mask]. How many lights a tile could not hold is counted in [constant RenderingServer.RENDERING_INFO_CANVAS_LIGHTS_DROPPED_IN_FRAME]. If [code]false[/code] (the default), each canvas item draws at most 15 lights, as in Godot 4.8 and before, and the scene renders as before.
 			[b]Note:[/b] This setting is specific to Estragon. It works with every renderer. It is read every frame, so it can be changed at run time. The list costs one buffer read per light per pixel and some work on the CPU for each frame, so turn it on for scenes that need many overlapping lights.
 			[b]Note:[/b] The Compatibility renderer uses the tile lists only for the items which more than 15 lights reach, so other items cost what they did. It keeps the per-item limit for an item whose material reads so many textures that no texture unit is left for the lists.
 		</member>
@@ -3530,7 +3530,7 @@
 			The quality of the physically based atmosphere ([member Environment.atmosphere_enabled]): the resolution and step count of the sky-view texture and the aerial perspective volume. 0 is Low, 1 Medium, 2 High, 3 Ultra; see [enum RenderingServer.EnvironmentAtmosphereQuality]. Change it at run time with [method RenderingServer.environment_set_atmosphere_quality].
 		</member>
 		<member name="rendering/environment/defaults/default_camera_attributes" type="String" setter="" getter="" default="&quot;&quot;">
-			[CameraAttributes] used when neither the [Camera3D] nor a [WorldEnvironment] sets its own: exposure, local exposure, vignetting, motion blur and depth of field for every scene in the project. Loaded into [member World3D.fallback_camera_attributes] of the root viewport's world. The new project dialog's [b]Cinematic look[/b] sets it (see [CinematicPreset]).
+			[CameraAttributes] used when neither the [Camera3D] nor a [WorldEnvironment] sets its own: exposure, local exposure, vignetting, motion blur, and depth of field for every scene in the project. Loaded into [member World3D.fallback_camera_attributes] of the root viewport's world. The new project dialog's [b]Cinematic look[/b] sets it (see [CinematicPreset]).
 		</member>
 		<member name="rendering/environment/defaults/default_clear_color" type="Color" setter="" getter="" default="Color(0.3, 0.3, 0.3, 1)">
 			Default background clear color. Overridable per [Viewport] using its [Environment]. See [member Environment.background_mode] and [member Environment.background_color] in particular. To change this default color programmatically, use [method RenderingServer.set_default_clear_color].
@@ -3559,7 +3559,7 @@
 			In the Compatibility renderer it chooses [code]Ultra[/code]'s number of samples, from 8 to 20.
 		</member>
 		<member name="rendering/environment/ssao/bent_normals" type="bool" setter="" getter="" default="false" keywords="gtao, ambient occlusion, specular occlusion">
-			If [code]true[/code] and [member rendering/environment/ssao/method] is GTAO, the ambient occlusion pass also finds the bent normal, the average direction of what is not occluded. Sky ambient light and SDFGI's ambient light are then read along it instead of the surface normal, so a crease takes its light from its open side, and reflections are occluded by the cone around it. It applies to opaque surfaces on the Forward+ renderer while [member Environment.ssao_enabled] is on, and has no effect on ambient light from lightmaps, VoxelGI or reflection probes. The ambient occlusion texture takes four bytes a pixel instead of one. Ray traced ambient occlusion has no bent normals.
+			If [code]true[/code] and [member rendering/environment/ssao/method] is GTAO, the ambient occlusion pass also finds the bent normal, the average direction of what is not occluded. Sky ambient light and SDFGI's ambient light are then read along it instead of the surface normal, so a crease takes its light from its open side, and reflections are occluded by the cone around it. It applies to opaque surfaces on the Forward+ renderer while [member Environment.ssao_enabled] is on, and has no effect on ambient light from lightmaps, VoxelGI, or reflection probes. The ambient occlusion texture takes four bytes a pixel instead of one. Ray traced ambient occlusion has no bent normals.
 		</member>
 		<member name="rendering/environment/ssao/blur_passes" type="int" setter="" getter="" default="2">
 			Number of blur passes to use when computing screen-space ambient occlusion. A higher number will result in a smoother look, but will be slower to compute and will have less high-frequency detail.
@@ -3578,12 +3578,12 @@
 			The algorithm that computes screen-space ambient occlusion when [member Environment.ssao_enabled] is [code]true[/code]:
 			- [b]ASSAO[/b] (default): Intel's Adaptive Screen Space Ambient Occlusion.
 			- [b]GTAO[/b]: Ground Truth Ambient Occlusion (Jimenez et al. 2016, ported from Intel's XeGTAO). It integrates cosine-weighted visibility between the horizons found on a few screen-space slices, so its occlusion follows the geometry more closely than ASSAO's, especially in creases and at contact, and its noise is designed to converge under temporal antialiasing.
-			GTAO uses the same [Environment] settings: [member Environment.ssao_radius] is the world-space radius, [member Environment.ssao_intensity] and [member Environment.ssao_power] act relative to their defaults ([code]2.0[/code] and [code]1.5[/code], which give the reference result), and [member Environment.ssao_sharpness] controls how strongly the denoiser respects depth edges. [member Environment.ssao_detail] and [member Environment.ssao_horizon] only affect ASSAO. Of the project settings, [member rendering/environment/ssao/quality] selects the number of slices and steps per slice (Very Low 2×2, Low 3×2, Medium 3×3, High 9×3, Ultra 9 to 18 slices × 4 steps following [member rendering/environment/ssao/adaptive_target]; Very Low and Low are visibly noisy without temporal antialiasing), [member rendering/environment/ssao/half_size] computes it at half resolution in each dimension (ASSAO's half size is a quarter), [member rendering/environment/ssao/blur_passes] sets the number of denoise passes, and the fade-out distances apply as for ASSAO.
+			GTAO uses the same [Environment] settings: [member Environment.ssao_radius] is the world-space radius, [member Environment.ssao_intensity], and [member Environment.ssao_power] act relative to their defaults ([code]2.0[/code] and [code]1.5[/code], which give the reference result), and [member Environment.ssao_sharpness] controls how strongly the denoiser respects depth edges. [member Environment.ssao_detail] and [member Environment.ssao_horizon] only affect ASSAO. Of the project settings, [member rendering/environment/ssao/quality] selects the number of slices and steps per slice (Very Low 2×2, Low 3×2, Medium 3×3, High 9×3, Ultra 9 to 18 slices × 4 steps following [member rendering/environment/ssao/adaptive_target]; Very Low and Low are visibly noisy without temporal antialiasing), [member rendering/environment/ssao/half_size] computes it at half resolution in each dimension (ASSAO's half size is a quarter), [member rendering/environment/ssao/blur_passes] sets the number of denoise passes, and the fade-out distances apply as for ASSAO.
 			[b]Note:[/b] Only supported in the Forward+ rendering method (including the web export's WebGPU renderer). The Mobile rendering method has no screen-space ambient occlusion, and the Compatibility rendering method always uses its own.
 		</member>
 		<member name="rendering/environment/ssao/quality" type="int" setter="" getter="" default="2">
 			Sets the quality of the screen-space ambient occlusion effect. Higher values take more samples and so will result in better quality, at the cost of performance. Setting to [code]Ultra[/code] will use the [member rendering/environment/ssao/adaptive_target] setting.
-			In the Compatibility renderer it chooses the number of depth samples of each pixel: 4, 6, 8 or 12 for [code]Very Low[/code] to [code]High[/code] (see [member rendering/environment/ssao/adaptive_target] for [code]Ultra[/code]).
+			In the Compatibility renderer it chooses the number of depth samples of each pixel: 4, 6, 8, or 12 for [code]Very Low[/code] to [code]High[/code] (see [member rendering/environment/ssao/adaptive_target] for [code]Ultra[/code]).
 		</member>
 		<member name="rendering/environment/ssao/visibility_bitmask" type="bool" setter="" getter="" default="false" keywords="gtao, ambient occlusion, thin">
 			If [code]true[/code] and [member rendering/environment/ssao/method] is GTAO, each slice records which parts of the hemisphere are blocked instead of only the highest horizon, so light passes behind thin objects and they darken what is behind them less. Every surface in the depth buffer is taken to be [member rendering/environment/ssao/visibility_bitmask_thickness] thick. If [code]false[/code], the cheaper horizon search is used, which treats everything as reaching back without end.
@@ -3610,7 +3610,7 @@
 			Sets the quality of the screen-space indirect lighting effect. Higher values take more samples and so will result in better quality, at the cost of performance. Setting to [code]Ultra[/code] will use the [member rendering/environment/ssil/adaptive_target] setting.
 		</member>
 		<member name="rendering/environment/subsurface_scattering/skin_mean_free_path" type="Vector3" setter="" getter="" default="Vector3(3.67, 1.37, 0.68)">
-			How far light travels in skin before it comes out again (the diffuse mean free path), in millimeters, for red, green and blue. Only used when [member rendering/environment/subsurface_scattering/skin_profile] is [code]Burley Normalized Diffusion[/code]. A material whose radius is 10.4 mm, as on an imported MetaHuman's face, scatters over these distances; a smaller or larger radius scales them in proportion.
+			How far light travels in skin before it comes out again (the diffuse mean free path), in millimeters, for red, green, and blue. Only used when [member rendering/environment/subsurface_scattering/skin_profile] is [code]Burley Normalized Diffusion[/code]. A material whose radius is 10.4 mm, as on an imported MetaHuman's face, scatters over these distances; a smaller or larger radius scales them in proportion.
 			The default comes from measured human skin (Jensen et al., "A Practical Model for Subsurface Light Transport", 2001, sample "skin1").
 		</member>
 		<member name="rendering/environment/subsurface_scattering/skin_profile" type="int" setter="" getter="" default="0">
@@ -3632,7 +3632,7 @@
 			[b]Note:[/b] This property is only read when the project starts. To set the subsurface scattering scale at runtime, call [method RenderingServer.sub_surface_scattering_set_scale] instead.
 		</member>
 		<member name="rendering/environment/volumetric_clouds/quality" type="int" setter="" getter="" default="2">
-			The quality of the volumetric clouds ([member Environment.volumetric_clouds_enabled]): the resolution they are traced at, their step counts and the resolution of their shadow map. 0 is Off, 1 Low, 2 Medium, 3 High, 4 Ultra; see [enum RenderingServer.EnvironmentVolumetricCloudsQuality]. Change it at run time with [method RenderingServer.environment_set_volumetric_clouds_quality].
+			The quality of the volumetric clouds ([member Environment.volumetric_clouds_enabled]): the resolution they are traced at, their step counts, and the resolution of their shadow map. 0 is Off, 1 Low, 2 Medium, 3 High, 4 Ultra; see [enum RenderingServer.EnvironmentVolumetricCloudsQuality]. Change it at run time with [method RenderingServer.environment_set_volumetric_clouds_quality].
 		</member>
 		<member name="rendering/environment/volumetric_fog/use_filter" type="int" setter="" getter="" default="1">
 			Enables filtering of the volumetric fog effect prior to integration. This substantially blurs the fog which reduces fine details but also smooths out harsh edges and aliasing artifacts. Disable when more detail is required.
@@ -3651,7 +3651,7 @@
 		</member>
 		<member name="rendering/gl_compatibility/direct_to_screen" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], the Compatibility renderer draws a [Window]'s viewport straight into the window, without a texture of its own and the full-screen copy at the end of the frame, for as long as nothing needs that texture. It only helps 2D: it is not done for a viewport which draws 3D or has [constant Environment.BG_CANVAS], nor with [member Viewport.transparent_bg], [member Viewport.use_hdr_2d], 2D MSAA, a clear mode other than [constant SubViewport.CLEAR_MODE_ALWAYS], a stretched or offset picture (such as [member display/window/stretch/mode] [code]viewport[/code], or black bars), another viewport drawn into the same window, in the editor, while recording a movie, or while [signal RenderingServer.frame_post_draw] has connections (which includes [code]await[/code]).
-			Something that reads the screen ends it for that viewport from then on, without changing the picture: a shader with [code]hint_screen_texture[/code], a [BackBufferCopy], a [CanvasGroup] or 2D global illumination.
+			Something that reads the screen ends it for that viewport from then on, without changing the picture: a shader with [code]hint_screen_texture[/code], a [BackBufferCopy], a [CanvasGroup], or 2D global illumination.
 			Reading the viewport's own texture ([method Viewport.get_texture]) also ends it. [method Texture2D.get_image_awaitable] and [method Texture2D.get_image_async] give the right picture the first time with nothing else to do: the next frame is drawn into a texture and read from there.
 			[b]Note:[/b] The first [method Texture2D.get_image] or draw of that texture can be black, as the picture was never kept. To take a screenshot with [method Texture2D.get_image], [code]await RenderingServer.frame_post_draw[/code] first.
 		</member>
@@ -3724,15 +3724,15 @@
 			[b]Note:[/b] This setting is implemented only on Windows.
 		</member>
 		<member name="rendering/gl_compatibility/item_buffer_size" type="int" setter="" getter="" default="16384">
-			The most draw instances (one for each rect, glyph or primitive) that one 2D instance buffer of the Compatibility renderer grows to, at 128 bytes each. The buffers start at 1,024 instances, grow with what a frame draws and shrink again after 600 frames of drawing less. All the canvases and viewports of a frame share them, and a frame that draws more than this uses several buffers, at the cost of an extra draw call where it moves to the next one. Decreasing this limit may help on bandwidth limited devices.
+			The most draw instances (one for each rect, glyph, or primitive) that one 2D instance buffer of the Compatibility renderer grows to, at 128 bytes each. The buffers start at 1,024 instances, grow with what a frame draws and shrink again after 600 frames of drawing less. All the canvases and viewports of a frame share them, and a frame that draws more than this uses several buffers, at the cost of an extra draw call where it moves to the next one. Decreasing this limit may help on bandwidth limited devices.
 		</member>
 		<member name="rendering/gl_compatibility/linear_blending" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], the Compatibility renderer draws the 3D scene in linear light and tonemaps it in a post-processing pass even when no post effect is on, so transparent and additive surfaces blend as they do in the Forward+ and Mobile renderers (a 50% opaque white surface over black comes out as [code]188[/code] of 255 instead of [code]127[/code]). Scenes with a post effect such as glow or adjustments already do this.
-			This costs one full-screen pass and a second color and depth buffer for every viewport drawing 3D, each frame, which matters most on phones and on WebGL 2. It does nothing on a device with no floating-point color buffers, nor to reflection probes, camera feed backgrounds and debug draw views.
+			This costs one full-screen pass and a second color and depth buffer for every viewport drawing 3D, each frame, which matters most on phones and on WebGL 2. It does nothing on a device with no floating-point color buffers, nor to reflection probes, camera feed backgrounds, and debug draw views.
 		</member>
 		<member name="rendering/gl_compatibility/max_batch_textures" type="int" setter="" getter="" default="8">
-			The most textures the 2D rectangles of one draw call can use in the Compatibility renderer (sprites, [TextureRect]s, [ColorRect]s and font glyphs). Rectangles that differ only in their texture are then drawn together, which costs less CPU and more work per pixel. [code]1[/code] ends a draw call at every change of texture.
-			Only rectangles without a material and without a normal, specular or emission map share a draw call this way, under the Nearest and Linear texture filters (not the mipmap ones). MSDF and subpixel (LCD) text do not.
+			The most textures the 2D rectangles of one draw call can use in the Compatibility renderer (sprites, [TextureRect]s, [ColorRect]s, and font glyphs). Rectangles that differ only in their texture are then drawn together, which costs less CPU and more work per pixel. [code]1[/code] ends a draw call at every change of texture.
+			Only rectangles without a material and without a normal, specular, or emission map share a draw call this way, under the Nearest and Linear texture filters (not the mipmap ones). MSDF and subpixel (LCD) text do not.
 		</member>
 		<member name="rendering/gl_compatibility/nvidia_disable_threaded_optimization" type="bool" setter="" getter="" default="true">
 			If [code]true[/code], disables the threaded optimization feature from the NVIDIA drivers, which are known to cause stuttering in most OpenGL applications.
@@ -3750,7 +3750,7 @@
 		</member>
 		<member name="rendering/gl_compatibility/remember_shaders" type="bool" setter="" getter="" default="true">
 			Only affects Compatibility exports for the web, in a browser that compiles shaders in parallel ([code]KHR_parallel_shader_compile[/code]). If [code]true[/code], the game writes down the shader programs it had to compile while it ran, and the next start on the same device compiles them a few at a time behind the game, so they are ready when they are needed again. It adds to what the export's [code]shader_warmup/compile_shaders_while_loading[/code] lists, and works without it. The game does not wait for them before it starts.
-			The list is kept in [code]user://gl_shader_memory.bin[/code], holds at most 256 programs in 512 KiB (the oldest go first), and is discarded when the engine build, the GPU or the content of the project's packs changes. Nothing is remembered where [code]user://[/code] is not kept between visits, such as in some private windows. Delete the file to forget the list.
+			The list is kept in [code]user://gl_shader_memory.bin[/code], holds at most 256 programs in 512 KiB (the oldest go first), and is discarded when the engine build, the GPU, or the content of the project's packs changes. Nothing is remembered where [code]user://[/code] is not kept between visits, such as in some private windows. Delete the file to forget the list.
 		</member>
 		<member name="rendering/gl_compatibility/skip_unchanged_frames" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], the Compatibility renderer does not draw or present a frame whose picture would be the same as the last one: nothing was changed through the [RenderingServer], no visible shader uses [code]TIME[/code] and no particles are active. The last picture stays on screen, and the main loop keeps running every frame. It is enabled by default on the web. Unlike [member application/run/low_processor_mode], it does not add a sleep between frames. It has no effect in the editor or with other rendering methods.
@@ -3770,7 +3770,7 @@
 		<member name="rendering/gl_compatibility/wait_for_shaders" type="bool" setter="" getter="" default="false">
 			Only affects Compatibility exports for the web, in a browser that compiles shaders in parallel ([code]KHR_parallel_shader_compile[/code]). If [code]false[/code], a draw whose shader program is still compiling does not wait for it: something not yet on screen (a new material) is left out until the program is done, so it can appear a few frames late. Something already on screen is never taken off it: it is drawn with a finished program of the same material that lights it the same way, so a light that has just reached it, or fog that was just turned on, can show a few frames late. Where there is no such program the draw waits, for example when the first shadow of a [DirectionalLight3D] is turned on. Shadows can also appear a few frames late.
 			If [code]true[/code], every draw waits for its program, so every frame is complete.
-			The game's first frame, viewports which are not drawn and cleared every frame (see [enum SubViewport.UpdateMode] and [enum SubViewport.ClearMode]) and reflection probes always wait. So do the engine's own passes whose result is kept or which simulate: particles, skeletons and sky radiance.
+			The game's first frame, viewports which are not drawn and cleared every frame (see [enum SubViewport.UpdateMode] and [enum SubViewport.ClearMode]) and reflection probes always wait. So do the engine's own passes whose result is kept or which simulate: particles, skeletons, and sky radiance.
 		</member>
 		<member name="rendering/global_illumination/gi/use_half_resolution" type="bool" setter="" getter="" default="false" keywords="size">
 			If [code]true[/code], renders [VoxelGI] and SDFGI ([member Environment.sdfgi_enabled]) buffers at halved resolution (e.g. 960×540 when the viewport size is 1920×1080). This improves performance significantly when VoxelGI or SDFGI is enabled, at the cost of artifacts that may be visible on polygon edges. The loss in quality becomes less noticeable as the viewport resolution increases. [LightmapGI] rendering is not affected by this setting.
@@ -3803,7 +3803,7 @@
 			The starting value of [member Viewport.gpu_driven_quality] for new viewports.
 		</member>
 		<member name="rendering/hair/strand_face_hair" type="bool" setter="" getter="" default="true">
-			With [member rendering/hair/strand_pass] on, also draws a MetaHuman's brows, lashes, beard, moustache and peach fuzz with the strand pass, so that they sort against each other and against the scalp hair. Off, they stay ribbons. Characters need a reimport to get their face grooms' strands.
+			With [member rendering/hair/strand_pass] on, also draws a MetaHuman's brows, lashes, beard, moustache, and peach fuzz with the strand pass, so that they sort against each other and against the scalp hair. Off, they stay ribbons. Characters need a reimport to get their face grooms' strands.
 		</member>
 		<member name="rendering/hair/strand_pass" type="bool" setter="" getter="" default="false">
 			Draws the scalp hair of MetaHumans imported with [code]metahuman/hair/strand_pass[/code] on strand by strand, inside the Forward+ renderer (see [MetaHumanStrandHair]). Off, or under another renderer, their ribbon hair is drawn. An export's shader baker includes the pass's shaders only when this is on.
@@ -3814,7 +3814,7 @@
 			- [b]Low[/b] (3): for integrated graphics. The hair is drawn at a third of the screen's resolution, in one depth slice, with a fifth of the scalp's strands drawn wider (brows, lashes and beard keep theirs), and the sun's shadow of the hair comes from the ribbons' casters ([member rendering/hair/strand_shadows]). It looks softer and coarser up close.
 			- [b]Reduced[/b] (1): the hair is drawn at half the screen's resolution, with two depth slices, and brought back with an upsample that keeps it behind the scene's edges. Fewer strands are drawn far off.
 			- [b]Full[/b] (2): every strand, at the screen's resolution, in four depth slices.
-			Phones default to Ribbons ([code].mobile[/code], [code].web_android[/code] and [code].web_ios[/code] overrides). On the web, a screen too large for the pass's per pixel buffer within WebGPU's 128 MiB (above about 1440p) is drawn at a lower hair resolution in any tier.
+			Phones default to Ribbons ([code].mobile[/code], [code].web_android[/code], and [code].web_ios[/code] overrides). On the web, a screen too large for the pass's per pixel buffer within WebGPU's 128 MiB (above about 1440p) is drawn at a lower hair resolution in any tier.
 			A viewport can have its own tier while the game runs, with [method MetaHumanStrandHair.set_viewport_strand_quality].
 		</member>
 		<member name="rendering/hair/strand_quality.mobile" type="int" setter="" getter="" default="0">
@@ -3903,10 +3903,10 @@
 			If [code]true[/code], screen-space contact shadows are enabled. These catch small-scale shadows that shadow maps miss, such as foliage, crevices, and the contact points where objects meet surfaces. Contact shadows are also cast by objects that have their [member GeometryInstance3D.cast_shadow] property set to [constant GeometryInstance3D.SHADOW_CASTING_SETTING_OFF], which can be useful for performance reasons.
 			[b]Note:[/b] Only objects visible on screen can cast screen-space contact shadows. Objects outside the viewport, occluded by other geometry, or using the [member GeometryInstance3D.cast_shadow] property set to [constant GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY] will not contribute.
 			[b]Note:[/b] Screen-space contact shadows are only supported in the Forward+ renderer, not Mobile or Compatibility.
-			[b]Note:[/b] Screen-space contact shadows affect [DirectionalLight3D] nodes, and up to [member rendering/lights_and_shadows/contact_shadow/max_positional_lights] [OmniLight3D], [SpotLight3D] and [AreaLight3D] nodes. The light must have shadows enabled and [member Light3D.shadow_contact_shadows_allow] set to [code]true[/code].
+			[b]Note:[/b] Screen-space contact shadows affect [DirectionalLight3D] nodes, and up to [member rendering/lights_and_shadows/contact_shadow/max_positional_lights] [OmniLight3D], [SpotLight3D], and [AreaLight3D] nodes. The light must have shadows enabled and [member Light3D.shadow_contact_shadows_allow] set to [code]true[/code].
 		</member>
 		<member name="rendering/lights_and_shadows/contact_shadow/max_positional_lights" type="int" setter="" getter="" default="0">
-			The most [OmniLight3D], [SpotLight3D] and [AreaLight3D] nodes that cast screen-space contact shadows at once, when [member rendering/lights_and_shadows/contact_shadow/enabled] is [code]true[/code]. Of the lights in view that have shadows enabled and [member Light3D.shadow_contact_shadows_allow] set, the ones nearest the camera are chosen. [code]0[/code] (default) keeps contact shadows to directional lights.
+			The most [OmniLight3D], [SpotLight3D], and [AreaLight3D] nodes that cast screen-space contact shadows at once, when [member rendering/lights_and_shadows/contact_shadow/enabled] is [code]true[/code]. Of the lights in view that have shadows enabled and [member Light3D.shadow_contact_shadows_allow] set, the ones nearest the camera are chosen. [code]0[/code] (default) keeps contact shadows to directional lights.
 			Each chosen light costs one screen-sized compute pass and one byte of video memory per rendered pixel. Turn off [member Light3D.shadow_contact_shadows_allow] on lights that don't need it to leave the places for those that do. As the camera moves, the contact shadow can pass from one light to another. An [AreaLight3D]'s contact shadow is cast from its center.
 		</member>
 		<member name="rendering/lights_and_shadows/contact_shadow/shadow_length" type="int" setter="" getter="" default="1">
@@ -4014,7 +4014,7 @@
 			[b]Note:[/b] This setting is only effective when using the Compatibility rendering method, not Forward+ and Mobile.
 		</member>
 		<member name="rendering/limits/opengl/max_renderable_lights" type="int" setter="" getter="" default="32">
-			Max number of positional lights renderable in a frame. If more lights of one kind (omni, spot or area) than this number are in view, the ones nearest the camera are used and the others are ignored. Setting this low will slightly reduce memory usage and may decrease shader compile times, particularly on web. For most uses, the default value is suitable, but consider lowering as much as possible on web export.
+			Max number of positional lights renderable in a frame. If more lights of one kind (omni, spot, or area) than this number are in view, the ones nearest the camera are used and the others are ignored. Setting this low will slightly reduce memory usage and may decrease shader compile times, particularly on web. For most uses, the default value is suitable, but consider lowering as much as possible on web export.
 			[b]Note:[/b] This setting is only effective when using the Compatibility rendering method, not Forward+ and Mobile.
 		</member>
 		<member name="rendering/limits/opengl/max_shadowed_lights_per_object" type="int" setter="" getter="" default="4">
@@ -4128,7 +4128,7 @@
 		</member>
 		<member name="rendering/rendering_device/async_compute/enabled" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], the Vulkan driver makes a queue in a compute-only queue family when the GPU has one, shares every buffer and texture with it, and lets the Forward+ renderer run independent compute passes there while the main queue draws the shadow maps (see [method RenderingServer.set_async_compute_enabled] and [method RenderingServer.is_async_compute_supported]). On a GPU without such a family it does nothing.
-			[b]Note:[/b] This property is only read when the project starts, because the queues and how buffers and textures are shared with them are chosen when the device is made. It does nothing with the Compatibility and Mobile renderers, the other rendering drivers and the web.
+			[b]Note:[/b] This property is only read when the project starts, because the queues and how buffers and textures are shared with them are chosen when the device is made. It does nothing with the Compatibility and Mobile renderers, the other rendering drivers, and the web.
 		</member>
 		<member name="rendering/rendering_device/d3d12/agility_sdk_version" type="int" setter="" getter="" default="618">
 			Version code of the [url=https://devblogs.microsoft.com/directx/directx12agility/]Direct3D 12 Agility SDK[/url] to use ([code]D3D12SDKVersion[/code]). This must match the [i]minor[/i] version that is installed next to the editor binary and in the export templates directory for the current editor version. For example, if you have [code]1.618.5[/code] installed, you need to input [code]618[/code] here.
@@ -4253,7 +4253,7 @@
 			Whether the root viewport uses NVIDIA DLSS Frame Generation: [code]0[/code] is off, [code]1[/code] generates one frame between every two rendered ones (2x). See [member Viewport.dlss_frame_generation] for what it needs and costs.
 		</member>
 		<member name="rendering/scaling_3d/dlss_quality" type="int" setter="" getter="" default="1">
-			The DLSS quality level of the root viewport, used when [member rendering/scaling_3d/mode] is DLSS. [code]0[/code] is DLAA, [code]1[/code] Quality, [code]2[/code] Balanced, [code]3[/code] Performance and [code]4[/code] Ultra Performance. See [member Viewport.dlss_quality].
+			The DLSS quality level of the root viewport, used when [member rendering/scaling_3d/mode] is DLSS. [code]0[/code] is DLAA, [code]1[/code] Quality, [code]2[/code] Balanced, [code]3[/code] Performance, and [code]4[/code] Ultra Performance. See [member Viewport.dlss_quality].
 		</member>
 		<member name="rendering/scaling_3d/dlss_ray_reconstruction" type="bool" setter="" getter="" default="false">
 			Whether the root viewport uses NVIDIA DLSS Ray Reconstruction in place of DLSS Super Resolution and of the engine's own denoiser for the ray tracing effects. It needs [member rendering/scaling_3d/mode] set to DLSS and at least one of the [code]rendering/raytracing/*/quality[/code] settings on. See [member Viewport.dlss_ray_reconstruction].
@@ -4283,7 +4283,7 @@
 			Whether the root viewport uses FSR 3 frame generation: [code]0[/code] is off, [code]1[/code] generates one frame between every two rendered ones (2x). See [member Viewport.fsr3_frame_generation] for what it needs and costs.
 		</member>
 		<member name="rendering/scaling_3d/fsr3_quality" type="int" setter="" getter="" default="1">
-			The FSR 3 quality level of the root viewport, used when [member rendering/scaling_3d/mode] is FSR 3.1. [code]0[/code] is Native AA, [code]1[/code] Quality, [code]2[/code] Balanced, [code]3[/code] Performance and [code]4[/code] Ultra Performance. See [member Viewport.fsr3_quality].
+			The FSR 3 quality level of the root viewport, used when [member rendering/scaling_3d/mode] is FSR 3.1. [code]0[/code] is Native AA, [code]1[/code] Quality, [code]2[/code] Balanced, [code]3[/code] Performance, and [code]4[/code] Ultra Performance. See [member Viewport.fsr3_quality].
 		</member>
 		<member name="rendering/scaling_3d/fsr3_reactiveness_scale" type="float" setter="" getter="" default="1.0">
 			Scales the reactive mask FSR 3.1 reads, which says how much of a pixel's history to drop. In Godot the mask is the alpha of what the transparent pass drew (alpha to coverage cut-outs are not drawn there, see [member BaseMaterial3D.alpha_antialiasing_mode]). Lowering it (try [code]0.5[/code]) makes such surfaces flicker much less with a still camera, at the risk of trails behind moving transparent objects and particles. Opaque surfaces are not affected directly. This is FSR 3.1's own [code]fReactivenessScale[/code], and the default is AMD's. Used by all viewports that render with FSR 3.
@@ -4296,7 +4296,7 @@
 			The size of the temporal upscaler's history over the root viewport's size, per axis, from [code]1.0[/code] to [code]2.0[/code]. Used by FSR 2 and FSR 3. As a guide, FSR 2 at 1920×1080 on a GeForce GTX 1080 took 4.0 ms at [code]1.0[/code], 5.4 ms at [code]1.5[/code] and 7.1 ms at [code]2.0[/code]. See [member Viewport.scaling_3d_history_scale].
 		</member>
 		<member name="rendering/scaling_3d/mode" type="int" setter="" getter="" default="0">
-			Sets the scaling 3D mode. See [enum Viewport.Scaling3DMode] for every mode, including FSR 2.2, FSR 3.1 and DLSS. Bilinear scaling renders at different resolution to either undersample or supersample the viewport. FidelityFX Super Resolution 1.0, abbreviated to FSR, is an upscaling technology that produces high quality images at fast framerates by using a spatially-aware upscaling algorithm. FSR is slightly more expensive than bilinear, but it produces significantly higher image quality. On particularly low-end GPUs, the added cost of FSR may not be worth it (compared to using bilinear scaling with a slightly higher resolution scale to match performance).
+			Sets the scaling 3D mode. See [enum Viewport.Scaling3DMode] for every mode, including FSR 2.2, FSR 3.1, and DLSS. Bilinear scaling renders at different resolution to either undersample or supersample the viewport. FidelityFX Super Resolution 1.0, abbreviated to FSR, is an upscaling technology that produces high quality images at fast framerates by using a spatially-aware upscaling algorithm. FSR is slightly more expensive than bilinear, but it produces significantly higher image quality. On particularly low-end GPUs, the added cost of FSR may not be worth it (compared to using bilinear scaling with a slightly higher resolution scale to match performance).
 			[b]Note:[/b] FSR is only effective when using the Forward+ rendering method, not Mobile or Compatibility. Mobile falls back to bilinear scaling. Compatibility upscales with bilinear filtering and sharpens the result, see [member Viewport.scaling_3d_mode].
 			[b]Note:[/b] In Forward+, FSR 3.1 and DLSS fall back to FSR 2.2 where they are not supported. In Mobile they fall back to bilinear scaling, in Compatibility to bilinear scaling with sharpening.
 		</member>
@@ -4355,7 +4355,7 @@
 			With [member rendering/streaming/quality] set to [b]Custom[/b]: the megabytes of resource uploads made by loader threads that may finish in one frame. See [method RenderingServer.streaming_set_upload_budget_mb].
 		</member>
 		<member name="rendering/terrain/layer_texture_size" type="int" setter="" getter="" default="2048">
-			The side, in texels, that the textures of a [HeightmapTerrain3D]'s [TerrainLayer]s are resized to when the terrain builds its texture arrays: 512, 1024, 2048 or 4096. The array uses the largest layer texture rounded up to a power of two, but never more than this. Lower values save video memory and load time.
+			The side, in texels, that the textures of a [HeightmapTerrain3D]'s [TerrainLayer]s are resized to when the terrain builds its texture arrays: 512, 1024, 2048, or 4096. The array uses the largest layer texture rounded up to a power of two, but never more than this. Lower values save video memory and load time.
 		</member>
 		<member name="rendering/terrain/quality" type="int" setter="" getter="" default="1">
 			The starting quality of every [HeightmapTerrain3D]: 0 is Low, 1 Medium, 2 High, 3 Ultra. Quality sets how far each level of the terrain's geometry clipmap reaches (a block of 16, 32, 48 or 64 cells), how many layers a pixel blends (2, 4, 4 or 8), whether steep slopes are also mapped from the side (High and Ultra) and whether tiling is broken up (Ultra). Change it at run time with [method RenderingServer.terrain_set_quality].
@@ -4411,7 +4411,7 @@
 		<member name="rendering/textures/streaming/import_3d_textures_as_streamed" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], the [code skip-lint]Texture2D[/code] importer writes a [StreamedTexture2D] for every texture it imports as [b]VRAM Compressed[/b] with mipmaps, which is what the editor makes of a texture it sees used in 3D. No [code].import[/code] file changes importer, and turning the setting off imports them as before. Textures are reimported when the project is next opened or imported with [code]--import[/code]. Streaming also needs [member rendering/textures/streaming/enabled].
 			A file is left as it is when it is an HDR or SVG image, has [member ResourceImporterTexture.streaming/never_stream] on, or uses an option the streamed importer does not have: a size or mipmap limit, premultiplied alpha, an inverted normal map Y, a channel remap, alpha test coverage, or an HDR or editor option.
-			Only 3D materials tell the streaming system which mipmaps they need. Turn [member ResourceImporterTexture.streaming/never_stream] on for a texture also used in 2D, by a [Decal], a light projector or a sky.
+			Only 3D materials tell the streaming system which mipmaps they need. Turn [member ResourceImporterTexture.streaming/never_stream] on for a texture also used in 2D, by a [Decal], a light projector, or a sky.
 		</member>
 		<member name="rendering/textures/streaming/inactivity_decay_rate_ms" type="int" setter="" getter="" default="5000">
 			The time (in milliseconds) per mipmap level of quality decay for textures that are no longer visible. When a streamed texture is not requested by the feedback system (e.g., it's off-screen or occluded), its resolution will gradually decrease by one mipmap level for each interval of this duration.
@@ -4533,10 +4533,10 @@
 			The quality of the simulated ocean of a [WaterSurface3D]: 0 is Low, 1 Medium, 2 High, 3 Ultra; see [enum RenderingServer.WaterQuality]. Change it at run time with [method RenderingServer.water_set_quality].
 		</member>
 		<member name="rendering/water/underwater_effect" type="bool" setter="" getter="" default="true">
-			If [code]true[/code], a [WaterSurface3D] draws fog, absorption and caustics when the camera is under the surface, where [method WaterSurface3D.is_underwater_effect_supported]. Each node can also switch it off with [member WaterSurface3D.underwater_effect].
+			If [code]true[/code], a [WaterSurface3D] draws fog, absorption, and caustics when the camera is under the surface, where [method WaterSurface3D.is_underwater_effect_supported]. Each node can also switch it off with [member WaterSurface3D.underwater_effect].
 		</member>
 		<member name="rendering/webgpu/scene_feature_textures" type="int" setter="" getter="" default="0">
-			Native-only features whose textures are compiled into the Forward+ scene shader of a WebGPU (web) export: the atmosphere's aerial perspective, the volumetric clouds' shadow, the weather's wetness mask and shadow clipmaps. The scene shader's fragment stage has 48 sampled textures on the web, shared by the renderer, the material and the [VoxelGI] or lightmap texture arrays, so on the web each of these is only compiled in when the project uses it. The web export adds every feature it finds in the project's settings, scenes, resources and scripts, so this setting only needs to be set for a feature turned on in a way the export cannot see, such as from a GDExtension.
+			Native-only features whose textures are compiled into the Forward+ scene shader of a WebGPU (web) export: the atmosphere's aerial perspective, the volumetric clouds' shadow, the weather's wetness mask, and shadow clipmaps. The scene shader's fragment stage has 48 sampled textures on the web, shared by the renderer, the material and the [VoxelGI] or lightmap texture arrays, so on the web each of these is only compiled in when the project uses it. The web export adds every feature it finds in the project's settings, scenes, resources and scripts, so this setting only needs to be set for a feature turned on in a way the export cannot see, such as from a GDExtension.
 			[b]Note:[/b] Has no effect on native platforms, where these features are always available.
 		</member>
 		<member name="threading/worker_pool/low_priority_thread_ratio" type="float" setter="" getter="" default="0.3">

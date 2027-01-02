@@ -4,7 +4,7 @@
 		Every page of a folder in every state, look, colour scheme and text scale, as pictures: the gallery of the HTML UI screen and its golden tests. Editor only.
 	</brief_description>
 	<description>
-		A Storybook for game UI. [method scan] reads a folder (the UI kit's [code]screens/[/code] and [code]components/[/code], or any folder of [code].html[/code] pages), and [method make_cells] lists the combinations to look at. A [i]cell[/i] is one page in one state ([code]rest[/code], [code]hover[/code], [code]focus[/code], [code]pressed[/code], [code]disabled[/code] or [code]pad_focus[/code]), look (a style sheet of the folder's [code]styles/[/code], a theme variant the page has rules for), colour scheme and text scale. The state is held on the page's first element to use (its [code]autofocus[/code] element, else the first button, link or input; mark another with [code]data-gallery-target[/code]) with [method HtmlView.set_forced_state], so no pointer or keyboard is needed; [code]disabled[/code] sets the attribute on it, and [code]pad_focus[/code] is focus with the input device a gamepad, so the page's [code]&lt;godot-input&gt;[/code] prompts show the pad's glyphs.
+		A Storybook for game UI. [method scan] reads a folder (the UI kit's [code]screens/[/code] and [code]components/[/code], or any folder of [code].html[/code] pages), and [method make_cells] lists the combinations to look at. A [i]cell[/i] is one page in one state ([code]rest[/code], [code]hover[/code], [code]focus[/code], [code]pressed[/code], [code]disabled[/code] or [code]pad_focus[/code]), look (a style sheet of the folder's [code]styles/[/code], a theme variant the page has rules for), colour scheme, and text scale. The state is held on the page's first element to use (its [code]autofocus[/code] element, else the first button, link, or input; mark another with [code]data-gallery-target[/code]) with [method HtmlView.set_forced_state], so no pointer or keyboard is needed; [code]disabled[/code] sets the attribute on it, and [code]pad_focus[/code] is focus with the input device a gamepad, so the page's [code]&lt;godot-input&gt;[/code] prompts show the pad's glyphs.
 		Pages are drawn as they are: the page's own [code]html-sample-model[/code] block feeds its bindings (as in the editor's preview), and a script that fills a screen is not run. A component is shown by a sample page next to its template, [code]ui-meter.sample.html[/code] for [code]ui-meter.html[/code].
 		The editor's [b]HTML Gallery[/b] dock draws the cells as a grid and marks the ones that differ from their golden. A test does the same with the same class:
 		[codeblock]
@@ -49,7 +49,7 @@
 		<method name="get_entries" qualifiers="const">
 			<return type="Dictionary[]" />
 			<description>
-				The pages found by [method scan], each as [code]{id, kind, title, path, tag, styles, variants, target, scheme_aware}[/code]. [code]kind[/code] is [code]screen[/code] (a page in a [code]screens[/code] folder), [code]component[/code] (a sample page) or [code]page[/code]. [code]styles[/code] are the sheets of the nearest [code]styles/[/code] folder, [code]variants[/code] the theme variants the page's style sheets have rules for, [code]target[/code] the element the states other than rest act on (empty when the page has nothing to act on), and [code]scheme_aware[/code] says the page has rules for a colour scheme.
+				The pages found by [method scan], each as [code]{id, kind, title, path, tag, styles, variants, target, scheme_aware}[/code]. [code]kind[/code] is [code]screen[/code] (a page in a [code]screens[/code] folder), [code]component[/code] (a sample page), or [code]page[/code]. [code]styles[/code] are the sheets of the nearest [code]styles/[/code] folder, [code]variants[/code] the theme variants the page's style sheets have rules for, [code]target[/code] the element the states other than rest act on (empty when the page has nothing to act on), and [code]scheme_aware[/code] says the page has rules for a colour scheme.
 			</description>
 		</method>
 		<method name="get_entry" qualifiers="const">
@@ -94,14 +94,14 @@
 		<method name="get_state_names" qualifiers="static">
 			<return type="PackedStringArray" />
 			<description>
-				The states of a cell: [code]rest[/code], [code]hover[/code], [code]focus[/code], [code]pressed[/code], [code]disabled[/code] and [code]pad_focus[/code].
+				The states of a cell: [code]rest[/code], [code]hover[/code], [code]focus[/code], [code]pressed[/code], [code]disabled[/code], and [code]pad_focus[/code].
 			</description>
 		</method>
 		<method name="inspect_cell">
 			<return type="Dictionary" />
 			<param index="0" name="cell" type="Dictionary" />
 			<description>
-				Builds [param cell] on a view that is not drawn, so a run with no window can check it, and returns what [method apply_cell] returns with [code]id[/code], [code]forced[/code] (see [method HtmlView.get_forced_state]), [code]theme_variant[/code], [code]text_scale[/code], [code]color_scheme[/code] and [code]disabled_present[/code]. The input device is given back.
+				Builds [param cell] on a view that is not drawn, so a run with no window can check it, and returns what [method apply_cell] returns with [code]id[/code], [code]forced[/code] (see [method HtmlView.get_forced_state]), [code]theme_variant[/code], [code]text_scale[/code], [code]color_scheme[/code], and [code]disabled_present[/code]. The input device is given back.
 			</description>
 		</method>
 		<method name="is_rendering" qualifiers="const">
@@ -114,7 +114,7 @@
 			<return type="Dictionary[]" />
 			<param index="0" name="options" type="Dictionary" default="{}" />
 			<description>
-				The cells of a combination. [param options] may hold [code]entries[/code] (page ids; all when missing), [code]states[/code] (names; all), [code]styles[/code] ([code]""[/code] is the page's own look, a name is a sheet of the page's [code]styles/[/code] folder, [code]"*"[/code] is the page's own look and every sheet), [code]variants[/code] (the same, for the page's theme variants), [code]schemes[/code] ([code]""[/code], [code]"light"[/code], [code]"dark"[/code]) and [code]scales[/code] (text scales, [code]1.0[/code] by default). A cell is [code]{id, entry, state, style, variant, scheme, scale}[/code]; the id (for example [code]screens/pause_menu/hover--scifi--x1.5[/code]) is also the path of its golden. A state other than rest is left out for a page with nothing to act on.
+				The cells of a combination. [param options] may hold [code]entries[/code] (page ids; all when missing), [code]states[/code] (names; all), [code]styles[/code] ([code]""[/code] is the page's own look, a name is a sheet of the page's [code]styles/[/code] folder, [code]"*"[/code] is the page's own look and every sheet), [code]variants[/code] (the same, for the page's theme variants), [code]schemes[/code] ([code]""[/code], [code]"light"[/code], [code]"dark"[/code]), and [code]scales[/code] (text scales, [code]1.0[/code] by default). A cell is [code]{id, entry, state, style, variant, scheme, scale}[/code]; the id (for example [code]screens/pause_menu/hover--scifi--x1.5[/code]) is also the path of its golden. A state other than rest is left out for a page with nothing to act on.
 			</description>
 		</method>
 		<method name="make_standard_cells" qualifiers="const">
@@ -148,7 +148,7 @@
 			<return type="int" />
 			<param index="0" name="root" type="String" />
 			<description>
-				Reads the folder [param root] and its sub-folders (not the ones that begin with a dot, [code]addons[/code], [code]tests[/code] or [code]node_modules[/code]) and returns the number of pages. A page is an [code].html[/code] file. A component is a page [code]&lt;tag&gt;.sample.html[/code] next to its template [code]&lt;tag&gt;.html[/code] and script [code]&lt;tag&gt;.gd[/code]; the template stands in the gallery by its sample page, and a template with no sample is listed in [method get_problems].
+				Reads the folder [param root] and its sub-folders (not the ones that begin with a dot, [code]addons[/code], [code]tests[/code], or [code]node_modules[/code]) and returns the number of pages. A page is an [code].html[/code] file. A component is a page [code]&lt;tag&gt;.sample.html[/code] next to its template [code]&lt;tag&gt;.html[/code] and script [code]&lt;tag&gt;.gd[/code]; the template stands in the gallery by its sample page, and a template with no sample is listed in [method get_problems].
 			</description>
 		</method>
 	</methods>

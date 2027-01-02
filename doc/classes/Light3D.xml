@@ -69,7 +69,7 @@
 		</member>
 		<member name="light_angular_distance" type="float" setter="set_param" getter="get_param" default="0.0" keywords="pcss">
 			The light's angular size in degrees. Increasing this will make shadows softer at greater distances: sharp where the caster touches, and wider the farther the caster is from the surface it shadows. Only available for [DirectionalLight3D]s. For reference, the Sun from the Earth is approximately [code]0.5[/code]. Increasing this value above [code]0.0[/code] for lights with shadows enabled has a noticeable performance cost. The cascades and the shadow clipmap (see [member Viewport.shadow_clipmap_quality]) both trace their shadow maps towards points on the light's disc; [member shadow_blur] scales the size.
-			[member ProjectSettings.rendering/lights_and_shadows/directional_shadow/soft_shadow_filter_quality] sets how many rays are traced: without TAA, FSR 2 or DLSS twice the filter's sample count, between 4 and 16, which can look grainy at low settings; with one of them 1 to 4 rays, which average out over frames. With the [b]Hard[/b] setting the shadow clipmap ignores the angular size. [b]Soft High[/b] and [b]Soft Ultra[/b] also trace each ray more finely than the settings below them.
+			[member ProjectSettings.rendering/lights_and_shadows/directional_shadow/soft_shadow_filter_quality] sets how many rays are traced: without TAA, FSR 2, or DLSS twice the filter's sample count, between 4 and 16, which can look grainy at low settings; with one of them 1 to 4 rays, which average out over frames. With the [b]Hard[/b] setting the shadow clipmap ignores the angular size. [b]Soft High[/b] and [b]Soft Ultra[/b] also trace each ray more finely than the settings below them.
 			[b]Note:[/b] [member light_angular_distance] is not affected by [member Node3D.scale] (the light's scale or its parent's scale).
 			[b]Note:[/b] Shadows that soften with distance are only supported in the Forward+ rendering method, not Mobile or Compatibility.
 		</member>
@@ -146,7 +146,7 @@
 			The light will only cast shadows using objects in the selected layers.
 		</member>
 		<member name="shadow_contact_shadows_allow" type="bool" setter="set_allow_contact_shadows" getter="get_allow_contact_shadows" default="true">
-			Enables screen-space contact shadows for this light. Only used when [member ProjectSettings.rendering/lights_and_shadows/contact_shadow/enabled] is enabled and the light has shadows. Omni, spot and area lights also need [member ProjectSettings.rendering/lights_and_shadows/contact_shadow/max_positional_lights] above [code]0[/code].
+			Enables screen-space contact shadows for this light. Only used when [member ProjectSettings.rendering/lights_and_shadows/contact_shadow/enabled] is enabled and the light has shadows. Omni, spot, and area lights also need [member ProjectSettings.rendering/lights_and_shadows/contact_shadow/max_positional_lights] above [code]0[/code].
 		</member>
 		<member name="shadow_contact_shadows_blur" type="float" setter="set_param" getter="get_param" default="2.0">
 			Softens the contact shadow. [code]0.0[/code] produces sharp shadows. Above it, the shadow's edge widens with the distance from what casts it, staying sharp where the two touch, and higher values widen it faster and jitter the start of each ray further. Two filter passes do this, so it does not need temporal antialiasing. Very high values also lighten the shadow. Only used when [member shadow_contact_shadows_allow] is enabled.
@@ -258,7 +258,7 @@
 			The light is steady.
 		</constant>
 		<constant name="FLICKER_50_HZ" value="1" enum="FlickerFrequency">
-			50 Hz mains (Europe, most of Asia, Africa and Oceania): the lamp pulses at 100 Hz.
+			50 Hz mains (Europe, most of Asia, Africa, and Oceania): the lamp pulses at 100 Hz.
 		</constant>
 		<constant name="FLICKER_60_HZ" value="2" enum="FlickerFrequency">
 			60 Hz mains (the Americas, parts of Asia): the lamp pulses at 120 Hz.

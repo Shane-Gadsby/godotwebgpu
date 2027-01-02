@@ -5,7 +5,7 @@
 	</brief_description>
 	<description>
 		A [DialogueResource] is a [code].talk[/code] file loaded as a resource: the text of the file, and the tree it was read into. A [DialogueRunner] plays it. The text is the truth: the file is plain text a writer edits in the script editor, and everything an editor does without text (a graph, a script, a tool) changes the tree and writes the text back out, so a conversation can be made entirely from text or entirely from nodes and either one reads the other.
-		[b]The syntax (braces).[/b] A file is a list of [i]nodes[/i], each a named block of lines, choices, commands and jumps:
+		[b]The syntax (braces).[/b] A file is a list of [i]nodes[/i], each a named block of lines, choices, commands, and jumps:
 		[codeblock lang=text]
 		// res://dialogue/marra.talk
 		use cast "res://dialogue/lighthouse.cast"
@@ -34,10 +34,10 @@
 		[b]Choices[/b] are [code]- text[/code] with a body in braces. [code][if][/code] hides a choice, [code][locked "reason"][/code] after it shows the choice greyed with the reason instead, [code][once][/code] takes it away once chosen, and [code][fallback][/code] shows only when nothing else can be chosen.
 		[b]Commands.[/b] [code]set name = expression[/code] (also [code]+=[/code], [code]-=[/code], [code]*=[/code], [code]/=[/code]), [code]do expression[/code] (waits if it returns a [Signal] or a coroutine), [code]cue name args...[/code] (data for the game: the runner's [signal DialogueRunner.cue]), [code]if condition { } else if condition { } else { }[/code], [code]-&gt; node[/code], [code]-&gt; file:node[/code], [code]-&gt; END[/code], and [code]call file:node[/code], which runs another node and comes back. A [code]node name when condition {[/code] only starts when the condition passes; several nodes may share a name and the first whose condition passes starts. A [code]pool name { }[/code] holds lines that are picked from instead of played in order (barks). Expressions are Godot [Expression]s.
 		[b]Barks.[/b] A pool and its lines take rules in brackets: [code][cooldown 20s][/code] (a line is not said again for that long, a pool is not used again), [code][actor_cooldown 8s][/code] (the same actor does not use it again for that long), [code][priority 2][/code] (the highest priority is picked first, and a bark cuts off a lower one that is showing; a line with none takes its pool's), [code][weight 3][/code] (how likely a line is among those that match equally well), [code][interrupt][/code] (may also cut off a bark of the same priority) and [code][hold][/code] (nothing cuts it off). Among lines of the same priority the one that asks the most of the moment wins: the parts of its [code][if a and b][/code] condition (counted at [code]and[/code] and [code]&amp;&amp;[/code]) plus one for [code][once][/code]. [DialogueBarks] plays them over [DialogueActor]s.
-		[b]Editing without text.[/b] Every statement of the tree has a number. [method get_statement] returns one as a [Dictionary], [method add_statement], [method update_statement], [method move_statement] and [method remove_statement] change the tree, and [member source] (or [method write]) writes it as text a writer can read: comments, translator notes, blank lines, line IDs and node positions are all kept, and reading the written text gives the same tree back. A graph editor uses exactly these.
+		[b]Editing without text.[/b] Every statement of the tree has a number. [method get_statement] returns one as a [Dictionary], [method add_statement], [method update_statement], [method move_statement], and [method remove_statement] change the tree, and [member source] (or [method write]) writes it as text a writer can read: comments, translator notes, blank lines, line IDs, and node positions are all kept, and reading the written text gives the same tree back. A graph editor uses exactly these.
 		[b]Node positions[/b] for a graph are kept in the file as [code]//@layout name x y[/code] lines at the end, which a writer can ignore. [code]//@next-id[/code] there records the highest line ID number given, so an ID is never given twice.
 		[b]Other files.[/b] [code]file:node[/code] names [code]file.talk[/code] beside this file or in [code]res://dialogue/[/code]. Loading a file never fails because of what is in it: [method get_problems] lists what is wrong, and a runner refuses a file with errors.
-		Reading, checking and making a file from code:
+		Reading, checking, and making a file from code:
 		[codeblocks]
 		[gdscript]
 		var talk := DialogueResource.new()
@@ -85,7 +85,7 @@
 			<param index="2" name="block" type="int" default="0" />
 			<param index="3" name="index" type="int" default="-1" />
 			<description>
-				Adds [code]-&gt; target[/code] to the block of [param parent] (a node, a choice...). [param target] is a node name, [code]file:node[/code] or [code]END[/code]. This is how a graph editor wires one node to another. Returns the statement number.
+				Adds [code]-&gt; target[/code] to the block of [param parent] (a node, a choice...). [param target] is a node name, [code]file:node[/code], or [code]END[/code]. This is how a graph editor wires one node to another. Returns the statement number.
 			</description>
 		</method>
 		<method name="add_line">
@@ -123,7 +123,7 @@
 			<param index="1" name="display_name" type="String" default="&quot;&quot;" />
 			<param index="2" name="props" type="Dictionary" default="{}" />
 			<description>
-				Declares a speaker above the first node. [param props] holds the speaker's [code]portrait[/code], [code]color[/code], [code]voice[/code] and any other key. Returns the statement number.
+				Declares a speaker above the first node. [param props] holds the speaker's [code]portrait[/code], [code]color[/code], [code]voice[/code], and any other key. Returns the statement number.
 			</description>
 		</method>
 		<method name="add_statement">
@@ -133,7 +133,7 @@
 			<param index="2" name="index" type="int" />
 			<param index="3" name="spec" type="Dictionary" />
 			<description>
-				Adds a statement made from [param spec] into block [param block] of the statement [param parent] ([code]0[/code] is the top level of the file), at [param index] ([code]-1[/code] is the end). [param spec] has the keys [method get_statement] returns, with a [code]"type"[/code]: [code]comment[/code], [code]use_cast[/code], [code]speaker[/code], [code]node[/code], [code]pool[/code], [code]line[/code], [code]choices[/code], [code]choice[/code], [code]if[/code], [code]set[/code], [code]do[/code], [code]cue[/code], [code]jump[/code] or [code]call[/code]. Keys left out take their defaults. Which keys each type uses:
+				Adds a statement made from [param spec] into block [param block] of the statement [param parent] ([code]0[/code] is the top level of the file), at [param index] ([code]-1[/code] is the end). [param spec] has the keys [method get_statement] returns, with a [code]"type"[/code]: [code]comment[/code], [code]use_cast[/code], [code]speaker[/code], [code]node[/code], [code]pool[/code], [code]line[/code], [code]choices[/code], [code]choice[/code], [code]if[/code], [code]set[/code], [code]do[/code], [code]cue[/code], [code]jump[/code], or [code]call[/code]. Keys left out take their defaults. Which keys each type uses:
 				[codeblock lang=text]
 				type        keys
 				comment     text
@@ -150,7 +150,7 @@
 				cue         name, args (an array of strings)
 				jump, call  target (node, file:node or END)
 				[/codeblock]
-				Every type also takes [code]comment[/code], the [code]//[/code] comment after the statement on its line (the text after the [code]//[/code], with no [code]//[/code] of its own; empty for none). A line or choice with nothing for a comment to follow (no modifier, tag or ID) has its comment written on the line above instead. The condition of an [code]if[/code] is [code]expr[/code]. [code]cond[/code] is the [code][if ...][/code] [i]modifier[/i] of a line or a choice, so an [code]if[/code] statement given only a [code]cond[/code] is written with an empty condition. A [code]"children"[/code] array of specs is added inside the new statement. An [code]if[/code] holds its "then" in block 0 and its "else" in block 1. Returns the new statement's number, or [code]0[/code] on failure.
+				Every type also takes [code]comment[/code], the [code]//[/code] comment after the statement on its line (the text after the [code]//[/code], with no [code]//[/code] of its own; empty for none). A line or choice with nothing for a comment to follow (no modifier, tag, or ID) has its comment written on the line above instead. The condition of an [code]if[/code] is [code]expr[/code]. [code]cond[/code] is the [code][if ...][/code] [i]modifier[/i] of a line or a choice, so an [code]if[/code] statement given only a [code]cond[/code] is written with an empty condition. A [code]"children"[/code] array of specs is added inside the new statement. An [code]if[/code] holds its "then" in block 0 and its "else" in block 1. Returns the new statement's number, or [code]0[/code] on failure.
 			</description>
 		</method>
 		<method name="assign_line_ids">
@@ -170,7 +170,7 @@
 		<method name="format">
 			<return type="void" />
 			<description>
-				Replaces [member source] with the tree written out the way the writer lays it out (four spaces, two spaces before modifiers and tags). Comments, notes, line IDs and blank lines stay.
+				Replaces [member source] with the tree written out the way the writer lays it out (four spaces, two spaces before modifiers, and tags). Comments, notes, line IDs, and blank lines stay.
 			</description>
 		</method>
 		<method name="get_cast_files" qualifiers="const">
@@ -222,7 +222,7 @@
 			<return type="Array" />
 			<param index="0" name="check_other_files" type="bool" default="true" />
 			<description>
-				Returns what is wrong with the file, each as a [Dictionary] with [code]file[/code], [code]line[/code] and [code]column[/code] (1-based), [code]severity[/code] ([code]"error"[/code], [code]"warning"[/code] or [code]"info"[/code]), [code]code[/code] and [code]message[/code]. Errors are syntax mistakes, a jump to a node that is not there and an expression that does not parse. A line or choice with no [code]#id[/code] is a warning, as is a file that is named and not found. With [param check_other_files] [code]false[/code] a jump to another file is not looked at.
+				Returns what is wrong with the file, each as a [Dictionary] with [code]file[/code], [code]line[/code], and [code]column[/code] (1-based), [code]severity[/code] ([code]"error"[/code], [code]"warning"[/code] or [code]"info"[/code]), [code]code[/code], and [code]message[/code]. Errors are syntax mistakes, a jump to a node that is not there and an expression that does not parse. A line or choice with no [code]#id[/code] is a warning, as is a file that is named and not found. With [param check_other_files] [code]false[/code] a jump to another file is not looked at.
 			</description>
 		</method>
 		<method name="get_speakers" qualifiers="const">
@@ -235,7 +235,7 @@
 			<return type="Dictionary" />
 			<param index="0" name="id" type="int" />
 			<description>
-				Returns the statement with this number as a [Dictionary]: [code skip-lint]id[/code], [code]type[/code], [code]line[/code] and [code]column[/code] it was read from (0 when made by code), [code]blank_before[/code], [code]name[/code], [code]display[/code], [code]speaker[/code], [code]mood[/code], [code]text[/code], [code]expr[/code] (a node's [code]when[/code], an [code]if[/code] condition, the value of a [code]set[/code], a [code]do[/code] expression), [code]op[/code], [code]target[/code], [code]args[/code], [code]notes[/code], [code]cond[/code] (the [code][if][/code] modifier), [code]once[/code], [code]fallback[/code], [code]locked[/code], [code]locked_reason[/code], [code]cooldown[/code], [code]actor_cooldown[/code], [code]has_priority[/code], [code]priority[/code], [code]weight[/code], [code]interrupt[/code], [code]hold[/code] (the bark rules, see below), [code]braced[/code], [code]elif[/code], [code]is_note[/code], [code]tags[/code] (a [Dictionary] of one-word values: see the tag rule in the class description), [code]props[/code] and [code]blocks[/code] (an array of [PackedInt32Array] of the numbers inside). Returns an empty [Dictionary] when there is no such statement.
+				Returns the statement with this number as a [Dictionary]: [code skip-lint]id[/code], [code]type[/code], [code]line[/code], and [code]column[/code] it was read from (0 when made by code), [code]blank_before[/code], [code]name[/code], [code]display[/code], [code]speaker[/code], [code]mood[/code], [code]text[/code], [code]expr[/code] (a node's [code]when[/code], an [code]if[/code] condition, the value of a [code]set[/code], a [code]do[/code] expression), [code]op[/code], [code]target[/code], [code]args[/code], [code]notes[/code], [code]cond[/code] (the [code][if][/code] modifier), [code]once[/code], [code]fallback[/code], [code]locked[/code], [code]locked_reason[/code], [code]cooldown[/code], [code]actor_cooldown[/code], [code]has_priority[/code], [code]priority[/code], [code]weight[/code], [code]interrupt[/code], [code]hold[/code] (the bark rules, see below), [code]braced[/code], [code]elif[/code], [code]is_note[/code], [code]tags[/code] (a [Dictionary] of one-word values: see the tag rule in the class description), [code]props[/code], and [code]blocks[/code] (an array of [PackedInt32Array] of the numbers inside). Returns an empty [Dictionary] when there is no such statement.
 			</description>
 		</method>
 		<method name="has_node" qualifiers="const">

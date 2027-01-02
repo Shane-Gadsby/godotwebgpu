@@ -1,13 +1,13 @@
 <?xml version="1.0" encoding="UTF-8" ?>
 <class name="HtmlView3D" inherits="Node3D" api_type="core" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../../../doc/class.xsd">
 	<brief_description>
-		An [HtmlView] page on a surface in the 3D world: a panel, a curved screen or any mesh with UVs.
+		An [HtmlView] page on a surface in the 3D world: a panel, a curved screen, or any mesh with UVs.
 	</brief_description>
 	<description>
-		Owns a [SubViewport] with an [HtmlView] in it ([method get_view]) and a mesh that shows the viewport's texture, and turns a ray into the mouse events the page would get on a 2D screen. Set [member document] (or call [method load_html_string]), [member size] in meters and [member resolution] in pixels, and pick a [member shape].
+		Owns a [SubViewport] with an [HtmlView] in it ([method get_view]) and a mesh that shows the viewport's texture, and turns a ray into the mouse events the page would get on a 2D screen. Set [member document] (or call [method load_html_string]), [member size] in meters, and [member resolution] in pixels, and pick a [member shape].
 		[b]Rendering.[/b] The page is drawn into the viewport only when it changed: the viewport updates once after the page painted (or a [Control] in one of its slots drew) and never otherwise, so an idle panel costs nothing per frame, and a panel no camera sees is not drawn and its page is paused until it is seen ([member redraw_when_offscreen]). With [member mipmaps] on (the default, on the Forward+ and Mobile renderers) each redraw is copied into a texture with a mip chain (a [DrawableTexture2D]) once the frame is over, and the surface samples that with anisotropic filtering, so small text stays readable at a slant and from a distance; the copy shows one frame after the viewport drew. The Compatibility renderer and headless runs sample the viewport's own texture, which has no mipmaps.
-		[b]Input.[/b] A pointer is a ray in world space with an id: id [code]0[/code] is the mouse, which is read from the camera ([member camera_path], or the viewport's current [Camera3D]; a captured mouse points through the middle of the screen), and anything else (an XR controller, see [HtmlPointer3D], a gaze or a pinch) calls [method pointer_move], [method pointer_button] and [method pointer_scroll]. The ray is mapped through the surface's UV to a page position and pushed into the viewport as ordinary mouse events, so hover, [code]:hover[/code], [code]:active[/code], click, double click, drag, wheel scrolling, text selection and focus behave exactly as in 2D. A press while a button is down on the panel keeps it, and the page follows the pointer past the edge (a flat or curved surface only). A panel in front of another on the same ray takes the pointer, and [member occlusion_mask] lets physics bodies in front block it too. Only one pointer drives the page at a time; of several the one that moved last wins, and one holding a button keeps it.
-		[b]Gamepad and keyboard.[/b] While the panel has focus ([method grab_focus], or a press on it with [member focus_on_click]) key, joypad and action events go to the page, so the D-pad moves focus between elements, accept presses, and the right stick scrolls, as on a 2D screen. One panel at a time has focus. Events the page does not handle go on to the game.
+		[b]Input.[/b] A pointer is a ray in world space with an id: id [code]0[/code] is the mouse, which is read from the camera ([member camera_path], or the viewport's current [Camera3D]; a captured mouse points through the middle of the screen), and anything else (an XR controller, see [HtmlPointer3D], a gaze, or a pinch) calls [method pointer_move], [method pointer_button], and [method pointer_scroll]. The ray is mapped through the surface's UV to a page position and pushed into the viewport as ordinary mouse events, so hover, [code]:hover[/code], [code]:active[/code], click, double click, drag, wheel scrolling, text selection, and focus behave exactly as in 2D. A press while a button is down on the panel keeps it, and the page follows the pointer past the edge (a flat or curved surface only). A panel in front of another on the same ray takes the pointer, and [member occlusion_mask] lets physics bodies in front block it too. Only one pointer drives the page at a time; of several the one that moved last wins, and one holding a button keeps it.
+		[b]Gamepad and keyboard.[/b] While the panel has focus ([method grab_focus], or a press on it with [member focus_on_click]) key, joypad, and action events go to the page, so the D-pad moves focus between elements, accept presses, and the right stick scrolls, as on a 2D screen. One panel at a time has focus. Events the page does not handle go on to the game.
 		[b]HDR.[/b] [member paper_white] sets the nits the page's white is shown at on an HDR display, as [member HtmlView.paper_white] does for a screen-space view. SDR output is unchanged.
 		The surface faces [code]+Z[/code] (the side to look at), is one sided unless [member double_sided], and is lit by nothing but itself unless [member shading] is [constant SHADING_LIT].
 	</description>
@@ -25,7 +25,7 @@
 			<param index="0" name="pointer_id" type="int" default="0" />
 			<description>
 				The state of an HTML drag that this panel's pointer carries off its surface, or an empty dictionary when there is none. While the ray is off the panel, the drag is handed to whatever it points at: another panel's page (as a drag from outside, so its [code]dragenter[/code], [code]dragover[/code] and [code]drop[/code] run), or a [Control] of the viewport the panel is in ([code]_can_drop_data[/code] and [code]_drop_data[/code], found through the ray's position on the screen of the panel's [Camera3D]), and a ghost of the dragged element follows the ray on a quad in the world.
-				Keys: [code]active[/code] ([code]true[/code]), [code]target_panel[/code] (an [HtmlView3D] or [code]null[/code]), [code]target_control[/code] (a [Control] that accepts the drag, or [code]null[/code]), [code]ghost[/code] (the [Node3D] carrying the ghost, or [code]null[/code]), [code]ghost_quad[/code] (its [MeshInstance3D]) and [code]screen[/code] (the ray's position on the screen).
+				Keys: [code]active[/code] ([code]true[/code]), [code]target_panel[/code] (an [HtmlView3D] or [code]null[/code]), [code]target_control[/code] (a [Control] that accepts the drag, or [code]null[/code]), [code]ghost[/code] (the [Node3D] carrying the ghost, or [code]null[/code]), [code]ghost_quad[/code] (its [MeshInstance3D]), and [code]screen[/code] (the ray's position on the screen).
 			</description>
 		</method>
 		<method name="get_hdr_multiplier" qualifiers="const" experimental="">
@@ -157,7 +157,7 @@
 			<param index="1" name="origin" type="Vector3" />
 			<param index="2" name="direction" type="Vector3" />
 			<description>
-				Aims the pointer along a ray in world space. Returns [code]true[/code] when it is on the page. Moves, enters and leaves are sent as mouse events.
+				Aims the pointer along a ray in world space. Returns [code]true[/code] when it is on the page. Moves, enters, and leaves are sent as mouse events.
 			</description>
 		</method>
 		<method name="pointer_scroll">
@@ -180,7 +180,7 @@
 		<method name="release_focus">
 			<return type="void" />
 			<description>
-				Stops sending key, joypad and action events to the page.
+				Stops sending key, joypad, and action events to the page.
 			</description>
 		</method>
 		<method name="request_redraw">
@@ -244,7 +244,7 @@
 			Whether a press on the panel calls [method grab_focus], and a click anywhere else releases it.
 		</member>
 		<member name="gamepad_input" type="bool" setter="set_gamepad_input" getter="is_gamepad_input" default="true">
-			Whether a focused panel gets key, joypad and action events.
+			Whether a focused panel gets key, joypad, and action events.
 		</member>
 		<member name="lod_bias" type="float" setter="set_lod_bias" getter="get_lod_bias" default="0.0">
 			Added to the mip level the surface samples: negative is sharper (and shimmers more), positive softer.

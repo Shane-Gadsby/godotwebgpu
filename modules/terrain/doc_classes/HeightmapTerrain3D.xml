@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8" ?>
 <class name="HeightmapTerrain3D" inherits="Node3D" api_type="core" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../../../doc/class.xsd">
 	<brief_description>
-		A terrain drawn from a heightmap with level of detail, a layered material and collision.
+		A terrain drawn from a heightmap with level of detail, a layered material, and collision.
 	</brief_description>
 	<description>
 		Draws a heightmap as a geometry clipmap: nested square rings of grid cells around the camera, each ring twice as coarse as the one inside it. The rings meet without cracks, and the outer band of each ring slides onto the coarser grid, so detail changes do not pop at speed. The material blends up to eight [TerrainLayer]s with height blending, from painted splat maps or from the layers' own height and slope rules. A [StaticBody3D] with a [HeightMapShape3D] is made for collision when the game runs.
@@ -16,7 +16,7 @@
 		<method name="get_clipmap_info" qualifiers="const">
 			<return type="Dictionary" />
 			<description>
-				Returns what the clipmap is doing: [code]levels[/code], [code]block[/code] (cells in a quarter of a ring's side), [code]quality[/code], [code]instances[/code] and [code]triangles[/code] drawn at the last update, [code]map_width[/code], [code]map_height[/code] and the number of layers in use under the key [code skip-lint]layers[/code]. For tuning and tests.
+				Returns what the clipmap is doing: [code]levels[/code], [code]block[/code] (cells in a quarter of a ring's side), [code]quality[/code], [code]instances[/code], and [code]triangles[/code] drawn at the last update, [code]map_width[/code], [code]map_height[/code], and the number of layers in use under the key [code skip-lint]layers[/code]. For tuning and tests.
 			</description>
 		</method>
 		<method name="get_collision_body" qualifiers="const">

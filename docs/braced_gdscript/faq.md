@@ -4,7 +4,7 @@
 
 1. Commit first, so the conversion is one reviewable change.
 2. In the FileSystem dock, select `res://` (or the folders you want), right-click → Convert to Braced GDScript (.gdb).
-   Scenes, resources, autoloads and paths in other scripts are updated. The report lists anything it skipped.
+   Scenes, resources, autoloads, and paths in other scripts are updated. The report lists anything it skipped.
 3. Add an `.editorconfig` with your style (see [Formatting](formatting.md)), then format everything once:
    `godot --headless --gdscript-format .`
 4. Run the project and its tests. A converted script compiles to exactly the code it came from; the converter checks
@@ -14,7 +14,7 @@ From a terminal, `godot --headless --gdscript-convert <to-gdb|to-gd> <files or f
 file next to its original. `--replace` removes the originals (and moves their `.uid` files), `--keep-lines` keeps every
 statement on the line it was on (handy for reviewing a diff), `--preset godot|js` picks the style the result is laid
 out in, and `--stdin [--stdin-path <path>]` converts standard
-input to standard output. Unlike the editor action, it does not rewrite paths in scenes, resources or other scripts.
+input to standard output. Unlike the editor action, it does not rewrite paths in scenes, resources, or other scripts.
 
 You can convert a few scripts at a time; `.gd` and `.gdb` mix freely. To go back, Convert to GDScript (.gd) writes
 style-guide GDScript and turns every braced-only spelling into its `.gd` form (`c ? a : b` becomes `a if c else b`,
@@ -80,7 +80,7 @@ were added.
 
 | Spelling | Why not |
 | --- | --- |
-| `let`, `function`, `this` | A second name for `var`, `func` and `self`. `let` and `this` are valid identifiers in `.gd`, so converting would have to rename them. |
+| `let`, `function`, `this` | A second name for `var`, `func`, and `self`. `let` and `this` are valid identifiers in `.gd`, so converting would have to rename them. |
 | `?.`, `??` | New semantics (analyser and VM work). Desugaring would evaluate the left side twice. |
 | `===`, `!==` | GDScript has no loose equality for them to differ from; they would suggest one. |
 | `++`, `--` | Statement or expression semantics would have to be invented. `+= 1` exists. |

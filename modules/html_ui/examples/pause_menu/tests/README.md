@@ -1,12 +1,12 @@
 # Testing the pause menu
 
 `tests/test_pause_menu.gd` checks the pause menu with `HtmlUITester` (a class of the html_ui module): it finds elements by CSS
-selector, clicks, holds an action, opens the settings screen and compares a picture with a golden. `tests/run_tests.gd` is a
+selector, clicks, holds an action, opens the settings screen, and compares a picture with a golden. `tests/run_tests.gd` is a
 runner with no test framework; the same functions run under GUT or GdUnit by calling them from a `test_*` of theirs.
 
 ## Running it
 
-Layout, style, input and the DOM need no window:
+Layout, style, input, and the DOM need no window:
 
 ```
 godot --headless --path modules/html_ui/examples/pause_menu -s res://tests/run_tests.gd

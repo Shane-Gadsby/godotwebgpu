@@ -5,9 +5,9 @@
 	</brief_description>
 	<description>
 		A playthrough fuzzer. It runs the real [DialogueRunner], headless, from each entry point of each file ([code]start[/code] and every pool, or the nodes in [member entries]), [member runs] times. Each run gets its own variable values and picks its choices at random, leaning towards the choices taken least so far, so a path that random picks keep missing still gets its turn.
-		[b]Made-up values.[/b] The fuzzer reads the file's expressions. A name that is compared with a number ([code]Player.coins &gt;= 3[/code]) gets numbers: the one it is tested against, one more and one less, and some others. A name compared with a string gets those strings. Any other name is true, false or nothing. A name used in arithmetic or an ordering is always a number, because [code]null &gt;= 3[/code] is an error and the fuzzer should not make one. The first run of an entry point starts with everything false or zero, the second with everything set.
+		[b]Made-up values.[/b] The fuzzer reads the file's expressions. A name that is compared with a number ([code]Player.coins &gt;= 3[/code]) gets numbers: the one it is tested against, one more and one less, and some others. A name compared with a string gets those strings. Any other name is true, false, or nothing. A name used in arithmetic or an ordering is always a number, because [code]null &gt;= 3[/code] is an error and the fuzzer should not make one. The first run of an entry point starts with everything false or zero, the second with everything set.
 		[b]What is not run.[/b] [code]do[/code] commands are skipped, and an expression that calls a method ([code]Lighthouse.has_oil()[/code]) or indexes something is answered at random, because a tool has no game to call. A condition like that is never reported as never true or never false.
-		[b]What it reports.[/b] Each finding has a file, a line, a column, a severity ([code]"error"[/code], [code]"warning"[/code] or [code]"info"[/code]), a [code]code[/code] and a message:
+		[b]What it reports.[/b] Each finding has a file, a line, a column, a severity ([code]"error"[/code], [code]"warning"[/code] or [code]"info"[/code]), a [code]code[/code], and a message:
 		[codeblock lang=text]
 		line.unreached          a line that was never said
 		choice.never_shown      a choice that was never shown
@@ -55,19 +55,19 @@
 		<method name="get_coverage" qualifiers="const">
 			<return type="Dictionary" />
 			<description>
-				What the last [method fuzz] saw, by file path. Each file has [code]lines[/code] (source line to how many times it was said), [code]choices[/code] (source line to [code]{ shown, enabled, taken }[/code]), [code]conditions[/code] (source line to [code]{ true, false, external }[/code]), [code]nodes[/code] (node key to [code]{ line, entered, lines_total, lines_reached, pool }[/code]), [code]lines_total[/code] and [code]lines_reached[/code]. The lines are those of the text the fuzzer read ([method DialogueResource.write]), which is what the editor shows.
+				What the last [method fuzz] saw, by file path. Each file has [code]lines[/code] (source line to how many times it was said), [code]choices[/code] (source line to [code]{ shown, enabled, taken }[/code]), [code]conditions[/code] (source line to [code]{ true, false, external }[/code]), [code]nodes[/code] (node key to [code]{ line, entered, lines_total, lines_reached, pool }[/code]), [code]lines_total[/code], and [code]lines_reached[/code]. The lines are those of the text the fuzzer read ([method DialogueResource.write]), which is what the editor shows.
 			</description>
 		</method>
 		<method name="get_findings" qualifiers="const">
 			<return type="Array" />
 			<description>
-				The findings of the last [method fuzz], sorted by file and line. Each is a [Dictionary] with [code]file[/code], [code]line[/code], [code]column[/code], [code]severity[/code], [code]code[/code], [code]message[/code] and [code]count[/code] (how many times the fuzzer met it).
+				The findings of the last [method fuzz], sorted by file and line. Each is a [Dictionary] with [code]file[/code], [code]line[/code], [code]column[/code], [code]severity[/code], [code]code[/code], [code]message[/code], and [code]count[/code] (how many times the fuzzer met it).
 			</description>
 		</method>
 		<method name="get_report" qualifiers="const">
 			<return type="Dictionary" />
 			<description>
-				Returns the report [method fuzz] or [method fuzz_files] returned last: a [Dictionary] with the findings, the coverage and the counts of the runs. Empty before the first run.
+				Returns the report [method fuzz] or [method fuzz_files] returned last: a [Dictionary] with the findings, the coverage, and the counts of the runs. Empty before the first run.
 			</description>
 		</method>
 		<method name="get_text" qualifiers="const">

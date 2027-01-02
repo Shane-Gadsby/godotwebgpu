@@ -5,12 +5,12 @@
 	</brief_description>
 	<description>
 		Put a [DialogueActor] under a character (a [Node3D] or [Node2D]) and give it a [member speaker_id], the id a [code].talk[/code] file's lines are spoken by. A bark that [DialogueBarks] picks for that speaker is then shown over the character.
-		[b]In the tree.[/b] An actor does nothing until it is in the scene tree. It registers with [DialogueBarks] and adds its [member barks] when it enters the tree (not in the editor), and takes itself out again when it leaves, so a node made with [code]DialogueActor.new()[/code] and not yet added with [method Node.add_child] is not found by [method DialogueBarks.trigger] or listed by [method DialogueBarks.get_actors], and shows no bubble, turns nothing and plays no voice ([method get_actor_node] and its anchors are [code]null[/code]). Asking it directly with [method bark] still weighs the pool and returns a trace with [code]played[/code], but nobody sees or hears the line. Add it first, then give it its settings or call [method bark].
+		[b]In the tree.[/b] An actor does nothing until it is in the scene tree. It registers with [DialogueBarks] and adds its [member barks] when it enters the tree (not in the editor), and takes itself out again when it leaves, so a node made with [code]DialogueActor.new()[/code] and not yet added with [method Node.add_child] is not found by [method DialogueBarks.trigger] or listed by [method DialogueBarks.get_actors], and shows no bubble, turns nothing, and plays no voice ([method get_actor_node] and its anchors are [code]null[/code]). Asking it directly with [method bark] still weighs the pool and returns a trace with [code]played[/code], but nobody sees or hears the line. Add it first, then give it its settings or call [method bark].
 		[b]Barks.[/b] [method bark] asks for a bark by name ([code]actor.bark("greeting", {"listener": player})[/code]) and says one line of the [code]pool greeting[/code] of the files added to [DialogueBarks] (an actor's [member barks] are added when it enters the tree). The most specific line whose conditions pass is chosen, then the actor is asked: one that is already showing a bark of the same or a higher priority, or that holds its bark, or that is still quiet from its last one, says nothing, and [method DialogueBarks.why_not] says why. A bark that ends by itself starts the actor's quiet time ([member bark_cooldown]).
 		[b]The bubble.[/b] [member bubble_mode] picks what the player sees. [constant BUBBLE_FLOATING_TEXT] (the default) is [FloatingText]: the line as plain text rising from the [member bubble_anchor] (its parent by default), cheap and one line long. [constant BUBBLE_HTML] is a page in an [HtmlView3D] that follows the anchor and turns to face the camera ([member bubble_billboard]); the actor is the page's model, so the page binds [member bubble_html], [member speaker_name], [member bubble_color], [member bubble_mood] and [member barking], and [signal changed] says when they change. [member bubble_page] replaces the built-in page with your own. [constant BUBBLE_NONE] shows nothing: listen to [signal bark_started] and draw it yourself (a UI kit bubble, a subtitle, a sound).
-		[b]Facing.[/b] With [member face_listener] on, a bark started with a [code]"listener"[/code] in its context (a [Node3D], [Node2D], [Vector3] or [Vector2]) turns the actor's parent (or [member face_node]) around the Y axis to face it, at [member face_speed], and [signal facing_changed] tells a 2D game which way to flip its sprite.
+		[b]Facing.[/b] With [member face_listener] on, a bark started with a [code]"listener"[/code] in its context (a [Node3D], [Node2D], [Vector3], or [Vector2]) turns the actor's parent (or [member face_node]) around the Y axis to face it, at [member face_speed], and [signal facing_changed] tells a 2D game which way to flip its sprite.
 		[b]Voice.[/b] [method get_voice_position] is where the voice is heard from ([member voice_anchor]). Give the actor a [member voice_bank] (or set [member DialogueBarks.voice_bank] once) and a bark whose line has an id with a recording plays it from the voice anchor: a positional player on a [Node3D] or [Node2D] anchor, and the bubble stays up as long as the recording. A conversation's line is played from the actor of its speaker when [member DialogueRunner.voice_from_actors] is on. A line with no recording is not an error: it shows its text.
-		[b]Mouth.[/b] A [DialogueLipSync] under the actor moves a mouth to what the voice says and keeps [member mouth_shape], [member mouth_open] and [member mouth_class] up to date, so a bubble or portrait page can bind them.
+		[b]Mouth.[/b] A [DialogueLipSync] under the actor moves a mouth to what the voice says and keeps [member mouth_shape], [member mouth_open], and [member mouth_class] up to date, so a bubble or portrait page can bind them.
 		The line a bark says is a [Dictionary] like the one [method DialogueRunner.get_line] returns ([code]id[/code], [code]speaker[/code], [code skip-lint]speaker_name[/code], [code]text[/code], [code]html[/code], [code]plain[/code], [code skip-lint]mood[/code], [code]color[/code], [code]tags[/code]...) with the [code]concept[/code] it answered, the [code]pool[/code] it came from and its [code]priority[/code]. Nothing here runs in the editor.
 		Making an actor from code (usually it is a node in the scene):
 		[codeblocks]
@@ -36,14 +36,14 @@
 			<param index="0" name="concept" type="String" />
 			<param index="1" name="context" type="Variant" default="null" />
 			<description>
-				Asks [DialogueBarks] for a bark called [param concept] spoken by this actor, the same as [code]DialogueBarks.bark(self, concept, context)[/code]. Returns what that returns: a [Dictionary] with [code]played[/code], [code]reason[/code] and the rest of the trace.
+				Asks [DialogueBarks] for a bark called [param concept] spoken by this actor, the same as [code]DialogueBarks.bark(self, concept, context)[/code]. Returns what that returns: a [Dictionary] with [code]played[/code], [code]reason[/code], and the rest of the trace.
 			</description>
 		</method>
 		<method name="face_toward">
 			<return type="void" />
 			<param index="0" name="target" type="Variant" />
 			<description>
-				Turns toward [param target] (a [Node3D], [Node2D], [Vector3] or [Vector2]) at [member face_speed], and keeps turning toward a [Node] while it is barking. Emits [signal facing_changed].
+				Turns toward [param target] (a [Node3D], [Node2D], [Vector3], or [Vector2]) at [member face_speed], and keeps turning toward a [Node] while it is barking. Emits [signal facing_changed].
 			</description>
 		</method>
 		<method name="get_actor_key" qualifiers="const">
@@ -154,7 +154,7 @@
 			The [code].talk[/code] files whose pools this actor barks from. They are added to [DialogueBarks] when the actor enters the tree, and stay added.
 		</member>
 		<member name="bubble_anchor" type="NodePath" setter="set_bubble_anchor" getter="get_bubble_anchor" default="NodePath(&quot;&quot;)">
-			The [Node3D], [Node2D] or [Control] the bubble floats from. Empty means this actor's parent.
+			The [Node3D], [Node2D], or [Control] the bubble floats from. Empty means this actor's parent.
 		</member>
 		<member name="bubble_billboard" type="bool" setter="set_bubble_billboard" getter="get_bubble_billboard" default="true">
 			If [code]true[/code], the [constant BUBBLE_HTML] page turns to face the camera every frame it shows.
@@ -214,7 +214,7 @@
 			How the actor is now ([code]"calm"[/code], [code]"afraid"[/code]). A bark's conditions read it as [code skip-lint]mood[/code], so a pool can have a line for each.
 		</member>
 		<member name="mouth_class" type="String" setter="" getter="get_mouth_class">
-			The CSS class for the mouth, [code]mouth-a[/code] to [code]mouth-h[/code] and [code]mouth-x[/code] (rest). Read-only; part of the model of a bubble or portrait page: [code]bind:class="mouth_class"[/code]. Set by a [DialogueLipSync].
+			The CSS class for the mouth, [code]mouth-a[/code] to [code]mouth-h[/code], and [code]mouth-x[/code] (rest). Read-only; part of the model of a bubble or portrait page: [code]bind:class="mouth_class"[/code]. Set by a [DialogueLipSync].
 		</member>
 		<member name="mouth_open" type="float" setter="" getter="get_mouth_open">
 			How open the mouth is, [code]0.0[/code] to [code]1.0[/code]. Read-only; set by a [DialogueLipSync].

@@ -4,7 +4,7 @@
 		One animation of an [HtmlView]: the Web Animations [code skip-lint]Animation[/code] and its effect in one object.
 	</brief_description>
 	<description>
-		Returned by [method HtmlElement.animate], and by [method HtmlElement.get_animations] and [method HtmlView.get_animations], which also list the CSS animations and CSS transitions that are running (their [method get_kind] is [code]"css_animation"[/code] or [code]"css_transition"[/code]). The model, the timing and the interpolation are the ones CSS animations use: one clock (the view's), one cascade, one set of rules for how values blend, and the behavior follows Chrome's.
+		Returned by [method HtmlElement.animate], and by [method HtmlElement.get_animations] and [method HtmlView.get_animations], which also list the CSS animations and CSS transitions that are running (their [method get_kind] is [code]"css_animation"[/code] or [code]"css_transition"[/code]). The model, the timing, and the interpolation are the ones CSS animations use: one clock (the view's), one cascade, one set of rules for how values blend, and the behavior follows Chrome's.
 		Times are milliseconds, as in the browsers. A script animation starts on the frame after it is made ([method is_pending] is [code]true[/code] until then). [member current_time] and [member start_time] are [code]null[/code] when they have no value (an idle animation has no current time; a paused one has no start time).
 		[codeblock]
 		var anim = element.animate([{"opacity": 0}, {"opacity": 1}], {"duration": 300, "fill": "forwards"})
@@ -43,13 +43,13 @@
 		<method name="get_computed_timing" qualifiers="const">
 			<return type="Dictionary" />
 			<description>
-				[method get_timing] plus [code]endTime[/code], [code]activeDuration[/code], [code]localTime[/code], [code]progress[/code] and [code]currentIteration[/code] (the last three [code]null[/code] when the effect is not in effect), and [code]fill[/code] resolved ([code]"auto"[/code] is [code]"none"[/code]).
+				[method get_timing] plus [code]endTime[/code], [code]activeDuration[/code], [code]localTime[/code], [code]progress[/code], and [code]currentIteration[/code] (the last three [code]null[/code] when the effect is not in effect), and [code]fill[/code] resolved ([code]"auto"[/code] is [code]"none"[/code]).
 			</description>
 		</method>
 		<method name="get_keyframes" qualifiers="const">
 			<return type="Array" />
 			<description>
-				The keyframes of a script animation as Dictionaries: [code]offset[/code] ([code]null[/code] when none was given), [code]computedOffset[/code], [code]easing[/code], [code]composite[/code] and the CSS values.
+				The keyframes of a script animation as Dictionaries: [code]offset[/code] ([code]null[/code] when none was given), [code]computedOffset[/code], [code]easing[/code], [code]composite[/code], and the CSS values.
 			</description>
 		</method>
 		<method name="get_kind" qualifiers="const">
@@ -73,7 +73,7 @@
 		<method name="get_timing" qualifiers="const">
 			<return type="Dictionary" />
 			<description>
-				The timing of the effect: [code]delay[/code], [code]endDelay[/code], [code]fill[/code], [code]iterationStart[/code], [code]iterations[/code], [code]duration[/code] ([code]"auto"[/code] or ms), [code]direction[/code] and [code]easing[/code].
+				The timing of the effect: [code]delay[/code], [code]endDelay[/code], [code]fill[/code], [code]iterationStart[/code], [code]iterations[/code], [code]duration[/code] ([code]"auto"[/code] or ms), [code]direction[/code], and [code]easing[/code].
 			</description>
 		</method>
 		<method name="get_transition_property" qualifiers="const">
@@ -154,7 +154,7 @@
 			How fast time runs for the animation: 1 normal, 2 twice as fast, negative backwards.
 		</member>
 		<member name="start_time" type="Variant" setter="set_start_time" getter="get_start_time">
-			The time on [method HtmlView.get_timeline_time] at which the animation was (or will be) at zero, in ms; [code]null[/code] while paused, idle or waiting for its first frame.
+			The time on [method HtmlView.get_timeline_time] at which the animation was (or will be) at zero, in ms; [code]null[/code] while paused, idle, or waiting for its first frame.
 		</member>
 	</members>
 	<signals>

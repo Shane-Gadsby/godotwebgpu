@@ -1,16 +1,16 @@
 # Braced GDScript (`.gdb`): agent guide
 
-For an AI coding agent that reads, writes, converts or formats `.gdb` files. A `.gdb` file is GDScript with `{ }` blocks.
+For an AI coding agent that reads, writes, converts, or formats `.gdb` files. A `.gdb` file is GDScript with `{ }` blocks.
 
-- **Scope:** the syntax of `.gdb`, how it maps to `.gd`, the command line tools, editor support, export and what does not
+- **Scope:** the syntax of `.gdb`, how it maps to `.gd`, the command line tools, editor support, export, and what does not
   work. The GDScript language itself (types, signals, `await`, annotations) is official Godot's and is not repeated.
 - **Last checked against:** commit `283b19100ab` (editor build `661bade8a`, braced syntax version 1), 2026-12-22.
   `docs/agents/tests/check_engine_guides.sh` runs the examples below.
 - **Human docs:** wiki [Braced GDScript](https://github.com/Shane-Gadsby/godotwebgpu/wiki/Braced-GDScript),
   [Language](https://github.com/Shane-Gadsby/godotwebgpu/wiki/Braced-GDScript-Language),
-  [Formatting and Conversion](https://github.com/Shane-Gadsby/godotwebgpu/wiki/Braced-GDScript-Formatting-and-Conversion),
+  [Formatting, and Conversion](https://github.com/Shane-Gadsby/godotwebgpu/wiki/Braced-GDScript-Formatting-and-Conversion),
   [Editors](https://github.com/Shane-Gadsby/godotwebgpu/wiki/Braced-GDScript-Editors),
-  [Mixing and Exporting](https://github.com/Shane-Gadsby/godotwebgpu/wiki/Braced-GDScript-Mixing-and-Exporting),
+  [Mixing, and Exporting](https://github.com/Shane-Gadsby/godotwebgpu/wiki/Braced-GDScript-Mixing-and-Exporting),
   [FAQ](https://github.com/Shane-Gadsby/godotwebgpu/wiki/Braced-GDScript-FAQ); docs site
   <https://apps.gakkle.com/godot-docs/> ("Braced GDScript", "GDScript formatting"); developer reference
   `docs/braced_gdscript/` (start with `internals.md`).
@@ -22,20 +22,20 @@ For an AI coding agent that reads, writes, converts or formats `.gdb` files. A `
 1. **A script is braced because its file name ends in `.gdb`.** Nothing inside the file marks it. The file is the class:
    `extends` and `class_name` go at the top, with no braces around the file.
 2. **Whitespace does not matter in a `.gdb` file. Line breaks do.** A newline still ends a statement. `;` separates statements
-   on one line. Inside `( )`, `[ ]` and dictionary `{ }` lines break freely; elsewhere end the line with `\`.
+   on one line. Inside `( )`, `[ ]`, and dictionary `{ }` lines break freely; elsewhere end the line with `\`.
 3. **The `{` that opens a block goes on the header line:** `if x {`, `func f() -> void {`, `for i in n {`, `match v {`,
    `class A extends B {`, `} else {`. A `{` on the next line (Allman style) is an error, because a `{` at the start of a
    line is a dictionary.
 4. **`{` is a block after something that can end an expression or a type** (an identifier, a literal, `)`, `]`, `}`, `self`,
    `true`, `false`, `null`, `void`, `_`) and after `=>`. It is a dictionary at the start of a line and after `=`, `:=`,
-   `(`, `[`, `,`, `:`, `return` or any operator. It is an enum body after `enum` or `enum Name`.
+   `(`, `[`, `,`, `:`, `return`, or any operator. It is an enum body after `enum` or `enum Name`.
 5. **A multi-line condition needs parentheses** (`if (a &&\n b) {`) or a trailing `\`.
 6. **After `=>` a `{` is always the lambda body.** To return a dictionary write `(x) => ({ "a": x })`.
 7. **Arrow lambdas have an expression or a block body, no name, no return type, and an assignment is not an expression:**
    `(p) => total += p` is a parse error; write `(p) => { total += p }`.
 8. **Everything else is GDScript.** Annotations stay on the line before their statement. `.gd` and `.gdb` files `extends`,
    `preload` and `load` each other, and a `class_name` in either is global.
-9. **Do not write `?.`, `??`, `++`, `--`, `===`, `let`, `function`, `this`, `switch`, C-style `for`, template strings
+9. **Do not write `?.`, `??`, `++`, `--`, `===`, `let`, `function`, `this`, `switch`, C-style `for`, template strings,
    or braces around the whole file.** None exist.
 10. **Never edit a `.gd` file into a `.gdb` file by hand when the converter will do it.** `--gdscript-convert` is checked
     to give the same syntax tree. Format with `--gdscript-format`, never by hand-reindenting.
@@ -59,7 +59,7 @@ For an AI coding agent that reads, writes, converts or formats `.gdb` files. A `
 | `&&`, `\|\|`, `!` | `and`, `or`, `not` (both work in either file type) |
 | `#region Name` ... `#endregion` | the same |
 
-The bytecode is identical, so there is no performance difference. Errors, warnings, breakpoints and runtime errors report
+The bytecode is identical, so there is no performance difference. Errors, warnings, breakpoints, and runtime errors report
 the line numbers of the `.gdb` source, in the editor and in exports.
 
 ## A complete example
@@ -213,7 +213,7 @@ All of these are command line options of the editor binary, not of export templa
 | `godot --headless --gdscript-braces-version` | Prints the braced syntax version: `1` now, `0` for a build without braced GDScript. Plugins that read `.gdb` themselves compare it. |
 | `--gdscript-format [--check] [--diff] [--preset rider\|godot\|js] <files or folders>` | Formats `.gd` and `.gdb` in place, recursing and skipping folders that start with `.`. `--check` writes nothing and exits 1 if a file would change. |
 | `--gdscript-format --stdin --stdin-path <file> [--range a:b]` | Formats standard input to standard output; the path picks `.gd` or `.gdb` rules and the `.editorconfig`. Without `--stdin-path` the input is treated as `.gd`. |
-| `--gdscript-convert to-gdb\|to-gd [--replace] [--keep-lines] [--preset ...] <files or folders>` | Converts. Without `--replace` the twin is written next to the original; with it the original goes and its `.uid` file follows. It does **not** update `preload`, scenes or autoloads: for a whole project use the editor's FileSystem dock action **Convert to Braced GDScript (.gdb)** / **Convert to GDScript (.gd)**, which renames through the dock so references follow. |
+| `--gdscript-convert to-gdb\|to-gd [--replace] [--keep-lines] [--preset ...] <files or folders>` | Converts. Without `--replace` the twin is written next to the original; with it the original goes and its `.uid` file follows. It does **not** update `preload`, scenes, or autoloads: for a whole project use the editor's FileSystem dock action **Convert to Braced GDScript (.gdb)** / **Convert to GDScript (.gd)**, which renames through the dock so references follow. |
 | `--gdscript-format-server` | A long-running JSON format and convert service for editor plugins. |
 | `--check-only -s <file>` | Parses the script and reports errors (standard Godot). |
 
@@ -276,7 +276,7 @@ func _initialize() -> void:
 ### Format style
 
 `.editorconfig` (read from the script's folder upwards, to the first `root = true`) sets the style; keys override the preset.
-The default preset is `rider` for `.gd` and `.gdb` alike: **tabs**, wrap at 120, operators, comments, `elif` and trailing commas
+The default preset is `rider` for `.gd` and `.gdb` alike: **tabs**, wrap at 120, operators, comments, `elif`, and trailing commas
 as written, so a braced file is tab-indented unless you say otherwise. `js` is 4 spaces, `&&` `||` `!`, `//` comments,
 `else if`, `{ "a": 1 }` and wraps at 100. `godot` is tabs, `and` `or` `not`, `elif`, `{"a": 1}`, two blank lines around members.
 
@@ -336,7 +336,7 @@ read source) do not know `.gdb`. Tools that go through the engine (language serv
 - `?` as a ternary is an error in a `.gd` file. A conversion `to-gd` rewrites braced spellings; copying `.gdb` text into `.gd` does not.
 - A `.gd` and a `.gdb` with the same base name can sit in one folder; they are separate scripts. In exports their binary
   forms are `.gdc` and `.gdbc`, so they do not collide.
-- The command-line converter leaves references in scenes, resources, autoloads and other scripts alone.
+- The command-line converter leaves references in scenes, resources, autoloads, and other scripts alone.
 - Code in this repo's `modules/gdscript`: any `get_extension() == "gd"` must be `GDScriptLanguage::is_gdscript_path()`, or `.gdb`
   silently misses that path; a change to the block-or-dictionary rule or a braced spelling bumps
   `GDScriptFormatter::BRACES_GRAMMAR_VERSION` and the Rider and tree-sitter grammars that mirror it; upstream-file changes are

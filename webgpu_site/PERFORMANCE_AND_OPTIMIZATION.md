@@ -15,7 +15,7 @@ it is web load held / native load held - 1. The average game is the geometric me
 weights.
 
 **Headline.** For the average game, WebGPU Forward+ is **25% slower** than native, WebGPU Mobile **34% slower**, the fork's
-WebGL 2 **15% slower** and stock 4.8 WebGL 2 **46% slower** (stock lacks camera-sim).
+WebGL 2 **15% slower**, and stock 4.8 WebGL 2 **46% slower** (stock lacks camera-sim).
 
 Read the frame times with care: most scenes draw a frame in 1 to 2 ms, where the browser's fixed cost per frame is most of the
 difference. The load ramps show what each can carry.

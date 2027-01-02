@@ -4,7 +4,7 @@
 		The guide curves of a groom, for hair simulation.
 	</brief_description>
 	<description>
-		The guide curves of a groom as [MetaHumanHairSimulator] simulates them: their rest shape in skeleton space, [member point_count] points per guide, the skin binding of their roots (four bones and weights per guide), and the sphere and capsule colliders the hair keeps out of. A collider never pushes a point farther from it than the point was groomed, so one that is a little large leaves the style alone. The MetaHuman importer builds it from a groom's guides, with a sphere for the skull and capsules for the neck, upper back and shoulders fitted to the body and the clothing.
+		The guide curves of a groom as [MetaHumanHairSimulator] simulates them: their rest shape in skeleton space, [member point_count] points per guide, the skin binding of their roots (four bones and weights per guide), and the sphere and capsule colliders the hair keeps out of. A collider never pushes a point farther from it than the point was groomed, so one that is a little large leaves the style alone. The MetaHuman importer builds it from a groom's guides, with a sphere for the skull and capsules for the neck, upper back, and shoulders fitted to the body and the clothing.
 	</description>
 	<tutorials>
 	</tutorials>

@@ -1,11 +1,11 @@
 <?xml version="1.0" encoding="UTF-8" ?>
 <class name="HtmlSoundTheme" inherits="Resource" api_type="core" experimental="" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../../../doc/class.xsd">
 	<brief_description>
-		The named sounds an [HtmlView] plays for hover, press, focus, dialogs, value changes, drags and errors.
+		The named sounds an [HtmlView] plays for hover, press, focus, dialogs, value changes, drags, and errors.
 	</brief_description>
 	<description>
 		A style sheet says [i]when[/i] a sound plays and which one: [code]button { -godot-sound-hover: tick; -godot-sound-press: click }[/code]. A sound theme says what [code]tick[/code] and [code]click[/code] are. Assign one to [member HtmlView.sound_theme], or set it for every view with the project setting [code]html_ui/audio/sound_theme[/code]. A view's theme is asked first; a name it does not have is looked up in the project's. A [code]url(res://sounds/tick.ogg)[/code] value skips the theme.
-		The sounds play on the bus named by [member bus], the view's [member HtmlView.sound_bus] or the project setting [code]html_ui/audio/bus[/code] ([code]"UI"[/code] by default, [code]Master[/code] if the project has no such bus), so a settings screen can offer a UI volume slider. They are played with [AudioStreamPlayer], which on a web export uses the Sample driver like any other sound.
+		The sounds play on the bus named by [member bus], the view's [member HtmlView.sound_bus], or the project setting [code]html_ui/audio/bus[/code] ([code]"UI"[/code] by default, [code]Master[/code] if the project has no such bus), so a settings screen can offer a UI volume slider. They are played with [AudioStreamPlayer], which on a web export uses the Sample driver like any other sound.
 		The same sound is not started again within [member min_interval], and no more than [member max_polyphony] copies of it overlap, so a held D-pad or a pointer swept over a row of buttons does not machine-gun.
 	</description>
 	<tutorials>

@@ -4,8 +4,8 @@
 		Drives an [HtmlView] the way a player does, for a game's own tests.
 	</brief_description>
 	<description>
-		Finds elements by CSS selector, clicks, hovers, types, presses actions, drags, waits, asserts on the page and compares pictures with goldens, so the UI of a game can be tested in continuous integration, from GUT, GdUnit or a plain script.
-		The tester owns the view's clock. Time moves only when the tester steps it ([method step], [method advance], [method settle], [method wait_for] and every input call run frames of [method get_frame_time]), so a transition, an animation or a long press takes the same frames on every machine and a wait for three seconds takes none. The caret does not blink. Fonts are the project's: use [code]@font-face[/code] fonts from [code]res://[/code] in pages that are compared with goldens, never system fonts.
+		Finds elements by CSS selector, clicks, hovers, types, presses actions, drags, waits, asserts on the page and compares pictures with goldens, so the UI of a game can be tested in continuous integration, from GUT, GdUnit, or a plain script.
+		The tester owns the view's clock. Time moves only when the tester steps it ([method step], [method advance], [method settle], [method wait_for], and every input call run frames of [method get_frame_time]), so a transition, an animation, or a long press takes the same frames on every machine and a wait for three seconds takes none. The caret does not blink. Fonts are the project's: use [code]@font-face[/code] fonts from [code]res://[/code] in pages that are compared with goldens, never system fonts.
 		Calls return [code]true[/code] or [code]false[/code] and never stop the test: a failure is added to [method get_failures] with what was looked for and what the page held (an outline of the page when a selector matched nothing), and printed as an error unless [method set_print_failures] is off.
 		[codeblock]
 		func test_play_button_starts_the_game():
@@ -16,7 +16,7 @@
 		    assert_true(ui.compare_golden("res://tests/golden/hud.png", 0.001))
 		[/codeblock]
 		A target is a CSS selector, an [HtmlElement], or a [Dictionary] [code]{"role": "button", "name": "Buy"}[/code]: the first element the accessibility tree gives that role and that accessible name (the whole name; add [code]"contains": true[/code] for a part of it). A role and a name say what a player sees and survive a change of markup. [method wait_for] takes the same three kinds of condition, and [HtmlUIRecorder] writes scripts that use them.
-		Layout, style, DOM, events and input run [code]--headless[/code], from [method from_html] or a view in a scene. Pictures need a window ([method capture]); on a build server run the tests under [code]xvfb-run[/code] with a real or software Vulkan device.
+		Layout, style, DOM, events, and input run [code]--headless[/code], from [method from_html] or a view in a scene. Pictures need a window ([method capture]); on a build server run the tests under [code]xvfb-run[/code] with a real or software Vulkan device.
 	</description>
 	<tutorials>
 	</tutorials>
@@ -148,7 +148,7 @@
 			<param index="0" name="target" type="Variant" />
 			<param index="1" name="button" type="int" enum="MouseButton" default="1" />
 			<description>
-				Scrolls [param target] into view and clicks its center: [code]mousemove[/code], press, a frame, release, a frame. [param button] is 1 (left), 2 (right) or 3 (middle). Fails like [method hover]. With [method set_strict_hit_test] off, the click goes to whatever is on top.
+				Scrolls [param target] into view and clicks its center: [code]mousemove[/code], press, a frame, release, a frame. [param button] is 1 (left), 2 (right), or 3 (middle). Fails like [method hover]. With [method set_strict_hit_test] off, the click goes to whatever is on top.
 			</description>
 		</method>
 		<method name="compare_golden">
@@ -180,7 +180,7 @@
 			<return type="HtmlUITester" />
 			<param index="0" name="view" type="HtmlView" />
 			<description>
-				Makes a tester for [param view]. The tester takes over the view's clock ([method HtmlView.set_manual_clock]), so animations, transitions and held presses move only when the tester steps them, and stops the caret blinking. The view stays the caller's.
+				Makes a tester for [param view]. The tester takes over the view's clock ([method HtmlView.set_manual_clock]), so animations, transitions, and held presses move only when the tester steps them, and stops the caret blinking. The view stays the caller's.
 			</description>
 		</method>
 		<method name="create_for_stack" qualifiers="static">
@@ -244,7 +244,7 @@
 			<param index="1" name="size" type="Vector2" default="Vector2(800, 600)" />
 			<param index="2" name="base_path" type="String" default="&quot;&quot;" />
 			<description>
-				Makes a tester over a view of its own holding [param html], [param size] pixels big, not in a scene tree. For layout, style, DOM and input tests that need no window; it has no pixels to [method capture]. The view is freed with the tester.
+				Makes a tester over a view of its own holding [param html], [param size] pixels big, not in a scene tree. For layout, style, DOM, and input tests that need no window; it has no pixels to [method capture]. The view is freed with the tester.
 			</description>
 		</method>
 		<method name="get_channel_threshold" qualifiers="const">
@@ -280,7 +280,7 @@
 		<method name="get_last_comparison" qualifiers="const">
 			<return type="Dictionary" />
 			<description>
-				What the last [method compare_golden] found: the keys of [method diff_images] plus [code]golden[/code], [code]tolerance[/code], [code]passed[/code] and, after a failure, [code]actual_path[/code] and [code]diff_path[/code]; [code]updated[/code] after an update.
+				What the last [method compare_golden] found: the keys of [method diff_images] plus [code]golden[/code], [code]tolerance[/code], [code]passed[/code] and, after a failure, [code]actual_path[/code], and [code]diff_path[/code]; [code]updated[/code] after an update.
 			</description>
 		</method>
 		<method name="get_last_error" qualifiers="const">
@@ -479,7 +479,7 @@
 			<return type="void" />
 			<param index="0" name="strict" type="bool" />
 			<description>
-				With it on (the default), [method click], [method hover] and [method drag] fail when something other than the target (or a descendant) is at the point they would use, as a player would find the button covered. Off, the event goes to what is on top.
+				With it on (the default), [method click], [method hover], and [method drag] fail when something other than the target (or a descendant) is at the point they would use, as a player would find the button covered. Off, the event goes to what is on top.
 			</description>
 		</method>
 		<method name="set_update_goldens">

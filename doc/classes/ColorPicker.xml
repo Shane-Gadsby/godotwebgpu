@@ -15,7 +15,7 @@
 			<return type="void" />
 			<param index="0" name="source" type="NamedColorSource" />
 			<description>
-				Offers the entries of [param source] in every [ColorPicker] that has [member use_global_named_color_sources] set (the default), the ones created later and the ones that already exist (they ask again when they are next shown). The editor uses this for the stylesheet variables of the project. A global source is held until [method remove_global_named_color_source] is called or the engine shuts down.
+				Offers the entries of [param source] in every [ColorPicker] that has [member use_global_named_color_sources] set (the default), the ones created later, and the ones that already exist (they ask again when they are next shown). The editor uses this for the stylesheet variables of the project. A global source is held until [method remove_global_named_color_source] is called or the engine shuts down.
 			</description>
 		</method>
 		<method name="add_named_color_source">

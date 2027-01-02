@@ -3,7 +3,7 @@
 ## Godot editor
 
 `.gdb` scripts open in the script editor like `.gd` ones, with everything that works there: highlighting, completion,
-go to definition, documentation, warnings, breakpoints and the debugger. What changes for `.gdb`:
+go to definition, documentation, warnings, breakpoints, and the debugger. What changes for `.gdb`:
 
 - **Typing.** Enter after `{` indents the new line; typing `}` on a line of its own lines it up with its opener.
   Toggle Comment (Ctrl+K) uses `//`.
@@ -18,7 +18,7 @@ go to definition, documentation, warnings, breakpoints and the debugger. What ch
   `adapt_template_for_path()`). `tests/braced_gdscript/signal_callback/run.sh` checks it in a windowed editor.
 - **Converting.** In the FileSystem dock, right-click scripts or folders: Convert to Braced GDScript (.gdb) or
   Convert to GDScript (.gd). Scripts with unsaved changes are saved first. Each file is renamed through the dock, so
-  scenes, resources and project settings that use it follow, and `preload`, `load` and `extends` paths in other
+  scenes, resources, and project settings that use it follow, and `preload`, `load`, and `extends` paths in other
   scripts are rewritten, keeping the form they were written in (`res://` or relative). A file is skipped, and listed
   in a report, if the target name exists or the converter refuses it (see [FAQ](faq.md#the-converter-refused-a-file)).
 
@@ -50,7 +50,7 @@ with Rider's bundled Godot support enabled (it is by default).
 | Postfix templates (`.if`, `.for`, `.while`, `.match`, `.not`, `.var`, `.return`, `.await`, `.print`, `.par`), Surround With `if`/`for`/`while` | the plugin | nothing |
 | Quick Documentation from `///`, `##` and `/** */`, breadcrumbs and sticky lines, TODO items in `//` comments | the plugin, on top of Rider's | nothing |
 | Reformat Code on the file or a selection, Reformat File, format on save (including changed lines only) | the engine's formatter, kept running as a format server | the Godot executable (step 3) |
-| Engine diagnostics and hover | Godot's language server (its completion, navigation and the like are turned off for `.gdb`, since Rider's are there) | a running Godot editor with the project open (Editor Settings → Network → Language Server, port 6005 by default) |
+| Engine diagnostics and hover | Godot's language server (its completion, navigation, and the like are turned off for `.gdb`, since Rider's are there) | a running Godot editor with the project open (Editor Settings → Network → Language Server, port 6005 by default) |
 | A banner when the Godot executable speaks another version of the braced syntax than the plugin | the plugin | the Godot executable |
 
 Indentation settings live in Settings → Editor → Code Style → GDScript (braced) and are passed to the engine
@@ -66,7 +66,7 @@ formatter; everything else comes from `.editorconfig`.
 ## VS Code
 
 The extension is in its own repository, `godot-gdb-vscode`. It provides highlighting, comments, bracket matching,
-indentation on `{` and `}`, Format Document, Format Selection and format-on-save through the engine (kept running as a
+indentation on `{` and `}`, Format Document, Format Selection, and format-on-save through the engine (kept running as a
 format server), and syntax errors as you type.
 
 1. Package it: `npx @vscode/vsce package --no-dependencies --allow-missing-repository`, or take
@@ -83,7 +83,7 @@ Anything with an LSP client can use Godot's language server for `.gdb` files (la
 including formatting through `textDocument/formatting`. Without one, run the formatter on save:
 `godot --headless --gdscript-format --stdin --stdin-path "$FILE"`.
 
-Editors that highlight, fold and select with tree-sitter (Neovim, Helix, Zed) can use the grammar in
+Editors that highlight, fold, and select with tree-sitter (Neovim, Helix, Zed) can use the grammar in
 `godot-gdb-tree-sitter`, with its `highlights.scm` and `folds.scm` queries. Its README has the Neovim
 (nvim-treesitter) and Helix setup, including Helix's formatter line. The grammar is written for syntax version 1
 (see [Formatting](formatting.md#syntax-version)) and has no engine connection of its own.
