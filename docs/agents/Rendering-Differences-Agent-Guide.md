@@ -10,7 +10,7 @@ dynamic resolution, spatial audio, and performance. Keep to what you can act on.
   the defaults in section 12 match the engine.
 - **Other guides:** exporting and browser behavior in `Web-Export-Agent-Guide.md`; 2D lights in `2D-Lighting-Agent-Guide.md`; sea,
   terrain, weather, and sky in `Water-Terrain-Weather-Agent-Guide.md`.
-- Human docs: https://apps.gakkle.com/godot-docs/about/differences_from_official_godot.html (the full list),
+- Human docs: https://shane-gadsby.github.io/estragon-docs/about/differences_from_official_godot.html (the full list),
   `tutorials/platform/web/rendering_on_the_web.html`, `tutorials/3d/dlss_and_fsr3.html`, `tutorials/3d/hardware_raytracing.html`,
   `tutorials/audio/spatial_audio.html`. Design docs: `webgpu_site/ARCHITECTURE_AND_DESIGN.md`, `webgpu_site/RAY_TRACING_DESIGN.md`,
   `webgpu_site/SPATIAL_AUDIO_DESIGN.md`, `webgpu_site/PERFORMANCE_AND_OPTIMIZATION.md`, `webgpu_site/CORRECTNESS_AND_COMPATIBILITY.md`.

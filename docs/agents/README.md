@@ -31,7 +31,7 @@ about official Godot, are wrong or incomplete for everything listed here.
 
 ## For people
 
-- The manual and class reference: https://apps.gakkle.com/godot-docs/. Its "Differences from official Godot" and
+- The manual and class reference: https://shane-gadsby.github.io/estragon-docs/. Its "Differences from official Godot" and
   "Moving from official Godot" pages list every difference.
 - The wiki: https://github.com/Shane-Gadsby/godotwebgpu/wiki.
 

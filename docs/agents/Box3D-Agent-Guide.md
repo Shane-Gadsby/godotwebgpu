@@ -11,7 +11,7 @@ physics engine, or debug a body that falls through, jitters, or never collides.
   [Feature Support](https://github.com/Shane-Gadsby/godotwebgpu/wiki/Box3D-Feature-Support),
   [Differences from Jolt](https://github.com/Shane-Gadsby/godotwebgpu/wiki/Box3D-Differences-from-Jolt),
   [Project Settings](https://github.com/Shane-Gadsby/godotwebgpu/wiki/Box3D-Project-Settings);
-  docs site <https://apps.gakkle.com/godot-docs/> (search "Using Box3D physics").
+  docs site <https://shane-gadsby.github.io/estragon-docs/> (search "Using Box3D physics").
 - **Tests in the repo:** `webgpu_tests/box3d_backface/run.sh` (two-sided trimeshes, rays from inside),
   `webgpu_tests/box3d_concurrent_queries/run.sh`, `webgpu_tests/buoyancy/run.sh`, and this guide's checker.
 

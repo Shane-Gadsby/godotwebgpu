@@ -13,7 +13,7 @@ instead of writing the same thing by hand: each one replaces a few dozen lines o
   `docs/agents/tests/check_engine_guides.sh` runs the examples marked with a `res://run/` path and checks every name in the lists.
 - **Human docs:** wiki [Engine Additions](https://github.com/Shane-Gadsby/godotwebgpu/wiki/Engine-Additions) (one page each:
   Moving-and-Effects, Walking, Floating-Text, Scene-Transitions, Spotlight, Player-Settings, Audio-One-Shots,
-  Node2D-Size-and-Alignment, Node2D-Pointer-Input); docs site <https://apps.gakkle.com/godot-docs/> (search "Moving and effects",
+  Node2D-Size-and-Alignment, Node2D-Pointer-Input); docs site <https://shane-gadsby.github.io/estragon-docs/> (search "Moving and effects",
   "Player settings", "Spatial audio", "Node2D pointer input", "DropZone2D"); the class reference has a page for every class here.
 - **Tests in the repo:** `--test --test-case="*Pointer input*,*Clicks follow z_index*,*Focus moves between*"` and `"*AudioOneShot*"`
   (engine unit tests), `webgpu_tests/audio_rays/` (spatial audio rays), and this guide's checker.

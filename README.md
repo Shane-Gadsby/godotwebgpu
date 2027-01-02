@@ -9,9 +9,9 @@
 
 <p align="center">
   <a href="https://github.com/Shane-Gadsby/godotwebgpu/releases/latest"><b>Download</b></a> ·
-  <a href="https://apps.gakkle.com/godot-docs/">Manual</a> ·
+  <a href="https://shane-gadsby.github.io/estragon-docs/">Manual</a> ·
   <a href="https://github.com/Shane-Gadsby/godotwebgpu/wiki">Wiki</a> ·
-  <a href="https://apps.gakkle.com/godot-docs/about/differences_from_official_godot.html">Every difference from Godot</a>
+  <a href="https://shane-gadsby.github.io/estragon-docs/about/differences_from_official_godot.html">Every difference from Godot</a>
 </p>
 
 Estragon is a fork of [Godot Engine](https://godotengine.org). It's the editor you know, with the same nodes, the same
@@ -134,7 +134,7 @@ The full list, with examples: [Engine additions](https://github.com/Shane-Gadsby
 1. Download the editor for Linux, Windows, or macOS from the
    **[latest release](https://github.com/Shane-Gadsby/godotwebgpu/releases/latest)**, and unpack it.
 2. Open your project. **Make a copy first**, or commit it: some defaults differ, and
-   [moving from official Godot](https://apps.gakkle.com/godot-docs/tutorials/migrating/moving_from_official_godot.html) says which.
+   [moving from official Godot](https://shane-gadsby.github.io/estragon-docs/tutorials/migrating/moving_from_official_godot.html) says which.
 3. To export, get the templates from **Editor > Manage Export Templates**. Use the ones from the same release as your editor:
    stock Godot's don't have what Estragon adds.
 

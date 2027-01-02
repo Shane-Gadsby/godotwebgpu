@@ -12,7 +12,7 @@ For an AI coding agent that drives the fork's editor (windowed or headless) or e
   [Drag and Drop onto Lists](https://github.com/Shane-Gadsby/godotwebgpu/wiki/Engine-Additions-Drag-and-Drop-onto-Lists),
   [Script Editor Input](https://github.com/Shane-Gadsby/godotwebgpu/wiki/Engine-Additions-Script-Editor-Input),
   [HTML + CSS UI Editor](https://github.com/Shane-Gadsby/godotwebgpu/wiki/HTML-CSS-UI-Editor); docs site
-  <https://apps.gakkle.com/godot-docs/> ("Differences from official Godot", "Default folders", "Exporting projects").
+  <https://shane-gadsby.github.io/estragon-docs/> ("Differences from official Godot", "Default folders", "Exporting projects").
 - **Tests in the repo:** `tests/editor_drop/run.sh`, `tests/default_folders/run.sh`, `tests/html_ui_designer/run.sh` (all windowed,
   under Xvfb), `tests/braced_gdscript/script_dialog/run.sh`, `webgpu_tests/CATALOGUE.md` for the rest.
 

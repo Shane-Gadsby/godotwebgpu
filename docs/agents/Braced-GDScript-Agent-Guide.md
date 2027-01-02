@@ -12,7 +12,7 @@ For an AI coding agent that reads, writes, converts, or formats `.gdb` files. A 
   [Editors](https://github.com/Shane-Gadsby/godotwebgpu/wiki/Braced-GDScript-Editors),
   [Mixing, and Exporting](https://github.com/Shane-Gadsby/godotwebgpu/wiki/Braced-GDScript-Mixing-and-Exporting),
   [FAQ](https://github.com/Shane-Gadsby/godotwebgpu/wiki/Braced-GDScript-FAQ); docs site
-  <https://apps.gakkle.com/godot-docs/> ("Braced GDScript", "GDScript formatting"); developer reference
+  <https://shane-gadsby.github.io/estragon-docs/> ("Braced GDScript", "GDScript formatting"); developer reference
   `docs/braced_gdscript/` (start with `internals.md`).
 - **Tests in the repo:** `tests/braced_gdscript/run.sh` (`--quick` for two minutes), `modules/gdscript/tests/scripts/braces/`,
   the web smoketest `webgpu_tests/braced_gdscript/fixture_project`.

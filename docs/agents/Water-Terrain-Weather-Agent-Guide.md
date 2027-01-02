@@ -10,7 +10,7 @@ exists in official Godot. It is complete enough to work from without the human d
   setting in backticks exists, and the defaults in section 10 match the engine.
 - **When sources disagree**, trust: the engine, `modules/water/doc_classes`, `modules/terrain/doc_classes`,
   `modules/weather/doc_classes`, `doc/classes/Atmosphere*.xml`, then this guide, then the docs site.
-- Human docs (docs site `tutorials/3d/outdoor_environments/`): https://apps.gakkle.com/godot-docs/tutorials/3d/outdoor_environments/water.html,
+- Human docs (docs site `tutorials/3d/outdoor_environments/`): https://shane-gadsby.github.io/estragon-docs/tutorials/3d/outdoor_environments/water.html,
   `floating_and_swimming.html`, `heightmap_terrain.html`, `weather_and_wet_surfaces.html`, `atmosphere.html`, `volumetric_clouds.html`;
   `tutorials/ui/spotlight.html`; `tutorials/3d/color_grading.html`. Tests: `webgpu_tests/atmosphere_phase2/`,
   `webgpu_tests/atmosphere_web/`, `webgpu_tests/clouds/`, `webgpu_tests/clouds_web/`, `webgpu_tests/buoyancy/`,

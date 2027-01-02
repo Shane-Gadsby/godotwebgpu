@@ -8,9 +8,9 @@ default target; WebGL 2 (Compatibility) is the fallback. It is complete enough t
   (`ClassDB`, `ProjectSettings`, the export plugin's option list), and the defaults in section 12 match the engine.
 - **When sources disagree**, trust: the engine and `platform/web/export/export_plugin.cpp`, then `doc/classes`, then this guide, then
   the docs site and wiki.
-- Human docs: https://apps.gakkle.com/godot-docs/tutorials/export/exporting_for_web.html,
-  https://apps.gakkle.com/godot-docs/tutorials/platform/web/rendering_on_the_web.html and
-  https://apps.gakkle.com/godot-docs/tutorials/export/shader_baking.html. Engine notes: `platform/web/CLAUDE.md`,
+- Human docs: https://shane-gadsby.github.io/estragon-docs/tutorials/export/exporting_for_web.html,
+  https://shane-gadsby.github.io/estragon-docs/tutorials/platform/web/rendering_on_the_web.html and
+  https://shane-gadsby.github.io/estragon-docs/tutorials/export/shader_baking.html. Engine notes: `platform/web/CLAUDE.md`,
   `drivers/webgpu/CLAUDE.md`, `servers/rendering/CLAUDE.md`, `webgpu_site/TECHNICAL_REFERENCE.md`, `webgpu_site/FAQ.md`. Traps:
   `webgpu_notes/TASKS.md` §3 (search it, it is 1.4 MB). Tests: `webgpu_tests/CATALOGUE.md`.
 

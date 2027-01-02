@@ -24,10 +24,11 @@ A change a user could notice (feature, setting, default, API, export option, bui
 done until the docs that describe it say so. Update them as part of the same piece of work, and put this in every worker brief:
 
 - **Class XML** (`doc/classes`, `modules/*/doc_classes`): in the same commit; every new entry gets a description.
-- **The documentation site** (`../godotwebgpu-docs`): the manual page it belongs to, plus the migration and differences pages when
-  it differs from official Godot. Commit there locally (never push: its remote is upstream's), then run
-  `./godot-webgpu-site.sh all` there once the class XML is committed, which rebuilds and publishes the site.
-- **The wiki** (`../godotwebgpu.wiki`): Braced GDScript, Box3D, engine additions, HTML and CSS UI.
+- **The documentation site** (`../godotwebgpu-docs`) is the official manual: how to use everything, in Godot's own style. Update the
+  page the change belongs to, plus the migration and differences pages when it differs from official Godot. Commit there locally
+  (its `origin` is upstream's), then run `./godot-webgpu-site.sh all` once the class XML is committed: it rebuilds and publishes.
+- **The wiki** (`../godotwebgpu.wiki`) is the background: what a technology is, why it was added, what it gives you, and what was
+  measured. Instructions and reference belong in the manual. Older wiki pages still hold both (board task "Wiki: background only").
 - **The HTML UI agent guide** (`modules/html_ui/docs/HTML-UI-Agent-Guide.md`): any `modules/html_ui` change, in the same commit.
 
 ## Read before you touch
@@ -117,14 +118,18 @@ adding them. clang-tidy is separate: `pre-commit run --hook-stage manual clang-t
 - `webgpu_site/SPATIAL_AUDIO_DESIGN.md`: HRTF, dynamic occlusion, and path-traced reverb for 3D sound: physics rays measured cheap enough on the web (Box3D ~1.2 µs a ray in a wasm export), a C++ tracer between physics steps on high-priority pool threads, both halves (AudioServer and the web Sample driver) kept in parity; status in `webgpu_notes/TASKS.md` §2.69.
 - `drivers/webgpu/README.md`: driver-local notes.
 - **Project Boards**, https://project-boards.shanegadsby.com/#/godotwebgpu: the live task board and every question for the user (the user's own server on 192.168.1.3, shared with other projects). CLI `/media/media-server-storage/servers/project-boards/bin/pb`; `pb inbox` for answers; `pb settings` for `maxSubagents` (never exceed it). Session instructions: https://project-boards.shanegadsby.com/onboard/godotwebgpu. See `webgpu_notes/work/README.md` "The board".
-- **The wiki**, https://github.com/Shane-Gadsby/godotwebgpu/wiki: the user documentation: Braced GDScript (7 pages), Box3D Physics (6), Engine Additions (12). Local clone `/mnt/109313D2109313D2/godot-editors/godotwebgpu.wiki`, a separate git repo (branch `master`) pushed on its own; the user allows pushing it, unlike this repo. User-facing docs for those three areas go there; `docs/braced_gdscript/` stays the developer reference. `README.md` links into it.
+- **The wiki**, https://github.com/Shane-Gadsby/godotwebgpu/wiki: what the fork's technologies are, why they were added, their
+  benefits, and measured performance. Local clone `/mnt/109313D2109313D2/godot-editors/godotwebgpu.wiki`, a separate git repo
+  (branch `master`) pushed on its own; the user allows pushing it, unlike this repo. `docs/braced_gdscript/` stays the developer
+  reference. `README.md` links into it.
 - **The documentation site**, `/mnt/109313D2109313D2/godot-editors/godotwebgpu-docs` (branch `webgpu-4.8`, a local clone of
-  godotengine/godot-docs), served at https://apps.gakkle.com/godot-docs/: the Godot 4.8 manual and class reference changed for
+  godotengine/godot-docs), served at https://shane-gadsby.github.io/estragon-docs/: the Godot 4.8 manual and class reference changed for
   this fork, in Godot's style and American English. **Keep it current**: a user-visible change (feature, setting, default, export
   option, build flag, command line argument) updates the manual page it belongs to, and
   `tutorials/migrating/moving_from_official_godot.rst` or `about/differences_from_official_godot.rst` when it differs from
-  official Godot. `./godot-webgpu-site.sh classes|build|deploy` there regenerates the class pages from committed XML, builds
-  (about 9 minutes from scratch, faster after) and publishes. New class XML needs a description for every entry.
+  official Godot. `./godot-webgpu-site.sh classes|build|deploy` there regenerates the class pages from
+  committed XML, builds, and publishes to GitHub Pages (`Shane-Gadsby/estragon-docs`, generated, never edited by hand) with a mirror
+  on the home server. `./godot-webgpu-site.sh sync` merges upstream's new documentation. New class XML needs a description for every entry.
 - `webgpu_tests/screenshot_comparison/LIVE_REPRO_METHODOLOGY.md`: how to test a specific reported bug against a real Godot project (not this repo's own fixtures): scratch-copy setup, native-Vulkan screen-recording capture, WebGPU screenshot/console capture via Playwright, export-freshness verification, and reading numeric data back out of the engine for non-visual comparisons. Use this before improvising a one-off repro script.
 
 ## Godot Coding Conventions

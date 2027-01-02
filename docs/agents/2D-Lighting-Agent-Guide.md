@@ -11,8 +11,8 @@ is stock behavior.
 - **When sources disagree**, trust in this order: the engine (section 12 is checked), `doc/classes/*.xml`, this guide, the docs site
   and the wiki, the design document. `webgpu_site/LIGHTING_2D_DESIGN.md` still says "designed, not started" at the top. Phases 0 to
   6, tiled lights, and 2D global illumination are built (`webgpu_notes/TASKS.md` §2.93); read the design for the why, not the status.
-- Human docs: https://apps.gakkle.com/godot-docs/tutorials/2d/2d_lights_and_shadows.html and
-  https://apps.gakkle.com/godot-docs/tutorials/2d/2d_global_illumination.html. Tests: `webgpu_tests/lighting_2d/`,
+- Human docs: https://shane-gadsby.github.io/estragon-docs/tutorials/2d/2d_lights_and_shadows.html and
+  https://shane-gadsby.github.io/estragon-docs/tutorials/2d/2d_global_illumination.html. Tests: `webgpu_tests/lighting_2d/`,
   `webgpu_tests/lighting_2d_shapes/`, `webgpu_tests/lighting_2d_gi/`, `webgpu_tests/lighting_2d_occluders/`.
 
 ## 1. The rules
